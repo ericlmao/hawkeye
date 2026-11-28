@@ -342,6 +342,19 @@ update them in the same change when you learn something durable or an entry stop
   Run again on 26.3 after the merge that encodes segments outside their transaction: the same result. On this
   host the server folders are `~/.cache/hawkeye-ref/dev-smoke` (Paper 26.3) and
   `~/.cache/hawkeye-ref/dev-smoke-1.21.1` (Paper 1.21.1); both may be cleared.
+- Folia (verified 2026-11-28, the first Hawkeye run on Folia): `scripts/smoke/dev-data.txt` passed on Folia 26.3
+  build 28 (Java 25, SQLite, this host; server folder `~/.cache/hawkeye-ref/folia-smoke`, may be cleared). The
+  plugin enabled and registered its 10 command groups, the console got every reply, the rollback ran on the
+  region threads (251 chunks in 3.5 s), the 20-million run reported progress and stopped on `dev cancel`, the
+  plugin disabled cleanly, and the log held no thread-check error and no `errors` folder was written. Vanilla
+  `forceload` and `execute if entity` work from the Folia console. Not run on Folia: a player as the sender
+  (replies through the entity scheduler, `DevCommand.worlds` on the player's region thread) and every other
+  scenario.
+- The scenario's rollback counts depend on the world seed, not on the server: the fake part is always 3,705
+  events found (2,889 blocks, 162 entities, 446 skipped). The Folia world had villages inside the forceloaded
+  512x512 blocks; once those chunks ticked, the grass under their buildings faded to dirt (real `#nature` block
+  changes at y -61), and the 40 of them stored before the rollback began were rolled back too (3,745 found,
+  2,929 blocks). Set `level-seed` in `server.properties` to compare two runs number by number.
 - Checked by hand on 26.3 (positions depend on the stream, so the scenario cannot name them): a chest a fake
   player had broken came back with its slots, the data fixers having upgraded them (`"minecraft:enchantments":
   {"minecraft:unbreaking": 2}` from the stored `{levels: {...}}`, `stored_enchantments`, `damage`), and a
@@ -450,7 +463,8 @@ update them in the same change when you learn something durable or an entry stop
   25.0 wrote on Paper 1.21.1 (`coreprotect-generate-1.21.txt`; 163 rows, so its first count was 163, not 19):
   both stair states, the named Sharpness V sword and the coloured potion came back on all five, upgraded to
   the server's component format on 26.x. Not run on 1.21.x: `kill-rollback.txt` and
-  `growth-and-physics.txt` (26.x commands); not run anywhere: Folia.
+  `growth-and-physics.txt` (26.x commands); none of these ran on Folia (only `dev-data.txt` did, see Dev mode
+  facts).
 - CoreProtect item metadata is rebuilt by the running server's `ConfigurationSerialization`, which knows only
   its own Minecraft version's ids and component format: a meta map carries no data version, so Paper runs no
   data fixer on it (only a contained item's `v` is upgraded, never downgraded). The newest rows of a
