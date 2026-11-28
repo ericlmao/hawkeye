@@ -23,7 +23,10 @@ import org.incendo.cloud.annotations.CommandDescription;
 import org.incendo.cloud.annotations.Permission;
 import org.jetbrains.annotations.NotNull;
 
-/** {@code /hawkeye}, {@code help}, {@code reload} and {@code status}. */
+/**
+ * {@code /hawkeye}, {@code help}, {@code reload} and {@code status}. The help reply ends with the dev mode
+ * commands only while dev mode is on and the sender may use them.
+ */
 @Slf4j
 @SpringComponent
 @RequiredArgsConstructor
@@ -47,7 +50,11 @@ public final class HawkeyeCommand implements PaperCommand {
     @CommandDescription("Lists the Hawkeye commands and parameters")
     @Permission(Permissions.HELP)
     public void help(@NotNull CommandSourceStack source) {
-        general().getHelp().forEach(line -> Message.of(line).send(source.getSender()));
+        CommandSender sender = source.getSender();
+        general().getHelp().forEach(line -> Message.of(line).send(sender));
+        if (configProvider.get().devMode().enabled() && sender.hasPermission(Permissions.DEV)) {
+            configProvider.messages().getDev().getHelp().forEach(line -> Message.of(line).send(sender));
+        }
     }
 
     @Command(Permissions.ROOT + " reload")

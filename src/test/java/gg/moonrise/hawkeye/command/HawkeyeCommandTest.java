@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.config.message.DevMessages;
 import gg.moonrise.hawkeye.config.message.GeneralMessages;
+import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.command.ConsoleCommandSenderMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 public class HawkeyeCommandTest {
 
@@ -49,6 +52,39 @@ public class HawkeyeCommandTest {
     public void theAliasRunsTheSameCommand() {
         commands.run(console, "he help");
         assertEquals(new GeneralMessages().getHelp().size(), TestPlugins.drain(console).size());
+    }
+
+    @Test
+    public void helpListsTheDevCommandsOnlyInDevModeAndOnlyToThoseWhoMayUseThem() {
+        List<String> general = new GeneralMessages().getHelp();
+        List<String> dev = new DevMessages().getHelp();
+        PlayerMock steve = server.addPlayer("Steve");
+        steve.addAttachment(plugin, Permissions.HELP, true);
+        TestPlugins.drain(steve);
+
+        commands.run(console, "he help");
+        List<String> off = TestPlugins.drain(console);
+        assertEquals(general.size(), off.size(), off.toString());
+        assertTrue(off.stream().noneMatch(line -> line.contains("/he dev")), off.toString());
+
+        TestPlugins.writeConfig(plugin, "dev-mode:\n  enabled: true\n");
+        TestPlugins.reload();
+        TestCommandManager reloaded = TestPlugins.commands();
+
+        reloaded.run(console, "he help");
+        List<String> on = TestPlugins.drain(console);
+        assertEquals(general.size() + dev.size(), on.size(), on.toString());
+        assertEquals(off, on.subList(0, general.size()));
+        assertEquals(List.of("/he dev generate <count> [days] - dev mode: write fake history",
+                "/he dev status - dev mode: how generating goes", "/he dev cancel - dev mode: stop generating"),
+                on.subList(general.size(), on.size()));
+
+        reloaded.run(steve, "he help");
+        assertEquals(off, TestPlugins.drain(steve), "no hawkeye.dev, no dev lines");
+
+        steve.addAttachment(plugin, Permissions.DEV, true);
+        reloaded.run(steve, "he help");
+        assertEquals(on, TestPlugins.drain(steve));
     }
 
     @Test

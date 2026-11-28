@@ -39,7 +39,8 @@ second release in a quarter).
   `<server.name>-dev`, `-dev-2`, ..., with a progress line every 10 seconds; `/hawkeye dev status` shows it and
   `/hawkeye dev cancel` stops it after the current batch, as turning dev mode off does. New permission
   `hawkeye.dev` (operators by default, part of `hawkeye.*`) and `messages.yml` section `dev`. The console says
-  once at INFO whenever dev mode is turned on.
+  once at INFO whenever dev mode is turned on, and `/hawkeye help` then ends with the dev commands
+  (`messages.yml: dev.help`) for senders with `hawkeye.dev`.
 
 ### Changed
 

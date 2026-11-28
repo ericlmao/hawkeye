@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.config.message;
 
 import de.exlll.configlib.Comment;
 import de.exlll.configlib.Configuration;
+import java.util.List;
 import lombok.Getter;
 
 /** The {@code dev} section of {@code messages.yml}: {@code /hawkeye dev} (dev mode). */
@@ -12,6 +13,14 @@ public final class DevMessages {
     @Comment("Reply to every /hawkeye dev command while dev-mode.enabled is false in config.yml.")
     private String disabled = "<red>Dev mode is off. It is for developing Hawkeye, never for a real server: set "
             + "<white>dev-mode.enabled</white> in config.yml and run <white>/he reload</white>.";
+
+    @Comment({"Added to the reply to /hawkeye help while dev mode is on, for senders with hawkeye.dev; one entry per",
+            "line."})
+    private List<String> help = List.of(
+            "<white>/he dev generate <count> [days]</white> <dark_gray>-</dark_gray> <gray>dev mode: write fake "
+                    + "history</gray>",
+            "<white>/he dev status</white> <dark_gray>-</dark_gray> <gray>dev mode: how generating goes</gray>",
+            "<white>/he dev cancel</white> <dark_gray>-</dark_gray> <gray>dev mode: stop generating</gray>");
 
     @Comment("Reply when generating fake data begins. Placeholders: <count>, <days>, <players>, <node>.")
     private String started = "<gray>Generating <white><count></white> fake event(s) over the last "

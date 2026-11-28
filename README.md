@@ -414,6 +414,7 @@ their inventories, building, mining, using containers, fighting, trading, chatti
 the world growing, flowing and exploding around them, with every kind of action, around each world's spawn (or
 around you, in your own world). A progress line arrives every 10 seconds until it is done; `/he dev status`
 shows how far it is and `/he dev cancel` stops it after the current batch (so does turning dev mode off).
+While dev mode is on, `/he help` lists these commands for anyone with `hawkeye.dev`.
 
 - Each run goes straight into the archive under its own server entry, `<server.name>-dev`, then `-dev-2`, ...
   (a database has at most 1023 entries), so its lines show `(x/y/z/world@<server.name>-dev)`.

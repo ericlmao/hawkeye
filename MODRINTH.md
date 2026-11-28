@@ -199,6 +199,9 @@ The root command is `/hawkeye`, with the alias `/he`. You can change every alias
 All permissions default to operators, and `hawkeye.*` grants them all. Players with `hawkeye.errors` are
 also told on join when error or crash files wait for review.
 
+`/he dev` (`hawkeye.dev`) belongs to dev mode, which writes fake history for developing Hawkeye itself. It
+is off by default (`dev-mode.enabled` in `config.yml`) and is not meant for any real server.
+
 </details>
 
 <details>
