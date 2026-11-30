@@ -890,6 +890,9 @@ update them in the same change when you learn something durable or an entry stop
   4.122.0 up to 4.125.0 has no data for it, so `MockBukkit.mock()` throws `InternalDataLoadException`
   ("Null JSON element while retrieving `minecraft:world_clock`") and every MockBukkit test fails. paper-api
   stays at build 249 until a MockBukkit release knows the registry (verified 2026-11-25).
+- Dependabot ignores `io.papermc.paper:paper-api` (owner's call, 2026-11-30). It cannot tell `paper` from
+  `paperOldest` (same module) and bumped `paperOldest` 1.21.1 to `26.3.build.263-stable` (ericlmao/hawkeye#32),
+  which would drop every server below 26.3. Move both Paper versions by hand.
 - `processResources` expands `${version}` in `paper-plugin.yml`; `release.yml` passes `-Pversion=<tag>`.
 - CI pins `gradle/actions/setup-gradle@v5` on purpose. v6 (2026-03) moved caching into the closed-source
   `gradle-actions-caching` component; using v6 accepts the Gradle Terms of Use. Dependabot ignores

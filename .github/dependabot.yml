@@ -21,6 +21,10 @@ updates:
       # log4j is the server's: main compiles against the log4j-core of the oldest supported Paper (1.21.1), the
       # tests against the one paper-api 26.3 brings. Both move with Paper, not on their own.
       - dependency-name: org.apache.logging.log4j:*
+      # paper-api is in the catalog twice under one name: `paper` (newest, 26.3) and `paperOldest` (1.21.1, the
+      # oldest supported server). Dependabot cannot tell them apart and bumps paperOldest to 26.3, which drops
+      # 1.21.1 to 26.2 support. Both move by hand (docs/knowledge "Build facts").
+      - dependency-name: io.papermc.paper:paper-api
 
   - package-ecosystem: github-actions
     directory: /
