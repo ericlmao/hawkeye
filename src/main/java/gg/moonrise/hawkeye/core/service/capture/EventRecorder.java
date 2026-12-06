@@ -200,7 +200,8 @@ public final class EventRecorder {
 
     /**
      * Records a kill. With {@code rollback.restore-entities} on, the entity is serialized so a rollback
-     * can respawn it.
+     * can respawn it; a killed player, or a named entity without a snapshot, keeps its name and UUID
+     * ({@link EntityInfos}) so a lookup can say who died.
      *
      * @param killer who or what killed it
      * @param victim the entity, still in the world (call from the death event)
@@ -213,6 +214,9 @@ public final class EventRecorder {
             } catch (RuntimeException e) {
                 log.debug("Could not serialize a killed {}; it is logged without rollback data", victim.getType(), e);
             }
+        }
+        if (payload == null) {
+            payload = EntityInfos.of(victim).orElse(null);
         }
         Location location = victim.getLocation();
         record(Action.ENTITY_KILL, killer, location.getWorld(), location.getBlockX(), location.getBlockY(),
@@ -256,14 +260,16 @@ public final class EventRecorder {
      * @param action  an entity-family action
      * @param actor   who did it
      * @param entity  the entity
-     * @param payload optional extra data (a new name, a colour, an entity reference)
+     * @param payload optional extra data (a new name, a colour, an entity reference); without it, a player or
+     *                a named entity keeps its name and UUID ({@link EntityInfos})
      */
     public void entity(@NotNull Action action, @NotNull Actor actor, @NotNull Entity entity,
             @Nullable Payload payload) {
         requireFamily(action, ActionFamily.ENTITY);
         Location location = entity.getLocation();
+        Payload data = payload != null ? payload : EntityInfos.of(entity).orElse(null);
         record(action, actor, location.getWorld(), location.getBlockX(), location.getBlockY(), location.getBlockZ(),
-                entity.getType().getKey().toString(), null, 0, payload);
+                entity.getType().getKey().toString(), null, 0, data);
     }
 
     /**

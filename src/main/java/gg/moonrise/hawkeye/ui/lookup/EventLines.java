@@ -3,12 +3,16 @@ package gg.moonrise.hawkeye.ui.lookup;
 import gg.moonrise.engine.message.Message;
 import gg.moonrise.hawkeye.config.message.ActionMessages;
 import gg.moonrise.hawkeye.config.message.LookupMessages;
+import gg.moonrise.hawkeye.entity.action.ActionFamily;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
+import gg.moonrise.hawkeye.util.serialize.EntityDetails;
 import gg.moonrise.hawkeye.util.serialize.ItemDetails;
 import gg.moonrise.hawkeye.util.serialize.ItemSummary;
 import gg.moonrise.hawkeye.util.text.Durations;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -19,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import net.kyori.adventure.inventory.Book;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
@@ -31,6 +36,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Renders one result line per event from {@code messages.yml}: a pure function of the messages, the
@@ -109,7 +115,9 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
                 Placeholder.component("target", payload.flatMap(EventLines::itemBytes).flatMap(ItemDetails::of)
                         .filter(details -> !details.isEmpty() && !event.subject().isEmpty())
                         .map(details -> item(event.subject(), details))
-                        .orElseGet(() -> target(event.subject()))),
+                        .orElseGet(() -> event.action().family() == ActionFamily.ENTITY && !event.subject().isEmpty()
+                                ? entity(event.subject(), payload.orElse(null))
+                                : target(event.subject()))),
                 literal("amount", Integer.toString(event.amount())),
                 Placeholder.component("text", payload.flatMap(EventLines::payloadText).orElse(Component.empty())),
                 Placeholder.component("contents", payload.orElse(null) instanceof Payload.Snapshot snapshot
@@ -187,6 +195,54 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
     }
 
     /**
+     * {@code <target>} of an entity: {@code lookup.named-entity} for a player or an entity with a custom name,
+     * otherwise the short type. The hover holds the full type, then {@code lookup.entity-uuid} and
+     * {@code lookup.entity-max-health} when the event kept them; shift-clicking a target with a UUID inserts it
+     * into the chat box.
+     *
+     * @param type    the namespaced entity type
+     * @param payload the event's payload: an {@link Payload.EntityInfo}, an {@link Payload.Entity} snapshot (its
+     *                custom name and base maximum health are read), an {@link Payload.EntityRef} (its UUID),
+     *                anything else or {@code null} for none
+     * @return the target
+     */
+    public @NotNull Component entity(@NotNull String type, @Nullable Payload payload) {
+        EntityShown shown = switch (payload) {
+            case Payload.EntityInfo info -> new EntityShown(info.name(), info.uuid(), info.maxHealth());
+            case Payload.EntityRef ref -> new EntityShown(null, ref.uuid(), 0);
+            case Payload.Entity snapshot -> EntityDetails.of(snapshot.bytes())
+                    .map(details -> new EntityShown(details.customName(), null, details.maxHealth()))
+                    .orElse(EntityShown.NONE);
+            case null, default -> EntityShown.NONE;
+        };
+        List<Component> hover = new ArrayList<>();
+        hover.add(Component.text(type));
+        if (shown.uuid() != null) {
+            hover.add(Message.of(lookup.getEntityUuid()).asComponent(literal("uuid", shown.uuid().toString())));
+        }
+        if (shown.maxHealth() > 0) {
+            hover.add(Message.of(lookup.getEntityMaxHealth()).asComponent(
+                    literal("health", health(shown.maxHealth()))));
+        }
+        String name = shown.name();
+        Component target = (name == null || name.isBlank() ? Component.text(shortName(type))
+                : Message.of(lookup.getNamedEntity()).asComponent(literal("name", name),
+                        literal("type", shortName(type))))
+                .hoverEvent(HoverEvent.showText(Component.join(JoinConfiguration.newlines(), hover)));
+        return shown.uuid() == null ? target : target.insertion(shown.uuid().toString());
+    }
+
+    /**
+     * A health value as shown: at most two decimals, none when whole ({@code 20}, {@code 26.5}).
+     *
+     * @param health the value
+     * @return the text
+     */
+    public static @NotNull String health(double health) {
+        return BigDecimal.valueOf(health).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+    }
+
+    /**
      * {@code <target>} of an item with a name, enchantments or a book: the short name, with a hover of the
      * full id followed by {@code lookup.item-name}, one {@code lookup.item-enchantment} per enchantment
      * and {@code lookup.item-book} or {@code lookup.item-writable-book}. A book with pages also gets
@@ -242,6 +298,7 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
             case Payload.Inventory inventory -> Optional.empty();
             case Payload.Entity entity -> Optional.empty();
             case Payload.EntityRef ref -> Optional.empty();
+            case Payload.EntityInfo info -> Optional.empty();
             case Payload.Snapshot snapshot -> snapshot.detail().isBlank() ? Optional.empty()
                     : Optional.of(Component.text(snapshot.detail()));
             case Payload.VirtualItem virtual -> Optional.of(Component.text(virtual.container()));
@@ -258,6 +315,7 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
             case Payload.Inventory inventory -> new byte[0];
             case Payload.Entity entity -> new byte[0];
             case Payload.EntityRef ref -> new byte[0];
+            case Payload.EntityInfo info -> new byte[0];
             case Payload.Snapshot snapshot -> new byte[0];
         };
         return bytes.length == 0 ? Optional.empty() : Optional.of(bytes);
@@ -345,6 +403,18 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
         } catch (RuntimeException e) {
             return Component.text(json);
         }
+    }
+
+    /**
+     * What a line shows of an entity.
+     *
+     * @param name      a player's name or a custom name, or {@code null}
+     * @param uuid      the entity's UUID, or {@code null} when not kept
+     * @param maxHealth its maximum health, or 0 when unknown
+     */
+    private record EntityShown(@Nullable String name, @Nullable UUID uuid, double maxHealth) {
+
+        private static final EntityShown NONE = new EntityShown(null, null, 0);
     }
 
     /**

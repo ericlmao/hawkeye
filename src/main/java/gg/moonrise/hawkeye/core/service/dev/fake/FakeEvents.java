@@ -10,6 +10,7 @@ import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.SplittableRandom;
 import java.util.UUID;
@@ -36,6 +37,12 @@ public final class FakeEvents {
     private static final Actor NATURE = Actor.source("nature");
     private static final Actor HOPPER = Actor.source("hopper");
     private static final Actor CONSOLE = Actor.source("console");
+    private static final String PLAYER = "minecraft:player";
+    private static final double PLAYER_HEALTH = 20;
+    /** The maximum health of the animals players handle (others count as {@link #PLAYER_HEALTH}). */
+    private static final Map<String, Double> PET_HEALTH = Map.of("minecraft:sheep", 8.0, "minecraft:wolf", 8.0,
+            "minecraft:cat", 10.0, "minecraft:cow", 10.0, "minecraft:mooshroom", 10.0, "minecraft:parrot", 6.0,
+            "minecraft:horse", 22.0);
 
     private final @NotNull SplittableRandom random;
     private final @NotNull List<DevWorld> worlds;
@@ -277,14 +284,15 @@ public final class FakeEvents {
     /**
      * A kill near a player, mostly by them, otherwise by the world.
      *
-     * @param player  the player nearby
-     * @param mobOnly {@code true} to kill a mob, never a player or an armour stand
+     * @param player the player nearby
+     * @param other  the player who dies when the victim is a player, or {@code null} to kill a mob, never a
+     *               player or an armour stand
      * @return the event
      */
-    public @NotNull PendingEvent kill(@NotNull FakePlayer player, boolean mobOnly) {
-        String victim = mobOnly ? "minecraft:zombie" : FakeContent.KILLED.pick(random);
+    public @NotNull PendingEvent kill(@NotNull FakePlayer player, @Nullable FakePlayer other) {
+        String victim = other == null ? "minecraft:zombie" : FakeContent.KILLED.pick(random);
         Actor killer = random.nextInt(5) < 4 ? player.actor() : killCause();
-        Payload payload = victim.equals("minecraft:player") ? null
+        Payload payload = other != null && victim.equals(PLAYER) ? victim(other)
                 : new Payload.Entity(FakeEntities.mob(victim, random));
         return event(player.world(), player.x() + random.nextInt(-6, 7), player.y(), player.z() + random.nextInt(-6, 7),
                 killer, Action.ENTITY_KILL, victim, null, 0, payload);
@@ -298,11 +306,19 @@ public final class FakeEvents {
      * @param y      where they died, y
      * @param z      where they died, z
      * @param killer the other player, or empty for the world
+     * @param victim the player who died
      * @return the event
      */
-    public @NotNull PendingEvent playerKill(int world, int x, int y, int z, @NotNull Optional<Actor> killer) {
-        return event(world, x, y, z, killer.orElseGet(this::killCause), Action.ENTITY_KILL, "minecraft:player", null,
-                0, null);
+    public @NotNull PendingEvent playerKill(int world, int x, int y, int z, @NotNull Optional<Actor> killer,
+            @NotNull FakePlayer victim) {
+        return event(world, x, y, z, killer.orElseGet(this::killCause), Action.ENTITY_KILL, PLAYER, null, 0,
+                victim(victim));
+    }
+
+    /** Who a killed player was, as Hawkeye's capture keeps it. */
+    private static @NotNull Payload victim(@NotNull FakePlayer player) {
+        Actor actor = player.actor();
+        return new Payload.EntityInfo(actor.uuid().orElseThrow(), actor.name(), PLAYER_HEALTH);
     }
 
     /**
@@ -337,19 +353,29 @@ public final class FakeEvents {
      *
      * @param player the player
      * @param action the entity action
+     * @param named  whether a sheared, leashed or unleashed animal has a name (kept as its
+     *               {@link Payload.EntityInfo})
      * @return the event
      */
-    public @NotNull PendingEvent handle(@NotNull FakePlayer player, @NotNull Action action) {
+    public @NotNull PendingEvent handle(@NotNull FakePlayer player, @NotNull Action action, boolean named) {
         return switch (action) {
-            case ENTITY_SHEAR -> near(player, action, random.nextInt(10) < 9 ? "minecraft:sheep" : "minecraft:mooshroom",
-                    null);
-            case ENTITY_TAME -> near(player, action, random.nextBoolean() ? "minecraft:wolf" : "minecraft:cat", null);
+            case ENTITY_SHEAR -> pet(player, action, random.nextInt(10) < 9 ? "minecraft:sheep" : "minecraft:mooshroom",
+                    named);
+            case ENTITY_TAME -> pet(player, action, random.nextBoolean() ? "minecraft:wolf" : "minecraft:cat", false);
             case ENTITY_NAME -> near(player, action, FakeContent.HANDLED_ENTITIES.pick(random),
                     new Payload.Text(FakeContent.petName(random)));
             case ENTITY_DYE -> near(player, action, random.nextBoolean() ? "minecraft:sheep" : "minecraft:wolf",
                     new Payload.Text(FakeContent.colour(random)));
-            default -> near(player, action, FakeContent.HANDLED_ENTITIES.pick(random), null);
+            default -> pet(player, action, FakeContent.HANDLED_ENTITIES.pick(random), named);
         };
+    }
+
+    /** An animal handled near a player; a named one keeps its name, UUID and health as Hawkeye's capture does. */
+    private @NotNull PendingEvent pet(@NotNull FakePlayer player, @NotNull Action action, @NotNull String type,
+            boolean named) {
+        Payload info = named ? new Payload.EntityInfo(new UUID(random.nextLong(), random.nextLong()),
+                FakeContent.petName(random), PET_HEALTH.getOrDefault(type, PLAYER_HEALTH)) : null;
+        return near(player, action, type, info);
     }
 
     /**

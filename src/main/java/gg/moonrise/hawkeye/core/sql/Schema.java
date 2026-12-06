@@ -12,7 +12,10 @@ import org.jetbrains.annotations.NotNull;
 public final class Schema {
 
     /** The schema version this build writes. */
-    public static final int CURRENT = 6;
+    public static final int CURRENT = 7;
+
+    /** The {@code data_migration} row of the kill victim migration (version 7). */
+    public static final String KILL_VICTIMS = "kill-victims";
 
     private Schema() {
     }
@@ -56,6 +59,11 @@ public final class Schema {
                 case SQLITE -> sqliteV6(tables);
                 case MYSQL -> mysqlV6(tables);
                 case POSTGRESQL -> postgresV6(tables);
+            };
+            case 7 -> switch (dialect) {
+                case SQLITE -> sqliteV7(tables);
+                case MYSQL -> mysqlV7(tables);
+                case POSTGRESQL -> postgresV7(tables);
             };
             default -> throw new IllegalArgumentException("unknown schema version " + version);
         };
@@ -375,5 +383,37 @@ public final class Schema {
         return List.of(
                 "CREATE TABLE IF NOT EXISTS " + t.importState() + " (source VARCHAR(191) COLLATE \"C\" PRIMARY KEY, "
                         + "revision BIGINT NOT NULL, state TEXT NOT NULL, updated BIGINT NOT NULL)");
+    }
+
+    /**
+     * Version 7: {@code data_migration}, one row per migration that rewrites stored events in the background
+     * ({@code phase}: 0 the hot table, 1 the archive segments up to {@code bound}, from {@code next_segment};
+     * 2 done), and the row of {@code kill-victims} (core.storage.archive.KillVictimMigration), which writes the
+     * victims of player kills logged before kills kept them. A fresh database gets the row too and finishes it at
+     * once.
+     */
+    private static @NotNull List<String> sqliteV7(@NotNull Tables t) {
+        return List.of(
+                "CREATE TABLE IF NOT EXISTS " + t.dataMigration() + " (name TEXT PRIMARY KEY, phase INTEGER NOT NULL, "
+                        + "bound INTEGER NOT NULL, next_segment INTEGER NOT NULL)",
+                "INSERT OR IGNORE INTO " + t.dataMigration() + " (name, phase, bound, next_segment) VALUES ('"
+                        + KILL_VICTIMS + "', 0, 0, 0)");
+    }
+
+    private static @NotNull List<String> mysqlV7(@NotNull Tables t) {
+        String options = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin";
+        return List.of(
+                "CREATE TABLE IF NOT EXISTS " + t.dataMigration() + " (name VARCHAR(64) NOT NULL PRIMARY KEY, "
+                        + "phase INT NOT NULL, bound BIGINT NOT NULL, next_segment BIGINT NOT NULL)" + options,
+                "INSERT IGNORE INTO " + t.dataMigration() + " (name, phase, bound, next_segment) VALUES ('"
+                        + KILL_VICTIMS + "', 0, 0, 0)");
+    }
+
+    private static @NotNull List<String> postgresV7(@NotNull Tables t) {
+        return List.of(
+                "CREATE TABLE IF NOT EXISTS " + t.dataMigration() + " (name VARCHAR(64) COLLATE \"C\" PRIMARY KEY, "
+                        + "phase INTEGER NOT NULL, bound BIGINT NOT NULL, next_segment BIGINT NOT NULL)",
+                "INSERT INTO " + t.dataMigration() + " (name, phase, bound, next_segment) VALUES ('" + KILL_VICTIMS
+                        + "', 0, 0, 0) ON CONFLICT (name) DO NOTHING");
     }
 }

@@ -89,4 +89,16 @@ public final class LookupMessages {
 
     @Comment("Last line of the hover of a book with pages: clicking <target> opens the book.")
     private String itemReadHint = "<#7dd3fc>Click to read";
+
+    @Comment({"<target> of a player or a named entity (killed, leashed, sheared, ...). Placeholders: <name> (the",
+            "player's name or the custom name), <type> (the entity type, e.g. player or zombie). Its hover shows the",
+            "full type, then entity-uuid and entity-max-health when the event kept them."})
+    private String namedEntity = "<name>";
+
+    @Comment("The entity's UUID in the hover of an entity <target>; shift-click the target to insert it. Placeholder:"
+            + " <uuid>.")
+    private String entityUuid = "<gray>UUID:</gray> <white><uuid></white>";
+
+    @Comment("The entity's maximum health in the hover of an entity <target>. Placeholder: <health>.")
+    private String entityMaxHealth = "<gray>Max health:</gray> <white><health></white>";
 }

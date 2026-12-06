@@ -418,6 +418,38 @@ public class SegmentRepository {
     }
 
     /**
+     * Segments by id, ascending, from an id up to a bound (a data migration walking the archive).
+     *
+     * @param connection a connection
+     * @param sql        the shard's SQL context
+     * @param fromId     the smallest segment id
+     * @param toId       the largest segment id
+     * @param limit      the most segments
+     * @return the segments by id
+     * @throws SQLException when the query fails
+     */
+    public @NotNull List<SegmentRow> byIdBetween(@NotNull Connection connection, @NotNull Sql sql, long fromId,
+            long toId, int limit) throws SQLException {
+        return select(connection, query(sql, "s.id >= ? AND s.id <= ? ORDER BY s.id ASC LIMIT ?",
+                new ArrayList<>(List.of(fromId, toId, limit))));
+    }
+
+    /**
+     * The largest segment id.
+     *
+     * @param connection a connection
+     * @param sql        the shard's SQL context
+     * @return the id, or 0 when there is no segment
+     * @throws SQLException when the query fails
+     */
+    public long newestSegmentId(@NotNull Connection connection, @NotNull Sql sql) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT COALESCE(MAX(id), 0) FROM "
+                + sql.tables().segment()); ResultSet rows = statement.executeQuery()) {
+            return rows.next() ? rows.getLong(1) : 0;
+        }
+    }
+
+    /**
      * Reads byte ranges of a segment body in one statement. Ranges that touch or overlap are fetched as
      * one and split again.
      *

@@ -16,6 +16,7 @@ import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
 import gg.moonrise.hawkeye.core.storage.index.place.SegmentPlaces;
 import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
 import gg.moonrise.hawkeye.core.storage.segment.ColumnRules;
+import gg.moonrise.hawkeye.core.storage.segment.PackedSegment;
 import gg.moonrise.hawkeye.core.storage.segment.Palettes;
 import gg.moonrise.hawkeye.core.storage.segment.SegmentHeader;
 import gg.moonrise.hawkeye.core.storage.segment.SegmentMatch;
@@ -561,16 +562,75 @@ public final class Archive {
         if (removed == 0) {
             return 0;
         }
-        Optional<SegmentContent> replacement = Optional.empty();
-        if (!kept.isEmpty()) {
-            List<Integer> order = Arrays.stream(header.worldIds()).boxed().toList();
-            long id = segmentRepository.insert(connection, sql, Segments.encode(kept, order, CALLING_THREAD));
-            replacement = Optional.of(content(id, kept));
+        swap(connection, shard, segment, header, kept.isEmpty() ? null
+                : Segments.encode(kept, worldOrder(header), CALLING_THREAD), kept);
+        return removed;
+    }
+
+    /**
+     * Every row of a segment, with its flags as listed, when its header says a row may match a filter. Reads
+     * without a lock.
+     *
+     * @param shard    the shard
+     * @param segment  the segment, as listed
+     * @param mayMatch the rows of interest
+     * @return the rows in stored order, or empty when no row can match
+     * @throws SQLException when reading fails (the segment may have been deleted meanwhile)
+     */
+    public @NotNull Optional<List<EventRow>> rows(@NotNull Shard shard, @NotNull SegmentRow segment,
+            @NotNull EventFilter mayMatch) throws SQLException {
+        SegmentHeader header = header(shard, segment);
+        if (!header.mayMatch(mayMatch)) {
+            return Optional.empty();
+        }
+        int[] units = IntStream.range(0, header.unitCount()).toArray();
+        return Optional.of(shard.database().read(connection -> decode(connection, shard, segment, header, units)));
+    }
+
+    /**
+     * Replaces a segment by one holding the given rows (the same events with changed payloads, from
+     * {@link #rows}). Encodes before the transaction; inside it, gives up when the segment is gone or a
+     * rollback changed its flags since it was listed, so the caller reads it again later. The new segment
+     * gets a new id; the segment index moves to it.
+     *
+     * @param shard   the shard
+     * @param segment the segment, as listed
+     * @param rows    its rows, changed
+     * @return whether the segment was replaced
+     * @throws SQLException when writing fails
+     */
+    public boolean replace(@NotNull Shard shard, @NotNull SegmentRow segment, @NotNull List<EventRow> rows)
+            throws SQLException {
+        SegmentHeader header = header(shard, segment);
+        PackedSegment packed = Segments.encode(rows, worldOrder(header), CALLING_THREAD);
+        Sql sql = shard.database().sql();
+        return shard.database().transaction(connection -> {
+            Optional<int[]> flags = segmentRepository.flagsForUpdate(connection, sql, segment.id());
+            if (flags.isEmpty() || !Arrays.equals(flags.get(), segment.rolledBack())) {
+                return false;
+            }
+            swap(connection, shard, segment, header, packed, rows);
+            return true;
+        });
+    }
+
+    /** Stores a segment's replacement (or none, {@code null}), deletes it and moves the segment index along. */
+    private void swap(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
+            @NotNull SegmentHeader header, @Nullable PackedSegment replacement, @NotNull List<EventRow> rows)
+            throws SQLException {
+        Sql sql = shard.database().sql();
+        Optional<SegmentContent> content = Optional.empty();
+        if (replacement != null) {
+            long id = segmentRepository.insert(connection, sql, replacement);
+            content = Optional.of(content(id, rows));
         }
         segmentRepository.delete(connection, sql, List.of(segment.id()));
         cache.forget(shard.database(), segment.id());
-        segmentIndex.replaced(connection, shard, new RemovedSegment(segment.id(), header), replacement);
-        return removed;
+        segmentIndex.replaced(connection, shard, new RemovedSegment(segment.id(), header), content);
+    }
+
+    private static @NotNull List<Integer> worldOrder(@NotNull SegmentHeader header) {
+        return Arrays.stream(header.worldIds()).boxed().toList();
     }
 
     /**

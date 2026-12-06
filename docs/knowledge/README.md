@@ -350,8 +350,9 @@ update them in the same change when you learn something durable or an entry stop
   `forceload` and `execute if entity` work from the Folia console. Not run on Folia: a player as the sender
   (replies through the entity scheduler, `DevCommand.worlds` on the player's region thread) and every other
   scenario.
-- The scenario's rollback counts depend on the world seed, not on the server: the fake part is always 3,705
-  events found (2,889 blocks, 162 entities, 446 skipped). The Folia world had villages inside the forceloaded
+- The scenario's rollback counts depend on the world seed, not on the server: the fake part was always 3,705
+  events found (2,889 blocks, 162 entities, 446 skipped) until 2026-12-06, when fake player kills and handled
+  animals got names (`Payload.EntityInfo`), which draws more from the random stream; re-measure before comparing. The Folia world had villages inside the forceloaded
   512x512 blocks; once those chunks ticked, the grass under their buildings faded to dirt (real `#nature` block
   changes at y -61), and the 40 of them stored before the rollback began were rolled back too (3,745 found,
   2,929 blocks). Set `level-seed` in `server.properties` to compare two runs number by number.

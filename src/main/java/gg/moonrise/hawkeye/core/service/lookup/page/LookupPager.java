@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.lookup.page;
 
+import gg.moonrise.hawkeye.core.service.lookup.KillVictims;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
@@ -29,7 +30,8 @@ import org.jetbrains.annotations.NotNull;
  * from its known start, or walks forward from the last known page when {@code n} is further, recording
  * every page start it passes; past a lower bound it keeps walking until the rows end, and once they do
  * the session's total becomes exact. A walk reads up to {@link #WALK_ROWS} rows per query, so a long
- * jump costs a few queries rather than one per page.
+ * jump costs a few queries rather than one per page. A shown page's player kills from before kills kept their
+ * victim are named from the death snapshots next to them ({@link KillVictims}).
  */
 @Slf4j
 @SpringComponent
@@ -44,6 +46,7 @@ public final class LookupPager {
 
     private final @NotNull LookupService lookupService;
     private final @NotNull LookupSessions sessions;
+    private final @NotNull KillVictims killVictims;
 
     /**
      * Runs a new lookup and shows its first page; the sender's session starts over with it.
@@ -58,6 +61,7 @@ public final class LookupPager {
         CompletableFuture<LookupOutcome> count = lookupService.count(query, COUNT_SEGMENTS);
         return lookupService.page(query, 0, pageSize)
                 .thenCombine(count, (page, total) -> opened(sender, query, pageSize, page, total))
+                .thenCompose(this::withVictims)
                 .exceptionally(LookupPager::failed);
     }
 
@@ -80,7 +84,19 @@ public final class LookupPager {
             return CompletableFuture.completedFuture(new PageResult.OutOfRange(pages.getAsInt()));
         }
         return walk(sender, session, Math.min(target, session.knownPages()), target)
+                .thenCompose(this::withVictims)
                 .exceptionally(LookupPager::failed);
+    }
+
+    /** A shown page with the victims of its older player kills named ({@link KillVictims}). */
+    private @NotNull CompletableFuture<PageResult> withVictims(@NotNull PageResult result) {
+        if (!(result instanceof PageResult.Shown shown)) {
+            return CompletableFuture.completedFuture(result);
+        }
+        PageView view = shown.view();
+        return killVictims.name(view.query().servers(), view.events()).thenApply(events -> events == view.events()
+                ? result : new PageResult.Shown(new PageView(view.query(), view.page(), view.pageSize(), view.total(),
+                events, view.hasMore(), view.warnings())));
     }
 
     private @NotNull PageResult opened(@NotNull CommandSender sender, @NotNull LookupQuery query, int pageSize,

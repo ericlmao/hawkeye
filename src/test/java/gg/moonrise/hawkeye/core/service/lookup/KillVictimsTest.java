@@ -1,0 +1,158 @@
+package gg.moonrise.hawkeye.core.service.lookup;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+
+import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
+import gg.moonrise.hawkeye.core.service.lookup.page.LookupPager;
+import gg.moonrise.hawkeye.core.service.lookup.page.PageResult;
+import gg.moonrise.hawkeye.core.service.lookup.page.PageView;
+import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.actor.Actor;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.payload.Payload;
+import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.ServerScope;
+import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.codec.PayloadCodec;
+import gg.moonrise.hawkeye.util.event.EventIds;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.bukkit.World;
+import org.bukkit.command.CommandSender;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockbukkit.mockbukkit.ServerMock;
+
+/** Naming the victims of player kills logged without one, from the death snapshots next to them. */
+public class KillVictimsTest {
+
+    private static final Actor ALEX = Actor.player(new UUID(0, 0xA1E5), "Alex");
+    private static final Actor STEVE = Actor.player(new UUID(0, 0x5737E), "Steve");
+    private static final Actor LAVA = Actor.source("lava");
+    private static final LookupQuery KILLS = LookupQuery.at(new Area.Everywhere()).withActions(
+            Set.of(Action.ENTITY_KILL));
+    private static final long T = 1_767_225_600_000L;
+
+    private ServerMock server;
+    private World world;
+    private EventRecorder recorder;
+    private CommandSender console;
+
+    @BeforeEach
+    public void setUp() {
+        server = MockBukkit.mock();
+        TestPlugins.load();
+        TestPlugins.awaitStorage();
+        world = server.addSimpleWorld("world");
+        recorder = TestPlugins.bean(EventRecorder.class);
+        console = server.getConsoleSender();
+    }
+
+    @AfterEach
+    public void tearDown() {
+        MockBukkit.unmock();
+    }
+
+    @Test
+    public void anOldPlayerKillIsNamedFromItsDeathSnapshot() throws Exception {
+        death(ALEX, 10, 64, 10);
+        oldKill(LAVA, 10, 64, 10);
+
+        StoredEvent kill = only(open());
+        assertEquals(new Payload.EntityInfo(ALEX.uuid().orElseThrow(), "Alex", 0), kill.payload().orElseThrow());
+        assertEquals("#lava", kill.actor().name());
+    }
+
+    @Test
+    public void playersDyingOnOneBlockAreNamedOnceEach() throws Exception {
+        death(ALEX, 0, 64, 0);
+        oldKill(LAVA, 0, 64, 0);
+        death(STEVE, 0, 64, 0);
+        oldKill(LAVA, 0, 64, 0);
+
+        List<StoredEvent> kills = open().events();
+        assertEquals(Set.of("Alex", "Steve"), Set.of(victim(kills.get(0)), victim(kills.get(1))));
+    }
+
+    @Test
+    public void aDeathElsewhereNamesNothing() throws Exception {
+        death(ALEX, 10, 64, 10);
+        oldKill(LAVA, 11, 64, 10);
+
+        assertNull(only(open()).data());
+    }
+
+    @Test
+    public void aKillThatKeptItsVictimIsLeftAlone() throws Exception {
+        death(ALEX, 10, 64, 10);
+        Payload.EntityInfo kept = new Payload.EntityInfo(STEVE.uuid().orElseThrow(), "Steve", 20);
+        recorder.record(Action.ENTITY_KILL, LAVA, world, 10, 64, 10, KillVictims.PLAYER, null, 0, kept);
+
+        assertEquals(kept, only(open()).payload().orElseThrow());
+    }
+
+    @Test
+    public void matchingTakesTheNearestDeathOnTheSameServerWithinASecond() {
+        StoredEvent kill = event(1, T, "survival", Action.ENTITY_KILL, LAVA);
+        StoredEvent far = event(2, T + 1_500, "survival", Action.SNAPSHOT_DEATH, STEVE);
+        StoredEvent elsewhere = event(3, T, "creative", Action.SNAPSHOT_DEATH, STEVE);
+        StoredEvent near = event(4, T + 200, "survival", Action.SNAPSHOT_DEATH, ALEX);
+        StoredEvent nearer = event(5, T - 50, "survival", Action.SNAPSHOT_DEATH, STEVE);
+        StoredEvent other = event(6, T, "survival", Action.BLOCK_BREAK, LAVA);
+
+        assertEquals(List.of("Steve"), KillVictims.match(List.of(kill, other),
+                Map.of(kill.id(), List.of(far, elsewhere, near, nearer))).stream()
+                .filter(event -> event.action() == Action.ENTITY_KILL).map(KillVictimsTest::victim).toList());
+        assertEquals("Alex", victim(KillVictims.match(List.of(kill), Map.of(kill.id(), List.of(far, near)))
+                .getFirst()));
+        assertNull(KillVictims.match(List.of(kill), Map.of(kill.id(), List.of(far, elsewhere))).getFirst().data());
+    }
+
+    @Test
+    public void aPageWithoutUnnamedKillsIsReturnedAsItIs() throws Exception {
+        List<StoredEvent> events = List.of(event(1, T, "survival", Action.BLOCK_BREAK, LAVA));
+        assertSame(events, TestPlugins.bean(KillVictims.class).name(new ServerScope.Local(), events)
+                .get(20, TimeUnit.SECONDS));
+    }
+
+    private void death(Actor player, int x, int y, int z) {
+        recorder.record(Action.SNAPSHOT_DEATH, player, world, x, y, z, "", null, 0,
+                new Payload.Snapshot(player.name() + " tried to swim in lava", List.of()));
+    }
+
+    /** A player kill as Hawkeye logged it before kills kept their victim. */
+    private void oldKill(Actor killer, int x, int y, int z) {
+        recorder.record(Action.ENTITY_KILL, killer, world, x, y, z, KillVictims.PLAYER, null, 0, null);
+    }
+
+    private PageView open() throws Exception {
+        PageResult result = TestPlugins.bean(LookupPager.class).open(console, KILLS, 8).get(20, TimeUnit.SECONDS);
+        return assertInstanceOf(PageResult.Shown.class, result).view();
+    }
+
+    private static StoredEvent only(PageView view) {
+        assertEquals(1, view.events().size());
+        return view.events().getFirst();
+    }
+
+    private static String victim(StoredEvent kill) {
+        return ((Payload.EntityInfo) kill.payload().orElseThrow()).name();
+    }
+
+    private static StoredEvent event(int sequence, long millis, String server, Action action, Actor actor) {
+        byte[] data = action == Action.SNAPSHOT_DEATH ? PayloadCodec.encode(new Payload.Snapshot("", List.of()))
+                : null;
+        return new StoredEvent(EventIds.compose(millis, 1, sequence), server, "world", BlockPositions.pack(0, 64, 0),
+                actor, action, action == Action.ENTITY_KILL ? KillVictims.PLAYER : "", null, 0, false, data);
+    }
+}

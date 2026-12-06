@@ -39,6 +39,7 @@ public final class PayloadCodec {
     private static final int ENTITY_REF = 6;
     private static final int SNAPSHOT = 7;
     private static final int VIRTUAL_ITEM = 8;
+    private static final int ENTITY_INFO = 9;
     private static final int DEFLATED = 0x80;
     private static final int TYPE_MASK = 0x7F;
 
@@ -79,6 +80,11 @@ public final class PayloadCodec {
             case Payload.EntityRef ref -> tagged(ENTITY_REF, new ByteWriter(16)
                     .writeLong(ref.uuid().getMostSignificantBits())
                     .writeLong(ref.uuid().getLeastSignificantBits()).toByteArray());
+            case Payload.EntityInfo info -> tagged(ENTITY_INFO, new ByteWriter(info.name().length() + 28)
+                    .writeLong(info.uuid().getMostSignificantBits())
+                    .writeLong(info.uuid().getLeastSignificantBits())
+                    .writeString(info.name())
+                    .writeLong(Double.doubleToLongBits(info.maxHealth())).toByteArray());
         };
     }
 
@@ -103,6 +109,8 @@ public final class PayloadCodec {
             case VIRTUAL_ITEM -> new Payload.VirtualItem(in.readString(), in.readRemaining());
             case ENTITY -> new Payload.Entity(body);
             case ENTITY_REF -> new Payload.EntityRef(new UUID(in.readLong(), in.readLong()));
+            case ENTITY_INFO -> new Payload.EntityInfo(new UUID(in.readLong(), in.readLong()), in.readString(),
+                    Double.longBitsToDouble(in.readLong()));
             default -> throw new CodecException("unknown payload tag " + tag);
         };
     }
