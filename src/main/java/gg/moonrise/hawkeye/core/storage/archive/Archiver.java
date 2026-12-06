@@ -9,21 +9,26 @@ import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
+import gg.moonrise.hawkeye.entity.storage.ArchiverStatus;
 import gg.moonrise.moss.spring.Disableable;
 import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Runs the archive ({@link Archive#compact}) every {@code archive.interval-minutes} on the server that
@@ -59,6 +64,7 @@ public final class Archiver implements Enableable, Disableable {
     private final @NotNull SpaceReclaimer reclaimer;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicLong archived = new AtomicLong();
+    private final AtomicReference<ArchiverStatus> status = new AtomicReference<>(ArchiverStatus.NONE);
     private volatile boolean held;
     private volatile boolean stopped;
 
@@ -113,6 +119,7 @@ public final class Archiver implements Enableable, Disableable {
                         .thenApply(ignored -> total))
                 .thenCompose(total -> reclaim(home, settings).thenApply(ignored -> total))
                 .whenComplete((total, error) -> {
+                    status.updateAndGet(current -> current.after(clock.millis(), failure(error)));
                     running.set(false);
                     if (error != null) {
                         log.warn("Archiving failed; it is retried on the next run", error);
@@ -130,6 +137,16 @@ public final class Archiver implements Enableable, Disableable {
      */
     public long archivedSinceStart() {
         return archived.get();
+    }
+
+    /**
+     * How this server's runs went since start: the last run, the last successful one, failed runs in a row
+     * and the last error.
+     *
+     * @return the status
+     */
+    public @NotNull ArchiverStatus status() {
+        return status.get();
     }
 
     private @NotNull CompletableFuture<Long> passes(@NotNull Shard home, @NotNull ArchiveSettings settings,
@@ -214,6 +231,14 @@ public final class Archiver implements Enableable, Disableable {
         } catch (SQLException e) {
             throw new IllegalStateException("archive pass failed: " + e.getMessage(), e);
         }
+    }
+
+    private static @Nullable String failure(@Nullable Throwable error) {
+        if (error == null) {
+            return null;
+        }
+        Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
+        return Objects.requireNonNullElse(cause.getMessage(), cause.getClass().getSimpleName());
     }
 
     private static long leaseMillis(@NotNull ArchiveSettings settings) {

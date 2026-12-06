@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
@@ -145,5 +147,45 @@ public class CompressionTest {
     public void rejectsASliceOutsideTheArray() {
         byte[] frame = Compression.compress(repetitive(100));
         assertThrows(CodecException.class, () -> Compression.decompress(frame, 1, frame.length));
+    }
+
+    @Test
+    public void aZstdFailureFallsBackToALowerLevelAndTheFrameReadsBack() {
+        byte[] raw = repetitive(20_000);
+        Compression.ZstdCall real = Compression.zstd;
+        List<Integer> levels = new ArrayList<>();
+        Compression.zstd = (bytes, level) -> {
+            levels.add(level);
+            if (level == 19) {
+                throw new IllegalStateException("Allocation error : not enough memory");
+            }
+            return real.compress(bytes, level);
+        };
+        try {
+            byte[] frame = Compression.compress(raw, Compression.ZSTD);
+            assertEquals(Compression.ZSTD, frame[0]);
+            assertEquals(List.of(19, 3), levels);
+            assertArrayEquals(raw, Compression.decompress(frame, 0, frame.length));
+        } finally {
+            Compression.zstd = real;
+        }
+    }
+
+    @Test
+    public void zstdFailingAtEveryLevelFallsBackToDeflateForBothEntryPoints() {
+        byte[] raw = repetitive(20_000);
+        Compression.ZstdCall real = Compression.zstd;
+        Compression.zstd = (bytes, level) -> {
+            throw new IllegalStateException("broken");
+        };
+        try {
+            for (byte[] frame : List.of(Compression.compress(raw), Compression.compressAt(raw, 9),
+                    Compression.compressAt(raw, 3))) {
+                assertEquals(Compression.DEFLATE, frame[0]);
+                assertArrayEquals(raw, Compression.decompress(frame, 0, frame.length));
+            }
+        } finally {
+            Compression.zstd = real;
+        }
     }
 }

@@ -432,6 +432,12 @@ update them in the same change when you learn something durable or an entry stop
 - Timing on this host: `VACUUM` of a 60 MB file with 6 MB live took 0.6 s; the tests' 25-40 MB files take
   0.1-0.3 s. `@TempDir` is under the RAM-backed `/tmp` here, so the space tests stay at tens of MB.
 
+- Archiving used to fail the same way on every pass when one batch could not be encoded (each pass reads the
+  same oldest rows again): a zstd exception, a payload frame above `Compression.MAX_RAW_BYTES` (16,384 rows of
+  over 4 KB of `data`), a row failing `SegmentEncoder.validate`. `ArchiveResilienceTest` covers the payload budget
+  and a row poisoned by SQL (`amount = -5`); `CompressionTest` the zstd fallback through the `Compression.zstd`
+  seam. `LENGTH(data)` in the `due` check keeps a young batch that only the budget fills from waiting 24 h.
+
 ## Version support (verified 2026-11-25)
 
 - One jar for Paper 1.21.1 to 26.3. `src/main` compiles against `paper-api:1.21.1-R0.1-SNAPSHOT`

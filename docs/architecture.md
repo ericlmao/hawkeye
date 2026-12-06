@@ -143,6 +143,13 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   passes the run stops and the next one tries. So the event writer waits only for the short write of a
   pass, never for its compression. Packing compresses on the calling thread; a bulk import
   (`EventStore.writeArchived`) compresses on a pool, likewise before its transaction.
+  A pass also stops reading before the row that would take its payload (`data`) bytes past
+  `Archive.PAYLOAD_BUDGET` (48 MiB; at least one row), and such a pass counts as a full segment: a unit's
+  payload frame can then never exceed the 64 MiB frame limit. When a batch does not encode, its first half is
+  tried, and so on down to one row (`PrefixEncoding`); a single row that still fails stays in the hot table
+  (one WARN with its id) and later passes of this process read after it (an in-memory floor per shard; after a
+  restart one pass finds it again). A zstd failure on a frame falls back to zstd level 3, deflate, then stored
+  bytes (`Compression`, one WARN per start). `/hawkeye status` shows the archiver's last run and failures.
 - **Transactions on SQLite.** Every write transaction (`Database.transaction`) begins with `BEGIN
   IMMEDIATE`, so it holds the database's write lock from its first statement, waiting for it under the
   busy timeout (15 s). A deferred transaction that reads first would fail its first write at once

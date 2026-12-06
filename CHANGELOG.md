@@ -69,6 +69,10 @@ second release in a quarter).
   has twice that free; otherwise the console says once per start what is missing and how to do it by hand. A
   failed rewrite is retried after 6 hours, a shutdown stops a running one. New setting `archive.reclaim-space`
   (on by default). The write-ahead log is also cut back to 64 MiB after it grew (`journal_size_limit`).
+- Archiving can no longer stall for good on one bad batch: a zstd failure (a native allocation failure in a
+  memory-limited container) falls back to a lower level, deflate or stored bytes; a pass packs at most 48 MiB of
+  payloads (inventories full of shulker boxes used to exceed the 64 MiB frame limit on every pass); and a row that
+  cannot be encoded at all stays in the hot table with one warning while everything after it is archived.
 
 ### Tests
 
