@@ -228,11 +228,11 @@ public final class FakeServer {
             case ITEM_THROW -> events.item(player, action, FakeContent.THROWN, 1);
             case ITEM_BREAK -> events.itemBreak(player);
             case ITEM_TRADE -> events.item(player, action, FakeContent.TRADED, 12);
-            case ENTITY_KILL -> events.kill(player, true);
+            case ENTITY_KILL -> events.kill(player, null);
             case ENTITY_SPAWN -> events.spawn(player);
             case ENTITY_REMOVE -> events.remove(player);
             case ENTITY_SHEAR, ENTITY_NAME, ENTITY_LEASH, ENTITY_UNLEASH, ENTITY_TAME, ENTITY_DYE ->
-                    events.handle(player, action);
+                    events.handle(player, action, action == Action.ENTITY_LEASH);
             case CHAT, COMMAND, BOOK_EDIT, GAMEMODE_CHANGE -> events.message(player, action, someone());
             case JOIN -> join(false);
             case SNAPSHOT_JOIN -> join(true);
@@ -273,15 +273,15 @@ public final class FakeServer {
             case THROW -> events.item(active(), Action.ITEM_THROW, FakeContent.THROWN, 1);
             case ITEM_BREAK -> events.itemBreak(active());
             case TRADE -> events.item(active(), Action.ITEM_TRADE, FakeContent.TRADED, 12);
-            case KILL -> events.kill(active(), false);
+            case KILL -> events.kill(active(), online.get(random.nextInt(online.size())));
             case SPAWN -> events.spawn(active());
             case REMOVE -> events.remove(active());
-            case SHEAR -> events.handle(active(), Action.ENTITY_SHEAR);
-            case NAME -> events.handle(active(), Action.ENTITY_NAME);
-            case LEASH -> events.handle(active(), Action.ENTITY_LEASH);
-            case UNLEASH -> events.handle(active(), Action.ENTITY_UNLEASH);
-            case TAME -> events.handle(active(), Action.ENTITY_TAME);
-            case DYE -> events.handle(active(), Action.ENTITY_DYE);
+            case SHEAR -> events.handle(active(), Action.ENTITY_SHEAR, random.nextInt(8) == 0);
+            case NAME -> events.handle(active(), Action.ENTITY_NAME, random.nextInt(8) == 0);
+            case LEASH -> events.handle(active(), Action.ENTITY_LEASH, random.nextInt(8) == 0);
+            case UNLEASH -> events.handle(active(), Action.ENTITY_UNLEASH, random.nextInt(8) == 0);
+            case TAME -> events.handle(active(), Action.ENTITY_TAME, random.nextInt(8) == 0);
+            case DYE -> events.handle(active(), Action.ENTITY_DYE, random.nextInt(8) == 0);
             case CHAT -> events.message(active(), Action.CHAT, someone());
             case COMMAND -> events.message(active(), Action.COMMAND, someone());
             case BOOK -> events.message(active(), Action.BOOK_EDIT, someone());
@@ -350,7 +350,8 @@ public final class FakeServer {
         String message = FakeContent.deathMessage(random, victim.actor().name(), other.actor().name());
         PendingEvent snapshot = events.snapshot(victim, Action.SNAPSHOT_DEATH, message);
         victim.goHome();
-        followUps.add(() -> events.playerKill(world, x, y, z, killer.filter(actor -> stillOnline(other))));
+        followUps.add(() -> events.playerKill(world, x, y, z, killer.filter(actor -> stillOnline(other)),
+                victim));
         return snapshot;
     }
 

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
@@ -57,6 +58,7 @@ public class KillListenerTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation")
     public void aPlayerDeathArrivesThroughTheSameHandler() {
         server.getPluginManager().callEvent(new PlayerDeathEvent(player, source(), new ArrayList<>(), 0,
                 Component.empty(), true));
@@ -64,6 +66,28 @@ public class KillListenerTest {
         StoredEvent event = Recorded.only(Action.ENTITY_KILL);
         assertEquals("#fall", event.actor().name());
         assertEquals("minecraft:player", event.subject());
+        assertEquals(new Payload.EntityInfo(player.getUniqueId(), "Alex", player.getMaxHealth()),
+                event.payload().orElseThrow());
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void aNamedMobWithoutASnapshotKeepsItsName() {
+        Zombie zombie = world.spawn(new Location(world, 5, 64, 5), Zombie.class);
+        zombie.customName(Component.text("Bob"));
+        server.getPluginManager().callEvent(new EntityDeathEvent(zombie, source(), new ArrayList<>()));
+
+        // MockBukkit cannot serialize entities, so the kill has no snapshot and keeps the name instead.
+        assertEquals(new Payload.EntityInfo(zombie.getUniqueId(), "Bob", zombie.getMaxHealth()),
+                Recorded.only(Action.ENTITY_KILL).payload().orElseThrow());
+    }
+
+    @Test
+    public void anUnnamedMobWithoutASnapshotKeepsNothing() {
+        Zombie zombie = world.spawn(new Location(world, 5, 64, 5), Zombie.class);
+        server.getPluginManager().callEvent(new EntityDeathEvent(zombie, source(), new ArrayList<>()));
+
+        assertTrue(Recorded.only(Action.ENTITY_KILL).payload().isEmpty());
     }
 
     @Test

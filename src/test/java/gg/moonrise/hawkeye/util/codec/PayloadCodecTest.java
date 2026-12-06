@@ -32,7 +32,9 @@ public class PayloadCodecTest {
                 new Payload.Snapshot("", List.of()),
                 new Payload.VirtualItem("ender_chest (Steve)", new byte[] {10, 0, 0, 8}),
                 new Payload.VirtualItem("Vault #1", new byte[0]),
-                new Payload.VirtualItem("", new byte[0]));
+                new Payload.VirtualItem("", new byte[0]),
+                new Payload.EntityInfo(UUID.fromString("0f8fad5b-d9cb-469f-a165-70867728950e"), "august4496", 20),
+                new Payload.EntityInfo(new UUID(0, 1), "", 0));
         for (Payload payload : payloads) {
             assertEquals(payload, PayloadCodec.decode(PayloadCodec.encode(payload)), payload.toString());
         }

@@ -108,6 +108,18 @@ public sealed interface Payload {
     }
 
     /**
+     * Who an entity event was about, when it has a name worth showing and no {@link Entity} snapshot holds
+     * it: a player (a killed player, chiefly), or a mob or object with a custom name. Only the name and the
+     * UUID are kept, never the entity itself, so a rollback cannot use it.
+     *
+     * @param uuid      the entity's UUID
+     * @param name      a player's name, or the entity's custom name as plain text
+     * @param maxHealth its maximum health, or 0 when unknown (not a living entity, or imported history)
+     */
+    record EntityInfo(@NotNull UUID uuid, @NotNull String name, double maxHealth) implements Payload {
+    }
+
+    /**
      * A copy of a player's whole inventory at a moment (join, quit, teleport, death), with what the
      * moment was. Slot indexes are those of {@code PlayerInventory#getContents()} (0 to 35 storage, 36 to
      * 39 armour, 40 the off hand), and {@link #CURSOR} is the stack held on the cursor.

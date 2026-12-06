@@ -248,11 +248,16 @@ public class FakeServerTest {
                 assertNull(event.secondary());
                 assertEquals(0, event.amount());
                 switch (action) {
-                    case ENTITY_KILL -> assertEquals(event.subject().equals("minecraft:player"), payload == null);
+                    case ENTITY_KILL -> assertTrue(event.subject().equals("minecraft:player")
+                            ? payload instanceof Payload.EntityInfo info && info.maxHealth() == 20
+                            && info.name().matches("[A-Za-z0-9]+")
+                            : payload instanceof Payload.Entity, event.toString());
                     case ENTITY_SPAWN -> assertTrue(payload instanceof Payload.EntityRef);
                     case ENTITY_REMOVE -> assertHangsAtTheEvent(event, (Payload.Entity) payload);
                     case ENTITY_NAME, ENTITY_DYE -> assertTrue(payload instanceof Payload.Text);
-                    default -> assertNull(payload);
+                    case ENTITY_TAME -> assertNull(payload);
+                    default -> assertTrue(payload == null || payload instanceof Payload.EntityInfo info
+                            && !info.name().isBlank() && info.maxHealth() > 0, event.toString());
                 }
             }
             case MESSAGE -> {

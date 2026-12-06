@@ -13,9 +13,11 @@ import gg.moonrise.hawkeye.entity.payload.SignSides;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
+import gg.moonrise.hawkeye.util.nbt.NbtRoot;
 import gg.moonrise.hawkeye.util.nbt.NbtTag;
 import gg.moonrise.hawkeye.util.serialize.ItemDetailsTest;
 import gg.moonrise.hawkeye.util.serialize.ItemSummaryTest;
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -81,6 +83,69 @@ public class EventLinesTest {
         assertEquals("left ", plain(lines.action(event(Action.QUIT, "", 0, null))));
         assertEquals("left kicked: AFK", plain(lines.action(event(Action.QUIT, "", 0,
                 new Payload.Text("kicked: AFK")))));
+    }
+
+    @Test
+    public void aKilledPlayerIsShownByNameWithTheTypeUuidAndHealthInTheHover() {
+        UUID victim = UUID.fromString("0f8fad5b-d9cb-469f-a165-70867728950e");
+        Component text = lines.action(event(Action.ENTITY_KILL, "minecraft:player", 0,
+                new Payload.EntityInfo(victim, "august4496", 20)));
+
+        assertEquals("killed august4496", plain(text));
+        assertEquals(List.of("minecraft:player\nUUID: " + victim + "\nMax health: 20"), hovers(text));
+        assertEquals(List.of(victim.toString()), insertions(text));
+    }
+
+    @Test
+    public void aNamedEntityIsShownByItsNameOnEveryEntityAction() {
+        UUID pet = new UUID(0, 7);
+        assertEquals("leashed Rex", plain(lines.action(event(Action.ENTITY_LEASH, "minecraft:wolf", 0,
+                new Payload.EntityInfo(pet, "Rex", 8)))));
+        assertEquals("sheared Dolly", plain(lines.action(event(Action.ENTITY_SHEAR, "minecraft:sheep", 0,
+                new Payload.EntityInfo(pet, "Dolly", 8)))));
+        Component horse = lines.action(event(Action.ENTITY_UNLEASH, "minecraft:horse", 0,
+                new Payload.EntityInfo(pet, "Spirit", 26.5)));
+        assertEquals(List.of("minecraft:horse\nUUID: " + pet + "\nMax health: 26.5"), hovers(horse));
+    }
+
+    @Test
+    public void aKilledMobSnapshotShowsItsCustomNameAndHealth() {
+        byte[] named = new NbtRoot("", ItemDetailsTest.compound("id", ItemDetailsTest.str("minecraft:zombie"),
+                "CustomName", ItemDetailsTest.str("Bob"),
+                "attributes", ItemDetailsTest.list(NbtTag.COMPOUND, ItemDetailsTest.compound(
+                        "id", ItemDetailsTest.str("minecraft:max_health"), "base", NbtTag.NbtDouble.of(20))))).write();
+        Component text = lines.action(event(Action.ENTITY_KILL, "minecraft:zombie", 0, new Payload.Entity(named)));
+        assertEquals("killed Bob", plain(text));
+        assertEquals(List.of("minecraft:zombie\nMax health: 20"), hovers(text));
+        assertTrue(insertions(text).isEmpty());
+
+        byte[] unnamed = new NbtRoot("", ItemDetailsTest.compound("id", ItemDetailsTest.str("minecraft:cow")))
+                .write();
+        Component cow = lines.action(event(Action.ENTITY_KILL, "minecraft:cow", 0, new Payload.Entity(unnamed)));
+        assertEquals("killed cow", plain(cow));
+        assertEquals(List.of("minecraft:cow"), hovers(cow));
+    }
+
+    @Test
+    public void theNamedEntityTemplateCanShowTheType() throws ReflectiveOperationException {
+        LookupMessages messages = new LookupMessages();
+        Field field = LookupMessages.class.getDeclaredField("namedEntity");
+        field.setAccessible(true);
+        field.set(messages, "<name> (<type>)");
+        EventLines custom = new EventLines(messages, new ActionMessages(), "survival", NOW, ZoneOffset.UTC,
+                book -> ClickEvent.runCommand("/read"));
+
+        assertEquals("killed august4496 (player)", plain(custom.action(event(Action.ENTITY_KILL, "minecraft:player",
+                0, new Payload.EntityInfo(new UUID(0, 1), "august4496", 20)))));
+        assertEquals("killed <red>x</red> (player)", plain(custom.action(event(Action.ENTITY_KILL,
+                "minecraft:player", 0, new Payload.EntityInfo(new UUID(0, 1), "<red>x</red>", 20)))));
+    }
+
+    @Test
+    public void healthDropsTrailingZeros() {
+        assertEquals("20", EventLines.health(20));
+        assertEquals("26.5", EventLines.health(26.5));
+        assertEquals("0.33", EventLines.health(1 / 3.0));
     }
 
     @Test
@@ -273,6 +338,16 @@ public class EventLinesTest {
             }
         });
         return hovers;
+    }
+
+    private static List<String> insertions(Component component) {
+        List<String> insertions = new ArrayList<>();
+        walk(component, part -> {
+            if (part.insertion() != null) {
+                insertions.add(part.insertion());
+            }
+        });
+        return insertions;
     }
 
     private static boolean decorated(Component component, TextDecoration decoration) {

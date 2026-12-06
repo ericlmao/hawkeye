@@ -87,6 +87,19 @@ public class EntityInteractionListenerTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation")
+    public void aNamedEntityKeepsItsNameAndAnUnnamedOneNothing() {
+        call(new PlayerLeashEntityEvent(wolf, alex, alex, EquipmentSlot.HAND));
+        assertTrue(Recorded.only(Action.ENTITY_LEASH).payload().isEmpty());
+
+        wolf.customName(Component.text("Rex", NamedTextColor.GOLD));
+        call(new PlayerUnleashEntityEvent(wolf, alex, EquipmentSlot.HAND, true));
+
+        assertEquals(new Payload.EntityInfo(wolf.getUniqueId(), "Rex", wolf.getMaxHealth()),
+                Recorded.only(Action.ENTITY_UNLEASH).payload().orElseThrow());
+    }
+
+    @Test
     public void tamingIsTheNewOwners() {
         call(new EntityTameEvent(wolf, alex));
 

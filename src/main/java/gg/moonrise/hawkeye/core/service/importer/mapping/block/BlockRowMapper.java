@@ -5,6 +5,7 @@ import gg.moonrise.hawkeye.core.service.importer.mapping.RowBase;
 import gg.moonrise.hawkeye.core.service.importer.mapping.SourceNameResolver;
 import gg.moonrise.hawkeye.core.service.importer.mapping.sign.SignMemory;
 import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.importer.SkipReason;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.payload.Payload;
@@ -93,8 +94,8 @@ public final class BlockRowMapper {
             case BREAK, PLACE, INTERACT -> names.material(row.type())
                     .map(material -> block(row, base, material, rolledBack))
                     .orElseGet(() -> skip(SkipReason.UNKNOWN_REFERENCE));
-            case KILL -> killed(row).map(subject -> base.event(Action.ENTITY_KILL, subject, null, 0, null,
-                    rolledBack)).orElseGet(() -> skip(SkipReason.UNKNOWN_REFERENCE));
+            case KILL -> killed(row).map(subject -> base.event(Action.ENTITY_KILL, subject, null, 0,
+                    victim(row).orElse(null), rolledBack)).orElseGet(() -> skip(SkipReason.UNKNOWN_REFERENCE));
             case SPAWN -> names.entity(row.type()).map(subject -> base.event(Action.ENTITY_SPAWN, subject, null, 0,
                     row.entity() == null ? null : new Payload.EntityRef(row.entity()), rolledBack))
                     .orElseGet(() -> skip(SkipReason.UNKNOWN_REFERENCE));
@@ -128,6 +129,18 @@ public final class BlockRowMapper {
 
     private @NotNull Optional<String> killed(@NotNull SourceRow.Block row) {
         return row.type() == 0 ? Optional.of(PLAYER) : names.entity(row.type());
+    }
+
+    /**
+     * A killed player's name and UUID, from the user rowid CoreProtect keeps in {@code data}; empty for a mob,
+     * or when that user is unknown or not a player.
+     */
+    private @NotNull Optional<Payload> victim(@NotNull SourceRow.Block row) {
+        if (row.type() != 0 || row.data() <= 0 || row.data() > Integer.MAX_VALUE) {
+            return Optional.empty();
+        }
+        Actor victim = names.actor((int) row.data());
+        return victim.uuid().map(uuid -> new Payload.EntityInfo(uuid, victim.name(), 0));
     }
 
     private static @NotNull MappedRow skip(@NotNull SkipReason reason) {

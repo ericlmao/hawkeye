@@ -138,7 +138,9 @@ public class RowMapperTest {
         assertEquals(Action.ENTITY_KILL, kill.action());
         assertEquals("minecraft:zombie", kill.subject());
         assertNull(kill.data());
-        assertEquals("minecraft:player", event(entityBlock(0, 3, null, 0)).subject());
+        PendingEvent unknownVictim = event(entityBlock(0, 3, null, 0));
+        assertEquals("minecraft:player", unknownVictim.subject());
+        assertNull(unknownVictim.data());
         assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(entityBlock(42, 3, null, 0)));
 
         PendingEvent spawn = event(entityBlock(SHEEP, 13, ZOMBIE, 0));
@@ -147,6 +149,18 @@ public class RowMapperTest {
         assertEquals(new Payload.EntityRef(ZOMBIE), payload(spawn));
         assertNull(event(entityBlock(SHEEP, 13, null, 0)).data());
         assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(entityBlock(42, 13, null, 0)));
+    }
+
+    @Test
+    public void aKilledPlayerKeepsTheirNameAndUuid() {
+        PendingEvent kill = event(new SourceRow.Block(1, T, TNT, WORLD, 10, 64, -20, 0, USER, new int[0], 3, 0, null));
+        assertEquals("minecraft:player", kill.subject());
+        assertEquals("#tnt", kill.actor().name());
+        assertEquals(new Payload.EntityInfo(ALEX, "Alex", 0), payload(kill));
+
+        // A victim without a UUID is not a player: nothing to show beyond the type.
+        assertNull(event(new SourceRow.Block(1, T, USER, WORLD, 10, 64, -20, 0, STEVE, new int[0], 3, 0, null))
+                .data());
     }
 
     @Test
