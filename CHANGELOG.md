@@ -41,6 +41,15 @@ second release in a quarter).
   `hawkeye.dev` (operators by default, part of `hawkeye.*`) and `messages.yml` section `dev`. The console says
   once at INFO whenever dev mode is turned on, and `/hawkeye help` then ends with the dev commands
   (`messages.yml: dev.help`) for senders with `hawkeye.dev`.
+- Lookup lines name the player or named entity an entity event was about: "killed august4496" instead of
+  "killed player", "leashed Rex" for a named wolf. The hover keeps the type (`minecraft:player`) and adds the
+  UUID (shift-click the name to insert it) and the maximum health when known. Kills of players and entity
+  events on a player or on a named entity without a snapshot now store the name, UUID and maximum health (a new
+  payload, tag 9); a killed mob's snapshot already holds its custom name and attributes, so kills logged before
+  this release with `rollback.restore-entities` on show them too. Player kills logged before this release are
+  named in lookups from the death snapshot (`logging.death-snapshots`, on by default) at the same block within a
+  second, without changing what is stored. Imported CoreProtect player kills keep the victim. New `messages.yml`
+  keys: `lookup.named-entity`, `entity-uuid`, `entity-max-health`.
 
 ### Changed
 

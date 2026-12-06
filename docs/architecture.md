@@ -114,7 +114,10 @@ All tables carry the configured prefix (default `hawkeye_`).
   snapshot (tag 7: a detail text such as where a teleport went or the death message, then the
   non-empty slots by `PlayerInventory#getContents()` index, 41 for the cursor; `amount` holds the item
   count), or a virtual container item (tag 8: the inventory's label, then the item's raw NBT as the
-  rest of the body, empty for a plain stack). Items and entities are
+  rest of the body, empty for a plain stack), or who an entity event was about (tag 9: UUID as two longs,
+  name, maximum health as double bits, 0 when unknown), kept only for a player or an entity with a custom name
+  that has no entity snapshot (a killed player, a named mob leashed or killed without `restore-entities`; a
+  snapshot's own `CustomName` and attributes are read at lookup time instead). Items and entities are
   the NBT of Paper's version-safe serialization (it carries the data version, so the server's data
   fixers upgrade old rows), stored uncompressed (`util.serialize.ItemBytes`, `util.serialize.EntityBytes`) so the archive,
   which compresses many rows together, finds what repeats between snapshots; rows in Paper's own gzip
@@ -198,6 +201,13 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   81 ms against 3.2 s for its exact count (6.1 million events), radius 5 around it 181 ms against
   7.8 s (16.1 million), a block with little history 51-133 ms against 0.2-1.0 s, a block never
   touched 1.4 ms (exact either way); page 1 is never below what it shows.
+- **Kill victims.** A player kill logged before kills kept their victim (no payload, subject
+  `minecraft:player`) is named when a page shows it (`core.service.lookup.KillVictims`, called by
+  `LookupPager` for every shown page): the same death wrote a `SNAPSHOT_DEATH` whose actor is the player who
+  died, at the same block within the same moment. One lookup per such kill (that block, the kill's time
+  +-1 s, at most 8 snapshots, the page's server scope) finds them; each kill takes the nearest snapshot on its
+  server that no earlier kill on the page took, as an `EntityInfo` without a health. Nothing is written back;
+  a failed or empty lookup leaves the kill as it was. `HawkeyeApi` lookups return the stored rows.
 - **Flags.** A rollback of archived events maps their ids to ordinals (from the shared frames) and
   rewrites the segment's `segment_flag` row under a lock on the segment row; a body is never rewritten
   for a flag.
