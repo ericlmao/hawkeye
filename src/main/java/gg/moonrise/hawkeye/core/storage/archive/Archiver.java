@@ -32,7 +32,9 @@ import org.jetbrains.annotations.NotNull;
  * stores the segment and deletes them in one short transaction. Passes follow each other until one packs
  * nothing, so the maintenance thread (heartbeats, network jobs) is never held. After packing, a
  * run spends up to {@link #CATCH_UP_TIME} adding segments that are missing from the {@link SegmentIndex}
- * (written before it existed), newest first, a batch per transaction.
+ * (written before it existed), newest first, a batch per transaction, and then up to {@link #MIGRATION_TIME} on
+ * the data migration that names the victims of older player kills ({@link KillVictimMigration}) until it is
+ * done.
  */
 @Slf4j
 @SpringComponent
@@ -48,9 +50,13 @@ public final class Archiver implements Enableable, Disableable {
     /** How long one run may spend catching the segment index up. */
     public static final Duration CATCH_UP_TIME = Duration.ofSeconds(20);
 
+    /** How long one run may spend on the kill victim migration. */
+    public static final Duration MIGRATION_TIME = Duration.ofSeconds(20);
+
     private final @NotNull HawkeyeConfigProvider configProvider;
     private final @NotNull StorageManager storage;
     private final @NotNull Archive archive;
+    private final @NotNull KillVictimMigration killVictims;
     private final @NotNull LeaseRepository leases;
     private final @NotNull HawkeyeExecutors executors;
     private final @NotNull Clock clock;
@@ -58,6 +64,7 @@ public final class Archiver implements Enableable, Disableable {
     private final AtomicLong archived = new AtomicLong();
     private volatile boolean held;
     private volatile boolean stopped;
+    private volatile boolean migrated;
 
     @Override
     public void onEnable() {
@@ -106,6 +113,7 @@ public final class Archiver implements Enableable, Disableable {
         }
         return passes(home, settings, 0)
                 .thenCompose(total -> catchUp(home, settings, clock.millis() + CATCH_UP_TIME.toMillis())
+                        .thenCompose(ignored -> migrate(home, settings))
                         .thenApply(ignored -> total))
                 .whenComplete((total, error) -> {
                     running.set(false);
@@ -156,6 +164,34 @@ public final class Archiver implements Enableable, Disableable {
         }
         return batch.thenCompose(result -> result.more() && result.indexed() > 0
                 ? catchUp(home, settings, untilMillis) : CompletableFuture.completedFuture(null));
+    }
+
+    /** One task of the kill victim migration, until it is done (then never again on this server). */
+    private @NotNull CompletableFuture<Void> migrate(@NotNull Shard home, @NotNull ArchiveSettings settings) {
+        if (stopped || migrated) {
+            return CompletableFuture.completedFuture(null);
+        }
+        try {
+            return CompletableFuture.runAsync(() -> migrateKillVictims(home, settings), executors.query());
+        } catch (RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    private void migrateKillVictims(@NotNull Shard home, @NotNull ArchiveSettings settings) {
+        try {
+            if (!leases.tryAcquire(home.database(), LEASE, holder(), clock.millis(), leaseMillis(settings))) {
+                held = false;
+                return;
+            }
+            KillVictimMigration.Step step = killVictims.run(home, clock.millis() + MIGRATION_TIME.toMillis());
+            if (step.named() > 0) {
+                log.info("Named the victims of {} older player kill(s); done: {}", step.named(), step.done());
+            }
+            migrated = step.done();
+        } catch (SQLException | RuntimeException e) {
+            log.warn("Naming the victims of older player kills failed; it is retried on the next run", e);
+        }
     }
 
     private @NotNull SegmentIndex.CatchUp catchUpIndex(@NotNull Shard home, @NotNull ArchiveSettings settings) {

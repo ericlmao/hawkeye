@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -175,6 +176,35 @@ public final class EventRepository {
             try (PreparedStatement statement = connection.prepareStatement(update.sql())) {
                 update.bind(statement);
                 updated += statement.executeUpdate();
+            }
+        }
+        return updated;
+    }
+
+    /**
+     * Replaces the payload of events (a data migration filling in what older builds did not keep).
+     *
+     * @param connection the connection
+     * @param sql        the shard's SQL context
+     * @param data       event id to its new encoded payload
+     * @return the number of rows updated (an event packed into the archive meanwhile is not)
+     * @throws SQLException when the statement fails
+     */
+    public int setData(@NotNull Connection connection, @NotNull Sql sql, @NotNull Map<Long, byte[]> data)
+            throws SQLException {
+        if (data.isEmpty()) {
+            return 0;
+        }
+        int updated = 0;
+        try (PreparedStatement statement = connection.prepareStatement("UPDATE " + sql.tables().event()
+                + " SET data = ? WHERE id = ?")) {
+            for (Map.Entry<Long, byte[]> entry : data.entrySet()) {
+                statement.setBytes(1, entry.getValue());
+                statement.setLong(2, entry.getKey());
+                statement.addBatch();
+            }
+            for (int count : statement.executeBatch()) {
+                updated += Math.max(0, count);
             }
         }
         return updated;

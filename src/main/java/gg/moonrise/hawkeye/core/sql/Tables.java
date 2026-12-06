@@ -146,6 +146,15 @@ public record Tables(@NotNull String prefix) {
     }
 
     /**
+     * The data migrations: one row per migration that rewrites stored events, with how far it got.
+     *
+     * @return the name
+     */
+    public @NotNull String dataMigration() {
+        return prefix + "data_migration";
+    }
+
+    /**
      * The place index's region table of schema version 4, dropped by version 5.
      *
      * @return the name

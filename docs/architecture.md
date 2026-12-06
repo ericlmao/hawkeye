@@ -84,6 +84,7 @@ All tables carry the configured prefix (default `hawkeye_`).
 | `actor_segment` | `actor INT`, `newest BIGINT`, `body` (raw `IdRuns` bytes) | PK `actor`, index `(newest)` |
 | `segment_index` | `id` (always 1), `indexed_from BIGINT` | PK `id` |
 | `import_state` | `source` (up to 191 characters), `revision BIGINT`, `state` (text; MySQL `MEDIUMTEXT`), `updated BIGINT` | PK `source` |
+| `data_migration` | `name` (up to 64 characters), `phase INT` (0 hot table, 1 segments, 2 done), `bound BIGINT` (the largest segment id to rewrite), `next_segment BIGINT` | PK `name` |
 
 - **Dictionaries.** Worlds, actors and types are interned to small integers. `type` holds every
   namespaced value an event refers to: block states (`minecraft:oak_stairs[facing=east,...]`), item
@@ -201,13 +202,25 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   81 ms against 3.2 s for its exact count (6.1 million events), radius 5 around it 181 ms against
   7.8 s (16.1 million), a block with little history 51-133 ms against 0.2-1.0 s, a block never
   touched 1.4 ms (exact either way); page 1 is never below what it shows.
-- **Kill victims.** A player kill logged before kills kept their victim (no payload, subject
-  `minecraft:player`) is named when a page shows it (`core.service.lookup.KillVictims`, called by
-  `LookupPager` for every shown page): the same death wrote a `SNAPSHOT_DEATH` whose actor is the player who
-  died, at the same block within the same moment. One lookup per such kill (that block, the kill's time
-  +-1 s, at most 8 snapshots, the page's server scope) finds them; each kill takes the nearest snapshot on its
-  server that no earlier kill on the page took, as an `EntityInfo` without a health. Nothing is written back;
-  a failed or empty lookup leaves the kill as it was. `HawkeyeApi` lookups return the stored rows.
+- **Kill victims.** Schema version 7 adds `data_migration` with the row `kill-victims`: a background
+  migration (`core.storage.archive.KillVictimMigration`) that writes the victims of player kills logged before
+  kills kept them. Such a kill has no payload and the subject `minecraft:player`, but the same death wrote a
+  `SNAPSHOT_DEATH` whose actor is the player who died, at the same block within the same moment; each kill takes
+  the player death at its block nearest in time within a second that no earlier kill took
+  (`util.event.DeathPairs`) and gets an `EntityInfo` without a health (never kept). The `Archiver` runs it on the
+  archive lease holder after packing and the index catch-up, for up to `Archiver.MIGRATION_TIME` (20 s) a run, and
+  stops running it once the row says done. Phase 0 reads the hot table's kills and deaths (deaths without their
+  inventory) and updates the paired kills' `data` in place in one transaction; the largest segment id then becomes
+  `bound`. Phase 1 walks the segments from `next_segment` up to `bound` by id, saving the position after each:
+  a segment whose header may hold a player kill is read without a lock, paired within itself, and, when a kill
+  pairs, encoded again with the payloads and swapped in like a purge rewrite (`Archive.replace`: a new segment id,
+  the index moved to it); a rollback that changed the segment's flags meanwhile makes the run stop and read it
+  again next time, a segment deleted meanwhile is skipped. Segments above `bound` are newer packs (kills that
+  already name their victim, or the rewrites themselves). A fresh database gets the row too and finishes at once.
+  A kill whose death landed in another segment or tier, or that has no death snapshot (imported, dev data,
+  `logging.death-snapshots` off), keeps no payload; when a page shows such a kill, `LookupPager` still looks for
+  the snapshot (`core.service.lookup.KillVictims`: one lookup per kill at its block within the second, the page's
+  server scope, nothing written). `HawkeyeApi` lookups return the stored rows.
 - **Flags.** A rollback of archived events maps their ids to ordinals (from the shared frames) and
   rewrites the segment's `segment_flag` row under a lock on the segment row; a body is never rewritten
   for a flag.

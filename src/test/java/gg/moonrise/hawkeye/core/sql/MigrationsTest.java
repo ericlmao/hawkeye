@@ -181,7 +181,7 @@ public class MigrationsTest {
             }
             return null;
         });
-        assertEquals(new MigrationResult.Migrated(5, 6), migrate());
+        assertEquals(new MigrationResult.Migrated(5, Schema.CURRENT), migrate());
         database.read(connection -> {
             try (Statement statement = connection.createStatement()) {
                 assertEquals(0, count(statement, "SELECT COUNT(*) FROM " + t.importState()));
@@ -200,14 +200,44 @@ public class MigrationsTest {
     }
 
     @Test
-    public void aFreshDatabaseEndsAtVersion6IndexingFromTheFirstSegment() throws SQLException {
-        assertEquals(6, Schema.CURRENT);
-        assertEquals(new MigrationResult.Migrated(0, 6), migrate());
+    public void aFreshDatabaseEndsAtVersion7IndexingFromTheFirstSegment() throws SQLException {
+        assertEquals(7, Schema.CURRENT);
+        assertEquals(new MigrationResult.Migrated(0, 7), migrate());
         database.read(connection -> {
             try (Statement statement = connection.createStatement()) {
                 assertEquals(1, count(statement, "SELECT indexed_from FROM " + database.tables().segmentIndex()));
                 assertEquals(0, count(statement, "SELECT COUNT(*) FROM " + database.tables().importState()));
-                assertEquals(6, Migrations.version(connection, database.tables()));
+                assertEquals(1, count(statement, "SELECT COUNT(*) FROM " + database.tables().dataMigration()));
+                assertEquals(7, Migrations.version(connection, database.tables()));
+            }
+            return null;
+        });
+    }
+
+    @Test
+    public void version7AddsThePendingKillVictimMigrationOnceAndKeepsItsProgress() throws SQLException {
+        Tables t = database.tables();
+        database.read(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                applyUpTo(statement, 6);
+                statement.execute("INSERT INTO " + t.schemaVersion() + " VALUES (1, 6)");
+                statement.execute("INSERT INTO " + t.event() + " (id, world, pos, actor, action, subject) "
+                        + "VALUES (7, 1, 0, 1, 1, 1)");
+            }
+            return null;
+        });
+        assertEquals(new MigrationResult.Migrated(6, 7), migrate());
+        database.read(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                assertEquals(1, count(statement, "SELECT COUNT(*) FROM " + t.event()));
+                assertEquals(0, count(statement, "SELECT phase FROM " + t.dataMigration() + " WHERE name = '"
+                        + Schema.KILL_VICTIMS + "'"));
+                statement.execute("UPDATE " + t.dataMigration() + " SET phase = 2");
+                for (String sql : Schema.statements(7, database.dialect(), t)) {
+                    statement.execute(sql);
+                }
+                assertEquals(1, count(statement, "SELECT COUNT(*) FROM " + t.dataMigration()), "idempotent");
+                assertEquals(2, count(statement, "SELECT phase FROM " + t.dataMigration()), "progress kept");
             }
             return null;
         });

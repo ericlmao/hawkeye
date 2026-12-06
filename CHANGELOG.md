@@ -46,9 +46,13 @@ second release in a quarter).
   UUID (shift-click the name to insert it) and the maximum health when known. Kills of players and entity
   events on a player or on a named entity without a snapshot now store the name, UUID and maximum health (a new
   payload, tag 9); a killed mob's snapshot already holds its custom name and attributes, so kills logged before
-  this release with `rollback.restore-entities` on show them too. Player kills logged before this release are
-  named in lookups from the death snapshot (`logging.death-snapshots`, on by default) at the same block within a
-  second, without changing what is stored. Imported CoreProtect player kills keep the victim. New `messages.yml`
+  this release with `rollback.restore-entities` on show them too. Player kills logged before this release get
+  their victim from the death snapshot (`logging.death-snapshots`, on by default) at the same block within a
+  second: after the upgrade (schema version 7, new table `data_migration`) the server holding the archive lease
+  writes it into the stored kills in the background, 20 seconds a minute after archiving, the hot table first,
+  then each archive segment with such a kill encoded again (back the database up before upgrading a large one);
+  it resumes after a restart and the console says when it has finished. Lookups name the kills it could not pair
+  from the snapshot meanwhile. Imported CoreProtect player kills keep the victim. New `messages.yml`
   keys: `lookup.named-entity`, `entity-uuid`, `entity-max-health`.
 
 ### Changed
