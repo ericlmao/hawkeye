@@ -211,6 +211,17 @@ public final class Archive {
         this.payloadBudget = bytes;
     }
 
+    /**
+     * The oldest event still waiting in the hot table (an index seek on the primary key).
+     *
+     * @param shard the shard
+     * @return its id, 0 when the hot table is empty
+     * @throws SQLException when the query fails
+     */
+    public long oldestWaitingId(@NotNull Shard shard) throws SQLException {
+        return shard.database().read(connection -> eventRepository.oldestId(connection, shard.database().sql()));
+    }
+
     private long skipFloor(@NotNull Shard shard) {
         return skipFloors.getOrDefault(shard.name(), 0L);
     }

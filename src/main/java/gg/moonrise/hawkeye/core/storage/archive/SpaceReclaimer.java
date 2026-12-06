@@ -75,6 +75,17 @@ public final class SpaceReclaimer {
         };
     }
 
+    /**
+     * The database file's usage, for the status.
+     *
+     * @param database a database
+     * @return the usage; empty on a server engine
+     * @throws SQLException when the pragmas fail
+     */
+    public @NotNull Optional<SqliteUsage> usage(@NotNull Database database) throws SQLException {
+        return database.dialect() == Dialect.SQLITE ? Optional.of(database.read(SqliteSpace::usage)) : Optional.empty();
+    }
+
     /** Stops for good: cancels a running {@code VACUUM} (SQLite rolls it back) and starts nothing new. */
     public void stop() {
         stopped = true;

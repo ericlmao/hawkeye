@@ -97,7 +97,7 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he import status`, `/he import cancel` | `hawkeye.import` | Shows or stops the running import |
 | `/he dev generate <count> [days]` | `hawkeye.dev` | [Dev mode](#dev-mode) only: writes generated fake history |
 | `/he dev status`, `/he dev cancel` | `hawkeye.dev` | Shows or stops the running generation |
-| `/he status` | `hawkeye.admin` | Queue, writer and database health |
+| `/he status` | `hawkeye.admin` | Queue, writer and database health; on SQLite the file size and its free pages; the age of the oldest event waiting to be archived, the last successful archiving run and, when runs fail, how many in a row and the last error (`messages.yml` `status.status-database`, `status-archiving`, `status-archiving-failed`) |
 | `/he network` | `hawkeye.network` | Every server on the network and its heartbeat |
 | `/he reload` | `hawkeye.admin` | Reloads `config.yml` and `messages.yml` |
 | `/he errors` | `hawkeye.errors` | Lists the [error and crash files](#error-and-crash-files) waiting for review |

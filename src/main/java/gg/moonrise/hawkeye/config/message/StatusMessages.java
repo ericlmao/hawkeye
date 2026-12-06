@@ -45,4 +45,28 @@ public final class StatusMessages {
 
     @Comment("<state> of a server without a recent heartbeat.")
     private String serverOffline = "<red>offline</red>";
+
+    @Comment({"Sent after the status lines on SQLite: the database file. Placeholders: <file-size>, <free-size> (free",
+            "pages inside the file, given back to the file system after archiving runs)."})
+    private String statusDatabase = "<gray>Database file: <white><file-size></white>, <white><free-size></white> of it "
+            + "free pages";
+
+    @Comment({"Sent after the status lines: how archiving keeps up. Placeholders: <oldest> (age of the oldest event",
+            "still waiting to be archived, or status-nothing-waiting), <last-success> (when this server's last",
+            "archiving run succeeded, or status-never)."})
+    private String statusArchiving = "<gray>Archiving: oldest waiting event <white><oldest></white>; last successful "
+            + "run <white><last-success></white>";
+
+    @Comment("<oldest> when no event waits. Placeholder-free.")
+    private String statusNothingWaiting = "none waiting";
+
+    @Comment("An age in status-archiving. Placeholder: <age> (such as 3d4h).")
+    private String statusAgo = "<age> ago";
+
+    @Comment("<last-success> before this server's first successful archiving run since start.")
+    private String statusNever = "not since start";
+
+    @Comment({"Sent after the status lines when this server's last archiving run failed. Placeholders: <failed-runs>",
+            "(failed runs in a row), <error> (the last error)."})
+    private String statusArchivingFailed = "<red>Archiving failed <failed-runs> run(s) in a row: <error>";
 }

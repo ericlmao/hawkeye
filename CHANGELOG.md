@@ -44,6 +44,12 @@ second release in a quarter).
 
 ### Changed
 
+- `/hawkeye status` shows a stalled archive: on SQLite the database file's size and how much of it is free pages,
+  the age of the oldest event still waiting to be archived and when this server's last archiving run succeeded,
+  and, when runs fail, how many failed in a row with the last error. New `messages.yml` keys under `status`
+  (`status-database`, `status-archiving`, `status-nothing-waiting`, `status-ago`, `status-never`,
+  `status-archiving-failed`), sent after the existing `status` lines so customized lists keep working.
+
 - The console and `logs/latest.log` no longer hold Hawkeye's stack traces or repeated warnings (a database or
   Redis that is down, HikariCP's warnings about Hawkeye's pools, a failing listener): they are in
   `plugins/Hawkeye/errors` and `crash`. `scripts/smoke/run.py` also fails on an ERROR of Hawkeye's class loggers,
