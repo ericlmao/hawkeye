@@ -117,37 +117,72 @@ public class SqliteSpaceTest {
     }
 
     @Test
-    public void aCancelInterruptsTheVacuumAndChangesNothing() throws Exception {
+    public void aCancelInterruptsARunningVacuumAndChangesNothing() throws Exception {
         SqliteFiles.legacy(folder);
         try (SqliteHarness harness = SqliteHarness.open(folder);
                 ExecutorService other = Executors.newSingleThreadExecutor()) {
             SqliteFiles.fill(harness.database(), 12_000, 2_000);
             SqliteFiles.bloat(harness.database(), 2_000, 2_000);
             StatementCancel cancel = new StatementCancel();
+            AtomicBoolean ended = new AtomicBoolean();
+            // SQLite forgets an interrupt that arrives before the statement steps, and one cancel after a fixed
+            // sleep races the end of the VACUUM on a fast disk: cancel again and again while it is registered.
             Future<Void> canceller = other.submit(() -> {
-                while (!cancel.active()) {
+                while (!ended.get()) {
+                    if (cancel.active()) {
+                        cancel.cancel();
+                    }
                     Thread.onSpinWait();
                 }
-                Thread.sleep(15);
-                cancel.cancel();
                 return null;
             });
-            long started = System.nanoTime();
-            SQLException failure = assertThrows(SQLException.class, () -> harness.database().read(connection -> {
-                SqliteSpace.compact(connection, cancel);
-                return null;
-            }));
+            SQLException failure;
+            try {
+                failure = assertThrows(SQLException.class, () -> harness.database().read(connection -> {
+                    try (Statement mode = connection.createStatement()) {
+                        mode.executeUpdate("PRAGMA auto_vacuum = INCREMENTAL");
+                    }
+                    try (Statement vacuum = connection.createStatement()) {
+                        cancel.running(vacuum);
+                        try {
+                            vacuum.executeUpdate("VACUUM");
+                        } finally {
+                            cancel.done();
+                        }
+                    }
+                    return null;
+                }));
+            } finally {
+                ended.set(true);
+            }
             canceller.get(10, TimeUnit.SECONDS);
-            long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 
             assertTrue(cancel.cancelled());
-            assertTrue(String.valueOf(failure.getMessage()).contains("interrupt"), failure.getMessage() + " after "
-                    + millis + " ms");
+            assertTrue(String.valueOf(failure.getMessage()).contains("interrupt"), failure.getMessage());
             assertEquals(0, SqliteFiles.pragma(folder, "auto_vacuum"), "rolled back");
             assertEquals(12_000L, (long) harness.database().<Long>read(connection -> count(connection.createStatement(),
                     "SELECT COUNT(*) FROM " + SqliteFiles.FILLER)));
-            assertThrows(SQLException.class, () -> cancel.running(harness.database().read(
-                    connection -> connection.createStatement())), "nothing starts after a cancel");
+        }
+    }
+
+    @Test
+    public void aCompactionCancelledBeforeItStartsRunsNothing() throws Exception {
+        SqliteFiles.legacy(folder);
+        try (SqliteHarness harness = SqliteHarness.open(folder)) {
+            SqliteFiles.fill(harness.database(), 500, 2_000);
+            StatementCancel cancel = new StatementCancel();
+            cancel.cancel();
+
+            assertThrows(SQLException.class, () -> harness.database().read(connection -> {
+                SqliteSpace.compact(connection, cancel);
+                return null;
+            }), "nothing starts after a cancel");
+
+            assertEquals(0, SqliteFiles.pragma(folder, "auto_vacuum"), "no VACUUM ran");
+            assertEquals(500L, (long) harness.database().<Long>read(connection -> count(connection.createStatement(),
+                    "SELECT COUNT(*) FROM " + SqliteFiles.FILLER)));
+            assertEquals("", harness.database().read(connection -> text(connection.createStatement(),
+                    "PRAGMA temp_store_directory")), "set back");
         }
     }
 
