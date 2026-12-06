@@ -403,6 +403,14 @@ update them in the same change when you learn something durable or an entry stop
   mode, after an update `DB.ensureAutoCommit(true)` steps a cached `begin;` and returns quietly when that
   fails ("assume we are in a transaction"), so a transaction begun by hand with `BEGIN IMMEDIATE` works on a
   connection left in auto-commit mode.
+- A server can run an older driver than the loader asks for: a production trace of release 26.4 (whose
+  loader lists sqlite-jdbc 3.54.1.0) shows its `org.sqlite` frames in `sqlite-jdbc-3.49.1.0.jar`, the copy
+  the server ships. `DatabaseTest`, `DatabaseFactoryTest`, `ArchiveTest` and `ArchiveConcurrencyTest` pass
+  with the catalog's `sqlite` set to 3.49.1.0 as well (verified 2026-12-06), so `BEGIN IMMEDIATE` by hand
+  works on that driver too. Check a change that relies on driver internals against both versions.
+- Release 26.4 (tag of 2026-11-26) does not have the `BEGIN IMMEDIATE` fix (merged 2026-11-27): a
+  `SQLITE_BUSY_SNAPSHOT` report with `Database.transaction(Database.java:105)` and `Archive.pack` under
+  `Archive.lambda$compact$1` is that jar, not a regression.
 - One `Archive.compact` pass of 262,144 rows (`SyntheticServer` events, SQLite file on disk, host at load
   about 7) took 9.24 s and 7.61 s before the split: reading the rows 0.42 s, encoding plus segment insert and
   index 4.50 s, `deleteIds` 1.17 s. A pass now holds the write lock (SQLite) or the row locks only for the
