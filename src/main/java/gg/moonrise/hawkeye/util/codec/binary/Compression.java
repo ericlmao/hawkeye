@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.util.codec.binary;
 import com.github.luben.zstd.Zstd;
 import com.github.luben.zstd.util.Native;
 import java.io.ByteArrayOutputStream;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
@@ -12,7 +13,9 @@ import org.jetbrains.annotations.NotNull;
 /**
  * Self-describing compressed frames: {@code [codec byte][varint raw length][bytes]}. The writer uses
  * zstd level 19 when the native library loads and raw deflate level 9 otherwise, and stores the bytes
- * as they are when compressing does not make them smaller. A reader accepts all three codecs.
+ * as they are when compressing does not make them smaller. A reader accepts all three codecs. When zstd
+ * fails on a frame (a native allocation failure at level 19 in a memory-limited container) the frame is
+ * compressed with zstd level 3, else deflate, else stored: a frame is always written and always readable.
  */
 @Slf4j
 public final class Compression {
@@ -30,6 +33,13 @@ public final class Compression {
     public static final int MAX_RAW_BYTES = 64 * 1024 * 1024;
 
     private static final int ZSTD_LEVEL = 19;
+
+    private static final int FALLBACK_LEVEL = 3;
+
+    private static final AtomicBoolean WARNED = new AtomicBoolean();
+
+    /** The zstd call; a test seam that can make an attempt fail without touching the native library. */
+    static volatile ZstdCall zstd = Zstd::compress;
 
     private Compression() {
     }
@@ -66,7 +76,7 @@ public final class Compression {
         if (!zstdAvailable() || raw.length > MAX_RAW_BYTES) {
             return compress(raw, DEFLATE);
         }
-        return frame(raw, ZSTD, Zstd.compress(raw, level));
+        return zstdFrame(raw, level);
     }
 
     /**
@@ -82,18 +92,64 @@ public final class Compression {
         if (raw.length > MAX_RAW_BYTES) {
             throw new IllegalArgumentException("frame of " + raw.length + " bytes exceeds " + MAX_RAW_BYTES);
         }
-        byte[] packed = switch (codec) {
-            case STORED -> raw;
+        return switch (codec) {
+            case STORED -> frame(raw, STORED, raw);
             case ZSTD -> {
                 if (!zstdAvailable()) {
                     throw new IllegalArgumentException("zstd is not available on this host");
                 }
-                yield Zstd.compress(raw, ZSTD_LEVEL);
+                yield zstdFrame(raw, ZSTD_LEVEL);
             }
-            case DEFLATE -> deflate(raw);
+            case DEFLATE -> deflateFrame(raw);
             default -> throw new IllegalArgumentException("unknown codec " + codec);
         };
-        return frame(raw, codec, packed);
+    }
+
+    /** A zstd frame at a level, falling back to level 3, then deflate, then stored, when zstd fails. */
+    private static byte @NotNull [] zstdFrame(byte @NotNull [] raw, int level) {
+        try {
+            return frame(raw, ZSTD, zstd.compress(raw, level));
+        } catch (RuntimeException first) {
+            warnOnce(level, first);
+            if (level != FALLBACK_LEVEL) {
+                try {
+                    return frame(raw, ZSTD, zstd.compress(raw, FALLBACK_LEVEL));
+                } catch (RuntimeException ignored) {
+                    // Deflate next.
+                }
+            }
+            return deflateFrame(raw);
+        }
+    }
+
+    /** A deflate frame, or a stored one when deflate fails. */
+    private static byte @NotNull [] deflateFrame(byte @NotNull [] raw) {
+        try {
+            return frame(raw, DEFLATE, deflate(raw));
+        } catch (RuntimeException e) {
+            return frame(raw, STORED, raw);
+        }
+    }
+
+    private static void warnOnce(int level, @NotNull RuntimeException failure) {
+        if (WARNED.compareAndSet(false, true)) {
+            log.warn("zstd failed to compress a frame at level {} ({}); frames that fail use a lower level, deflate or "
+                    + "no compression instead (they stay readable). Reported once per start", level, failure.toString());
+        }
+    }
+
+    /** One zstd compression call. */
+    @FunctionalInterface
+    interface ZstdCall {
+
+        /**
+         * Compresses.
+         *
+         * @param raw   the bytes
+         * @param level the level
+         * @return the zstd frame
+         */
+        byte @NotNull [] compress(byte @NotNull [] raw, int level);
     }
 
     /** The frame of compressed bytes, or of the raw ones when compressing did not make them smaller. */

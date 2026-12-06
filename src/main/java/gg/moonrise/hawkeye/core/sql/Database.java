@@ -3,6 +3,11 @@ package gg.moonrise.hawkeye.core.sql;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
@@ -12,6 +17,11 @@ import org.jetbrains.annotations.NotNull;
  * {@link #read} and {@link #transaction}, which always return them. On SQLite every transaction takes
  * the database's write lock when it begins ({@code BEGIN IMMEDIATE}), so a transaction that reads before
  * it writes can never find its snapshot stale; the server engines lock rows with {@code FOR UPDATE}.
+ *
+ * <p>A gate lets one piece of work have the database to itself ({@link #exclusive}, a SQLite
+ * {@code VACUUM}): {@link #read} and {@link #transaction} pass it shared, before they borrow a connection,
+ * and wait while exclusive work runs or is waiting to run. A thread may nest them (shared passes are
+ * re-entrant, also inside exclusive work).
  */
 @Slf4j
 public final class Database implements AutoCloseable {
@@ -21,6 +31,7 @@ public final class Database implements AutoCloseable {
     private final @NotNull Tables tables;
     private final @NotNull DataSource dataSource;
     private final @NotNull AutoCloseable closer;
+    private final ReentrantReadWriteLock gate = new ReentrantReadWriteLock();
 
     /**
      * Wraps a pool.
@@ -85,8 +96,12 @@ public final class Database implements AutoCloseable {
      * @throws SQLException when borrowing or the work fails
      */
     public <T> T read(@NotNull SqlWork<T> work) throws SQLException {
+        Lock shared = gate.readLock();
+        shared.lock();
         try (Connection connection = dataSource.getConnection()) {
             return work.run(connection);
+        } finally {
+            shared.unlock();
         }
     }
 
@@ -112,8 +127,42 @@ public final class Database implements AutoCloseable {
      *                      timeout), the work or the commit fails
      */
     public <T> T transaction(@NotNull SqlWork<T> work) throws SQLException {
+        Lock shared = gate.readLock();
+        shared.lock();
         try (Connection connection = dataSource.getConnection()) {
             return dialect == Dialect.SQLITE ? immediate(connection, work) : jdbc(connection, work);
+        } finally {
+            shared.unlock();
+        }
+    }
+
+    /**
+     * Runs work on a connection in auto-commit mode while no other {@link #read}, {@link #transaction} or
+     * exclusive work of this database is in flight; work that arrives meanwhile waits until it returns. The
+     * gate is waited for at most {@code wait} (a timed try, so two threads that wait for each other cannot
+     * stay stuck: the exclusive side gives up); new shared work waits behind a waiting exclusive request.
+     *
+     * @param wait how long to wait for the work in flight to end
+     * @param work the work; it must return a value, not {@code null}
+     * @param <T>  the result type
+     * @return the work's result; empty when the gate did not come free in time (or the thread was
+     *         interrupted while waiting)
+     * @throws SQLException when borrowing or the work fails
+     */
+    public <T> @NotNull Optional<T> exclusive(@NotNull Duration wait, @NotNull SqlWork<T> work) throws SQLException {
+        Lock exclusive = gate.writeLock();
+        try {
+            if (!exclusive.tryLock(wait.toMillis(), TimeUnit.MILLISECONDS)) {
+                return Optional.empty();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        }
+        try (Connection connection = dataSource.getConnection()) {
+            return Optional.of(work.run(connection));
+        } finally {
+            exclusive.unlock();
         }
     }
 

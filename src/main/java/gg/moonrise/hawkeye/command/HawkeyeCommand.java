@@ -9,9 +9,13 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.provider.ReloadResult;
 import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
+import gg.moonrise.hawkeye.entity.storage.ArchiverStatus;
+import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.text.ByteSizes;
+import gg.moonrise.hawkeye.util.text.Durations;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import java.time.Duration;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
@@ -116,6 +120,33 @@ public final class HawkeyeCommand implements PaperCommand {
                         : ByteSizes.format(full.archive().bytes())),
                 Placeholder.unparsed("jobs-running", Integer.toString(full.jobs().running())),
                 Placeholder.unparsed("jobs-waiting", Integer.toString(full.jobs().waiting()))));
+        tellBacklog(sender, messages, full.backlog());
+    }
+
+    private void tellBacklog(@NotNull CommandSender sender, @NotNull StatusMessages messages,
+            @NotNull StatusService.Backlog backlog) {
+        if (backlog.fileBytes() >= 0) {
+            Message.of(messages.getStatusDatabase()).send(sender,
+                    Placeholder.unparsed("file-size", ByteSizes.format(backlog.fileBytes())),
+                    Placeholder.unparsed("free-size", ByteSizes.format(Math.max(0, backlog.freeBytes()))));
+        }
+        long now = System.currentTimeMillis();
+        String oldest = backlog.oldestHotId() < 0 ? known(-1) : backlog.oldestHotId() == 0
+                ? messages.getStatusNothingWaiting() : ago(messages, now - EventIds.epochMillis(backlog.oldestHotId()));
+        ArchiverStatus runs = backlog.archiver();
+        String lastSuccess = runs.lastSuccessMillis() == 0 ? messages.getStatusNever()
+                : ago(messages, now - runs.lastSuccessMillis());
+        Message.of(messages.getStatusArchiving()).send(sender, Placeholder.parsed("oldest", oldest),
+                Placeholder.parsed("last-success", lastSuccess));
+        if (runs.failedRuns() > 0) {
+            Message.of(messages.getStatusArchivingFailed()).send(sender,
+                    Placeholder.unparsed("failed-runs", Integer.toString(runs.failedRuns())),
+                    Placeholder.unparsed("error", runs.failure().orElse("")));
+        }
+    }
+
+    private static @NotNull String ago(@NotNull StatusMessages messages, long millis) {
+        return messages.getStatusAgo().replace("<age>", Durations.format(Duration.ofMillis(Math.max(0, millis))));
     }
 
     private @NotNull String known(long value) {

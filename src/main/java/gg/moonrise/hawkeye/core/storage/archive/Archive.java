@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRange;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
+import gg.moonrise.hawkeye.core.repository.event.ArchiveRows;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
@@ -44,6 +45,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
@@ -97,15 +99,29 @@ public final class Archive {
      */
     public static final int COMPACT_ATTEMPTS = 3;
 
+    /**
+     * The most payload bytes one pass packs (48 MiB): a unit's payload frame holds the {@code data} of up to
+     * 16,384 rows and may not exceed {@code Compression.MAX_RAW_BYTES} (64 MiB).
+     */
+    public static final long PAYLOAD_BUDGET = 48L * 1024 * 1024;
+
+    /** The most rows one {@link #prepareCompaction} call leaves behind as unencodable before it gives up. */
+    public static final int MAX_SKIPS_PER_PASS = 16;
+
     private final @NotNull EventRepository eventRepository;
     private final @NotNull SegmentRepository segmentRepository;
     private final @NotNull SegmentCache cache;
     private final @NotNull SegmentIndex segmentIndex;
+    /** Per shard: the id of the newest hot row left behind as unencodable; passes read after it. */
+    private final Map<String, Long> skipFloors = new ConcurrentHashMap<>();
+    private volatile long payloadBudget = PAYLOAD_BUDGET;
 
     /**
      * One packing pass: takes the {@code segment-events} oldest hot events that are older than
-     * {@code settle-seconds} and packs them as one segment, when there are that many or when the oldest
-     * is older than {@code after-hours}. Run passes until one returns 0. The rows are read and encoded
+     * {@code settle-seconds} and packs them as one segment, when there are that many (or their payloads
+     * reach {@link #PAYLOAD_BUDGET}) or when the oldest is older than {@code after-hours}. A batch that does
+     * not encode is packed as its longest encodable prefix (halving); a single row that cannot be encoded is
+     * left in the hot table and later passes of this process read after it ({@link PrefixEncoding}). Run passes until one returns 0. The rows are read and encoded
      * without a lock ({@link #prepareCompaction}); one short transaction then checks that they are
      * unchanged, stores the segment and deletes them ({@link #commitCompaction}). When they changed
      * meanwhile the pass reads again, up to {@link #COMPACT_ATTEMPTS} times.
@@ -122,12 +138,14 @@ public final class Archive {
         int limit = settings.segmentEvents();
         long belowId = belowId(settings, nowMillis);
         long oldBound = oldBound(settings, nowMillis);
+        long floor = skipFloor(shard);
         boolean due = database.read(connection -> {
-            long oldest = eventRepository.oldestId(connection, sql);
+            long oldest = eventRepository.oldestIdAfter(connection, sql, floor);
             if (oldest == 0 || oldest >= belowId) {
                 return false;
             }
-            return oldest < oldBound || eventRepository.hasAtLeast(connection, sql, belowId, limit);
+            return oldest < oldBound || eventRepository.hasAtLeast(connection, sql, floor, belowId, limit)
+                    || eventRepository.payloadAtLeast(connection, sql, floor, belowId, limit, payloadBudget);
         });
         if (!due) {
             return 0;
@@ -162,12 +180,51 @@ public final class Archive {
         Database database = shard.database();
         int limit = settings.segmentEvents();
         long belowId = belowId(settings, nowMillis);
-        List<EventRow> rows = database.read(connection -> eventRepository.oldestForArchive(connection, database.sql(),
-                belowId, limit));
-        if (rows.isEmpty() || rows.size() < limit && rows.getFirst().id() >= oldBound(settings, nowMillis)) {
-            return Optional.empty();
+        for (int skips = 0; skips < MAX_SKIPS_PER_PASS; skips++) {
+            long floor = skipFloor(shard);
+            ArchiveRows read = database.read(connection -> eventRepository.oldestForArchive(connection,
+                    database.sql(), floor, belowId, limit, payloadBudget));
+            List<EventRow> rows = read.rows();
+            if (rows.isEmpty() || !read.capped() && rows.size() < limit
+                    && rows.getFirst().id() >= oldBound(settings, nowMillis)) {
+                return Optional.empty();
+            }
+            switch (PrefixEncoding.encode(rows, prefix -> prepare(shard, prefix, CALLING_THREAD))) {
+                case PrefixEncoding.Result.Encoded encoded -> {
+                    return Optional.of(encoded.segment());
+                }
+                case PrefixEncoding.Result.Poisoned poisoned -> {
+                    skipFloors.merge(shard.name(), poisoned.row().id(), Math::max);
+                    log.warn("Event {} on shard {} cannot be archived and stays in the hot table; archiving goes on "
+                            + "after it: {}", poisoned.row().id(), shard.name(), poisoned.reason());
+                }
+            }
         }
-        return Optional.of(prepare(shard, rows, CALLING_THREAD));
+        return Optional.empty();
+    }
+
+    /**
+     * Replaces the payload budget of a pass, for tests.
+     *
+     * @param bytes the most payload bytes per pass
+     */
+    void tune(long bytes) {
+        this.payloadBudget = bytes;
+    }
+
+    /**
+     * The oldest event still waiting in the hot table (an index seek on the primary key).
+     *
+     * @param shard the shard
+     * @return its id, 0 when the hot table is empty
+     * @throws SQLException when the query fails
+     */
+    public long oldestWaitingId(@NotNull Shard shard) throws SQLException {
+        return shard.database().read(connection -> eventRepository.oldestId(connection, shard.database().sql()));
+    }
+
+    private long skipFloor(@NotNull Shard shard) {
+        return skipFloors.getOrDefault(shard.name(), 0L);
     }
 
     /**

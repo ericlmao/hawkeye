@@ -139,19 +139,66 @@ public final class EventRepository {
      *
      * @param connection the connection
      * @param sql        the shard's SQL context
+     * @param afterId    the exclusive lower id bound
      * @param belowId    the exclusive id bound
      * @param count      how many events, at least 1
      * @return {@code true} when there are that many
      * @throws SQLException when the query fails
      */
-    public boolean hasAtLeast(@NotNull Connection connection, @NotNull Sql sql, long belowId, int count)
+    public boolean hasAtLeast(@NotNull Connection connection, @NotNull Sql sql, long afterId, long belowId, int count)
             throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT id FROM " + sql.tables().event()
-                + " WHERE id < ? ORDER BY id LIMIT 1 OFFSET ?")) {
-            statement.setLong(1, belowId);
-            statement.setInt(2, count - 1);
+                + " WHERE id > ? AND id < ? ORDER BY id LIMIT 1 OFFSET ?")) {
+            statement.setLong(1, afterId);
+            statement.setLong(2, belowId);
+            statement.setInt(3, count - 1);
             try (ResultSet rows = statement.executeQuery()) {
                 return rows.next();
+            }
+        }
+    }
+
+    /**
+     * Whether the payloads of the first {@code limit} events between two ids reach a number of bytes:
+     * {@code LENGTH} of each {@code data} along the primary key, without reading the rows' other columns.
+     *
+     * @param connection the connection
+     * @param sql        the shard's SQL context
+     * @param afterId    the exclusive lower id bound
+     * @param belowId    the exclusive id bound
+     * @param limit      how many events to look at, at most
+     * @param bytes      the payload bytes
+     * @return {@code true} when their payloads hold at least that many bytes
+     * @throws SQLException when the query fails
+     */
+    public boolean payloadAtLeast(@NotNull Connection connection, @NotNull Sql sql, long afterId, long belowId,
+            int limit, long bytes) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT SUM(LENGTH(data)) FROM (SELECT data FROM "
+                + sql.tables().event() + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?) AS oldest")) {
+            statement.setLong(1, afterId);
+            statement.setLong(2, belowId);
+            statement.setInt(3, limit);
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() && rows.getLong(1) >= bytes;
+            }
+        }
+    }
+
+    /**
+     * The smallest id above a floor (an index seek on the primary key).
+     *
+     * @param connection the connection
+     * @param sql        the shard's SQL context
+     * @param afterId    the exclusive lower bound
+     * @return the id, or 0 when there is none
+     * @throws SQLException when the query fails
+     */
+    public long oldestIdAfter(@NotNull Connection connection, @NotNull Sql sql, long afterId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT MIN(id) FROM " + sql.tables().event()
+                + " WHERE id > ?")) {
+            statement.setLong(1, afterId);
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() ? rows.getLong(1) : 0;
             }
         }
     }
@@ -237,23 +284,34 @@ public final class EventRepository {
      *
      * @param connection a connection
      * @param sql        the shard's SQL context
-     * @param belowId    the exclusive id bound
-     * @param limit      the most rows
-     * @return the rows, oldest first
+     * @param afterId      the exclusive lower id bound (rows at or below it are skipped)
+     * @param belowId      the exclusive id bound
+     * @param limit        the most rows
+     * @param maxDataBytes the most payload ({@code data}) bytes in all: the read stops before the row that
+     *                     would go past it, but always returns at least one row
+     * @return the rows, oldest first, and whether the budget stopped the read
      * @throws SQLException when the query fails
      */
-    public @NotNull List<EventRow> oldestForArchive(@NotNull Connection connection, @NotNull Sql sql, long belowId,
-            int limit) throws SQLException {
+    public @NotNull ArchiveRows oldestForArchive(@NotNull Connection connection, @NotNull Sql sql, long afterId,
+            long belowId, int limit, long maxDataBytes) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT " + String.join(", ", EventSql.COLUMNS)
-                + " FROM " + sql.tables().event() + " WHERE id < ? ORDER BY id LIMIT ?")) {
-            statement.setLong(1, belowId);
-            statement.setInt(2, limit);
+                + " FROM " + sql.tables().event() + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?")) {
+            statement.setLong(1, afterId);
+            statement.setLong(2, belowId);
+            statement.setInt(3, limit);
             try (ResultSet rows = statement.executeQuery()) {
                 List<EventRow> out = new ArrayList<>(Math.min(limit, 1 << 16));
+                long dataBytes = 0;
                 while (rows.next()) {
-                    out.add(read(rows));
+                    EventRow row = read(rows);
+                    long size = row.data() == null ? 0 : row.data().length;
+                    if (!out.isEmpty() && dataBytes + size > maxDataBytes) {
+                        return new ArchiveRows(out, true);
+                    }
+                    dataBytes += size;
+                    out.add(row);
                 }
-                return out;
+                return new ArchiveRows(out, dataBytes >= maxDataBytes);
             }
         }
     }

@@ -5,18 +5,25 @@ import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.network.NetworkJobService;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
+import gg.moonrise.hawkeye.core.storage.archive.Archiver;
+import gg.moonrise.hawkeye.core.storage.archive.SpaceReclaimer;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
+import gg.moonrise.hawkeye.entity.storage.ArchiverStatus;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
+import gg.moonrise.hawkeye.entity.storage.SqliteUsage;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 
 /** Collects what {@code /hawkeye status} shows. */
+@Slf4j
 @SpringComponent
 @RequiredArgsConstructor
 public final class StatusService {
@@ -27,6 +34,8 @@ public final class StatusService {
     private final @NotNull Archive archive;
     private final @NotNull NetworkJobService networkJobs;
     private final @NotNull HawkeyeExecutors executors;
+    private final @NotNull Archiver archiver;
+    private final @NotNull SpaceReclaimer reclaimer;
 
     /**
      * The status with the archive's size, read from the database on a query thread.
@@ -37,9 +46,11 @@ public final class StatusService {
         Status status = status();
         Jobs jobs = new Jobs(networkJobs.runningJobs(), networkJobs.watchedJobs());
         try {
-            return CompletableFuture.supplyAsync(() -> new Full(status, archiveTotals(), jobs), executors.query());
+            return CompletableFuture.supplyAsync(() -> new Full(status, archiveTotals(), jobs, backlog()),
+                    executors.query());
         } catch (RejectedExecutionException e) {
-            return CompletableFuture.completedFuture(new Full(status, ArchiveTotals.UNKNOWN, jobs));
+            return CompletableFuture.completedFuture(new Full(status, ArchiveTotals.UNKNOWN, jobs,
+                    new Backlog(-1, -1, -1, archiver.status())));
         }
     }
 
@@ -73,14 +84,48 @@ public final class StatusService {
         }).orElse(ArchiveTotals.UNKNOWN);
     }
 
+    /** The database file's usage (SQLite) and the oldest waiting event: header values and index seeks only. */
+    private @NotNull Backlog backlog() {
+        ArchiverStatus runs = archiver.status();
+        return storage.readyNow().map(ready -> {
+            long fileBytes = -1;
+            long freeBytes = -1;
+            long oldest = -1;
+            try {
+                Optional<SqliteUsage> usage = reclaimer.usage(ready.home().database());
+                if (usage.isPresent()) {
+                    fileBytes = usage.get().fileBytes();
+                    freeBytes = usage.get().freeBytes();
+                }
+                oldest = archive.oldestWaitingId(ready.home());
+            } catch (SQLException | RuntimeException e) {
+                log.debug("Could not read the database's usage for the status", e);
+            }
+            return new Backlog(fileBytes, freeBytes, oldest, runs);
+        }).orElse(new Backlog(-1, -1, -1, runs));
+    }
+
     /**
      * The status plus what needs a database read.
      *
      * @param status  the in-memory status
      * @param archive the archive's size
      * @param jobs    the network jobs in flight
+     * @param backlog the database file and the archiving backlog
      */
-    public record Full(@NotNull Status status, @NotNull ArchiveTotals archive, @NotNull Jobs jobs) {
+    public record Full(@NotNull Status status, @NotNull ArchiveTotals archive, @NotNull Jobs jobs,
+            @NotNull Backlog backlog) {
+    }
+
+    /**
+     * The database file and how archiving keeps up.
+     *
+     * @param fileBytes   the SQLite file's size; -1 on a server engine or when unknown
+     * @param freeBytes   the bytes of its free pages; -1 likewise
+     * @param oldestHotId the oldest event waiting in the hot table, 0 when none, -1 when unknown
+     * @param archiver    this server's archiver runs
+     */
+    public record Backlog(long fileBytes, long freeBytes, long oldestHotId, @NotNull ArchiverStatus archiver) {
     }
 
     /**
