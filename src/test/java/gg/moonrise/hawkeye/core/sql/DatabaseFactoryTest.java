@@ -14,6 +14,8 @@ import gg.moonrise.hawkeye.config.file.StorageType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.file.Path;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
@@ -132,6 +134,22 @@ public class DatabaseFactoryTest {
         assertEquals("WAL", config.getDataSourceProperties().getProperty("journal_mode"));
         assertNull(config.getDataSource());
         assertEquals(4, config.getMaximumPoolSize());
+    }
+
+    @Test
+    public void sqliteConnectionsCapTheWriteAheadLogAt64MiB() throws Exception {
+        try (Database database = new DatabaseFactory(ENVIRONMENT).open("home",
+                new StorageSettings().withSqliteFile("hawkeye.db"), folder)) {
+            for (int i = 0; i < 3; i++) {
+                assertEquals(DatabaseFactory.JOURNAL_SIZE_LIMIT, (long) database.<Long>read(connection -> {
+                    try (Statement statement = connection.createStatement();
+                            ResultSet rows = statement.executeQuery("PRAGMA journal_size_limit")) {
+                        rows.next();
+                        return rows.getLong(1);
+                    }
+                }));
+            }
+        }
     }
 
     private static StorageSettings settings(StorageType type, Map<String, String> parameters)

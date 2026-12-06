@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.core.repository.network.LeaseRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.sql.Dialect;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
@@ -32,7 +33,8 @@ import org.jetbrains.annotations.NotNull;
  * stores the segment and deletes them in one short transaction. Passes follow each other until one packs
  * nothing, so the maintenance thread (heartbeats, network jobs) is never held. After packing, a
  * run spends up to {@link #CATCH_UP_TIME} adding segments that are missing from the {@link SegmentIndex}
- * (written before it existed), newest first, a batch per transaction.
+ * (written before it existed), newest first, a batch per transaction. Last, on SQLite, the
+ * {@link SpaceReclaimer} gives free pages back to the file system ({@code archive.reclaim-space}).
  */
 @Slf4j
 @SpringComponent
@@ -54,6 +56,7 @@ public final class Archiver implements Enableable, Disableable {
     private final @NotNull LeaseRepository leases;
     private final @NotNull HawkeyeExecutors executors;
     private final @NotNull Clock clock;
+    private final @NotNull SpaceReclaimer reclaimer;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicLong archived = new AtomicLong();
     private volatile boolean held;
@@ -68,6 +71,7 @@ public final class Archiver implements Enableable, Disableable {
     @Override
     public void onDisable() {
         stopped = true;
+        reclaimer.stop();
         if (held) {
             storage.readyNow().ifPresent(ready -> {
                 try {
@@ -107,6 +111,7 @@ public final class Archiver implements Enableable, Disableable {
         return passes(home, settings, 0)
                 .thenCompose(total -> catchUp(home, settings, clock.millis() + CATCH_UP_TIME.toMillis())
                         .thenApply(ignored -> total))
+                .thenCompose(total -> reclaim(home, settings).thenApply(ignored -> total))
                 .whenComplete((total, error) -> {
                     running.set(false);
                     if (error != null) {
@@ -156,6 +161,30 @@ public final class Archiver implements Enableable, Disableable {
         }
         return batch.thenCompose(result -> result.more() && result.indexed() > 0
                 ? catchUp(home, settings, untilMillis) : CompletableFuture.completedFuture(null));
+    }
+
+    /** Gives free pages back on SQLite, on the query pool, after renewing the lease. */
+    private @NotNull CompletableFuture<Reclaim> reclaim(@NotNull Shard home, @NotNull ArchiveSettings settings) {
+        if (stopped || !settings.reclaimSpace() || home.database().dialect() != Dialect.SQLITE) {
+            return CompletableFuture.completedFuture(new Reclaim.Nothing());
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> reclaimSpace(home, settings), executors.query());
+        } catch (RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(new Reclaim.Nothing());
+        }
+    }
+
+    private @NotNull Reclaim reclaimSpace(@NotNull Shard home, @NotNull ArchiveSettings settings) {
+        try {
+            if (!leases.tryAcquire(home.database(), LEASE, holder(), clock.millis(), leaseMillis(settings))) {
+                held = false;
+                return new Reclaim.Nothing();
+            }
+            return reclaimer.reclaim(home.database(), settings);
+        } catch (SQLException e) {
+            throw new IllegalStateException("reclaiming free space failed: " + e.getMessage(), e);
+        }
     }
 
     private @NotNull SegmentIndex.CatchUp catchUpIndex(@NotNull Shard home, @NotNull ArchiveSettings settings) {

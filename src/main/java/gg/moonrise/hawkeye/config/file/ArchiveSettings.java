@@ -45,6 +45,11 @@ public final class ArchiveSettings {
             "neighbours are archived (5 to 3600)."})
     private int settleSeconds = 60;
 
+    @Comment({"SQLite only: give the space of archived events back to the file system. The database file then",
+            "shrinks after events were packed or purged. An older database is rewritten once (VACUUM) when that is",
+            "worth it and the disk has room: database work waits meanwhile, a few seconds per 100 MB."})
+    private boolean reclaimSpace = true;
+
     /**
      * A copy with other packing values, for tests and benchmarks.
      *
@@ -60,6 +65,19 @@ public final class ArchiveSettings {
         copy.segmentEvents = segmentEvents;
         copy.settleSeconds = settleSeconds;
         copy.afterHours = afterHours;
+        copy.reclaimSpace = reclaimSpace;
+        return copy;
+    }
+
+    /**
+     * A copy with space reclaiming on or off, for tests.
+     *
+     * @param reclaim whether to reclaim space
+     * @return the copy
+     */
+    public @NotNull ArchiveSettings withReclaimSpace(boolean reclaim) {
+        ArchiveSettings copy = withPacking(segmentEvents, settleSeconds, afterHours);
+        copy.reclaimSpace = reclaim;
         return copy;
     }
 

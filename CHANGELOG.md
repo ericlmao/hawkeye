@@ -59,6 +59,16 @@ second release in a quarter).
   archived events and imports failed the same way. Every write transaction on SQLite now takes the write lock
   when it begins. Archiving also reads and compresses a segment before its transaction, so the event writer
   waits only for the short write of a pass, not for its compression.
+- On SQLite the database file never shrank: the pages of archived (deleted) hot rows stayed in the file as free
+  pages, so a server whose archiving had stalled kept a file of its largest size (one server: 136 GB, 101 GB of
+  it free pages). New databases now use incremental auto-vacuum, and at the end of every archiver run the free
+  pages above a reserve (`max(64 MiB, archive.segment-events x 256 bytes)`) are given back to the file system in
+  short steps. A database created by an older build is rewritten once (`VACUUM`, with database work waiting
+  meanwhile; its temporary copy goes into the database's own folder, not `/tmp`) when at least 1 GiB and a
+  quarter of it is free or it holds at most 256 MiB, as long as it holds at most 4 GiB of live data and the disk
+  has twice that free; otherwise the console says once per start what is missing and how to do it by hand. A
+  failed rewrite is retried after 6 hours, a shutdown stops a running one. New setting `archive.reclaim-space`
+  (on by default). The write-ahead log is also cut back to 64 MiB after it grew (`journal_size_limit`).
 
 ### Tests
 

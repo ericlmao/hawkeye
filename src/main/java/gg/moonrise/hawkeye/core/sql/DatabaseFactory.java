@@ -19,7 +19,7 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Opens a HikariCP pool for a shard. SQLite runs in WAL mode (readers never block the writer) with
- * {@code synchronous=NORMAL} and a busy timeout of 15 s, which is how long a write waits for the write
+ * {@code synchronous=NORMAL}, a {@code journal_size_limit} of 64 MiB and a busy timeout of 15 s, which is how long a write waits for the write
  * lock (a {@link Database#transaction} takes it when it begins); the server engines use the MariaDB and PostgreSQL
  * drivers resolved by the plugin loader, through a {@link RedactingDataSource}: the user, the password
  * and the parameters (with their {@code ${NAME}} references resolved) are driver properties of that data
@@ -35,6 +35,9 @@ public final class DatabaseFactory {
      * pool name, which is how the error log tells Hawkeye's pools from other plugins'.
      */
     public static final String POOL_PREFIX = "Hawkeye-";
+
+    /** SQLite's {@code journal_size_limit}: the bytes a checkpointed write-ahead log keeps on disk (64 MiB). */
+    public static final long JOURNAL_SIZE_LIMIT = 64L * 1024 * 1024;
 
     private final @NotNull Environment environment;
 
@@ -94,6 +97,9 @@ public final class DatabaseFactory {
         config.addDataSourceProperty("journal_mode", "WAL");
         config.addDataSourceProperty("synchronous", "NORMAL");
         config.addDataSourceProperty("busy_timeout", "15000");
+        // A write-ahead log that once grew large (a VACUUM, a backlog drained) is cut back to this at checkpoints;
+        // SQLite's default (-1) keeps it at its largest size on disk.
+        config.addDataSourceProperty("journal_size_limit", Long.toString(JOURNAL_SIZE_LIMIT));
         config.addDataSourceProperty("foreign_keys", "false");
     }
 
