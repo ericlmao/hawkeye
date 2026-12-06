@@ -143,6 +143,13 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   passes the run stops and the next one tries. So the event writer waits only for the short write of a
   pass, never for its compression. Packing compresses on the calling thread; a bulk import
   (`EventStore.writeArchived`) compresses on a pool, likewise before its transaction.
+  A pass also stops reading before the row that would take its payload (`data`) bytes past
+  `Archive.PAYLOAD_BUDGET` (48 MiB; at least one row), and such a pass counts as a full segment: a unit's
+  payload frame can then never exceed the 64 MiB frame limit. When a batch does not encode, its first half is
+  tried, and so on down to one row (`PrefixEncoding`); a single row that still fails stays in the hot table
+  (one WARN with its id) and later passes of this process read after it (an in-memory floor per shard; after a
+  restart one pass finds it again). A zstd failure on a frame falls back to zstd level 3, deflate, then stored
+  bytes (`Compression`, one WARN per start). `/hawkeye status` shows the archiver's last run and failures.
 - **Transactions on SQLite.** Every write transaction (`Database.transaction`) begins with `BEGIN
   IMMEDIATE`, so it holds the database's write lock from its first statement, waiting for it under the
   busy timeout (15 s). A deferred transaction that reads first would fail its first write at once
@@ -204,6 +211,23 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
 - **Purging.** A segment entirely older than the bound is deleted with its flags. A segment that
   straddles it, or that holds purged worlds next to others, is decoded with its flags, re-encoded
   without the purged rows as a new segment and the old one deleted. At most 8 segments per batch.
+- **Space on SQLite.** SQLite keeps the pages that deletes free (packed hot rows, purges) inside the file. A
+  new database starts with `auto_vacuum=INCREMENTAL` (`core.sql.SqliteSpace.initialize`, before the first
+  migration), and the write-ahead log is cut back to 64 MiB at checkpoints (`journal_size_limit`). At the end of
+  every archiver run, under the lease and with `archive.reclaim-space` on, `core.storage.archive.SpaceReclaimer`
+  looks at `page_count`, `freelist_count` and `auto_vacuum`. Incremental: the free pages above a reserve of
+  `max(64 MiB, segment-events x 256 bytes)` (what the hot table's churn reuses within a few runs) are released by
+  `PRAGMA incremental_vacuum` in short writes of 8,192 pages, for at most 10 s, then a passive checkpoint shrinks
+  the file. No auto-vacuum (a database of an older build): a one-time compaction (`PRAGMA auto_vacuum =
+  INCREMENTAL; VACUUM; PRAGMA wal_checkpoint(TRUNCATE)`) when it is worth it (at least 1 GiB and a quarter of the
+  file free, or at most 256 MiB live, a cheap conversion) and affordable (at most 4 GiB live, else it waits for
+  the archiver to pack the backlog; twice the live bytes plus 64 MiB usable on the file's disk). It runs through
+  `Database.exclusive`: every `read` and `transaction` passes a shared gate before borrowing a connection, the
+  compaction waits up to 30 s for the work in flight and then has the database to itself, so nothing hits
+  `SQLITE_BUSY` and the final checkpoint has no reader to wait for. Its temporary copy goes into the database's
+  folder (`PRAGMA temp_store_directory`, set back afterwards), not a small `/tmp`. A failure (a full disk) changes
+  nothing and is retried after 6 hours; a shutdown cancels the statement (SQLite rolls the `VACUUM` back). Full
+  auto-vacuum, set by an operator, is left alone.
 
 Measured on 2.43 million replayed real events (bytes per event):
 
@@ -235,8 +259,8 @@ period, against the fork's packed segments alone (its entity tables, 0.58 GB, co
 0.93 against 1.76 bytes per event, days 17-27 0.87 against 1.74, days 28-60 (many kills) 1.39 against
 1.92. A kill's entity is a stand-in in the replay (the fork's own stored entity, about 15 bytes
 packed); Hawkeye's real snapshots measured 6.8 bytes per kill on a Paper server (docs/knowledge).
-A running server adds the hot table on top: the events not yet packed and, as free pages, its
-high-water mark (about 22 MB at the default segment size).
+A running server adds the hot table on top: the events not yet packed and, on SQLite, the free pages kept as
+the reserve below ("Space on SQLite").
 
 Lookups on that database are measured under "Segment index" below: with the index a block that was never
 touched inside a chunk active in every segment takes under a millisecond instead of 3.9 s, and a

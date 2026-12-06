@@ -411,6 +411,33 @@ update them in the same change when you learn something durable or an entry stop
 - `Archive.purge` still re-encodes a straddling or partly purged segment inside its transaction, so on SQLite
   it holds the write lock for one re-encode of up to `archive.segment-events` rows per rewritten segment.
 
+## SQLite space (verified 2026-12-06, sqlite-jdbc 3.54.1.0)
+
+- SQLite never gives freed pages back with `auto_vacuum=NONE` (the default of a file created without it): a
+  client's archiver stalled (`SQLITE_BUSY_SNAPSHOT`), the hot table grew past 100 GB, and after the backlog was
+  packed the 136 GB file was 101 GB free pages. `PRAGMA auto_vacuum=INCREMENTAL` plus `VACUUM` converts an
+  existing WAL database; `PRAGMA incremental_vacuum` does nothing while the mode is 0.
+- `PRAGMA incremental_vacuum(N)` frees one page per step. sqlite-jdbc: `Statement.execute` steps it once (one
+  page, returns `false`), `executeUpdate` steps it to the end (N pages), `executeQuery` throws "query does not
+  return ResultSet" (`SqliteSpaceTest`).
+- After `VACUUM` the main file shrinks only at a checkpoint no reader blocks; `wal_checkpoint(TRUNCATE)` then
+  also empties the WAL. `Database.exclusive` keeps Hawkeye's own readers out meanwhile.
+- `PRAGMA temp_store_directory` works in sqlite-jdbc 3.54.1.0: `VACUUM`'s temporary file (`etilqs_*`, unlinked
+  at once, visible in `/proc/self/fd`) is created in the folder it names (`SqliteSpaceTest`). It is
+  process-wide for that copy of the native library, so `SqliteSpace.compact` sets it back to `''`.
+- `Statement.cancel()` interrupts a running `VACUUM` (`SQLITE_INTERRUPT`); SQLite rolls it back and
+  `auto_vacuum` stays 0 (`SqliteSpaceTest`).
+- `journal_size_limit` is a sqlite-jdbc connection property (`SQLiteConfig`); a Hikari data source property sets
+  it on every pooled connection (`DatabaseFactoryTest`).
+- Timing on this host: `VACUUM` of a 60 MB file with 6 MB live took 0.6 s; the tests' 25-40 MB files take
+  0.1-0.3 s. `@TempDir` is under the RAM-backed `/tmp` here, so the space tests stay at tens of MB.
+
+- Archiving used to fail the same way on every pass when one batch could not be encoded (each pass reads the
+  same oldest rows again): a zstd exception, a payload frame above `Compression.MAX_RAW_BYTES` (16,384 rows of
+  over 4 KB of `data`), a row failing `SegmentEncoder.validate`. `ArchiveResilienceTest` covers the payload budget
+  and a row poisoned by SQL (`amount = -5`); `CompressionTest` the zstd fallback through the `Compression.zstd`
+  seam. `LENGTH(data)` in the `due` check keeps a young batch that only the budget fills from waiting 24 h.
+
 ## Version support (verified 2026-11-25)
 
 - One jar for Paper 1.21.1 to 26.3. `src/main` compiles against `paper-api:1.21.1-R0.1-SNAPSHOT`

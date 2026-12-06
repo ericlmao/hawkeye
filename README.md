@@ -97,7 +97,7 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he import status`, `/he import cancel` | `hawkeye.import` | Shows or stops the running import |
 | `/he dev generate <count> [days]` | `hawkeye.dev` | [Dev mode](#dev-mode) only: writes generated fake history |
 | `/he dev status`, `/he dev cancel` | `hawkeye.dev` | Shows or stops the running generation |
-| `/he status` | `hawkeye.admin` | Queue, writer and database health |
+| `/he status` | `hawkeye.admin` | Queue, writer and database health; on SQLite the file size and its free pages; the age of the oldest event waiting to be archived, the last successful archiving run and, when runs fail, how many in a row and the last error (`messages.yml` `status.status-database`, `status-archiving`, `status-archiving-failed`) |
 | `/he network` | `hawkeye.network` | Every server on the network and its heartbeat |
 | `/he reload` | `hawkeye.admin` | Reloads `config.yml` and `messages.yml` |
 | `/he errors` | `hawkeye.errors` | Lists the [error and crash files](#error-and-crash-files) waiting for review |
@@ -212,7 +212,7 @@ reply tells you).
 | `rollback` | `default-radius`, `max-radius`, `blocks-per-tick`, `concurrent-chunks`, `max-events`, preview expiry |
 | `purge` | `retention-days` (0 keeps everything), `player-minimum-days` |
 | `network` | `bus` (`NONE` or `REDIS`), `redis-uri`, `poll-interval-seconds`, `shards` |
-| `archive` | `enabled`, `segment-events` (262144), `settle-seconds` (60), `after-hours` (24), `interval-minutes` (1) |
+| `archive` | `enabled`, `segment-events` (262144), `settle-seconds` (60), `after-hours` (24), `interval-minutes` (1), `reclaim-space` (true: SQLite gives the space of archived events back to the file system) |
 | `error-reports` | `webhook-url` (a Discord webhook, empty for none), `webhook-errors`, `webhook-crashes`, `join-notice` |
 | `experimental` | `dialog-lookup`: lookups as a dialog (off by default) |
 | `dev-mode` | `enabled`: for developing Hawkeye only, off by default; see [Dev mode](#dev-mode) |

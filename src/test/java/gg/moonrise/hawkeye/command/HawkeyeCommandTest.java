@@ -155,4 +155,17 @@ public class HawkeyeCommandTest {
         assertTrue(replies.stream().anyMatch(line -> line.contains("Archive: 0 event(s) in 0 segment(s), 0 B")),
                 replies.toString());
     }
+
+    @Test
+    public void statusShowsTheDatabaseFileAndHowArchivingKeepsUp() {
+        TestPlugins.awaitStorage();
+        commands.run(console, "hawkeye status");
+        List<String> replies = AwaitReplies.until(server, console,
+                received -> received.stream().anyMatch(line -> line.contains("Archiving:")));
+        assertTrue(replies.stream().anyMatch(line -> line.startsWith("Database file: ") && line.contains("free pages")),
+                replies.toString());
+        assertTrue(replies.stream().anyMatch(line -> line.contains("Archiving: oldest waiting event")
+                && line.contains("last successful run not since start")), replies.toString());
+        assertTrue(replies.stream().noneMatch(line -> line.contains("Archiving failed")), replies.toString());
+    }
 }

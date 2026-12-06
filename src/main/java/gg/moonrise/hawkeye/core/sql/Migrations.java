@@ -24,7 +24,8 @@ public final class Migrations {
     }
 
     /**
-     * Reads the schema version and applies every missing version.
+     * Reads the schema version and applies every missing version. A SQLite database without any table yet
+     * first gets incremental auto-vacuum ({@link SqliteSpace#initialize}), so it can give free pages back.
      *
      * @param connection a connection in auto-commit mode
      * @param dialect    the engine
@@ -34,6 +35,9 @@ public final class Migrations {
      */
     public static @NotNull MigrationResult apply(@NotNull Connection connection, @NotNull Dialect dialect,
             @NotNull Tables tables) throws SQLException {
+        if (dialect == Dialect.SQLITE && SqliteSpace.initialize(connection)) {
+            log.debug("New SQLite database: incremental auto-vacuum is on");
+        }
         try (Statement statement = connection.createStatement()) {
             statement.execute("CREATE TABLE IF NOT EXISTS " + tables.schemaVersion()
                     + " (id INTEGER NOT NULL PRIMARY KEY, version INTEGER NOT NULL)");
