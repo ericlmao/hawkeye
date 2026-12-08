@@ -82,7 +82,8 @@ All tables carry the configured prefix (default `hawkeye_`).
 | `region_segment` | `world INT`, `region BIGINT`, `newest BIGINT`, `body` (a compressed frame) | PK `(world, region)`, index `(newest)` |
 | `block_segment` | `world INT`, `chunk BIGINT`, `newest BIGINT`, `body` (a compressed frame) | PK `(world, chunk)`, index `(newest)` |
 | `actor_segment` | `actor INT`, `newest BIGINT`, `body` (raw `IdRuns` bytes) | PK `actor`, index `(newest)` |
-| `segment_index` | `id` (always 1), `indexed_from BIGINT` | PK `id` |
+| `text_segment` | `gram BIGINT`, `newest BIGINT`, `body` (`TextRow`: segment ids and sparse unit masks) | PK `gram`, index `(newest)` |
+| `segment_index` | `id` (1: places and actors, 2: item texts), `indexed_from BIGINT` | PK `id` |
 | `import_state` | `source` (up to 191 characters), `revision BIGINT`, `state` (text; MySQL `MEDIUMTEXT`), `updated BIGINT` | PK `source` |
 | `data_migration` | `name` (up to 64 characters), `phase INT` (0 hot table, 1 segments, 2 done), `bound BIGINT` (the largest segment id to rewrite), `next_segment BIGINT` | PK `name` |
 
@@ -192,7 +193,14 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   the keyset cursor) and rows built for the survivors; a unit's payload frame is decompressed only
   when a surviving row has data. A segment whose ids all pass the id rules (id range inside the
   filter's, beyond the cursor, its one node listed) skips the per-row id check, and a count of such a
-  segment counts column matches without computing ids. `EventFilter.matches` is the Java twin of the
+  segment counts column matches without computing ids. An item search (`name:`, `lore:`) is the one rule
+  that needs payloads: units without a payload frame are not selected, the column step keeps only rows
+  with a payload (the data-length column), and the rows left after the id rules have their payloads
+  decompressed and their item NBT walked without building a tag tree (`EventFilter.itemRule`,
+  `util.serialize.ItemTexts`, `JsonText` for the JSON form of components before Minecraft 1.21.5); a read
+  remembers the plain text of each string component and the answer for each repeated payload, so a stack moved
+  again and again is read once. The hot table keeps `data IS NOT NULL` in SQL and applies the search to the
+  rows in Java, a thousand rows a statement. `EventFilter.matches` is the Java twin of the
   SQL predicate (`EventFilterTest` checks they agree); both steps use its rule methods. A page stops
   reading segments once none can beat its worst event (by `first_id`/`last_id`).
 - **Counting.** `Archive.count` takes a segment budget: it reads candidates newest first and counts
@@ -331,7 +339,26 @@ rows).
 - **`actor_segment`.** One row per actor id (the dictionary id) that archived rows have: the ids of the
   segments holding rows of that actor, as `IdRuns` bytes against 0 without a compression frame (rows
   are a few bytes to a few hundred), and `newest`, the largest id. What a segment contributes to the
-  index travels as one value (`SegmentContent`: its places and its sorted distinct actor ids).
+  index travels as one value (`SegmentContent`: its places, its sorted distinct actor ids and its item
+  texts).
+- **`text_segment`** (schema version 8, `core.storage.index.TextIndex`). For item searches (`name:`,
+  `lore:`): one row per *trigram* (three characters) of the item names and lore lines in the archive,
+  normalized as searches compare them (`util.text.SearchText`: plain text of the component, legacy `§` codes
+  dropped, lower case; a name trigram and a lore trigram of the same letters are different keys, bit 48). A row
+  (`TextRow`) holds the ids of the segments whose items hold the trigram as `IdRuns` and, for each segment of
+  more than `TextRow.MASKED_UNITS` (4) units where the trigram is in at most 4 units, a 63-bit unit mask
+  (`TextGrams.unitBit`: bit `min(unit, 62)`), so a rare name is read from the one or two units that hold it
+  and not from all 16 of a full segment; a common trigram keeps no masks and stays a run or two. The texts are
+  read from every item a payload holds (`PayloadCodec.forEachItem`: an item, an inventory's or a snapshot's
+  slots, a virtual container item; `ItemTexts`: the custom name, the item name component and the lore lines,
+  and the items inside `minecraft:container`, `minecraft:bundle_contents` and `minecraft:charged_projectiles`)
+  while the segment is encoded, before its transaction (`TextGrams`; the encoder reports each row's unit,
+  `PackedSegment.rowUnits`). The text part has its own `indexed_from` (row 2 of `segment_index`): version 8 sets
+  it above every existing segment, and catching up needs each segment's payloads decoded, so it runs only once
+  the place and actor parts are complete, at most `TextIndex.CATCH_UP_BATCH` (8) segments per call, each batch
+  read and decoded on a connection of its own and then written in a short transaction that checks no other
+  catch-up moved `indexed_from` meanwhile. A rewritten segment's old id stays in the text rows (finding its
+  trigrams would mean decoding it): readers ignore ids that no longer exist, and trimming drops them.
 - **Writing.** Storing a new segment (`Archive.store` for compaction and bulk imports, `Archive.purge`'s
   rewrite) updates the index in the transaction that inserts the segment; compaction and imports encode
   the segment before that transaction begins, a purge rewrite still encodes inside it. Every writer first locks the `segment_index` row (`FOR UPDATE`
@@ -370,7 +397,13 @@ rows).
   segment. The actor plan: a filter listing 1 to `ActorIndex.MAX_ACTORS` (64) actors reads their rows
   (one `IN` list) and takes the union; an actor without a row contributes nothing, and excluded actors
   never narrow. Both present: their intersection; one: that one; none: the keyset path below.
-  `indexed_from` is read before the rows, and every segment below it is added to the plan.
+  `indexed_from` is read before the rows, and every segment below it is added to the plan. The text plan
+  (`SegmentIndex.readPlan`): an item search whose every needle has at least three characters reads the rows
+  of all its trigrams (one `IN` list); per needle the segments holding all of them (in each, the units every
+  masked row allows), any needle of a kind, names and lore intersected; every segment below the text
+  part's own `indexed_from` is added. It is intersected with the place or actor plan, and its unit masks
+  narrow the units the header selects (`Archive.match`). A shorter needle has no trigram: it is not
+  narrowed and reads every unit with payloads.
 - **Candidate ranges.** How the planned segments are put in reading order depends on how many there
   are. A plan of at most 16 runs and 64 ids reads their id ranges by primary-key ranges
   (`id = ? OR id BETWEEN ? AND ?`), filters them by the filter's id range and the cursor, and sorts
@@ -423,6 +456,22 @@ segments it names, about 1-2 ms each (one statement for the units, one for the s
 row matched and they are not cached), and for a lookup by actor matching the actor column of every
 unit the header selects.
 
+Item searches, measured with `ItemTextBenchmark` (2026-12-08, SQLite, this shared host at load 4-8, warm):
+10,000,000 events, 7,000,317 of them item events with 7,766,124 named items (a skewed pool of 1,500 names, one
+in ten a per-letter gradient, lore with per-player lines, shulker boxes of named items), 38 segments and 100,000
+hot events. With the text index against without it, in ms:
+
+| Search | Page of 10 | Exact count |
+|---|---|---|
+| A rare name (3 segments and the hot table) | 479 against 14,634 | 573 against 12,259 |
+| A gradient name in 5 segments | 639 against 13,425 | 897 against 15,677 |
+| Lore inside a shulker box, 1 segment | 366 against 18,917 | 463 against 13,353 |
+| A name nowhere (only the hot table is read) | 321 against 14,478 | 312 against 12,767 |
+| A name in 653,424 events | 5 either way | 13,358 (every segment) |
+
+The hot table costs about 3 us a row for an item search (JDBC and the payload); a segment fully searched about
+350 ms. The text index of that history is 1,215 rows and 56 KB of pages; rebuilding it took 0.85 s a segment.
+
 ### Indexes and query shapes
 
 | Query | Plan |
@@ -433,6 +482,7 @@ unit the header selects.
 | Time only | primary key range |
 | Purge | primary key range delete, in batches; archive segments by `first_id`, deleted or rewritten whole |
 | Segment index | `world = ? AND region IN (...)` / `world = ? AND chunk IN (...)` / `actor IN (...)` on the primary keys; trimming `newest < ?` on `(newest)` of all three tables; candidates `id = ? OR id BETWEEN ? AND ? ...` on the segment primary key, or, for a set of more than 16 runs or 64 ids, `last_id >= ? AND first_id <= ?` answered by the covering index alone (newest first: in index order with `ORDER BY last_id DESC, id DESC LIMIT ?`, page by page), then `id IN (...)` on the primary key |
+| Item search | Hot: the rest of the filter plus `data IS NOT NULL`, the search applied in Java to pages of 1,000 rows; archive: `gram IN (...)` on the `text_segment` primary key, then the planned segments and units |
 | Archive candidates | `last_id >= ? AND first_id <= ?` on `(last_id)` (newest first) or `(first_id)` (oldest first); a later page adds `last_id <= ?` so it seeks to where the previous one ended; the flag row by its primary key; the body by `substr` byte ranges |
 
 InnoDB and SQLite append the primary key to secondary indexes, so `(world, pos)` and `(actor)` are

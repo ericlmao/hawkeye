@@ -82,4 +82,16 @@ public class LookupFiltersTest {
                 LookupFilters.of(answers));
         assertEquals(LookupFilters.NONE, LookupFilters.of(new DialogAnswers(Map.of(), Map.of())));
     }
+
+    @Test
+    public void itemNamesAndLoreKeepTheirSpacesAndStayOneParameter() {
+        LookupFilters typed = LookupFilters.of("u:alex name:\"King's Blade\",excalibur lore:soulbound name:frost");
+        assertEquals("\"King's Blade\",excalibur,frost", typed.name());
+        assertEquals("soulbound", typed.lore());
+        assertEquals(typed, LookupFilters.of(typed.parameters()));
+        LookupFilters form = new LookupFilters("", "", "", "", "", "", "", false, " King's Blade ", "a \"b\" c");
+        assertEquals("name:\"King's Blade\" lore:\"a b c\"", form.parameters());
+        LookupFilters sneaky = new LookupFilters("", "", "", "", "", "", "", false, "x\" u:steve", "");
+        assertEquals("name:\"x u:steve\"", sneaky.parameters(), "an unbalanced quote cannot open a second token");
+    }
 }

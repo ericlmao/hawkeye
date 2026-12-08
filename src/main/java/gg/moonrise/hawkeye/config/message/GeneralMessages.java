@@ -16,8 +16,8 @@ public final class GeneralMessages {
 
     @Comment("Reply to /hawkeye help, one entry per line.")
     private List<String> help = List.of(
-            "<#7dd3fc><bold>Hawkeye</bold></#7dd3fc> <dark_gray>-</dark_gray> <gray>parameters: u: t: r: a: i: e: s:"
-                    + "</gray>",
+            "<#7dd3fc><bold>Hawkeye</bold></#7dd3fc> <dark_gray>-</dark_gray> <gray>parameters: u: t: r: a: i: e: s: "
+                    + "name: lore:</gray>",
             "<white>/he inspect</white> <dark_gray>-</dark_gray> <gray>toggle the inspector</gray>",
             "<white>/he lookup <params></white> <dark_gray>-</dark_gray> <gray>search the history</gray>",
             "<white>/he near [radius]</white> <dark_gray>-</dark_gray> <gray>what happened around you</gray>",

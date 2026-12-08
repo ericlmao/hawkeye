@@ -109,7 +109,7 @@ public class LookupCommandTest {
     @Test
     public void invalidParametersAreExplained() {
         commands.run(console, "hawkeye lookup q:stone");
-        assertEquals(List.of("Unknown parameter q:stone. Use u: t: r: a: i: e: s:."), TestPlugins.drain(console));
+        assertEquals(List.of("Unknown parameter q:stone. Use u: t: r: a: i: e: s: name: lore:."), TestPlugins.drain(console));
     }
 
     @Test

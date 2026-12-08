@@ -33,7 +33,10 @@ update them in the same change when you learn something durable or an entry stop
 - Storage footprint on SQLite (`StorageFootprintTest`, 60,000 random block events numbered by
   `IdAssigner`), verified 2026-11-16 with archive format 2: hot rows about 73 bytes per event, archived
   about 6.2 (one segment), CoreProtect's relational `co_block` layout about 80. Random positions and
-  types are the worst case; the codec stores replayed real history in about 1.2 bytes per event.
+  types are the worst case; the codec stores replayed real history in about 1.2 bytes per event. Since 2026-12-08 the test
+  subtracts each side's empty schema (every table and index holds pages before its first row, so schema version
+  8's `text_segment` alone added 0.14 bytes per event to the whole-file figure): hot 71.7, archived 4.7,
+  CoreProtect 79.9.
 - Full-scale footprint (`StorageBenchmark`, opt-in: `HAWKEYE_BENCH_EVENTS`, `HAWKEYE_BENCH_DIR` on disk,
   optional `HAWKEYE_BENCH_DAYS`; set `SQLITE_TMPDIR` off `/tmp`). It numbers ids through `IdAssigner`
   and archives with the default settings once a simulated minute. The 100M-event figures measured with
@@ -411,6 +414,32 @@ update them in the same change when you learn something durable or an entry stop
   up to 1,048,576, so a lock held over the encoding could outlast the 15 s busy timeout of a waiting writer.
 - `Archive.purge` still re-encodes a straddling or partly purged segment inside its transaction, so on SQLite
   it holds the write lock for one re-encode of up to `archive.segment-events` rows per rewritten segment.
+
+## Item searches (verified 2026-12-08)
+
+- `name:`/`lore:` cost is reading item payloads, not SQL: on this host (6 cores, load 4-8) a payload costs about
+  1.2-1.5 us once a read's string cache is warm (`ItemTexts` remembers each string component's plain text), 4 us
+  before it. Gson's strict parse of a 1.21.1 JSON name was about 0.8 us of that per line, hence `JsonText` (Gson
+  stays the fallback). A full 262,144-event segment of ~180,000 item payloads takes about 350 ms to search, so
+  the index (and its unit masks) is what makes rare names fast. JFR with `JAVA_TOOL_OPTIONS` through `t3-build`
+  records the Gradle client and the test worker into one file and the result is unreadable; time pieces by hand.
+- `ItemTextBenchmark` (opt-in: `HAWKEYE_BENCH_ITEM_EVENTS`, `HAWKEYE_BENCH_DIR`, `HAWKEYE_BENCH_REUSE=1` measures a
+  kept database again). Never delete `build/test-results` while a test task runs: Gradle then fails the task with
+  `NoSuchFileException ... in-progress-results-generic.bin` after the test passed. 10,000,000 events (7,000,317
+  item events, 7,766,124 items with a name, 9,900,000 archived in 38 segments, 100,000 hot), SQLite, warm medians,
+  with the text index against without it (every segment read):
+  - a rare name (4 events in 3 segments and the hot table): page 479 ms against 14,634; exact count 573 against
+    12,259. A gradient name in 5 segments: page 639 against 13,425. Lore inside a shulker box in 1 segment: 366
+    against 18,917. A name nowhere: 321 against 14,478, all of it the 100,000-row hot table (about 3 us a row:
+    JDBC plus the payload).
+  - a name in 653,424 events: page 5 ms either way; exact count 13.4 s (every segment's payloads). Opening it
+    counted 16 segments, 5.6 s, so an item search's open count reads `LookupPager.ITEM_COUNT_SEGMENTS` (4).
+  - a needle of two characters (no trigram): page 12.2 s, every segment read.
+  - the text index of that synthetic history: 1,215 rows, 5 KB of bodies, 56 KB of pages (its vocabulary is a few
+    thousand names and lore lines; real servers have more). Rebuilding it for all 38 segments (`TextIndex.catchUp`,
+    every payload decoded): 32 s, 0.85 s a segment.
+  - writing (`writeArchived`, 3 pack threads) ran at about 5,000 events a second: zstd level 19 over about 50 MB
+    of raw item NBT per segment, not the trigrams (the catch-up above decodes and indexes a segment in 0.85 s).
 
 ## SQLite space (verified 2026-12-06, sqlite-jdbc 3.54.1.0)
 

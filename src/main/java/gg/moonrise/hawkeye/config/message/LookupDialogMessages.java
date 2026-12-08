@@ -54,6 +54,12 @@ public final class LookupDialogMessages {
     @Comment("Label of the excluded types and actors field.")
     private String exclude = "<gray>Except these (e:)";
 
+    @Comment("Label of the item name field: one text, or several separated by commas.")
+    private String itemName = "<gray>Item name contains (name:)";
+
+    @Comment("Label of the item lore field: one text, or several separated by commas.")
+    private String lore = "<gray>Item lore contains (lore:)";
+
     @Comment("Label of the servers field (shown with hawkeye.network only).")
     private String servers = "<gray>Servers (s:)";
 

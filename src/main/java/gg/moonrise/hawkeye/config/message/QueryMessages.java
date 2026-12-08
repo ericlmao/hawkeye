@@ -12,7 +12,7 @@ import lombok.Getter;
 @Configuration
 public final class QueryMessages {
 
-    private String unknownParameter = "<red>Unknown parameter <white><value></white>. Use u: t: r: a: i: e: s:.";
+    private String unknownParameter = "<red>Unknown parameter <white><value></white>. Use u: t: r: a: i: e: s: name: lore:.";
     private String invalidTime = "<red><white><value></white> is not a time; use e.g. <white>t:2h</white>, "
             + "<white>t:3d12h</white> or <white>t:1h-2d</white>.";
     private String invalidRadius = "<red><white><value></white> is not a radius; use e.g. <white>r:10</white>, "

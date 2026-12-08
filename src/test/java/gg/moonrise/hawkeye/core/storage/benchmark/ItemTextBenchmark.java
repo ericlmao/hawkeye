@@ -14,6 +14,7 @@ import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.index.SegmentIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.TextIndexRepository;
+import gg.moonrise.hawkeye.core.service.lookup.page.LookupPager;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
@@ -79,10 +80,10 @@ import org.junit.jupiter.api.Test;
  * "Excalibur" (3 archived, 1 hot), the gradient "Frostmourne" (5), the lore "Cursed by Herobrine" inside a
  * shulker box (1).
  *
- * <p>Reports, per search: the first page of 10, opening a lookup (the page, then a count of at most 16
- * segments) and the exact count, warm, median of repeats, with the segment bodies each read; the same searches
- * with the text index switched off (every segment a candidate, the build without the index); the size of the
- * index and the time to build it again for every segment (catch-up). Run with
+ * <p>Reports, per search: the first page of 10, opening a lookup (the page, then a count of at most
+ * {@link LookupPager#ITEM_COUNT_SEGMENTS} segments) and the exact count, warm, median of repeats, with the segment
+ * bodies each read; the same searches with the text index switched off (every segment a candidate, the build
+ * without the index); the size of the index and the time to build it again for every segment (catch-up). Run with
  * {@code HAWKEYE_BENCH_ITEM_EVENTS=5000000 HAWKEYE_BENCH_DIR=<folder on disk>} (and {@code SQLITE_TMPDIR} off
  * {@code /tmp}); the report is {@code item-text-report.json} in that folder, progress goes to
  * {@code item-text-progress.log}. The database is kept, and {@code HAWKEYE_BENCH_REUSE=1} measures it again
@@ -97,7 +98,7 @@ public class ItemTextBenchmark {
     private static final int HOT_EVENTS = 100_000;
     private static final int WRITER_BATCH = 2_000;
     private static final int PAGE = 10;
-    private static final int OPEN_COUNT_SEGMENTS = 16;
+    private static final int OPEN_COUNT_SEGMENTS = LookupPager.ITEM_COUNT_SEGMENTS;
     private static final ShardScope ALL = new ShardScope.All();
     private static final long SEED = 12_08;
     private static final List<String> ADJECTIVES = List.of("Ancient", "Blazing", "Cursed", "Divine", "Eternal",
