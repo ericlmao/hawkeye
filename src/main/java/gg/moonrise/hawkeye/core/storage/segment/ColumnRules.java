@@ -9,7 +9,7 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * The rules of an {@link EventFilter} that a unit's own columns decide (world, area, actors, actions,
- * types, rolled-back state), prepared for one segment: per header world index and per palette index
+ * types, rolled-back state, and for an item search whether a row has a payload at all), prepared for one segment: per header world index and per palette index
  * the answer of {@link EventFilter}'s rule for that value, so a row costs an array lookup. Only the
  * columns a rule needs are decoded.
  */
@@ -93,6 +93,7 @@ public final class ColumnRules {
         int[] actorIndexes = actorWanted != null ? scan.actorIndexes() : null;
         int[] actionCodes = actions ? scan.actions() : null;
         int[] subjects = typeWanted != null ? scan.subjects() : null;
+        boolean[] withData = filter.filtersItems() ? scan.hasData() : null;
         boolean flags = filter.rollbackState() != RollbackState.ANY;
         int start = scan.start();
         int flagAt = UnitDecoder.firstAtOrAfter(rolledBack, start);
@@ -103,7 +104,8 @@ public final class ColumnRules {
                     || positions != null && !filter.inPositions(worlds[worldIndexes[i]], positions[i])
                     || actorIndexes != null && !wanted(actorWanted, actorIndexes[i], "actor")
                     || actionCodes != null && !filter.matchesAction(actionCodes[i])
-                    || subjects != null && !wanted(typeWanted, subjects[i], "type")) {
+                    || subjects != null && !wanted(typeWanted, subjects[i], "type")
+                    || withData != null && !withData[i]) {
                 continue;
             }
             if (flags) {

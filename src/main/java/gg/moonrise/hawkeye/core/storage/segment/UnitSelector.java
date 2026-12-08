@@ -12,7 +12,7 @@ import org.jetbrains.annotations.NotNull;
  * Picks the units of a segment that can hold a row an {@link EventFilter} accepts, from the header
  * alone. It may pick a unit that holds no match, never skip one that holds a match: it checks the id
  * range against slot ranges, the nodes, the worlds, the position ranges against the chunk list and the
- * placed units' key ranges, the actors and the action masks. Unplaced units are not ordered by place:
+ * placed units' key ranges, the actors and the action masks; an item search skips units without payloads. Unplaced units are not ordered by place:
  * a world or area filter excludes them all when it reaches none of the regions the header lists for
  * the unplaced rows.
  */
@@ -55,6 +55,9 @@ public final class UnitSelector {
         int size = 0;
         for (int u = 0; u < header.unitCount(); u++) {
             SegmentUnit unit = header.unitInfo(u);
+            if (filter.filtersItems() && unit.payloadLength() == 0) {
+                continue;
+            }
             if (!slotsMayMatch(header.baseSlot() + unit.minSlot(), header.baseSlot() + unit.maxSlot())
                     || (unit.actionMask() & actionMask) == 0 || !actorsMayMatch(unit.actors(), actors)) {
                 continue;

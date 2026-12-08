@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.util.codec;
 
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
@@ -22,11 +23,14 @@ import org.jetbrains.annotations.NotNull;
 /**
  * A text form of a {@link LookupQuery} for a network job row: one {@code key=value} per line, values
  * URL-encoded. Absolute times are kept, so the target applies exactly the window the issuer asked for.
- * The server scope is not stored: a job always runs on its target server. Versioned ({@code v=1}).
+ * The server scope is not stored: a job always runs on its target server. Versioned: {@code v=1}, or
+ * {@code v=2} when the query has an item search ({@code n=}, {@code l=}), so a server built before item
+ * searches refuses the job instead of running it without the search (a rollback of everything).
  */
 public final class QueryCodec {
 
     private static final String VERSION = "1";
+    private static final String ITEMS_VERSION = "2";
 
     private QueryCodec() {
     }
@@ -39,7 +43,7 @@ public final class QueryCodec {
      */
     public static @NotNull String encode(@NotNull LookupQuery query) {
         StringJoiner out = new StringJoiner("\n");
-        out.add("v=" + VERSION);
+        out.add("v=" + (query.items().isEmpty() ? VERSION : ITEMS_VERSION));
         out.add("from=" + query.time().fromMillis());
         out.add("to=" + query.time().toMillis());
         out.add("area=" + area(query.area()));
@@ -50,6 +54,10 @@ public final class QueryCodec {
         out.add("i=" + list(query.includedTypes()));
         out.add("ei=" + list(query.excludedTypes()));
         out.add("state=" + query.rollbackState().name());
+        if (!query.items().isEmpty()) {
+            out.add("n=" + list(query.items().names()));
+            out.add("l=" + list(query.items().lore()));
+        }
         return out.toString();
     }
 
@@ -68,7 +76,7 @@ public final class QueryCodec {
                 fields.put(line.substring(0, equals), line.substring(equals + 1));
             }
         }
-        if (!VERSION.equals(fields.get("v"))) {
+        if (!VERSION.equals(fields.get("v")) && !ITEMS_VERSION.equals(fields.get("v"))) {
             throw new CodecException("unsupported query version " + fields.get("v"));
         }
         try {
@@ -81,7 +89,8 @@ public final class QueryCodec {
                     .collect(Collectors.toSet());
             return new LookupQuery(new ServerScope.Local(), area(require(fields, "area")), time,
                     set(require(fields, "u")), set(require(fields, "eu")), actions, set(require(fields, "i")),
-                    set(require(fields, "ei")), RollbackState.valueOf(require(fields, "state")));
+                    set(require(fields, "ei")), RollbackState.valueOf(require(fields, "state")),
+                    new ItemSearch(set(fields.getOrDefault("n", "")), set(fields.getOrDefault("l", ""))));
         } catch (IllegalArgumentException e) {
             throw new CodecException("corrupt query: " + e.getMessage(), e);
         }

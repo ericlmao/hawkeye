@@ -21,7 +21,9 @@ import org.jetbrains.annotations.NotNull;
  *       arithmetically (SQLite, PostgreSQL) or logically (MySQL);</li>
  *   <li>a whole-world filter is written as {@code (world + 0) IN (...)} so no engine uses the
  *       position index for it and the newest-first primary-key scan stays the plan;</li>
- *   <li>a server filter reads the node bits of the id.</li>
+ *   <li>a server filter reads the node bits of the id;</li>
+ *   <li>an item search keeps rows with a payload ({@code data IS NOT NULL}); the reader applies the search
+ *       itself ({@link EventFilter#itemRule()}).</li>
  * </ul>
  */
 public final class EventSql {
@@ -165,6 +167,10 @@ public final class EventSql {
         in(conditions, "action", false, filter.actions(), parameters);
         in(conditions, "subject", false, filter.types(), parameters);
         in(conditions, "subject", true, filter.excludedTypes(), parameters);
+        if (filter.filtersItems()) {
+            // The item search itself needs the payload's NBT and is applied to the rows read.
+            conditions.add("data IS NOT NULL");
+        }
         switch (filter.rollbackState()) {
             case ANY -> {
                 // No flag condition.

@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.storage.event;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
+import gg.moonrise.hawkeye.core.repository.event.ItemRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqlWork;
@@ -52,6 +53,9 @@ public final class EventStore {
      * {@code archive.segment-events} events, so a batch stays at a few seconds.
      */
     public static final int PURGE_SEGMENTS = 8;
+
+    /** Hot rows read per statement while an item search is applied to them. */
+    public static final int HOT_SCAN = 1_000;
 
     private final @NotNull EventRepository eventRepository;
     private final @NotNull QueryResolver queryResolver;
@@ -174,7 +178,7 @@ public final class EventStore {
                 return List.of();
             }
             Sql sql = shard.database().sql();
-            List<EventRow> hot = eventRepository.find(connection, sql, filter.get(), cursor, limit, newestFirst);
+            List<EventRow> hot = hot(connection, sql, filter.get(), cursor, limit, newestFirst);
             List<EventRow> archived = archive.find(connection, shard, filter.get(), cursor, limit, newestFirst, hot);
             List<EventRow> rows = new ArrayList<>(hot.size() + archived.size());
             rows.addAll(hot);
@@ -218,7 +222,7 @@ public final class EventStore {
                 return EventCount.of(0);
             }
             Sql sql = shard.database().sql();
-            EventCount hot = EventCount.of(eventRepository.count(connection, sql, filter.get()));
+            EventCount hot = EventCount.of(hotCount(connection, sql, filter.get()));
             return hot.plus(archive.count(connection, shard, filter.get(), maxSegments));
         });
     }
@@ -292,6 +296,58 @@ public final class EventStore {
     public @NotNull List<ServerNode> servers(@NotNull Shard shard) throws SQLException {
         return shard.database().read(connection -> shard.dictionaries().refreshServers(connection,
                 shard.database().sql()));
+    }
+
+    /**
+     * A page of hot events. With an item search the SQL keeps the rows with a payload and the search is
+     * applied here, reading pages of {@link #HOT_SCAN} rows until the page is full or the rows end.
+     */
+    private @NotNull List<EventRow> hot(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter,
+            long cursor, int limit, boolean newestFirst) throws SQLException {
+        if (!filter.filtersItems()) {
+            return eventRepository.find(connection, sql, filter, cursor, limit, newestFirst);
+        }
+        ItemRule rule = filter.itemRule();
+        List<EventRow> out = new ArrayList<>();
+        long at = cursor;
+        while (true) {
+            List<EventRow> page = eventRepository.find(connection, sql, filter, at, HOT_SCAN, newestFirst);
+            for (EventRow row : page) {
+                if (rule.test(row.data())) {
+                    out.add(row);
+                    if (out.size() >= limit) {
+                        return out;
+                    }
+                }
+            }
+            if (page.size() < HOT_SCAN) {
+                return out;
+            }
+            at = page.getLast().id();
+        }
+    }
+
+    /** The hot events matching a filter, the item search applied to every row with a payload. */
+    private long hotCount(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter)
+            throws SQLException {
+        if (!filter.filtersItems()) {
+            return eventRepository.count(connection, sql, filter);
+        }
+        ItemRule rule = filter.itemRule();
+        long count = 0;
+        long at = 0;
+        while (true) {
+            List<EventRow> page = eventRepository.find(connection, sql, filter, at, HOT_SCAN, true);
+            for (EventRow row : page) {
+                if (rule.test(row.data())) {
+                    count++;
+                }
+            }
+            if (page.size() < HOT_SCAN) {
+                return count;
+            }
+            at = page.getLast().id();
+        }
     }
 
     /**

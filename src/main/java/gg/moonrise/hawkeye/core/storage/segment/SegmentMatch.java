@@ -1,11 +1,13 @@
 package gg.moonrise.hawkeye.core.storage.segment;
 
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
+import gg.moonrise.hawkeye.core.repository.event.ItemRule;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.LongPredicate;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The rows of some units of a segment whose columns passed an {@code EventFilter}'s column rules
@@ -84,6 +86,51 @@ public final class SegmentMatch {
     }
 
     /**
+     * How many matching rows pass an item search, when every id passes the id rules; builds no rows. A
+     * unit's payload frame is decompressed for it.
+     *
+     * @param items the item search
+     * @return the count
+     * @throws CodecException when a frame is corrupt
+     */
+    public int count(@NotNull ItemRule items) {
+        int out = 0;
+        for (int u = 0; u < scans.size(); u++) {
+            UnitScan scan = scans.get(u);
+            for (int row : matches.get(u)) {
+                if (items.test(scan.data(row))) {
+                    out++;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * How many matching rows pass an id rule and an item search; builds no rows.
+     *
+     * @param shared the segment's decoded shared frames
+     * @param idRule the rules that need the id
+     * @param items  the item search
+     * @return the count
+     * @throws CodecException when a frame is corrupt
+     */
+    public int count(@NotNull SharedColumns shared, @NotNull LongPredicate idRule, @NotNull ItemRule items) {
+        long[] ids = shared.ids();
+        int out = 0;
+        for (int u = 0; u < scans.size(); u++) {
+            UnitScan scan = scans.get(u);
+            int start = scan.start();
+            for (int row : matches.get(u)) {
+                if (idRule.test(ids[start + row]) && items.test(scan.data(row))) {
+                    out++;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
      * Builds the matching rows that also pass an id rule, with their flags. A unit's payload frame is
      * decompressed only when one of those rows has data.
      *
@@ -93,6 +140,20 @@ public final class SegmentMatch {
      * @throws CodecException when a column is corrupt
      */
     public @NotNull List<EventRow> rows(@NotNull SharedColumns shared, @NotNull LongPredicate idRule) {
+        return rows(shared, idRule, null);
+    }
+
+    /**
+     * Builds the matching rows that also pass an id rule and an item search, with their flags.
+     *
+     * @param shared the segment's decoded shared frames
+     * @param idRule the rules that need the id
+     * @param items  the item search, or {@code null} for none
+     * @return the rows, unit by unit in the order scanned, each in stored order
+     * @throws CodecException when a column is corrupt
+     */
+    public @NotNull List<EventRow> rows(@NotNull SharedColumns shared, @NotNull LongPredicate idRule,
+            @Nullable ItemRule items) {
         long[] ids = shared.ids();
         List<EventRow> out = new ArrayList<>();
         for (int u = 0; u < scans.size(); u++) {
@@ -102,7 +163,7 @@ public final class SegmentMatch {
             for (int row : matches.get(u)) {
                 int ordinal = start + row;
                 long id = ids[ordinal];
-                if (!idRule.test(id)) {
+                if (!idRule.test(id) || items != null && !items.test(scan.data(row))) {
                     continue;
                 }
                 while (flagAt < rolledBack.length && rolledBack[flagAt] < ordinal) {

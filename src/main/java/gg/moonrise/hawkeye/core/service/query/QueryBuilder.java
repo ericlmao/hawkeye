@@ -79,7 +79,8 @@ public final class QueryBuilder {
                     new TimeWindow(now - between.olderMillis(), now - between.newerMillis());
         };
         LookupQuery query = new LookupQuery(servers, area, time, parameters.actors(), parameters.excludedActors(),
-                parameters.actions(), parameters.includedTypes(), parameters.excludedTypes(), RollbackState.ANY);
+                parameters.actions(), parameters.includedTypes(), parameters.excludedTypes(), RollbackState.ANY,
+                parameters.items());
         return new BuildResult.Built(query, parameters);
     }
 

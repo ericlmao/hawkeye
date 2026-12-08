@@ -21,7 +21,11 @@ public enum QueryPrefix {
     /** {@code e:}: except these types or actors. */
     EXCLUDE("e", "exclude"),
     /** {@code s:}: which servers. */
-    SERVER("s", "server", "servers");
+    SERVER("s", "server", "servers"),
+    /** {@code name:}: items whose name contains one of these texts. */
+    NAME("name", "n", "itemname"),
+    /** {@code lore:}: items with a lore line containing one of these texts. */
+    LORE("lore", "l");
 
     private final @NotNull List<String> names;
 

@@ -12,14 +12,16 @@ import org.jetbrains.annotations.NotNull;
  *
  * @param rows    the rows, in the order they were given
  * @param segment the encoded segment
+ * @param grams   the item text trigrams of the rows, for the segment index ({@code TextGrams}; do not modify)
  */
-public record PreparedSegment(@NotNull List<EventRow> rows, @NotNull PackedSegment segment) {
+public record PreparedSegment(@NotNull List<EventRow> rows, @NotNull PackedSegment segment, long @NotNull [] grams) {
 
     /**
      * Copies the rows.
      *
      * @param rows    the rows, in the order they were given
      * @param segment the encoded segment
+     * @param grams   the item text trigrams of the rows
      */
     public PreparedSegment {
         rows = List.copyOf(rows);

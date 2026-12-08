@@ -5,9 +5,11 @@ import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.index.ActorIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.PlaceIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.SegmentIndexRepository;
+import gg.moonrise.hawkeye.core.repository.index.TextIndexRepository;
 import gg.moonrise.hawkeye.core.storage.index.ActorIndex;
 import gg.moonrise.hawkeye.core.storage.index.PlaceIndex;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
+import gg.moonrise.hawkeye.core.storage.index.TextIndex;
 import gg.moonrise.hawkeye.core.storage.index.place.PlaceChunk;
 import org.jetbrains.annotations.NotNull;
 
@@ -63,6 +65,7 @@ public final class Archives {
             int busySegments, int exactSegments) {
         return new SegmentIndex(new SegmentIndexRepository(),
                 new PlaceIndex(new PlaceIndexRepository(), segments, cache, busySegments, exactSegments),
-                new ActorIndex(new ActorIndexRepository()), segments, cache);
+                new ActorIndex(new ActorIndexRepository()),
+                new TextIndex(new TextIndexRepository(), new SegmentIndexRepository(), segments, cache), segments, cache);
     }
 }

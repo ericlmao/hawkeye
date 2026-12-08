@@ -8,10 +8,12 @@ import gg.moonrise.hawkeye.core.repository.event.ArchiveRows;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
+import gg.moonrise.hawkeye.core.repository.event.ItemRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.storage.index.SegmentContent;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
+import gg.moonrise.hawkeye.core.storage.index.TextGrams;
 import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
 import gg.moonrise.hawkeye.core.storage.index.place.SegmentPlaces;
 import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
@@ -269,7 +271,7 @@ public final class Archive {
     public @NotNull PreparedSegment prepare(@NotNull Shard shard, @NotNull List<EventRow> rows,
             @NotNull Executor executor) throws SQLException {
         List<Integer> order = shard.database().read(connection -> worldOrder(connection, shard, rows));
-        return new PreparedSegment(rows, Segments.encode(rows, order, executor));
+        return new PreparedSegment(rows, Segments.encode(rows, order, executor), TextGrams.of(rows));
     }
 
     /**
@@ -285,7 +287,7 @@ public final class Archive {
     public long store(@NotNull Connection connection, @NotNull Shard shard, @NotNull PreparedSegment prepared)
             throws SQLException {
         long id = segmentRepository.insert(connection, shard.database().sql(), prepared.segment());
-        segmentIndex.added(connection, shard, content(id, prepared.rows()));
+        segmentIndex.added(connection, shard, content(id, prepared.rows(), prepared.grams()));
         return id;
     }
 
@@ -324,6 +326,7 @@ public final class Archive {
         PriorityQueue<Long> best = new PriorityQueue<>(worstFirst);
         hot.forEach(row -> keep(best, row.id(), limit));
         List<EventRow> found = new ArrayList<>();
+        ItemRule items = filter.filtersItems() ? filter.itemRule() : null;
         SegmentPages pages = pages(connection, shard, filter, cursor, newestFirst);
         while (true) {
             List<SegmentRow> page = pages.next();
@@ -340,7 +343,7 @@ public final class Archive {
                 }
                 SegmentHeader header = header(shard, segment);
                 SharedColumns shared = shared(connection, shard, segment, header);
-                for (EventRow row : match.rows(shared, idRule(segment, header, filter, cursor, newestFirst))) {
+                for (EventRow row : match.rows(shared, idRule(segment, header, filter, cursor, newestFirst), items)) {
                     found.add(row);
                     keep(best, row.id(), limit);
                 }
@@ -379,6 +382,7 @@ public final class Archive {
             @NotNull EventFilter filter, int maxSegments) throws SQLException {
         long count = 0;
         int read = 0;
+        ItemRule items = filter.itemRule();
         SegmentPages pages = pages(connection, shard, filter, 0, true);
         while (true) {
             List<SegmentRow> page = pages.next();
@@ -393,7 +397,7 @@ public final class Archive {
                     return EventCount.atLeast(count);
                 }
                 read++;
-                count += count(connection, shard, segment, filter);
+                count += count(connection, shard, segment, filter, items);
             }
         }
     }
@@ -496,7 +500,7 @@ public final class Archive {
                     touched++;
                     continue;
                 }
-                if (!purgedWorlds.isEmpty() && count(connection, shard, segment, purged) == 0) {
+                if (!purgedWorlds.isEmpty() && count(connection, shard, segment, purged, purged.itemRule()) == 0) {
                     continue;
                 }
                 int removed = rewrite(connection, shard, segment, header, drop);
@@ -563,7 +567,7 @@ public final class Archive {
             return 0;
         }
         swap(connection, shard, segment, header, kept.isEmpty() ? null
-                : Segments.encode(kept, worldOrder(header), CALLING_THREAD), kept);
+                : Segments.encode(kept, worldOrder(header), CALLING_THREAD), kept, TextGrams.of(kept));
         return removed;
     }
 
@@ -603,26 +607,27 @@ public final class Archive {
             throws SQLException {
         SegmentHeader header = header(shard, segment);
         PackedSegment packed = Segments.encode(rows, worldOrder(header), CALLING_THREAD);
+        long[] grams = TextGrams.of(rows);
         Sql sql = shard.database().sql();
         return shard.database().transaction(connection -> {
             Optional<int[]> flags = segmentRepository.flagsForUpdate(connection, sql, segment.id());
             if (flags.isEmpty() || !Arrays.equals(flags.get(), segment.rolledBack())) {
                 return false;
             }
-            swap(connection, shard, segment, header, packed, rows);
+            swap(connection, shard, segment, header, packed, rows, grams);
             return true;
         });
     }
 
     /** Stores a segment's replacement (or none, {@code null}), deletes it and moves the segment index along. */
     private void swap(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull SegmentHeader header, @Nullable PackedSegment replacement, @NotNull List<EventRow> rows)
-            throws SQLException {
+            @NotNull SegmentHeader header, @Nullable PackedSegment replacement, @NotNull List<EventRow> rows,
+            long @NotNull [] grams) throws SQLException {
         Sql sql = shard.database().sql();
         Optional<SegmentContent> content = Optional.empty();
         if (replacement != null) {
             long id = segmentRepository.insert(connection, sql, replacement);
-            content = Optional.of(content(id, rows));
+            content = Optional.of(content(id, rows, grams));
         }
         segmentRepository.delete(connection, sql, List.of(segment.id()));
         cache.forget(shard.database(), segment.id());
@@ -668,19 +673,22 @@ public final class Archive {
 
     /**
      * How many events of a segment match a filter: column matches counted directly when the
-     * segment's ids all pass the id rules, else with ids computed for the matches (never rows).
+     * segment's ids all pass the id rules, else with ids computed for the matches (never rows). An item
+     * search reads the payloads of the matches.
      */
     private long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull EventFilter filter) throws SQLException {
+            @NotNull EventFilter filter, @NotNull ItemRule items) throws SQLException {
         SegmentMatch match = match(connection, shard, segment, filter);
         if (match.count() == 0) {
             return 0;
         }
         SegmentHeader header = header(shard, segment);
         if (idsAllPass(segment, header, filter, 0, false)) {
-            return match.count();
+            return filter.filtersItems() ? match.count(items) : match.count();
         }
-        return match.count(shared(connection, shard, segment, header), idRule(segment, header, filter, 0, false));
+        SharedColumns shared = shared(connection, shard, segment, header);
+        LongPredicate idRule = idRule(segment, header, filter, 0, false);
+        return filter.filtersItems() ? match.count(shared, idRule, items) : match.count(shared, idRule);
     }
 
     /** The id rules for a segment's rows: none when every id of the segment passes them. */
@@ -735,12 +743,12 @@ public final class Archive {
         return cache.header(shard.database(), segment.id(), segment.header());
     }
 
-    /** The places and actors of a new segment's rows, for the segment index. */
-    private static @NotNull SegmentContent content(long segment, @NotNull List<EventRow> rows) {
+    /** The places, actors and item text trigrams of a new segment's rows, for the segment index. */
+    private static @NotNull SegmentContent content(long segment, @NotNull List<EventRow> rows, long @NotNull [] grams) {
         SegmentPlaces.Builder builder = SegmentPlaces.builder(segment);
         rows.forEach(row -> builder.add(row.world(), row.position()));
         int[] actors = rows.stream().mapToInt(EventRow::actor).distinct().sorted().toArray();
-        return new SegmentContent(builder.build(), actors);
+        return new SegmentContent(builder.build(), actors, grams);
     }
 
     /**

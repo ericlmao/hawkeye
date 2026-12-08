@@ -494,7 +494,7 @@ public class ArchiveTest {
         assertLookupsMatchReference("half indexed");
 
         SegmentIndex.CatchUp rest = archive.catchUpIndex(harness.shard(), 100);
-        assertEquals(new SegmentIndex.CatchUp(4, false), rest);
+        assertEquals(new SegmentIndex.CatchUp(4 + 6, false), rest, "the last four, then the item texts of all six");
         assertEquals(packed, indexContent(), "catching up gives the rows packing gave");
         assertLookupsMatchReference("caught up");
         assertEquals(new SegmentIndex.CatchUp(0, false), archive.catchUpIndex(harness.shard(), 100));

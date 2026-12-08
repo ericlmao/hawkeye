@@ -152,14 +152,15 @@ public class MigrationsTest {
                 for (String table : List.of(t.regionSegment(), t.blockSegment(), t.actorSegment())) {
                     assertEquals(0, count(statement, "SELECT COUNT(*) FROM " + table), table + " is empty");
                 }
-                assertEquals(5, count(statement, "SELECT indexed_from FROM " + t.segmentIndex()),
+                assertEquals(5, count(statement, "SELECT indexed_from FROM " + t.segmentIndex() + " WHERE id = 1"),
                         "segments 1, 3 and 4 exist and are not indexed");
-                statement.execute("UPDATE " + t.segmentIndex() + " SET indexed_from = 2");
+                statement.execute("UPDATE " + t.segmentIndex() + " SET indexed_from = 2 WHERE id = 1");
                 for (String sql : Schema.statements(5, database.dialect(), t)) {
                     statement.execute(sql);
                 }
-                assertEquals(1, count(statement, "SELECT COUNT(*) FROM " + t.segmentIndex()), "idempotent");
-                assertEquals(2, count(statement, "SELECT indexed_from FROM " + t.segmentIndex()),
+                assertEquals(1, count(statement, "SELECT COUNT(*) FROM " + t.segmentIndex() + " WHERE id = 1"),
+                        "idempotent");
+                assertEquals(2, count(statement, "SELECT indexed_from FROM " + t.segmentIndex() + " WHERE id = 1"),
                         "running version 5 again keeps the state");
             }
             return null;
@@ -200,15 +201,52 @@ public class MigrationsTest {
     }
 
     @Test
-    public void aFreshDatabaseEndsAtVersion7IndexingFromTheFirstSegment() throws SQLException {
-        assertEquals(7, Schema.CURRENT);
-        assertEquals(new MigrationResult.Migrated(0, 7), migrate());
+    public void aFreshDatabaseEndsAtVersion8IndexingFromTheFirstSegment() throws SQLException {
+        assertEquals(8, Schema.CURRENT);
+        assertEquals(new MigrationResult.Migrated(0, 8), migrate());
         database.read(connection -> {
             try (Statement statement = connection.createStatement()) {
-                assertEquals(1, count(statement, "SELECT indexed_from FROM " + database.tables().segmentIndex()));
-                assertEquals(0, count(statement, "SELECT COUNT(*) FROM " + database.tables().importState()));
-                assertEquals(1, count(statement, "SELECT COUNT(*) FROM " + database.tables().dataMigration()));
-                assertEquals(7, Migrations.version(connection, database.tables()));
+                Tables t = database.tables();
+                assertEquals(1, count(statement, "SELECT indexed_from FROM " + t.segmentIndex() + " WHERE id = 1"));
+                assertEquals(1, count(statement, "SELECT indexed_from FROM " + t.segmentIndex() + " WHERE id = 2"));
+                assertEquals(0, count(statement, "SELECT COUNT(*) FROM " + t.importState()));
+                assertEquals(1, count(statement, "SELECT COUNT(*) FROM " + t.dataMigration()));
+                assertEquals(0, count(statement, "SELECT COUNT(*) FROM " + t.textSegment()));
+                assertEquals(8, Migrations.version(connection, database.tables()));
+            }
+            return null;
+        });
+    }
+
+    @Test
+    public void version8MarksEveryExistingSegmentAsMissingItemTextsAndKeepsThePlaceIndex() throws SQLException {
+        Tables t = database.tables();
+        database.read(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                applyUpTo(statement, 7);
+                statement.execute("INSERT INTO " + t.schemaVersion() + " VALUES (1, 7)");
+                for (int i = 0; i < 3; i++) {
+                    statement.execute("INSERT INTO " + t.segment() + " (first_id, last_id, events, header, body) "
+                            + "VALUES (1, 2, 2, x'02', x'00')");
+                }
+                statement.execute("UPDATE " + t.segmentIndex() + " SET indexed_from = 1 WHERE id = 1");
+            }
+            return null;
+        });
+        assertEquals(new MigrationResult.Migrated(7, 8), migrate());
+        database.read(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                assertEquals(1, count(statement, "SELECT indexed_from FROM " + t.segmentIndex() + " WHERE id = 1"),
+                        "the place and actor index is kept");
+                assertEquals(4, count(statement, "SELECT indexed_from FROM " + t.segmentIndex() + " WHERE id = 2"),
+                        "segments 1 to 3 have no item texts indexed");
+                statement.execute("UPDATE " + t.segmentIndex() + " SET indexed_from = 2 WHERE id = 2");
+                for (String sql : Schema.statements(8, database.dialect(), t)) {
+                    statement.execute(sql);
+                }
+                assertEquals(2, count(statement, "SELECT COUNT(*) FROM " + t.segmentIndex()), "idempotent");
+                assertEquals(2, count(statement, "SELECT indexed_from FROM " + t.segmentIndex() + " WHERE id = 2"),
+                        "running version 8 again keeps the state");
             }
             return null;
         });
@@ -226,7 +264,7 @@ public class MigrationsTest {
             }
             return null;
         });
-        assertEquals(new MigrationResult.Migrated(6, 7), migrate());
+        assertEquals(new MigrationResult.Migrated(6, Schema.CURRENT), migrate());
         database.read(connection -> {
             try (Statement statement = connection.createStatement()) {
                 assertEquals(1, count(statement, "SELECT COUNT(*) FROM " + t.event()));

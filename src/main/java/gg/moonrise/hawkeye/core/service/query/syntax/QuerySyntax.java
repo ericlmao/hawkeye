@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.file.ServerSettings;
 import gg.moonrise.hawkeye.core.service.query.catalog.TypeCatalog;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.util.text.Durations;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.time.Duration;
@@ -31,10 +32,14 @@ import org.jetbrains.annotations.NotNull;
  *   i:diamond_ore     only these blocks, items or entities
  *   e:stone,Steve     except these types or actors
  *   s:survival | s:#network
+ *   name:excalibur    items whose name contains the text (any case, without colours)
+ *   lore:"soulbound"  items with a lore line containing the text
  *   #preview #count
  * </pre>
  * Prefixes are case-insensitive and have long forms ({@code user:}, {@code time:}, {@code radius:},
- * {@code action:}, {@code include:}, {@code exclude:}, {@code server:}).
+ * {@code action:}, {@code include:}, {@code exclude:}, {@code server:}). Double quotes keep spaces and
+ * commas inside one {@code name:} or {@code lore:} value ({@code name:"king's blade"}); outside quotes a
+ * comma separates values, any of which may match.
  */
 @SpringComponent
 @RequiredArgsConstructor
@@ -56,7 +61,7 @@ public final class QuerySyntax {
      */
     public @NotNull ParseResult parse(@NotNull String input) {
         Builder builder = new Builder();
-        for (String token : input.trim().split("\\s+")) {
+        for (String token : tokens(input)) {
             if (token.isEmpty()) {
                 continue;
             }
@@ -76,6 +81,8 @@ public final class QuerySyntax {
         private final Set<String> includedTypes = new HashSet<>();
         private final Set<String> excludedTypes = new HashSet<>();
         private final Set<QueryFlag> flags = EnumSet.noneOf(QueryFlag.class);
+        private final Set<String> names = new HashSet<>();
+        private final Set<String> lore = new HashSet<>();
         private QueryParameters.TimeSpec time = new QueryParameters.TimeSpec.Any();
         private QueryParameters.RadiusSpec radius = new QueryParameters.RadiusSpec.Unspecified();
         private QueryParameters.ServerSpec servers = new QueryParameters.ServerSpec.Local();
@@ -107,6 +114,8 @@ public final class QuerySyntax {
                 case INCLUDE -> includes(values);
                 case EXCLUDE -> excludes(values);
                 case SERVER -> servers(values);
+                case NAME -> texts(value, names);
+                case LORE -> texts(value, lore);
             };
         }
 
@@ -199,6 +208,15 @@ public final class QuerySyntax {
             return Optional.empty();
         }
 
+        private @NotNull Optional<QueryError> texts(@NotNull String value, @NotNull Set<String> into) {
+            List<String> texts = quotedValues(value);
+            if (texts.isEmpty()) {
+                return error(QueryError.Kind.EMPTY_VALUE, value);
+            }
+            into.addAll(texts);
+            return Optional.empty();
+        }
+
         private @NotNull Optional<QueryError> servers(@NotNull List<String> values) {
             if (values.stream().anyMatch(value -> value.equalsIgnoreCase("#network")
                     || value.equalsIgnoreCase("#all"))) {
@@ -219,7 +237,7 @@ public final class QuerySyntax {
 
         private @NotNull QueryParameters build() {
             return new QueryParameters(actors, excludedActors, time, radius, actions, includedTypes, excludedTypes,
-                    servers, flags);
+                    servers, flags, new ItemSearch(names, lore));
         }
     }
 
@@ -229,6 +247,62 @@ public final class QuerySyntax {
             return lower.length() > 1 ? Optional.of(lower) : Optional.empty();
         }
         return PLAYER_NAME.matcher(lower).matches() ? Optional.of(lower) : Optional.empty();
+    }
+
+    /**
+     * Splits a parameter list at whitespace outside double quotes. The quotes stay in the tokens; only
+     * {@code name:} and {@code lore:} read them ({@link #quotedValues}).
+     *
+     * @param input the parameter list
+     * @return the tokens, none empty
+     */
+    public static @NotNull List<String> tokens(@NotNull String input) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder token = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (c == '"') {
+                quoted = !quoted;
+            } else if (!quoted && Character.isWhitespace(c)) {
+                if (!token.isEmpty()) {
+                    tokens.add(token.toString());
+                    token.setLength(0);
+                }
+                continue;
+            }
+            token.append(c);
+        }
+        if (!token.isEmpty()) {
+            tokens.add(token.toString());
+        }
+        return tokens;
+    }
+
+    /**
+     * The values of a {@code name:} or {@code lore:} parameter: split at commas outside double quotes, the
+     * quotes removed, each stripped; blank values are left out. An unclosed quote runs to the end.
+     *
+     * @param value the text after the prefix
+     * @return the values
+     */
+    public static @NotNull List<String> quotedValues(@NotNull String value) {
+        List<String> values = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '"') {
+                quoted = !quoted;
+            } else if (c == ',' && !quoted) {
+                values.add(current.toString());
+                current.setLength(0);
+            } else {
+                current.append(c);
+            }
+        }
+        values.add(current.toString());
+        return values.stream().map(String::strip).filter(text -> !text.isEmpty()).toList();
     }
 
     private static @NotNull List<String> values(@NotNull String value) {

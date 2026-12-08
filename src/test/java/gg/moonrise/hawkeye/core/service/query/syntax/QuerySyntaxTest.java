@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.service.query.catalog.FakeTypeCatalog;
 import gg.moonrise.hawkeye.entity.action.Action;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -61,6 +62,34 @@ public class QuerySyntaxTest {
         assertError("i:stonee", QueryError.Kind.UNKNOWN_TYPE, "stonee");
         assertError("u:", QueryError.Kind.EMPTY_VALUE, "u:");
         assertError("s:Not!Valid", QueryError.Kind.INVALID_SERVER, "Not!Valid");
+    }
+
+    @Test
+    public void readsItemNamesAndLoreWithQuotesKeepingSpacesAndCommas() {
+        QueryParameters p = parsed("u:alex name:Excalibur,\"King's  Blade\" lore:\"soul, bound\" a:+container");
+        assertEquals(Set.of("alex"), p.actors());
+        assertEquals(Set.of("excalibur", "king's  blade"), p.items().names(), "lower case, inner spaces kept");
+        assertEquals(Set.of("soul, bound"), p.items().lore(), "a comma inside quotes is part of the text");
+        assertEquals(Set.of(Action.CONTAINER_DEPOSIT, Action.VIRTUAL_DEPOSIT), p.actions());
+        assertEquals(Set.of("redblade"), parsed("itemname:\u00a7cRed\u00a7lBlade").items().names(),
+                "legacy colour codes are dropped");
+        assertEquals(Set.of("blade"), parsed("n:\"blade").items().names(), "an unclosed quote runs to the end");
+        assertEquals(Set.of("a", "b"), parsed("l:a,b").items().lore());
+        assertTrue(parsed("u:alex").items().isEmpty());
+    }
+
+    @Test
+    public void refusesAnEmptyItemText() {
+        assertError("name:\"\"", QueryError.Kind.EMPTY_VALUE, "\"\"");
+        assertError("lore:\"  \"", QueryError.Kind.EMPTY_VALUE, "\"  \"");
+        assertEquals(Set.of(","), parsed("lore:\" , \"").items().lore(), "a quoted comma is text");
+    }
+
+    @Test
+    public void splitsTokensOnlyOutsideQuotes() {
+        assertEquals(List.of("u:a", "name:\"x  y\"", "t:1h"),
+                QuerySyntax.tokens("  u:a   name:\"x  y\"\tt:1h "));
+        assertEquals(List.of("x", "y", "z"), QuerySyntax.quotedValues(" x ,\"y\",, z"));
     }
 
     private QueryParameters parsed(String input) {

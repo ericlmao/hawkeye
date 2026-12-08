@@ -2,9 +2,11 @@ package gg.moonrise.hawkeye.util.codec;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
@@ -40,6 +42,19 @@ public class QueryCodecTest {
     public void roundTripsAnOpenWindowAndEmptyFilters() {
         LookupQuery query = LookupQuery.at(new Area.Everywhere());
         assertEquals(query, QueryCodec.decode(QueryCodec.encode(query)));
+    }
+
+    @Test
+    public void anItemSearchRoundTripsUnderVersion2SoOlderServersRefuseIt() {
+        LookupQuery query = LookupQuery.at(new Area.World("w")).withActions(Set.of(Action.CONTAINER_WITHDRAW));
+        query = new LookupQuery(query.servers(), query.area(), query.time(), query.actors(), query.excludedActors(),
+                query.actions(), query.includedTypes(), query.excludedTypes(), query.rollbackState(),
+                new ItemSearch(Set.of("king's blade", "a,b=c"), Set.of("soulbound")));
+        String text = QueryCodec.encode(query);
+        assertTrue(text.startsWith("v=2\n"), text);
+        assertEquals(query, QueryCodec.decode(text));
+        assertTrue(QueryCodec.encode(LookupQuery.at(new Area.Everywhere())).startsWith("v=1\n"),
+                "a query without an item search stays readable by older servers");
     }
 
     @Test

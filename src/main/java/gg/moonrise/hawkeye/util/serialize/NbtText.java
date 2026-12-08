@@ -54,11 +54,21 @@ public final class NbtText {
         };
     }
 
-    private static @NotNull Component fromString(@NotNull String value) {
+    /**
+     * Whether a string component may hold the JSON form (items from before Minecraft 1.21.5) rather than
+     * plain text: it starts like an object, an array or a JSON string.
+     *
+     * @param value the string
+     * @return {@code true} when it is worth a strict JSON parse
+     */
+    public static boolean looksLikeJson(@NotNull String value) {
         String trimmed = value.strip();
-        boolean json = trimmed.startsWith("{") || trimmed.startsWith("[")
+        return trimmed.startsWith("{") || trimmed.startsWith("[")
                 || trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"");
-        if (json) {
+    }
+
+    private static @NotNull Component fromString(@NotNull String value) {
+        if (looksLikeJson(value)) {
             try {
                 return GsonComponentSerializer.gson().deserializeFromTree(withoutClicks(strictJson(value)));
             } catch (IOException | RuntimeException e) {
@@ -72,8 +82,12 @@ public final class NbtText {
      * Parses a whole string as strict JSON: a lenient parse would read {@code [Chapter]} as an array of an
      * unquoted string and lose the brackets of a plain page. {@code setLenient(false)} rather than Gson 2.11's
      * {@code Strictness}, which Paper 1.21.1 does not ship.
+     *
+     * @param value the text
+     * @return the JSON tree
+     * @throws IOException when the text is not one strict JSON value
      */
-    private static @NotNull JsonElement strictJson(@NotNull String value) throws IOException {
+    public static @NotNull JsonElement strictJson(@NotNull String value) throws IOException {
         JsonReader reader = new JsonReader(new StringReader(value));
         reader.setLenient(false);
         JsonElement tree = JSON.read(reader);

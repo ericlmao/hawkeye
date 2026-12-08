@@ -47,6 +47,15 @@ public final class ByteReader {
     }
 
     /**
+     * Where the next read starts, as an index into the array.
+     *
+     * @return the position
+     */
+    public int position() {
+        return offset;
+    }
+
+    /**
      * Whether bytes remain.
      *
      * @return {@code true} when the end has not been reached
