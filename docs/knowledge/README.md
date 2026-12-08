@@ -213,6 +213,11 @@ update them in the same change when you learn something durable or an entry stop
   `command.registry.CommandAliasProcessor` rewrites only strings whose first word is `Permissions.ROOT`
   (`hawkeye`); annotations name the root and subcommands without aliases, which come from
   `commands.yml`.
+- Cloud Brigadier 2.0.1 (the newest release, checked 2026-12-08) builds a non-root literal as
+  `literal(component.name())` and drops its aliases; only the root's aliases reach Paper. So
+  `hawkeye restore|rs` answers `rs` in the in-process `TestCommandManager` but a player gets
+  "Incorrect argument". `command.registry.LiteralAliasExtractor` splits every non-root literal alias
+  into a command of its own; `HawkeyeCommandTest` asserts no literal below the root keeps an alias.
 - `Placeholder.parsed` values work inside MiniMessage tag arguments (click commands);
   `Placeholder.unparsed` values do not.
 - CompletableFuture runs a dependent stage's `execute` on the thread that completes the source; an
