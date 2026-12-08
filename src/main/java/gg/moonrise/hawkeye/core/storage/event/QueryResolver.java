@@ -114,7 +114,7 @@ public final class QueryResolver {
         Set<Integer> actions = query.actions().stream().map(Action::code).collect(Collectors.toSet());
         return Optional.of(new EventFilter(query.time().minId(), query.time().maxId(), worldIds, positions, bounds,
                 Set.of(), actors, actorIds(connection, sql, query.excludedActors()), actions, types,
-                typeIds(connection, sql, query.excludedTypes()), query.rollbackState()));
+                typeIds(connection, sql, query.excludedTypes()), query.rollbackState(), query.items()));
     }
 
     private static @NotNull Set<Integer> named(@NotNull Map<Integer, WorldKey> worlds, @NotNull String name) {

@@ -14,12 +14,14 @@ import org.jetbrains.annotations.Nullable;
 public final class CountingSegmentRepository extends SegmentRepository {
 
     private final List<Long> bodyReads = new ArrayList<>();
+    private final List<Integer> rangeCounts = new ArrayList<>();
     private final List<Integer> walks = new ArrayList<>();
 
     @Override
     public @NotNull List<byte[]> readRanges(@NotNull Connection connection, @NotNull Sql sql, long segment,
             @NotNull List<ByteRange> ranges) throws SQLException {
         bodyReads.add(segment);
+        rangeCounts.add(ranges.size());
         return super.readRanges(connection, sql, segment, ranges);
     }
 
@@ -39,6 +41,17 @@ public final class CountingSegmentRepository extends SegmentRepository {
     public @NotNull List<Integer> takeWalks() {
         List<Integer> out = List.copyOf(walks);
         walks.clear();
+        return out;
+    }
+
+    /**
+     * How many byte ranges each body read since the last call asked for, in order, and forgets them.
+     *
+     * @return one count per read
+     */
+    public @NotNull List<Integer> takeRangeCounts() {
+        List<Integer> out = List.copyOf(rangeCounts);
+        rangeCounts.clear();
         return out;
     }
 

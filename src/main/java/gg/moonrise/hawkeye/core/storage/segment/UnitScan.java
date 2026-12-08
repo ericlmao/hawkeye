@@ -262,7 +262,26 @@ public final class UnitScan {
                 data(row));
     }
 
-    private byte @Nullable [] data(int row) {
+    /**
+     * Per row: whether it has a payload. Decodes the data-length column only.
+     *
+     * @return the flags (the array itself: do not modify)
+     */
+    public boolean @NotNull [] hasData() {
+        if (dataStarts == null) {
+            readDataStarts();
+        }
+        return hasData;
+    }
+
+    /**
+     * One row's payload, decompressing the unit's payload frame the first time a payload is asked for.
+     *
+     * @param row the row in the unit
+     * @return a copy of its payload, or {@code null} when it has none
+     * @throws CodecException when the frame is corrupt
+     */
+    public byte @Nullable [] data(int row) {
         if (dataStarts == null) {
             readDataStarts();
         }

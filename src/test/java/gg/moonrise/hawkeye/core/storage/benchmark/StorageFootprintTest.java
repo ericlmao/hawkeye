@@ -42,14 +42,17 @@ import org.junit.jupiter.api.io.TempDir;
  * CoreProtect's relational {@code co_block} layout (its columns and its three indexes) holding the
  * same workload. A regression guard for both formats. Measured 2026-11-16: hot 73.1, archived 6.2 (one
  * segment of 60,000 events), CoreProtect 80.3 bytes per event; random positions and types over a
- * 400-block spread are the worst case for the archive, the codec stores real history in about 1.2.
+ * 400-block spread are the worst case for the archive, the codec stores real history in about 1.2. Each side's
+ * empty schema is subtracted (every table and index takes pages before it holds a row, so a new index table
+ * would otherwise look like a per-event cost): measured 2026-12-08 at schema version 8, hot 71.7, archived 4.7,
+ * CoreProtect 79.9.
  */
 @Slf4j
 public class StorageFootprintTest {
 
     private static final int EVENTS = 60_000;
     private static final double MAX_HOT_BYTES_PER_EVENT = 80;
-    private static final double MAX_ARCHIVED_BYTES_PER_EVENT = 7.5;
+    private static final double MAX_ARCHIVED_BYTES_PER_EVENT = 5.5;
     private static final long START = EventIds.EPOCH_MILLIS + 86_400_000L * 500;
 
     @TempDir
@@ -71,6 +74,7 @@ public class StorageFootprintTest {
 
     private double[] hawkeyeBytesPerEvent(List<Sample> workload) throws SQLException {
         try (SqliteHarness harness = SqliteHarness.open(folder.resolve("hawkeye"))) {
+            long empty = size(harness.database());
             ServerNode node = harness.register("survival", "survival");
             Archive archive = Archives.create();
             EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
@@ -91,12 +95,12 @@ public class StorageFootprintTest {
                 store.write(harness.shard(), node, "survival",
                         numbered.subList(from, Math.min(numbered.size(), from + 2_000)));
             }
-            double hot = size(harness.database()) / (double) workload.size();
+            double hot = (size(harness.database()) - empty) / (double) workload.size();
             ArchiveSettings settings = new ArchiveSettings();
             while (archive.compact(harness.shard(), settings, Long.MAX_VALUE / 4) > 0) {
                 // Archive everything as the scheduled archiver would: one segment of all 60,000 events.
             }
-            double archived = size(harness.database()) / (double) workload.size();
+            double archived = (size(harness.database()) - empty) / (double) workload.size();
             return new double[] {hot, archived};
         }
     }
@@ -115,6 +119,10 @@ public class StorageFootprintTest {
                     statement.execute("CREATE INDEX block_user_index ON co_block(user,time)");
                     statement.execute("CREATE INDEX block_type_index ON co_block(type,time)");
                 }
+                return null;
+            });
+            long empty = size(database);
+            database.transaction(connection -> {
                 try (PreparedStatement insert = connection.prepareStatement(
                         "INSERT INTO co_block VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
                     for (Sample sample : workload) {
@@ -141,7 +149,7 @@ public class StorageFootprintTest {
                 }
                 return null;
             });
-            return size(database) / (double) workload.size();
+            return (size(database) - empty) / (double) workload.size();
         } finally {
             database.close();
         }

@@ -266,8 +266,14 @@ public class ActorIndexTest {
 
         assertEquals(new SegmentIndex.CatchUp(30, true), archive.catchUpIndex(harness.shard(), 30));
         assertActorLookupsMatchReference("half indexed");
-        assertEquals(new SegmentIndex.CatchUp(50, false), archive.catchUpIndex(harness.shard(), 100));
+        assertEquals(new SegmentIndex.CatchUp(50 + TextIndex.CATCH_UP_BATCH, true),
+                archive.catchUpIndex(harness.shard(), 100), "the places and actors first, then a batch of item texts");
         assertEquals(packed, actorRows(), "catching up gives the rows packing gave");
+        SegmentIndex.CatchUp texts;
+        do {
+            texts = archive.catchUpIndex(harness.shard(), 100);
+        } while (texts.more());
+        assertEquals(new SegmentIndex.CatchUp(0, false), archive.catchUpIndex(harness.shard(), 100));
         assertActorLookupsMatchReference("caught up");
     }
 

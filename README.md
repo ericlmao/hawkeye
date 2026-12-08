@@ -37,6 +37,9 @@ history, and logs that take megabytes instead of gigabytes.
 
 - **Lookups, an inspector and safe rollbacks**, with preview, restore and undo.
 - **CoreProtect's parameters** (`u: t: r: a: i: e:`) and an optional `/co` alias, so staff don't relearn anything.
+- **Find items by name or lore** (`name:excalibur`, `lore:soulbound`), including inside shulker boxes and bundles.
+  An index finds a rare name among 7 million item events in about half a second, 30 times faster than reading
+  them all.
 - **Tiny storage.** Old history is packed into compressed column segments, about 1.1 bytes per event on real
   server history.
 - **Built for networks.** Any number of servers on one database, shards, and network-wide lookups and rollbacks.
@@ -128,6 +131,8 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 | `i:` | Only these blocks, items or entities | `i:diamond_ore,chest` |
 | `e:` | Except these types or players | `e:stone,Steve` |
 | `s:` | Other servers | `s:creative`, `s:#network` |
+| `name:` | Items whose name contains a text | `name:excalibur`, `name:"King's Blade"`, `name:frost,ice` |
+| `lore:` | Items with a lore line containing a text | `lore:soulbound`, `lore:"crafted by alex"` |
 | `#preview` | Show a rollback or restore to you only | |
 | `#count` | Count matches instead of listing them (`#sum` works too) | |
 
@@ -159,9 +164,17 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
 - Pages stay stable while new events arrive, and `/he page` works for `lookup.session-minutes`. On very
   large results the first page shows totals like `160+`; page on, or use `#count`, for the exact number.
 - Hover an item in the results to see its name and enchantments, and click a written book to read it.
+- `name:` and `lore:` match any part of the text, ignoring case, colours, gradients and `§` codes, in the item
+  of an item or container event, a broken container's contents, a player inventory snapshot and the items inside
+  shulker boxes, bundles and crossbows. Quote a text with spaces or commas; `name:a,b` finds either. With both,
+  one item must match both. Combine them with anything else: `/he lookup name:excalibur a:-container t:3d` is
+  who took it out of a chest, `/he rollback name:"Event Crown" u:Griefer t:1d` puts those items back. Texts of at
+  least three letters use the item text index; shorter ones read every item. After an update from a version
+  without item searches, the archiver indexes older history in the background; searches are complete meanwhile,
+  only slower.
 - Experimental, off by default: with `experimental.dialog-lookup: true`, players get `/he lookup` and `/he near`
   as a dialog with the same lines (hover them, click a location to teleport, click a book to read it), Previous
-  and Next buttons, and a Filters form with one field per parameter. The console, the inspector and `/he page`
+  and Next buttons, and a Filters form with one field per parameter (item name and lore included). The console, the inspector and `/he page`
   keep using chat. It needs Paper 1.21.7 or newer and a 1.21.6 or newer client.
 
 ## ► What is recorded

@@ -54,6 +54,21 @@ second release in a quarter).
   it resumes after a restart and the console says when it has finished. Lookups name the kills it could not pair
   from the snapshot meanwhile. Imported CoreProtect player kills keep the victim. New `messages.yml`
   keys: `lookup.named-entity`, `entity-uuid`, `entity-max-health`.
+- Item searches: the new parameters `name:` and `lore:` find events whose item has a name, or a lore line, that
+  contains a text (`/he lookup name:excalibur`, `lore:"crafted by alex"`): any part of it, any case, ignoring
+  colours, gradients and `§` codes. They look at the item of item and container events, a broken container's
+  contents, player inventory snapshots, virtual container items and the items inside shulker boxes, bundles and
+  crossbows; `name:a,b` finds either, quotes keep spaces and commas, and with both one item must match both. They
+  work in lookups, `#count`, rollbacks, restores and network jobs (a job with an item search is refused by a
+  server too old to apply it, instead of running without it), not in purges. The archive gets a new index part
+  for them (schema version 8, new table `text_segment`): per three-letter piece of the names and lore in the
+  archive, the segments (and, where a piece is rare, the units of 16,384 events) that hold it, so a search for a
+  rare name reads only those. After the upgrade the server holding the archive lease indexes older segments in
+  the background, after the place index, a few segments a minute; searches are complete meanwhile, only slower.
+  Searches of fewer than three letters are not indexed. The lookup dialog's Filters form has two new fields (new
+  `messages.yml` keys `lookup-dialog.item-name`, `lookup-dialog.lore`), and the default help and unknown
+  parameter messages list `name:` and `lore:`. API: `LookupQuery` has a new last component `items`
+  (`ItemSearch`); its previous constructor remains, and `HawkeyeApi#parse` reads `name:` and `lore:`.
 
 ### Changed
 

@@ -31,6 +31,8 @@ public final class SegmentEncoder {
     private final int codec;
     private final Executor executor;
     private final EventRow[] rows;
+    /** Per stored row: its index in the input. */
+    private final int[] inputIndexes;
     private final int[] worldIndexes;
     private final int[] worlds;
     private final int unplaced;
@@ -59,7 +61,8 @@ public final class SegmentEncoder {
         }
         List<Keyed> keyed = new ArrayList<>(input.size());
         int unplacedRows = 0;
-        for (EventRow row : input) {
+        for (int index = 0; index < input.size(); index++) {
+            EventRow row = input.get(index);
             validate(row);
             int found = Arrays.binarySearch(sortedWorlds, row.world());
             if (found < 0) {
@@ -68,12 +71,13 @@ public final class SegmentEncoder {
             }
             boolean placed = EventOrder.byPlace(row.action());
             unplacedRows += placed ? 0 : 1;
-            keyed.add(placed ? new Keyed(row, 1, rankOfSorted[found], row.position(), row.id())
-                    : new Keyed(row, 0, 0, 0, row.id()));
+            keyed.add(placed ? new Keyed(row, 1, rankOfSorted[found], row.position(), row.id(), index)
+                    : new Keyed(row, 0, 0, 0, row.id(), index));
         }
         keyed.sort(STORED_ORDER);
         this.unplaced = unplacedRows;
         this.rows = new EventRow[keyed.size()];
+        this.inputIndexes = keyed.stream().mapToInt(Keyed::input).toArray();
         boolean[] present = new boolean[order.length];
         int[] worldRanks = new int[rows.length];
         for (int i = 0; i < rows.length; i++) {
@@ -180,7 +184,7 @@ public final class SegmentEncoder {
         SegmentHeader header = SegmentHeader.of(count, unplaced, baseSlot, lastSlot - baseSlot, worlds, nodes, actors,
                 mask, chunkWorlds, chunkBases, regions, sharedLengths, infos);
         return new PackedSegment(sortedIds[0], sortedIds[count - 1], count, header.toBytes(), body.toByteArray(),
-                rolledBack());
+                rolledBack(), rowUnits());
     }
 
     private void cut(int from, int to, boolean placed, @NotNull List<UnitParts> units, int @NotNull [] actors,
@@ -295,6 +299,17 @@ public final class SegmentEncoder {
         return Arrays.copyOf(out, size);
     }
 
+    /** Per input row: the unit it is stored in (unplaced rows are cut into units first, then placed rows). */
+    private int @NotNull [] rowUnits() {
+        int unplacedUnits = (unplaced + Segments.UNIT_ROWS - 1) / Segments.UNIT_ROWS;
+        int[] out = new int[rows.length];
+        for (int i = 0; i < rows.length; i++) {
+            out[inputIndexes[i]] = i < unplaced ? i / Segments.UNIT_ROWS
+                    : unplacedUnits + (i - unplaced) / Segments.UNIT_ROWS;
+        }
+        return out;
+    }
+
     private int @NotNull [] rolledBack() {
         return IntStream.range(0, rows.length).filter(i -> rows[i].rolledBack()).toArray();
     }
@@ -356,7 +371,7 @@ public final class SegmentEncoder {
     }
 
     /** A row with its stored-order sort key. */
-    private record Keyed(@NotNull EventRow row, int group, int worldRank, long position, long id) {
+    private record Keyed(@NotNull EventRow row, int group, int worldRank, long position, long id, int input) {
     }
 
     /** A unit's header record (frame lengths filled in later) and its frames being compressed. */

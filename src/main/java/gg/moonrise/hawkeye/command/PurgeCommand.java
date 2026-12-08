@@ -81,7 +81,8 @@ public final class PurgeCommand implements PaperCommand {
         if (!(given.time() instanceof QueryParameters.TimeSpec.Within within)
                 || !(given.servers() instanceof QueryParameters.ServerSpec.Local)
                 || !given.actors().isEmpty() || !given.excludedActors().isEmpty() || !given.actions().isEmpty()
-                || !given.includedTypes().isEmpty() || !given.excludedTypes().isEmpty() || !given.flags().isEmpty()) {
+                || !given.includedTypes().isEmpty() || !given.excludedTypes().isEmpty() || !given.flags().isEmpty()
+                || !given.items().isEmpty()) {
             return Optional.empty();
         }
         Optional<Set<String>> worlds = switch (given.radius()) {

@@ -163,7 +163,8 @@ public class LookupDialogLayoutTest {
         assertEquals("Hawkeye filters", EventLinesTest.plain(screen.title()));
         assertEquals(List.of("Leave a field empty to not filter by it. Separate several values with commas or spaces."),
                 screen.body().stream().map(EventLinesTest::plain).toList());
-        assertEquals(List.of("players", "time", "radius", "actions", "include", "exclude", "servers", "count"),
+        assertEquals(List.of("players", "time", "radius", "actions", "include", "exclude", "name", "lore", "servers",
+                "count"),
                 screen.fields().stream().map(DialogScreen.Field::key).toList());
         Map<String, String> initials = new HashMap<>();
         Map<String, Integer> lengths = new HashMap<>();
@@ -174,9 +175,9 @@ public class LookupDialogLayoutTest {
             }
         }
         assertEquals(Map.of("players", "alex", "time", "1h", "radius", "5", "actions", "-block", "include", "stone",
-                "exclude", "#tnt", "servers", "survival"), initials);
+                "exclude", "#tnt", "name", "", "lore", "", "servers", "survival"), initials);
         assertEquals(Map.of("players", 256, "time", 32, "radius", 64, "actions", 256, "include", 256, "exclude", 256,
-                "servers", 256), lengths);
+                "name", 256, "lore", 256, "servers", 256), lengths);
         DialogScreen.Field.Toggle count = assertInstanceOf(DialogScreen.Field.Toggle.class, screen.fields().getLast());
         assertFalse(count.initial());
         assertTrue(assertInstanceOf(DialogScreen.Field.Toggle.class, layout.form(List.of(),
@@ -191,7 +192,7 @@ public class LookupDialogLayoutTest {
     @Test
     public void theServersFieldNeedsTheNetworkPermission() {
         DialogScreen screen = layout.form(List.of(), FILTERS, false, actions);
-        assertEquals(List.of("players", "time", "radius", "actions", "include", "exclude", "count"),
+        assertEquals(List.of("players", "time", "radius", "actions", "include", "exclude", "name", "lore", "count"),
                 screen.fields().stream().map(DialogScreen.Field::key).toList());
     }
 
@@ -267,8 +268,9 @@ public class LookupDialogLayoutTest {
                 .map(field -> EventLinesTest.plain(field.label()))
                 .toList();
         assertEquals(List.of("Players (u:)", "Time (t:) e.g. 3d or 1h-3d", "Radius (r:) e.g. 10, 10x5, #global",
-                "Actions (a:) e.g. -block, kill", "Only these types (i:)", "Except these (e:)", "Servers (s:)",
-                "Count only (#count)"), labels);
+                "Actions (a:) e.g. -block, kill", "Only these types (i:)", "Except these (e:)",
+                "Item name contains (name:)", "Item lore contains (lore:)", "Servers (s:)", "Count only (#count)"),
+                labels);
     }
 
     private DialogScreen.Buttons.Listed listed(PageView view) {

@@ -16,7 +16,7 @@ public final class MessagesConfig {
     @Comment("Shared replies.")
     private GeneralMessages general = new GeneralMessages();
 
-    @Comment("Why a parameter list (u: t: r: a: i: e: s:) was refused.")
+    @Comment("Why a parameter list (u: t: r: a: i: e: s: name: lore:) was refused.")
     private QueryMessages query = new QueryMessages();
 
     @Comment("/hawkeye lookup, near and page.")

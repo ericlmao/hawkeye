@@ -25,6 +25,7 @@ import org.jetbrains.annotations.NotNull;
 /**
  * Opens lookups and turns their pages. Opening runs the first page and a bounded count in parallel and
  * starts the sender's session ({@link LookupSessions}): the count reads at most {@link #COUNT_SEGMENTS}
+ * ({@link #ITEM_COUNT_SEGMENTS} for an item search)
  * archive segments per shard, so a large result shows a lower bound ({@link LookupTotal.AtLeast})
  * rather than making the first page wait for the whole history. Turning to page {@code n} reads it
  * from its known start, or walks forward from the last known page when {@code n} is further, recording
@@ -44,6 +45,12 @@ public final class LookupPager {
     /** The most archive segment bodies the count of an opened lookup reads per shard. */
     public static final int COUNT_SEGMENTS = 16;
 
+    /**
+     * The same for an item search ({@code name:}, {@code lore:}): every candidate segment's payloads are read,
+     * about a hundred times a column match, so the count stops sooner and shows a lower bound ("4+").
+     */
+    public static final int ITEM_COUNT_SEGMENTS = 4;
+
     private final @NotNull LookupService lookupService;
     private final @NotNull LookupSessions sessions;
     private final @NotNull KillVictims killVictims;
@@ -58,7 +65,8 @@ public final class LookupPager {
      */
     public @NotNull CompletableFuture<PageResult> open(@NotNull CommandSender sender, @NotNull LookupQuery query,
             int pageSize) {
-        CompletableFuture<LookupOutcome> count = lookupService.count(query, COUNT_SEGMENTS);
+        CompletableFuture<LookupOutcome> count = lookupService.count(query,
+                query.items().isEmpty() ? COUNT_SEGMENTS : ITEM_COUNT_SEGMENTS);
         return lookupService.page(query, 0, pageSize)
                 .thenCombine(count, (page, total) -> opened(sender, query, pageSize, page, total))
                 .thenCompose(this::withVictims)

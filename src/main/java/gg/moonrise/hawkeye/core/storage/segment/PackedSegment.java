@@ -12,9 +12,11 @@ import org.jetbrains.annotations.NotNull;
  * @param header     the uncompressed header ({@link SegmentHeader})
  * @param body       the frames
  * @param rolledBack ascending ordinals of the rows whose input had {@code EventRow.ROLLED_BACK} set
+ * @param rowUnits   per input row, in the order the rows were given, the unit it is stored in (not stored, not
+ *                   compared: the segment index uses it while the segment is written)
  */
 public record PackedSegment(long firstId, long lastId, int events, byte @NotNull [] header, byte @NotNull [] body,
-        int @NotNull [] rolledBack) {
+        int @NotNull [] rolledBack, int @NotNull [] rowUnits) {
 
     @Override
     public boolean equals(Object other) {

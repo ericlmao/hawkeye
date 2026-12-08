@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.service.query.syntax;
 
 import gg.moonrise.hawkeye.core.service.query.QueryBuilder;
 import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import java.util.Set;
 import org.jetbrains.annotations.NotNull;
 
@@ -18,6 +19,7 @@ import org.jetbrains.annotations.NotNull;
  * @param excludedTypes  {@code e:} entries that are types, namespaced keys
  * @param servers        {@code s:}
  * @param flags          {@code #preview}, {@code #count}
+ * @param items          {@code name:} and {@code lore:}
  */
 public record QueryParameters(
         @NotNull Set<String> actors,
@@ -28,11 +30,12 @@ public record QueryParameters(
         @NotNull Set<String> includedTypes,
         @NotNull Set<String> excludedTypes,
         @NotNull ServerSpec servers,
-        @NotNull Set<QueryFlag> flags) {
+        @NotNull Set<QueryFlag> flags,
+        @NotNull ItemSearch items) {
 
     /** No parameters at all. */
     public static final QueryParameters NONE = new QueryParameters(Set.of(), Set.of(), new TimeSpec.Any(),
-            new RadiusSpec.Unspecified(), Set.of(), Set.of(), Set.of(), new ServerSpec.Local(), Set.of());
+            new RadiusSpec.Unspecified(), Set.of(), Set.of(), Set.of(), new ServerSpec.Local(), Set.of(), ItemSearch.NONE);
 
     /**
      * Copies the sets.
@@ -46,6 +49,7 @@ public record QueryParameters(
      * @param excludedTypes  excluded types
      * @param servers        the servers
      * @param flags          the flags
+     * @param items          the item search
      */
     public QueryParameters {
         actors = Set.copyOf(actors);

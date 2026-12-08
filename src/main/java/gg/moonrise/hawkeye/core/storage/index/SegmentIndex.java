@@ -20,6 +20,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -27,8 +28,10 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * The segment index (docs/architecture.md, "Segment index"): which segments a lookup has to read. Its
- * place part is the {@link PlaceIndex}, its actor part the {@link ActorIndex}; both are changed in the
- * same transactions, under the same lock, and one {@code indexed_from} covers both. It is changed in the transaction that writes or rewrites a
+ * place part is the {@link PlaceIndex}, its actor part the {@link ActorIndex}, its item text part the
+ * {@link TextIndex}; all are changed in the same transactions, under the same lock. One
+ * {@code indexed_from} covers places and actors, the text part has its own (it was added later and catches
+ * up after them). It is changed in the transaction that writes or rewrites a
  * segment, trimmed after a purge, and caught up for segments written before it existed or after it was
  * emptied ({@code indexed_from}); every change takes the state lock first. A lookup reads only the
  * segments the index names, plus every segment below {@code indexed_from}.
@@ -43,6 +46,7 @@ public final class SegmentIndex {
     private final @NotNull SegmentIndexRepository state;
     private final @NotNull PlaceIndex places;
     private final @NotNull ActorIndex actors;
+    private final @NotNull TextIndex texts;
     private final @NotNull SegmentRepository segments;
     private final @NotNull SegmentCache cache;
 
@@ -100,16 +104,19 @@ public final class SegmentIndex {
         state.lockIndexedFrom(connection, sql);
         long oldest = segments.oldestSegmentId(connection, sql);
         long bound = oldest == 0 ? Long.MAX_VALUE : oldest;
-        return places.trim(connection, sql, bound) + actors.trim(connection, sql, bound);
+        return places.trim(connection, sql, bound) + actors.trim(connection, sql, bound)
+                + texts.trim(connection, sql, bound);
     }
 
     /**
      * Indexes up to some of the segments below {@code indexed_from}, newest first, a batch per
-     * transaction, lowering {@code indexed_from} with each batch.
+     * transaction, lowering {@code indexed_from} with each batch. Once the places and actors of every
+     * segment are indexed and budget is left, the item text part catches up too, at most
+     * {@link TextIndex#CATCH_UP_BATCH} segments per call (each needs its payloads decoded).
      *
      * @param shard       the shard
      * @param maxSegments the most segments to index
-     * @return how many were indexed and whether more are missing
+     * @return how many were indexed (by either part) and whether more are missing from either
      * @throws SQLException when reading or writing fails
      */
     public @NotNull CatchUp catchUp(@NotNull Shard shard, int maxSegments) throws SQLException {
@@ -123,7 +130,11 @@ public final class SegmentIndex {
             }
             done += indexed;
         }
-        boolean more = database.read(connection -> missing(connection, database.sql()));
+        boolean placesMissing = database.read(connection -> missing(connection, database.sql()));
+        if (!placesMissing && done < maxSegments) {
+            done += texts.catchUp(shard, Math.min(TextIndex.CATCH_UP_BATCH, maxSegments - done));
+        }
+        boolean more = placesMissing || database.read(connection -> texts.missing(connection, database.sql()));
         return new CatchUp(done, more);
     }
 
@@ -131,8 +142,9 @@ public final class SegmentIndex {
      * The segments a lookup has to read: those the index names for the filter, plus every segment below
      * {@code indexed_from}. The place part narrows a filter with an area of at most
      * {@link PlaceIndex#MAX_AREA_CHUNKS} chunks, the actor part one listing 1 to
-     * {@link ActorIndex#MAX_ACTORS} actors; when both do, the plan is what both name. Empty when neither
-     * does: then every candidate's header decides.
+     * {@link ActorIndex#MAX_ACTORS} actors, the text part an item search of needles of at least three
+     * characters; when several do, the plan is what all of them name. Empty when none does: then every
+     * candidate's header decides.
      *
      * @param connection a connection
      * @param shard      the shard
@@ -141,6 +153,53 @@ public final class SegmentIndex {
      * @throws SQLException when reading fails
      */
     public @NotNull Optional<IdRuns> plan(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter) throws SQLException {
+        return readPlan(connection, shard, filter).segments();
+    }
+
+    /**
+     * {@link #plan}, with the units of some segments: where the item text part knows that a search's
+     * trigrams are in only a few units of a segment, only those can hold a match.
+     *
+     * @param connection a connection
+     * @param shard      the shard
+     * @param filter     the filter
+     * @return the plan
+     * @throws SQLException when reading fails
+     */
+    public @NotNull ReadPlan readPlan(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter) throws SQLException {
+        Optional<IdRuns> byPlaceOrActor = placeOrActorPlan(connection, shard, filter);
+        Optional<TextIndex.Plan> byText = textPlan(connection, shard, filter);
+        if (byText.isEmpty()) {
+            return byPlaceOrActor.map(ids -> ReadPlan.of(ids, Map.of())).orElseGet(ReadPlan::everything);
+        }
+        IdRuns segments = byPlaceOrActor.isPresent() ? byPlaceOrActor.get().intersect(byText.get().segments())
+                : byText.get().segments();
+        return ReadPlan.of(segments, byText.get().units());
+    }
+
+    /** The text part's plan plus every segment below its own {@code indexed_from}; empty when it does not apply. */
+    private @NotNull Optional<TextIndex.Plan> textPlan(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter) throws SQLException {
+        if (!texts.applies(filter)) {
+            return Optional.empty();
+        }
+        Sql sql = shard.database().sql();
+        // Read before the rows: catching up only adds rows for segments below this value.
+        Optional<Long> indexedFrom = state.textIndexedFrom(connection, sql);
+        if (indexedFrom.isEmpty()) {
+            return Optional.empty();
+        }
+        TextIndex.Plan plan = texts.plan(connection, sql, filter);
+        if (indexedFrom.get() > 1) {
+            plan.segments().addAll(IdRuns.range(0, indexedFrom.get() - 1));
+        }
+        return Optional.of(plan);
+    }
+
+    /** The place and actor parts' plan; empty when neither applies. */
+    private @NotNull Optional<IdRuns> placeOrActorPlan(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull EventFilter filter) throws SQLException {
         Optional<NavigableMap<ChunkRef, Boolean>> chunks = places.chunks(filter);
         boolean byActor = actors.applies(filter);
@@ -179,7 +238,8 @@ public final class SegmentIndex {
         List<SegmentContent> added = new ArrayList<>(ids.size());
         for (SegmentRow segment : segments.rows(connection, sql, ids)) {
             SegmentHeader header = cache.header(shard.database(), segment.id(), segment.header());
-            added.add(new SegmentContent(placesOf(connection, shard, segment.id(), header), header.actorIds()));
+            added.add(new SegmentContent(placesOf(connection, shard, segment.id(), header), header.actorIds(),
+                    SegmentTexts.NONE));
         }
         apply(connection, shard, added, Optional.empty());
         state.setIndexedFrom(connection, sql, ids.getLast());
@@ -191,13 +251,15 @@ public final class SegmentIndex {
         return indexedFrom.isPresent() && !segments.idsBelow(connection, sql, indexedFrom.get(), 1).isEmpty();
     }
 
-    /** Both parts' write path, under the state lock the caller holds. */
+    /** Every part's write path, under the state lock the caller holds. */
     private void apply(@NotNull Connection connection, @NotNull Shard shard, @NotNull List<SegmentContent> added,
             @NotNull Optional<RemovedSegment> removal) throws SQLException {
         Sql sql = shard.database().sql();
         long oldest = segments.oldestSegmentId(connection, sql);
         places.apply(connection, shard, added.stream().map(SegmentContent::places).toList(), removal, oldest);
         actors.apply(connection, sql, added, removal, oldest);
+        // Catch-up contents of the place part carry no trigrams: the text part catches up on its own.
+        texts.apply(connection, sql, added, oldest);
     }
 
     /** The places of a stored segment's rows, from its units' positions (nothing else is decoded). */

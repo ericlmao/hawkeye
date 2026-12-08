@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.repository.event;
 
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
@@ -11,6 +12,10 @@ import org.jetbrains.annotations.NotNull;
  * A query with every name resolved to dictionary ids, ready to become SQL. Empty sets mean "no
  * filter". When {@code positions} is not empty it replaces {@code worlds} as the area condition, and
  * {@code bounds} trims the chunk-aligned ranges to the exact block box.
+ *
+ * <p>The item search ({@code items}) is the one rule SQL cannot apply: it needs the item NBT inside a
+ * row's payload. The SQL keeps only rows with a payload for it, and a reader applies it to the rows the
+ * other rules kept ({@link #itemRule()}); {@link #matches} does not include it.
  *
  * @param minId          the smallest id (the time window's start)
  * @param maxId          the largest id (the time window's end)
@@ -24,6 +29,7 @@ import org.jetbrains.annotations.NotNull;
  * @param types          subject type ids to keep
  * @param excludedTypes  subject type ids to drop
  * @param rollbackState  the rolled-back flag filter
+ * @param items          the item search, or {@link ItemSearch#NONE}
  */
 public record EventFilter(
         long minId,
@@ -37,7 +43,8 @@ public record EventFilter(
         @NotNull Set<Integer> actions,
         @NotNull Set<Integer> types,
         @NotNull Set<Integer> excludedTypes,
-        @NotNull RollbackState rollbackState) {
+        @NotNull RollbackState rollbackState,
+        @NotNull ItemSearch items) {
 
     /**
      * Copies the collections.
@@ -54,6 +61,7 @@ public record EventFilter(
      * @param types          type ids
      * @param excludedTypes  excluded type ids
      * @param rollbackState  the flag filter
+     * @param items          the item search
      */
     public EventFilter {
         worlds = Set.copyOf(worlds);
@@ -64,6 +72,30 @@ public record EventFilter(
         actions = Set.copyOf(actions);
         types = Set.copyOf(types);
         excludedTypes = Set.copyOf(excludedTypes);
+    }
+
+    /**
+     * A filter without an item search.
+     *
+     * @param minId          the smallest id
+     * @param maxId          the largest id
+     * @param worlds         world ids
+     * @param positions      position ranges
+     * @param bounds         exact box bounds
+     * @param nodes          node ids
+     * @param actors         actor ids
+     * @param excludedActors excluded actor ids
+     * @param actions        action codes
+     * @param types          type ids
+     * @param excludedTypes  excluded type ids
+     * @param rollbackState  the flag filter
+     */
+    public EventFilter(long minId, long maxId, @NotNull Set<Integer> worlds, @NotNull List<WorldRange> positions,
+            @NotNull Bounds bounds, @NotNull Set<Integer> nodes, @NotNull Set<Integer> actors,
+            @NotNull Set<Integer> excludedActors, @NotNull Set<Integer> actions, @NotNull Set<Integer> types,
+            @NotNull Set<Integer> excludedTypes, @NotNull RollbackState rollbackState) {
+        this(minId, maxId, worlds, positions, bounds, nodes, actors, excludedActors, actions, types, excludedTypes,
+                rollbackState, ItemSearch.NONE);
     }
 
     /**
@@ -220,6 +252,26 @@ public record EventFilter(
      */
     public boolean filtersTypes() {
         return !types.isEmpty() || !excludedTypes.isEmpty();
+    }
+
+    /**
+     * Whether the item search can drop a row: then only rows with a payload can match, and each needs
+     * {@link #itemRule()}.
+     *
+     * @return {@code true} when there is an item search
+     */
+    public boolean filtersItems() {
+        return !items.isEmpty();
+    }
+
+    /**
+     * The item search as a rule over payloads, for one read (it remembers the answers for payloads it
+     * has seen; not thread-safe).
+     *
+     * @return the rule
+     */
+    public @NotNull ItemRule itemRule() {
+        return new ItemRule(items);
     }
 
     /**

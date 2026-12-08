@@ -18,6 +18,7 @@ import org.jetbrains.annotations.NotNull;
  * @param includedTypes  namespaced materials or entity types to keep ({@code minecraft:stone})
  * @param excludedTypes  namespaced materials or entity types to drop
  * @param rollbackState  which events by their rolled-back flag
+ * @param items          the item search ({@code name:}, {@code lore:}), or {@link ItemSearch#NONE}
  */
 public record LookupQuery(
         @NotNull ServerScope servers,
@@ -28,7 +29,8 @@ public record LookupQuery(
         @NotNull Set<Action> actions,
         @NotNull Set<String> includedTypes,
         @NotNull Set<String> excludedTypes,
-        @NotNull RollbackState rollbackState) {
+        @NotNull RollbackState rollbackState,
+        @NotNull ItemSearch items) {
 
     /**
      * Copies the sets.
@@ -42,6 +44,7 @@ public record LookupQuery(
      * @param includedTypes  types to keep
      * @param excludedTypes  types to drop
      * @param rollbackState  which events by their flag
+     * @param items          the item search
      */
     public LookupQuery {
         actors = Set.copyOf(actors);
@@ -49,6 +52,27 @@ public record LookupQuery(
         actions = actions.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(actions));
         includedTypes = Set.copyOf(includedTypes);
         excludedTypes = Set.copyOf(excludedTypes);
+    }
+
+    /**
+     * A query without an item search.
+     *
+     * @param servers        which servers' events
+     * @param area           where
+     * @param time           when
+     * @param actors         who
+     * @param excludedActors who not
+     * @param actions        what happened
+     * @param includedTypes  types to keep
+     * @param excludedTypes  types to drop
+     * @param rollbackState  which events by their flag
+     */
+    public LookupQuery(@NotNull ServerScope servers, @NotNull Area area, @NotNull TimeWindow time,
+            @NotNull Set<String> actors, @NotNull Set<String> excludedActors, @NotNull Set<Action> actions,
+            @NotNull Set<String> includedTypes, @NotNull Set<String> excludedTypes,
+            @NotNull RollbackState rollbackState) {
+        this(servers, area, time, actors, excludedActors, actions, includedTypes, excludedTypes, rollbackState,
+                ItemSearch.NONE);
     }
 
     /**
@@ -70,7 +94,7 @@ public record LookupQuery(
      */
     public @NotNull LookupQuery withRollbackState(@NotNull RollbackState state) {
         return new LookupQuery(servers, area, time, actors, excludedActors, actions, includedTypes, excludedTypes,
-                state);
+                state, items);
     }
 
     /**
@@ -81,7 +105,7 @@ public record LookupQuery(
      */
     public @NotNull LookupQuery withActions(@NotNull Set<Action> filter) {
         return new LookupQuery(servers, area, time, actors, excludedActors, filter, includedTypes, excludedTypes,
-                rollbackState);
+                rollbackState, items);
     }
 
     /**
@@ -92,6 +116,6 @@ public record LookupQuery(
      */
     public @NotNull LookupQuery withTime(@NotNull TimeWindow window) {
         return new LookupQuery(servers, area, window, actors, excludedActors, actions, includedTypes, excludedTypes,
-                rollbackState);
+                rollbackState, items);
     }
 }

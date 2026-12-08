@@ -7,18 +7,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
+import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.serialize.ItemDetailsTest;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.bukkit.World;
@@ -137,6 +144,27 @@ public class LookupPagerTest {
     }
 
     @Test
+    public void anItemSearchCountsFewerSegmentsWhenALookupOpens() throws Exception {
+        EventRecorder recorder = TestPlugins.bean(EventRecorder.class);
+        Payload payload = new Payload.Item(ItemDetailsTest.item("minecraft:diamond_sword",
+                ItemDetailsTest.compound("minecraft:custom_name", ItemDetailsTest.str("Excalibur"))));
+        for (int x = 0; x < 100; x++) {
+            recorder.record(Action.CONTAINER_DEPOSIT, Actors.NATURE, world, x, 64, 0, "minecraft:diamond_sword", null,
+                    1, payload);
+        }
+        archiveRecorded(100);
+        LookupQuery query = new LookupQuery(EVERYWHERE.servers(), EVERYWHERE.area(), EVERYWHERE.time(), Set.of(),
+                Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY, new ItemSearch(Set.of("calibur"), Set.of()));
+
+        PageView first = shown(pager.open(console, query, 4));
+
+        assertEquals(new LookupTotal.AtLeast(5L * LookupPager.ITEM_COUNT_SEGMENTS), first.total());
+        assertEquals(List.of(99, 98, 97, 96), first.events().stream().map(StoredEvent::x).toList());
+        assertEquals(new LookupOutcome.Count(100, true, List.of()),
+                TestPlugins.bean(LookupService.class).count(query).get(20, TimeUnit.SECONDS), "#count stays exact");
+    }
+
+    @Test
     public void pagingPastALowerBoundWalksOnAndEndsWhereTheRowsDo() throws Exception {
         archiveInSegmentsOfFive(100);
         shown(pager.open(console, EVERYWHERE, 4));
@@ -199,6 +227,11 @@ public class LookupPagerTest {
     /** Records {@code count} breaks and packs them all into archive segments of five events. */
     private void archiveInSegmentsOfFive(int count) throws Exception {
         LookupFixtures.breaks(Actors.NATURE, world, count);
+        archiveRecorded(count);
+    }
+
+    /** Packs the events recorded so far in segments of five. */
+    private void archiveRecorded(int count) throws Exception {
         TestPlugins.flush();
         Shard home = TestPlugins.awaitStorage().home();
         Archive archive = TestPlugins.bean(Archive.class);

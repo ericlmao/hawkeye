@@ -128,7 +128,17 @@ public record Tables(@NotNull String prefix) {
     }
 
     /**
-     * The segment index's one-row state ({@code indexed_from}).
+     * The segment index of item texts: per name or lore trigram, the segments whose items hold it.
+     *
+     * @return the name
+     */
+    public @NotNull String textSegment() {
+        return prefix + "text_segment";
+    }
+
+    /**
+     * The segment index's state: row 1 holds {@code indexed_from} of the places and actors, row 2 that of
+     * the item texts.
      *
      * @return the name
      */

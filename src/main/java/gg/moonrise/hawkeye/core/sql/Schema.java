@@ -12,7 +12,7 @@ import org.jetbrains.annotations.NotNull;
 public final class Schema {
 
     /** The schema version this build writes. */
-    public static final int CURRENT = 7;
+    public static final int CURRENT = 8;
 
     /** The {@code data_migration} row of the kill victim migration (version 7). */
     public static final String KILL_VICTIMS = "kill-victims";
@@ -64,6 +64,11 @@ public final class Schema {
                 case SQLITE -> sqliteV7(tables);
                 case MYSQL -> mysqlV7(tables);
                 case POSTGRESQL -> postgresV7(tables);
+            };
+            case 8 -> switch (dialect) {
+                case SQLITE -> sqliteV8(tables);
+                case MYSQL -> mysqlV8(tables);
+                case POSTGRESQL -> postgresV8(tables);
             };
             default -> throw new IllegalArgumentException("unknown schema version " + version);
         };
@@ -415,5 +420,39 @@ public final class Schema {
                         + "phase INTEGER NOT NULL, bound BIGINT NOT NULL, next_segment BIGINT NOT NULL)",
                 "INSERT INTO " + t.dataMigration() + " (name, phase, bound, next_segment) VALUES ('" + KILL_VICTIMS
                         + "', 0, 0, 0) ON CONFLICT (name) DO NOTHING");
+    }
+
+    /**
+     * Version 8: the item text part of the segment index. {@code text_segment} holds, per trigram of the item
+     * names and lore in the archive ({@code util.text.SearchText}), the ids of the segments holding it, and row
+     * 2 of {@code segment_index} says from which segment id on every segment is in it. Every segment that
+     * exists is below that value, so the archiver indexes it (core.storage.index.TextIndex).
+     */
+    private static @NotNull List<String> sqliteV8(@NotNull Tables t) {
+        return List.of(
+                "CREATE TABLE IF NOT EXISTS " + t.textSegment() + " (gram INTEGER PRIMARY KEY, "
+                        + "newest INTEGER NOT NULL, body BLOB NOT NULL)",
+                "CREATE INDEX IF NOT EXISTS " + t.textSegment() + "_newest ON " + t.textSegment() + " (newest)",
+                "INSERT OR IGNORE INTO " + t.segmentIndex() + " (id, indexed_from) SELECT 2, COALESCE(MAX(id), 0) + 1 "
+                        + "FROM " + t.segment());
+    }
+
+    private static @NotNull List<String> mysqlV8(@NotNull Tables t) {
+        String options = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin";
+        return List.of(
+                "CREATE TABLE IF NOT EXISTS " + t.textSegment() + " (gram BIGINT NOT NULL PRIMARY KEY, "
+                        + "newest BIGINT NOT NULL, body MEDIUMBLOB NOT NULL, "
+                        + "KEY " + t.textSegment() + "_newest (newest))" + options,
+                "INSERT INTO " + t.segmentIndex() + " (id, indexed_from) SELECT 2, COALESCE(MAX(id), 0) + 1 FROM "
+                        + t.segment() + " ON DUPLICATE KEY UPDATE indexed_from = " + t.segmentIndex() + ".indexed_from");
+    }
+
+    private static @NotNull List<String> postgresV8(@NotNull Tables t) {
+        return List.of(
+                "CREATE TABLE IF NOT EXISTS " + t.textSegment() + " (gram BIGINT PRIMARY KEY, "
+                        + "newest BIGINT NOT NULL, body BYTEA NOT NULL)",
+                "CREATE INDEX IF NOT EXISTS " + t.textSegment() + "_newest ON " + t.textSegment() + " (newest)",
+                "INSERT INTO " + t.segmentIndex() + " (id, indexed_from) SELECT 2, COALESCE(MAX(id), 0) + 1 FROM "
+                        + t.segment() + " ON CONFLICT (id) DO NOTHING");
     }
 }

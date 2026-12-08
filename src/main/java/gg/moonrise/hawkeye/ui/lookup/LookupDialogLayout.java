@@ -115,6 +115,8 @@ public record LookupDialogLayout(@NotNull LookupDialogMessages messages, @NotNul
         fields.add(text(LookupFilters.ACTIONS, messages.getActions(), filters.actions(), LIST_LENGTH));
         fields.add(text(LookupFilters.INCLUDE, messages.getInclude(), filters.include(), LIST_LENGTH));
         fields.add(text(LookupFilters.EXCLUDE, messages.getExclude(), filters.exclude(), LIST_LENGTH));
+        fields.add(text(LookupFilters.NAME, messages.getItemName(), filters.name(), LIST_LENGTH));
+        fields.add(text(LookupFilters.LORE, messages.getLore(), filters.lore(), LIST_LENGTH));
         if (network) {
             fields.add(text(LookupFilters.SERVERS, messages.getServers(), filters.servers(), LIST_LENGTH));
         }

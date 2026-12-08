@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.ui.lookup;
 
 import gg.moonrise.hawkeye.core.service.query.syntax.QueryFlag;
 import gg.moonrise.hawkeye.core.service.query.syntax.QueryPrefix;
+import gg.moonrise.hawkeye.core.service.query.syntax.QuerySyntax;
 import gg.moonrise.hawkeye.ui.dialog.DialogAnswers;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -14,9 +15,10 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * What the lookup dialog's filter form holds: one text per parameter prefix and the {@code #count} switch. It
- * turns a typed parameter list into fields and the fields back into a parameter list. No field ever holds
- * whitespace (list fields are joined by commas, time and radius lose theirs), so one field cannot add a
- * second parameter to the list.
+ * turns a typed parameter list into fields and the fields back into a parameter list. No field but the item
+ * name and lore ever holds whitespace (list fields are joined by commas, time and radius lose theirs), and
+ * those two never hold a double quote and are quoted when they have spaces, so one field cannot add a second
+ * parameter to the list.
  *
  * @param players {@code u:} values, comma separated
  * @param time    the {@code t:} value
@@ -26,10 +28,12 @@ import org.jetbrains.annotations.NotNull;
  * @param exclude {@code e:} values, comma separated
  * @param servers {@code s:} values, comma separated
  * @param count   whether {@code #count} is set
+ * @param name    the {@code name:} value as written (commas separate texts; quotes keep spaces and commas)
+ * @param lore    the {@code lore:} value as written
  */
 public record LookupFilters(@NotNull String players, @NotNull String time, @NotNull String radius,
         @NotNull String actions, @NotNull String include, @NotNull String exclude, @NotNull String servers,
-        boolean count) {
+        boolean count, @NotNull String name, @NotNull String lore) {
 
     /** The dialog field key of {@link #players()}. */
     public static final String PLAYERS = "players";
@@ -45,12 +49,17 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
     public static final String EXCLUDE = "exclude";
     /** The dialog field key of {@link #servers()}. */
     public static final String SERVERS = "servers";
+    /** The dialog field key of {@link #name()}. */
+    public static final String NAME = "name";
+    /** The dialog field key of {@link #lore()}. */
+    public static final String LORE = "lore";
     /** The dialog field key of {@link #count()}. */
     public static final String COUNT = "count";
 
     /** What separates list values. Declared before {@link #NONE}, whose constructor uses it. */
     private static final Pattern LIST_SEPARATOR = Pattern.compile("[\\s,]+");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final String QUOTE = "\"";
 
     /** No filter at all. */
     public static final LookupFilters NONE = new LookupFilters("", "", "", "", "", "", "", false);
@@ -64,10 +73,31 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         include = list(include);
         exclude = list(exclude);
         servers = list(servers);
+        name = text(name);
+        lore = text(lore);
     }
 
     /**
-     * The fields of a typed parameter list. Repeated {@code u:}, {@code a:}, {@code i:} and {@code e:} add up;
+     * Fields without an item search.
+     *
+     * @param players {@code u:} values
+     * @param time    the {@code t:} value
+     * @param radius  the {@code r:} value
+     * @param actions {@code a:} values
+     * @param include {@code i:} values
+     * @param exclude {@code e:} values
+     * @param servers {@code s:} values
+     * @param count   whether {@code #count} is set
+     */
+    public LookupFilters(@NotNull String players, @NotNull String time, @NotNull String radius,
+            @NotNull String actions, @NotNull String include, @NotNull String exclude, @NotNull String servers,
+            boolean count) {
+        this(players, time, radius, actions, include, exclude, servers, count, "", "");
+    }
+
+    /**
+     * The fields of a typed parameter list. Repeated {@code u:}, {@code a:}, {@code i:}, {@code e:},
+     * {@code name:} and {@code lore:} add up;
      * for {@code t:}, {@code r:} and {@code s:} the last one counts, as in the query syntax. Flags other than
      * {@code #count} and tokens that are no parameter are left out.
      *
@@ -76,7 +106,7 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
      */
     public static @NotNull LookupFilters of(@NotNull String parameters) {
         Fields fields = new Fields();
-        for (String token : WHITESPACE.split(parameters.strip())) {
+        for (String token : QuerySyntax.tokens(parameters)) {
             fields.accept(token);
         }
         return fields.build();
@@ -91,7 +121,7 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
     public static @NotNull LookupFilters of(@NotNull DialogAnswers answers) {
         return new LookupFilters(answers.text(PLAYERS), answers.text(TIME), answers.text(RADIUS),
                 answers.text(ACTIONS), answers.text(INCLUDE), answers.text(EXCLUDE), answers.text(SERVERS),
-                answers.toggle(COUNT));
+                answers.toggle(COUNT), answers.text(NAME), answers.text(LORE));
     }
 
     /**
@@ -109,6 +139,8 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         add(tokens, QueryPrefix.INCLUDE, include);
         add(tokens, QueryPrefix.EXCLUDE, exclude);
         add(tokens, QueryPrefix.SERVER, servers);
+        add(tokens, QueryPrefix.NAME, quoted(name));
+        add(tokens, QueryPrefix.LORE, quoted(lore));
         if (count) {
             tokens.add(QueryFlag.COUNT.token());
         }
@@ -127,6 +159,31 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
                 .collect(Collectors.joining(","));
     }
 
+    /** An item text as typed: stripped; quotes kept only when balanced, so a field cannot open one. */
+    private static @NotNull String text(@NotNull String value) {
+        String stripped = Objects.requireNonNull(value, "value").strip();
+        long quotes = stripped.chars().filter(c -> c == '"').count();
+        return quotes % 2 == 0 ? stripped : stripped.replace(QUOTE, "");
+    }
+
+    /**
+     * An item text in a parameter: as written when no whitespace is outside quotes, else every quote removed
+     * and the whole text quoted, so it stays one token.
+     */
+    private static @NotNull String quoted(@NotNull String value) {
+        boolean inside = false;
+        boolean spaced = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '"') {
+                inside = !inside;
+            } else if (!inside && Character.isWhitespace(c)) {
+                spaced = true;
+            }
+        }
+        return spaced ? QUOTE + value.replace(QUOTE, "") + QUOTE : value;
+    }
+
     private static @NotNull String compact(@NotNull String value) {
         return WHITESPACE.matcher(Objects.requireNonNull(value, "value")).replaceAll("");
     }
@@ -141,6 +198,8 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         private String include = "";
         private String exclude = "";
         private String servers = "";
+        private String name = "";
+        private String lore = "";
         private boolean count;
 
         private void accept(@NotNull String token) {
@@ -166,6 +225,8 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
                 case INCLUDE -> include = join(include, value);
                 case EXCLUDE -> exclude = join(exclude, value);
                 case SERVER -> servers = value;
+                case NAME -> name = join(name, value);
+                case LORE -> lore = join(lore, value);
             }
         }
 
@@ -174,7 +235,7 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         }
 
         private @NotNull LookupFilters build() {
-            return new LookupFilters(players, time, radius, actions, include, exclude, servers, count);
+            return new LookupFilters(players, time, radius, actions, include, exclude, servers, count, name, lore);
         }
     }
 }

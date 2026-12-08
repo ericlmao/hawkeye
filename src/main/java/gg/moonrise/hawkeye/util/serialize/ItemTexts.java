@@ -1,0 +1,473 @@
+package gg.moonrise.hawkeye.util.serialize;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import gg.moonrise.hawkeye.util.codec.binary.CodecException;
+import gg.moonrise.hawkeye.util.nbt.NbtGzip;
+import gg.moonrise.hawkeye.util.nbt.NbtTag;
+import gg.moonrise.hawkeye.util.text.SearchText;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * The names and lore of a stored item and of the items inside it, read straight from its NBT bytes for item
+ * searches ({@code name:}, {@code lore:}). A search reads thousands of items per segment, so this walks the
+ * bytes once without building a tag tree: it skips every entry it does not need and decodes only the
+ * strings of the components it reads.
+ *
+ * <p>Read from the item's {@code components} (the raw NBT of {@code ItemStack#serializeAsBytes},
+ * {@link ItemBytes}): {@code minecraft:custom_name} and {@code minecraft:item_name} (names),
+ * {@code minecraft:lore} (one line per element), and the items inside {@code minecraft:container} (shulker
+ * boxes), {@code minecraft:bundle_contents} and {@code minecraft:charged_projectiles}. A text component is a
+ * string (plain text from Minecraft 1.21.5, the JSON form before), a list (the elements in order) or a
+ * compound ({@code text}, then {@code extra}); its plain text is what the search sees, normalized
+ * ({@link SearchText#normalize}). Malformed bytes end the walk: what was read before is kept, nothing is
+ * thrown.
+ *
+ * <p>An instance remembers the plain text of the string components it has read (at most
+ * {@link #REMEMBERED} of them): one search reads the same names and lore lines over and over, in items whose
+ * other components differ, and reading the JSON form of a line costs more than the rest of the item. An
+ * instance is for one thread; {@link #of(byte[])} reads with a fresh one.
+ */
+public final class ItemTexts {
+
+    /** String components whose plain text an instance remembers. */
+    public static final int REMEMBERED = 16_384;
+
+    /** Nested items (a shulker box in a bundle ...) and text components are followed this deep. */
+    public static final int MAX_DEPTH = 64;
+
+    private static final byte[] COMPONENTS = ascii("components");
+    private static final byte[] CUSTOM_NAME = ascii("minecraft:custom_name");
+    private static final byte[] ITEM_NAME = ascii("minecraft:item_name");
+    private static final byte[] LORE = ascii("minecraft:lore");
+    private static final byte[] CONTAINER = ascii("minecraft:container");
+    private static final byte[] BUNDLE = ascii("minecraft:bundle_contents");
+    private static final byte[] PROJECTILES = ascii("minecraft:charged_projectiles");
+    private static final byte[] ITEM = ascii("item");
+    private static final byte[] TEXT = ascii("text");
+    private static final byte[] EXTRA = ascii("extra");
+    /** A heterogeneous NBT list wraps each element that is not a compound under this key. */
+    private static final byte[] WRAPPED = new byte[0];
+
+    private final Map<String, String> plainTexts = new HashMap<>();
+
+    /** A reader that remembers the string components it reads (not thread-safe). */
+    public ItemTexts() {
+    }
+
+    /**
+     * The texts of an item and the items inside it.
+     *
+     * @param bytes raw or gzip item NBT
+     * @return one entry per item that has a name or lore, the outer item first; empty when none has
+     */
+    public static @NotNull List<ItemText> of(byte @NotNull [] bytes) {
+        return new ItemTexts().read(bytes, 0, bytes.length);
+    }
+
+    /**
+     * The texts of an item stored in a slice of an array.
+     *
+     * @param bytes  the array
+     * @param offset where the item's raw or gzip NBT starts
+     * @param length its length
+     * @return one entry per item that has a name or lore, the outer item first; empty when none has
+     */
+    public static @NotNull List<ItemText> of(byte @NotNull [] bytes, int offset, int length) {
+        return new ItemTexts().read(bytes, offset, length);
+    }
+
+    /**
+     * The texts of an item stored in a slice of an array, remembering its string components for later reads.
+     *
+     * @param bytes  the array
+     * @param offset where the item's raw or gzip NBT starts
+     * @param length its length
+     * @return one entry per item that has a name or lore, the outer item first; empty when none has
+     */
+    public @NotNull List<ItemText> read(byte @NotNull [] bytes, int offset, int length) {
+        if (offset < 0 || length < 0 || offset > bytes.length - length) {
+            return List.of();
+        }
+        byte[] source = bytes;
+        int start = offset;
+        int end = offset + length;
+        if (length >= 2 && bytes[offset] == (byte) 0x1f && bytes[offset + 1] == (byte) 0x8b) {
+            try {
+                source = NbtGzip.gunzip(Arrays.copyOfRange(bytes, offset, end));
+            } catch (CodecException e) {
+                return List.of();
+            }
+            start = 0;
+            end = source.length;
+        }
+        List<ItemText> out = new ArrayList<>(1);
+        try {
+            new Scan(this, source, start, end).root(out);
+        } catch (CodecException e) {
+            // Malformed: keep what was read.
+        }
+        return out;
+    }
+
+    /** One walk over the bytes of an item. */
+    private static final class Scan {
+
+        private final ItemTexts texts;
+        private final byte[] bytes;
+        private final int end;
+        private int position;
+
+        private Scan(@NotNull ItemTexts texts, byte @NotNull [] bytes, int start, int end) {
+            this.texts = texts;
+            this.bytes = bytes;
+            this.position = start;
+            this.end = end;
+        }
+
+        private void root(@NotNull List<ItemText> out) {
+            if (unsignedByte() != NbtTag.COMPOUND) {
+                throw new CodecException("an item's NBT root is not a compound");
+            }
+            skip(unsignedShort());
+            item(out, 0);
+        }
+
+        /** An item compound: its own texts, then those of the items inside it. */
+        private void item(@NotNull List<ItemText> out, int depth) {
+            checkDepth(depth);
+            List<String> names = new ArrayList<>(1);
+            List<String> lore = new ArrayList<>(0);
+            List<ItemText> inside = new ArrayList<>(0);
+            while (true) {
+                int type = unsignedByte();
+                if (type == NbtTag.END) {
+                    break;
+                }
+                int keyLength = unsignedShort();
+                int key = position;
+                skip(keyLength);
+                if (type == NbtTag.COMPOUND && is(key, keyLength, COMPONENTS)) {
+                    components(names, lore, inside, depth);
+                } else {
+                    skipPayload(type, depth);
+                }
+            }
+            if (!names.isEmpty() || !lore.isEmpty()) {
+                out.add(new ItemText(names, lore));
+            }
+            out.addAll(inside);
+        }
+
+        private void components(@NotNull List<String> names, @NotNull List<String> lore,
+                @NotNull List<ItemText> inside, int depth) {
+            while (true) {
+                int type = unsignedByte();
+                if (type == NbtTag.END) {
+                    return;
+                }
+                int keyLength = unsignedShort();
+                int key = position;
+                skip(keyLength);
+                if (is(key, keyLength, CUSTOM_NAME) || is(key, keyLength, ITEM_NAME)) {
+                    addText(names, type, depth);
+                } else if (type == NbtTag.LIST && is(key, keyLength, LORE)) {
+                    int elementType = unsignedByte();
+                    int count = count();
+                    for (int i = 0; i < count; i++) {
+                        addText(lore, elementType, depth + 1);
+                    }
+                } else if (type == NbtTag.LIST && is(key, keyLength, CONTAINER)) {
+                    int elementType = unsignedByte();
+                    int count = count();
+                    for (int i = 0; i < count; i++) {
+                        if (elementType == NbtTag.COMPOUND) {
+                            slot(inside, depth + 1);
+                        } else {
+                            skipPayload(elementType, depth + 1);
+                        }
+                    }
+                } else if (type == NbtTag.LIST && (is(key, keyLength, BUNDLE) || is(key, keyLength, PROJECTILES))) {
+                    int elementType = unsignedByte();
+                    int count = count();
+                    for (int i = 0; i < count; i++) {
+                        if (elementType == NbtTag.COMPOUND) {
+                            item(inside, depth + 1);
+                        } else {
+                            skipPayload(elementType, depth + 1);
+                        }
+                    }
+                } else {
+                    skipPayload(type, depth);
+                }
+            }
+        }
+
+        /** A {@code minecraft:container} entry: {@code {slot, item}}. */
+        private void slot(@NotNull List<ItemText> inside, int depth) {
+            checkDepth(depth);
+            while (true) {
+                int type = unsignedByte();
+                if (type == NbtTag.END) {
+                    return;
+                }
+                int keyLength = unsignedShort();
+                int key = position;
+                skip(keyLength);
+                if (type == NbtTag.COMPOUND && is(key, keyLength, ITEM)) {
+                    item(inside, depth + 1);
+                } else {
+                    skipPayload(type, depth);
+                }
+            }
+        }
+
+        private void addText(@NotNull List<String> into, int type, int depth) {
+            String normalized;
+            if (type == NbtTag.STRING) {
+                normalized = texts.normalizedString(string());
+            } else {
+                StringBuilder plain = new StringBuilder();
+                text(type, plain, depth);
+                normalized = SearchText.normalize(plain.toString()).strip();
+            }
+            if (!normalized.isEmpty()) {
+                into.add(normalized);
+            }
+        }
+
+        /** Appends the plain text of a text component of some tag type. */
+        private void text(int type, @NotNull StringBuilder into, int depth) {
+            checkDepth(depth);
+            switch (type) {
+                case NbtTag.STRING -> {
+                    String value = string();
+                    into.append(NbtText.looksLikeJson(value) ? jsonPlain(value) : value);
+                }
+                case NbtTag.LIST -> {
+                    int elementType = unsignedByte();
+                    int count = count();
+                    for (int i = 0; i < count; i++) {
+                        text(elementType, into, depth + 1);
+                    }
+                }
+                case NbtTag.COMPOUND -> {
+                    StringBuilder extra = null;
+                    while (true) {
+                        int entry = unsignedByte();
+                        if (entry == NbtTag.END) {
+                            break;
+                        }
+                        int keyLength = unsignedShort();
+                        int key = position;
+                        skip(keyLength);
+                        if (entry == NbtTag.STRING && is(key, keyLength, TEXT)) {
+                            into.append(string());
+                        } else if (is(key, keyLength, WRAPPED)) {
+                            text(entry, into, depth + 1);
+                        } else if (entry == NbtTag.LIST && is(key, keyLength, EXTRA)) {
+                            extra = new StringBuilder();
+                            text(entry, extra, depth + 1);
+                        } else {
+                            skipPayload(entry, depth + 1);
+                        }
+                    }
+                    if (extra != null) {
+                        into.append(extra);
+                    }
+                }
+                default -> skipPayload(type, depth);
+            }
+        }
+
+        private void skipPayload(int type, int depth) {
+            switch (type) {
+                case NbtTag.BYTE -> skip(1);
+                case NbtTag.SHORT -> skip(2);
+                case NbtTag.INT, NbtTag.FLOAT -> skip(4);
+                case NbtTag.LONG, NbtTag.DOUBLE -> skip(8);
+                case NbtTag.BYTE_ARRAY -> skip(count());
+                case NbtTag.STRING -> skip(unsignedShort());
+                case NbtTag.INT_ARRAY -> skipElements(count(), 4);
+                case NbtTag.LONG_ARRAY -> skipElements(count(), 8);
+                case NbtTag.LIST -> {
+                    checkDepth(depth + 1);
+                    int elementType = unsignedByte();
+                    int count = count();
+                    int size = fixedSize(elementType);
+                    if (size > 0) {
+                        skipElements(count, size);
+                    } else {
+                        for (int i = 0; i < count; i++) {
+                            skipPayload(elementType, depth + 1);
+                        }
+                    }
+                }
+                case NbtTag.COMPOUND -> {
+                    checkDepth(depth + 1);
+                    while (true) {
+                        int entry = unsignedByte();
+                        if (entry == NbtTag.END) {
+                            return;
+                        }
+                        skip(unsignedShort());
+                        skipPayload(entry, depth + 1);
+                    }
+                }
+                default -> throw new CodecException("unknown NBT tag " + type);
+            }
+        }
+
+        private static int fixedSize(int type) {
+            return switch (type) {
+                case NbtTag.END -> 0;
+                case NbtTag.BYTE -> 1;
+                case NbtTag.SHORT -> 2;
+                case NbtTag.INT, NbtTag.FLOAT -> 4;
+                case NbtTag.LONG, NbtTag.DOUBLE -> 8;
+                default -> -1;
+            };
+        }
+
+        private boolean is(int key, int length, byte @NotNull [] expected) {
+            return Arrays.equals(bytes, key, key + length, expected, 0, expected.length);
+        }
+
+        private @NotNull String string() {
+            int length = unsignedShort();
+            require(length);
+            int start = position;
+            position += length;
+            for (int i = start; i < start + length; i++) {
+                if (bytes[i] < 0) {
+                    return modifiedUtf8(start, length);
+                }
+            }
+            return new String(bytes, start, length, StandardCharsets.ISO_8859_1);
+        }
+
+        /** Modified UTF-8, exactly what {@code DataOutput#writeUTF} wrote. */
+        private @NotNull String modifiedUtf8(int start, int length) {
+            byte[] framed = new byte[length + 2];
+            framed[0] = (byte) (length >>> 8);
+            framed[1] = (byte) length;
+            System.arraycopy(bytes, start, framed, 2, length);
+            try {
+                return new DataInputStream(new ByteArrayInputStream(framed)).readUTF();
+            } catch (IOException e) {
+                throw new CodecException("invalid NBT string", e);
+            }
+        }
+
+        private int count() {
+            int count = (unsignedByte() << 24) | (unsignedByte() << 16) | (unsignedByte() << 8) | unsignedByte();
+            if (count < 0) {
+                throw new CodecException("negative NBT length " + count);
+            }
+            return count;
+        }
+
+        private void skipElements(int count, int size) {
+            if ((long) count * size > end - position) {
+                throw new CodecException("NBT array exceeds the input");
+            }
+            position += count * size;
+        }
+
+        private int unsignedByte() {
+            require(1);
+            return bytes[position++] & 0xFF;
+        }
+
+        private int unsignedShort() {
+            require(2);
+            int value = (bytes[position] & 0xFF) << 8 | bytes[position + 1] & 0xFF;
+            position += 2;
+            return value;
+        }
+
+        private void skip(int count) {
+            require(count);
+            position += count;
+        }
+
+        private void require(int count) {
+            if (count < 0 || count > end - position) {
+                throw new CodecException("NBT truncated");
+            }
+        }
+
+        private static void checkDepth(int depth) {
+            if (depth > MAX_DEPTH) {
+                throw new CodecException("NBT nested deeper than " + MAX_DEPTH);
+            }
+        }
+    }
+
+    /** The normalized plain text of a string component, remembered. */
+    private @NotNull String normalizedString(@NotNull String value) {
+        String known = plainTexts.get(value);
+        if (known != null) {
+            return known;
+        }
+        String normalized = SearchText.normalize(NbtText.looksLikeJson(value) ? jsonPlain(value) : value).strip();
+        if (plainTexts.size() >= REMEMBERED) {
+            plainTexts.clear();
+        }
+        plainTexts.put(value, normalized);
+        return normalized;
+    }
+
+    /**
+     * The plain text of the JSON form of a component; the string itself when it is not strict JSON. The
+     * common shapes are read by {@link JsonText}; Gson is the fallback for anything it refuses.
+     */
+    private static @NotNull String jsonPlain(@NotNull String value) {
+        Optional<String> fast = JsonText.plain(value);
+        if (fast.isPresent()) {
+            return fast.get();
+        }
+        try {
+            StringBuilder out = new StringBuilder();
+            plain(NbtText.strictJson(value), out, 0);
+            return out.toString();
+        } catch (IOException | RuntimeException e) {
+            return value;
+        }
+    }
+
+    private static void plain(@NotNull JsonElement element, @NotNull StringBuilder into, int depth) {
+        if (depth > MAX_DEPTH) {
+            return;
+        }
+        if (element.isJsonPrimitive()) {
+            into.append(element.getAsString());
+        } else if (element.isJsonArray()) {
+            element.getAsJsonArray().forEach(child -> plain(child, into, depth + 1));
+        } else if (element.isJsonObject()) {
+            JsonObject object = element.getAsJsonObject();
+            JsonElement text = object.get("text");
+            if (text != null && text.isJsonPrimitive()) {
+                into.append(text.getAsString());
+            }
+            JsonElement extra = object.get("extra");
+            if (extra != null) {
+                plain(extra, into, depth + 1);
+            }
+        }
+    }
+
+    private static byte @NotNull [] ascii(@NotNull String key) {
+        return key.getBytes(StandardCharsets.US_ASCII);
+    }
+}

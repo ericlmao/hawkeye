@@ -115,6 +115,85 @@ public final class PayloadCodec {
         };
     }
 
+    /**
+     * Receives the bytes of one item inside a payload, as a slice of the payload's array.
+     */
+    @FunctionalInterface
+    public interface ItemSlice {
+
+        /**
+         * One item.
+         *
+         * @param bytes  the array holding it
+         * @param offset where its NBT (raw or gzip) starts
+         * @param length its length
+         */
+        void accept(byte @NotNull [] bytes, int offset, int length);
+    }
+
+    /**
+     * Whether a payload is of a kind that holds items (an item, an inventory, a player inventory snapshot, a
+     * virtual container item), from its tag byte alone.
+     *
+     * @param bytes the tagged bytes
+     * @return {@code true} when {@link #forEachItem} may hand over an item
+     */
+    public static boolean holdsItems(byte @NotNull [] bytes) {
+        if (bytes.length < 2 || (bytes[0] & DEFLATED) != 0) {
+            return false;
+        }
+        int type = bytes[0] & TYPE_MASK;
+        return type == ITEM || type == INVENTORY || type == SNAPSHOT || type == VIRTUAL_ITEM;
+    }
+
+    /**
+     * Hands over every stored item of a payload without building it: the item of an item payload, every
+     * slot of an inventory or a player inventory snapshot, the item of a virtual container item (when it is
+     * not a plain stack). Payloads without items (text, signs, entities) hand over nothing, and so does a
+     * corrupt one from where it stops being readable.
+     *
+     * @param bytes    the tagged bytes ({@link #encode(Payload)})
+     * @param consumer receives each item
+     */
+    public static void forEachItem(byte @NotNull [] bytes, @NotNull ItemSlice consumer) {
+        if (bytes.length < 2 || (bytes[0] & DEFLATED) != 0) {
+            return;
+        }
+        try {
+            ByteReader in = new ByteReader(bytes, 1, bytes.length - 1);
+            switch (bytes[0] & TYPE_MASK) {
+                case ITEM -> consumer.accept(bytes, 1, bytes.length - 1);
+                case INVENTORY -> slots(bytes, in, consumer);
+                case SNAPSHOT -> {
+                    in.skip(in.readVarInt());
+                    slots(bytes, in, consumer);
+                }
+                case VIRTUAL_ITEM -> {
+                    in.skip(in.readVarInt());
+                    if (in.hasRemaining()) {
+                        consumer.accept(bytes, in.position(), in.remaining());
+                    }
+                }
+                default -> {
+                    // No items.
+                }
+            }
+        } catch (CodecException e) {
+            // Corrupt: the items read so far were handed over.
+        }
+    }
+
+    private static void slots(byte @NotNull [] bytes, @NotNull ByteReader in, @NotNull ItemSlice consumer) {
+        int count = in.readVarInt();
+        for (int i = 0; i < count; i++) {
+            in.readVarInt();
+            int length = in.readVarInt();
+            int start = in.position();
+            in.skip(length);
+            consumer.accept(bytes, start, length);
+        }
+    }
+
     private static void writeSlots(@NotNull ByteWriter out, @NotNull List<Payload.Slot> slots) {
         out.writeVarLong(slots.size());
         for (Payload.Slot slot : slots) {

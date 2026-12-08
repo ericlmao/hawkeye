@@ -19,7 +19,9 @@ public class QueryPrefixTest {
             QueryPrefix.ACTION, List.of("a", "action", "actions"),
             QueryPrefix.INCLUDE, List.of("i", "include", "b", "block", "blocks"),
             QueryPrefix.EXCLUDE, List.of("e", "exclude"),
-            QueryPrefix.SERVER, List.of("s", "server", "servers"));
+            QueryPrefix.SERVER, List.of("s", "server", "servers"),
+            QueryPrefix.NAME, List.of("name", "n", "itemname"),
+            QueryPrefix.LORE, List.of("lore", "l"));
 
     @Test
     public void everyAliasResolvesInAnyCase() {
@@ -36,7 +38,7 @@ public class QueryPrefixTest {
 
     @Test
     public void tokensInDeclarationOrderAreTheSuggestedPrefixes() {
-        assertEquals(List.of("u:", "t:", "r:", "a:", "i:", "e:", "s:"),
+        assertEquals(List.of("u:", "t:", "r:", "a:", "i:", "e:", "s:", "name:", "lore:"),
                 Arrays.stream(QueryPrefix.values()).map(QueryPrefix::token).toList());
         assertEquals(QuerySyntax.PREFIXES, Arrays.stream(QueryPrefix.values()).map(QueryPrefix::token).toList());
     }
