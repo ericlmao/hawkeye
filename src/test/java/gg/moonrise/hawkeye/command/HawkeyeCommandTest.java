@@ -11,7 +11,11 @@ import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.ui.lookup.AwaitReplies;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import org.incendo.cloud.internal.CommandNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -101,6 +105,21 @@ public class HawkeyeCommandTest {
         assertEquals(helpLines, TestPlugins.drain(console).size());
         aliased.run(console, "hawkeye help");
         assertEquals(helpLines, TestPlugins.drain(console).size());
+    }
+
+    @Test
+    public void subcommandAliasesAreLiteralsOfTheirOwnSoBrigadierRegistersThem() {
+        CommandNode<CommandSourceStack> root = commands.commandTree().getNamedNode(Permissions.ROOT);
+        Set<String> names = new HashSet<>();
+        for (CommandNode<CommandSourceStack> child : root.children()) {
+            String name = child.component().name();
+            names.add(name);
+            // Cloud adds a literal's own name back as an alias when several commands share it.
+            assertTrue(child.component().alternativeAliases().stream().allMatch(name::equals),
+                    name + " " + child.component().alternativeAliases());
+        }
+        assertTrue(names.containsAll(Set.of("inspect", "i", "lookup", "l", "rollback", "rb", "restore", "rs")),
+                names.toString());
     }
 
     @Test
