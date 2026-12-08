@@ -20,6 +20,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -153,16 +154,33 @@ public final class SegmentIndex {
      */
     public @NotNull Optional<IdRuns> plan(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull EventFilter filter) throws SQLException {
+        return readPlan(connection, shard, filter).segments();
+    }
+
+    /**
+     * {@link #plan}, with the units of some segments: where the item text part knows that a search's
+     * trigrams are in only a few units of a segment, only those can hold a match.
+     *
+     * @param connection a connection
+     * @param shard      the shard
+     * @param filter     the filter
+     * @return the plan
+     * @throws SQLException when reading fails
+     */
+    public @NotNull ReadPlan readPlan(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter) throws SQLException {
         Optional<IdRuns> byPlaceOrActor = placeOrActorPlan(connection, shard, filter);
-        Optional<IdRuns> byText = textPlan(connection, shard, filter);
-        if (byPlaceOrActor.isPresent() && byText.isPresent()) {
-            return Optional.of(byPlaceOrActor.get().intersect(byText.get()));
+        Optional<TextIndex.Plan> byText = textPlan(connection, shard, filter);
+        if (byText.isEmpty()) {
+            return byPlaceOrActor.map(ids -> ReadPlan.of(ids, Map.of())).orElseGet(ReadPlan::everything);
         }
-        return byPlaceOrActor.or(() -> byText);
+        IdRuns segments = byPlaceOrActor.isPresent() ? byPlaceOrActor.get().intersect(byText.get().segments())
+                : byText.get().segments();
+        return ReadPlan.of(segments, byText.get().units());
     }
 
     /** The text part's plan plus every segment below its own {@code indexed_from}; empty when it does not apply. */
-    private @NotNull Optional<IdRuns> textPlan(@NotNull Connection connection, @NotNull Shard shard,
+    private @NotNull Optional<TextIndex.Plan> textPlan(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull EventFilter filter) throws SQLException {
         if (!texts.applies(filter)) {
             return Optional.empty();
@@ -173,11 +191,11 @@ public final class SegmentIndex {
         if (indexedFrom.isEmpty()) {
             return Optional.empty();
         }
-        IdRuns out = texts.plan(connection, sql, filter);
+        TextIndex.Plan plan = texts.plan(connection, sql, filter);
         if (indexedFrom.get() > 1) {
-            out.addAll(IdRuns.range(0, indexedFrom.get() - 1));
+            plan.segments().addAll(IdRuns.range(0, indexedFrom.get() - 1));
         }
-        return Optional.of(out);
+        return Optional.of(plan);
     }
 
     /** The place and actor parts' plan; empty when neither applies. */
@@ -221,7 +239,7 @@ public final class SegmentIndex {
         for (SegmentRow segment : segments.rows(connection, sql, ids)) {
             SegmentHeader header = cache.header(shard.database(), segment.id(), segment.header());
             added.add(new SegmentContent(placesOf(connection, shard, segment.id(), header), header.actorIds(),
-                    new long[0]));
+                    SegmentTexts.NONE));
         }
         apply(connection, shard, added, Optional.empty());
         state.setIndexedFrom(connection, sql, ids.getLast());

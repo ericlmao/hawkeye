@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.repository.event;
 
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
+import gg.moonrise.hawkeye.util.serialize.ItemTexts;
 import gg.moonrise.hawkeye.util.serialize.PayloadTexts;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -25,6 +26,7 @@ public final class ItemRule {
     public static final int REMEMBERED_BYTES = 8_192;
 
     private final ItemSearch search;
+    private final ItemTexts reader = new ItemTexts();
     private final Map<Key, Boolean> answers = new HashMap<>();
     private long tested;
     private long parsed;
@@ -54,7 +56,7 @@ public final class ItemRule {
         tested++;
         if (data.length > REMEMBERED_BYTES) {
             parsed++;
-            return search.matches(PayloadTexts.of(data));
+            return search.matches(PayloadTexts.of(data, reader));
         }
         Key key = new Key(data);
         Boolean known = answers.get(key);
@@ -62,7 +64,7 @@ public final class ItemRule {
             return known;
         }
         parsed++;
-        boolean answer = search.matches(PayloadTexts.of(data));
+        boolean answer = search.matches(PayloadTexts.of(data, reader));
         if (answers.size() >= REMEMBERED) {
             answers.clear();
         }

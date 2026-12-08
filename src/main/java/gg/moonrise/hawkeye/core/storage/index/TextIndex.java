@@ -20,6 +20,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,9 +33,9 @@ import org.jetbrains.annotations.NotNull;
 /**
  * The item text part of the {@link SegmentIndex} (docs/architecture.md, "Segment index"): per trigram of the
  * item names and lore in the archive ({@link SearchText}), the ids of the segments whose items hold it
- * ({@code text_segment}). A search for {@code name:excalibur} reads only the segments holding every trigram
- * of "excalibur" among their names, instead of every segment's payloads. The caller holds the state lock for
- * every write.
+ * ({@code text_segment}), and where a trigram is in only a few units of a segment, which ones ({@link TextRow}).
+ * A search for {@code name:excalibur} reads only the units of the segments holding every trigram of "excalibur"
+ * among their names, instead of every segment's payloads. The caller holds the state lock for every write.
  *
  * <p>It has its own {@code indexed_from} (row 2 of {@code segment_index}, schema version 8), because it was
  * added after the place and actor parts: catching up needs every payload of a segment decoded, so it runs
@@ -70,30 +71,40 @@ public final class TextIndex {
     }
 
     /**
+     * What a search's trigrams name.
+     *
+     * @param segments the segments that can hold a match (some may no longer exist)
+     * @param units    per segment, the units that can hold one; a segment not listed may hold one in any unit
+     */
+    public record Plan(@NotNull IdRuns segments, @NotNull Map<Long, Long> units) {
+    }
+
+    /**
      * The indexed segments that can hold an item the filter's search accepts: for each needle the segments
-     * holding all of its trigrams, any needle of a kind, and both kinds when names and lore are searched.
+     * holding all of its trigrams (and in them the units holding all of them, where the rows know), any needle
+     * of a kind, and both kinds when names and lore are searched.
      *
      * @param connection a connection
      * @param sql        the shard's SQL context
      * @param filter     a filter the index {@linkplain #applies applies} to
-     * @return the segment ids (some may no longer exist)
+     * @return the segments and units
      * @throws SQLException when reading fails
      */
-    public @NotNull IdRuns plan(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter)
+    public @NotNull Plan plan(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter)
             throws SQLException {
         Set<String> names = filter.items().names();
         Set<String> lore = filter.items().lore();
         TreeSet<Long> wanted = new TreeSet<>();
         names.forEach(needle -> SearchText.grams(needle, false, wanted::add));
         lore.forEach(needle -> SearchText.grams(needle, true, wanted::add));
-        Map<Long, IdRuns> rows = new TreeMap<>();
-        texts.read(connection, sql, wanted).forEach((gram, body) -> rows.put(gram, IdRuns.fromBytes(body)));
-        Optional<IdRuns> byName = names.isEmpty() ? Optional.empty() : Optional.of(any(names, false, rows));
-        Optional<IdRuns> byLore = lore.isEmpty() ? Optional.empty() : Optional.of(any(lore, true, rows));
+        Map<Long, TextRow> rows = new TreeMap<>();
+        texts.read(connection, sql, wanted).forEach((gram, body) -> rows.put(gram, TextRow.fromBytes(body)));
+        Optional<Plan> byName = names.isEmpty() ? Optional.empty() : Optional.of(any(names, false, rows));
+        Optional<Plan> byLore = lore.isEmpty() ? Optional.empty() : Optional.of(any(lore, true, rows));
         if (byName.isPresent() && byLore.isPresent()) {
-            return byName.get().intersect(byLore.get());
+            return both(byName.get(), byLore.get());
         }
-        return byName.or(() -> byLore).orElseGet(IdRuns::new);
+        return byName.or(() -> byLore).orElseGet(() -> new Plan(new IdRuns(), Map.of()));
     }
 
     /**
@@ -110,29 +121,31 @@ public final class TextIndex {
             long oldest) throws SQLException {
         TreeSet<Long> touched = new TreeSet<>();
         for (SegmentContent content : added) {
-            for (long gram : content.grams()) {
+            for (long gram : content.texts().grams()) {
                 touched.add(gram);
             }
         }
         if (touched.isEmpty()) {
             return;
         }
-        Map<Long, IdRuns> rows = new TreeMap<>();
-        texts.read(connection, sql, touched).forEach((gram, body) -> rows.put(gram, IdRuns.fromBytes(body)));
-        touched.forEach(gram -> rows.computeIfAbsent(gram, ignored -> new IdRuns()));
+        Map<Long, TextRow> rows = new TreeMap<>();
+        texts.read(connection, sql, touched).forEach((gram, body) -> rows.put(gram, TextRow.fromBytes(body)));
+        touched.forEach(gram -> rows.computeIfAbsent(gram, ignored -> TextRow.empty()));
         for (SegmentContent content : added) {
-            for (long gram : content.grams()) {
-                rows.get(gram).add(content.segment());
+            SegmentTexts segmentTexts = content.texts();
+            for (int i = 0; i < segmentTexts.grams().length; i++) {
+                rows.get(segmentTexts.grams()[i]).add(content.segment(), segmentTexts.units()[i],
+                        segmentTexts.unitCount());
             }
         }
         List<TextIndexRepository.Row> written = new ArrayList<>(rows.size());
         List<Long> empty = new ArrayList<>();
-        rows.forEach((gram, ids) -> {
-            ids.dropBelow(oldest);
-            if (ids.isEmpty()) {
+        rows.forEach((gram, row) -> {
+            row.dropBelow(oldest);
+            if (row.isEmpty()) {
                 empty.add(gram);
             } else {
-                written.add(new TextIndexRepository.Row(gram, ids.max(), ids.toBytes()));
+                written.add(new TextIndexRepository.Row(gram, row.segments().max(), row.toBytes()));
             }
         });
         texts.delete(connection, sql, empty);
@@ -220,7 +233,7 @@ public final class TextIndex {
         for (SegmentRow segment : segments.rows(connection, sql, ids)) {
             SegmentHeader header = cache.header(shard.database(), segment.id(), segment.header());
             contents.add(new SegmentContent(SegmentPlaces.builder(segment.id()).build(), new int[0],
-                    gramsOf(connection, sql, segment.id(), header)));
+                    textsOf(connection, sql, segment.id(), header)));
         }
         if (contents.isEmpty()) {
             return Optional.empty();
@@ -229,13 +242,14 @@ public final class TextIndex {
         contents.sort((a, b) -> Long.compare(b.segment(), a.segment()));
         if (contents.getLast().segment() != ids.getLast()) {
             // The smallest id was deleted meanwhile: mark it done too, it holds nothing any more.
-            contents.add(new SegmentContent(SegmentPlaces.builder(ids.getLast()).build(), new int[0], new long[0]));
+            contents.add(new SegmentContent(SegmentPlaces.builder(ids.getLast()).build(), new int[0],
+                    SegmentTexts.NONE));
         }
         return Optional.of(new Pending(indexedFrom.get(), contents));
     }
 
     /** The trigrams of a stored segment's items: every unit with payloads is read, only payloads decoded. */
-    private long @NotNull [] gramsOf(@NotNull Connection connection, @NotNull Sql sql, long segment,
+    private @NotNull SegmentTexts textsOf(@NotNull Connection connection, @NotNull Sql sql, long segment,
             @NotNull SegmentHeader header) throws SQLException {
         List<Integer> units = new ArrayList<>();
         List<ByteRange> ranges = new ArrayList<>();
@@ -246,6 +260,7 @@ public final class TextIndex {
             }
         }
         TextGrams grams = new TextGrams();
+        grams.units(header.unitCount());
         if (ranges.isEmpty()) {
             return grams.build();
         }
@@ -256,31 +271,74 @@ public final class TextIndex {
             boolean[] hasData = scan.hasData();
             for (int row = 0; row < hasData.length; row++) {
                 if (hasData[row]) {
-                    grams.add(scan.data(row));
+                    grams.add(scan.data(row), units.get(i));
                 }
             }
         }
         return grams.build();
     }
 
-    /** For each needle the segments holding all its trigrams; their union. */
-    private static @NotNull IdRuns any(@NotNull Collection<String> needles, boolean lore,
-            @NotNull Map<Long, IdRuns> rows) {
-        IdRuns out = new IdRuns();
+    /**
+     * For each needle the segments holding all its trigrams, with the units holding all of them where every row
+     * that knows says so; then their union (a segment any needle names without a mask may match anywhere).
+     */
+    private static @NotNull Plan any(@NotNull Collection<String> needles, boolean lore,
+            @NotNull Map<Long, TextRow> rows) {
+        IdRuns segments = new IdRuns();
+        List<Plan> plans = new ArrayList<>(needles.size());
         for (String needle : needles) {
-            IdRuns all = null;
-            for (long gram : SearchText.grams(needle, lore)) {
-                IdRuns row = rows.getOrDefault(gram, new IdRuns());
-                all = all == null ? row : all.intersect(row);
-                if (all.isEmpty()) {
-                    break;
-                }
+            Plan plan = needle(SearchText.grams(needle, lore), rows);
+            segments.addAll(plan.segments());
+            plans.add(plan);
+        }
+        Map<Long, Long> units = new HashMap<>();
+        for (Plan plan : plans) {
+            plan.units().forEach((segment, mask) -> units.merge(segment, mask, (a, b) -> a | b));
+        }
+        units.keySet().removeIf(segment -> plans.stream().anyMatch(plan -> plan.segments().contains(segment)
+                && !plan.units().containsKey(segment)));
+        return new Plan(segments, units);
+    }
+
+    /** The segments holding every trigram of one needle, and the units holding all of them where known. */
+    private static @NotNull Plan needle(long @NotNull [] grams, @NotNull Map<Long, TextRow> rows) {
+        IdRuns segments = null;
+        for (long gram : grams) {
+            TextRow row = rows.getOrDefault(gram, TextRow.empty());
+            if (segments == null) {
+                segments = new IdRuns();
+                segments.addAll(row.segments());
+            } else {
+                segments = segments.intersect(row.segments());
             }
-            if (all != null) {
-                out.addAll(all);
+            if (segments.isEmpty()) {
+                return new Plan(segments, Map.of());
             }
         }
-        return out;
+        if (segments == null) {
+            return new Plan(new IdRuns(), Map.of());
+        }
+        Map<Long, Long> units = new HashMap<>();
+        for (long gram : grams) {
+            for (Map.Entry<Long, Long> entry : rows.get(gram).masks().entrySet()) {
+                if (segments.contains(entry.getKey())) {
+                    units.merge(entry.getKey(), entry.getValue(), (a, b) -> a & b);
+                }
+            }
+        }
+        return new Plan(segments, units);
+    }
+
+    /** Segments both plans name; in each, the units both allow. */
+    private static @NotNull Plan both(@NotNull Plan first, @NotNull Plan second) {
+        IdRuns segments = first.segments().intersect(second.segments());
+        Map<Long, Long> units = new HashMap<>();
+        for (Plan plan : List.of(first, second)) {
+            plan.units().keySet().stream().filter(segments::contains).forEach(segment -> units.put(segment,
+                    first.units().getOrDefault(segment, TextRow.EVERY_UNIT)
+                            & second.units().getOrDefault(segment, TextRow.EVERY_UNIT)));
+        }
+        return new Plan(segments, units);
     }
 
     private static boolean long3(@NotNull String needle) {

@@ -12,8 +12,11 @@ import gg.moonrise.hawkeye.core.repository.event.ItemRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.storage.index.SegmentContent;
+import gg.moonrise.hawkeye.core.storage.index.ReadPlan;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
+import gg.moonrise.hawkeye.core.storage.index.SegmentTexts;
 import gg.moonrise.hawkeye.core.storage.index.TextGrams;
+import gg.moonrise.hawkeye.core.storage.index.TextRow;
 import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
 import gg.moonrise.hawkeye.core.storage.index.place.SegmentPlaces;
 import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
@@ -271,7 +274,8 @@ public final class Archive {
     public @NotNull PreparedSegment prepare(@NotNull Shard shard, @NotNull List<EventRow> rows,
             @NotNull Executor executor) throws SQLException {
         List<Integer> order = shard.database().read(connection -> worldOrder(connection, shard, rows));
-        return new PreparedSegment(rows, Segments.encode(rows, order, executor), TextGrams.of(rows));
+        PackedSegment packed = Segments.encode(rows, order, executor);
+        return new PreparedSegment(rows, packed, TextGrams.of(rows, packed.rowUnits()));
     }
 
     /**
@@ -287,7 +291,7 @@ public final class Archive {
     public long store(@NotNull Connection connection, @NotNull Shard shard, @NotNull PreparedSegment prepared)
             throws SQLException {
         long id = segmentRepository.insert(connection, shard.database().sql(), prepared.segment());
-        segmentIndex.added(connection, shard, content(id, prepared.rows(), prepared.grams()));
+        segmentIndex.added(connection, shard, content(id, prepared.rows(), prepared.texts()));
         return id;
     }
 
@@ -327,7 +331,8 @@ public final class Archive {
         hot.forEach(row -> keep(best, row.id(), limit));
         List<EventRow> found = new ArrayList<>();
         ItemRule items = filter.filtersItems() ? filter.itemRule() : null;
-        SegmentPages pages = pages(connection, shard, filter, cursor, newestFirst);
+        ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
+        SegmentPages pages = pages(connection, shard, filter, plan, cursor, newestFirst);
         while (true) {
             List<SegmentRow> page = pages.next();
             if (page.isEmpty()) {
@@ -337,7 +342,7 @@ public final class Archive {
                 if (best.size() >= limit && cannotImprove(segment, best.peek(), newestFirst)) {
                     return found;
                 }
-                SegmentMatch match = match(connection, shard, segment, filter);
+                SegmentMatch match = match(connection, shard, segment, filter, plan.units(segment.id()));
                 if (match.count() == 0) {
                     continue;
                 }
@@ -383,21 +388,23 @@ public final class Archive {
         long count = 0;
         int read = 0;
         ItemRule items = filter.itemRule();
-        SegmentPages pages = pages(connection, shard, filter, 0, true);
+        ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
+        SegmentPages pages = pages(connection, shard, filter, plan, 0, true);
         while (true) {
             List<SegmentRow> page = pages.next();
             if (page.isEmpty()) {
                 return EventCount.of(count);
             }
             for (SegmentRow segment : page) {
-                if (header(shard, segment).units(filter).length == 0) {
+                long units = plan.units(segment.id());
+                if (units(header(shard, segment), filter, units).length == 0) {
                     continue;
                 }
                 if (read >= maxSegments) {
                     return EventCount.atLeast(count);
                 }
                 read++;
-                count += count(connection, shard, segment, filter, items);
+                count += count(connection, shard, segment, filter, items, units);
             }
         }
     }
@@ -500,7 +507,7 @@ public final class Archive {
                     touched++;
                     continue;
                 }
-                if (!purgedWorlds.isEmpty() && count(connection, shard, segment, purged, purged.itemRule()) == 0) {
+                if (!purgedWorlds.isEmpty() && count(connection, shard, segment, purged, purged.itemRule(), TextRow.EVERY_UNIT) == 0) {
                     continue;
                 }
                 int removed = rewrite(connection, shard, segment, header, drop);
@@ -566,8 +573,9 @@ public final class Archive {
         if (removed == 0) {
             return 0;
         }
-        swap(connection, shard, segment, header, kept.isEmpty() ? null
-                : Segments.encode(kept, worldOrder(header), CALLING_THREAD), kept, TextGrams.of(kept));
+        PackedSegment packed = kept.isEmpty() ? null : Segments.encode(kept, worldOrder(header), CALLING_THREAD);
+        swap(connection, shard, segment, header, packed, kept,
+                packed == null ? SegmentTexts.NONE : TextGrams.of(kept, packed.rowUnits()));
         return removed;
     }
 
@@ -607,14 +615,14 @@ public final class Archive {
             throws SQLException {
         SegmentHeader header = header(shard, segment);
         PackedSegment packed = Segments.encode(rows, worldOrder(header), CALLING_THREAD);
-        long[] grams = TextGrams.of(rows);
+        SegmentTexts texts = TextGrams.of(rows, packed.rowUnits());
         Sql sql = shard.database().sql();
         return shard.database().transaction(connection -> {
             Optional<int[]> flags = segmentRepository.flagsForUpdate(connection, sql, segment.id());
             if (flags.isEmpty() || !Arrays.equals(flags.get(), segment.rolledBack())) {
                 return false;
             }
-            swap(connection, shard, segment, header, packed, rows, grams);
+            swap(connection, shard, segment, header, packed, rows, texts);
             return true;
         });
     }
@@ -622,12 +630,12 @@ public final class Archive {
     /** Stores a segment's replacement (or none, {@code null}), deletes it and moves the segment index along. */
     private void swap(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
             @NotNull SegmentHeader header, @Nullable PackedSegment replacement, @NotNull List<EventRow> rows,
-            long @NotNull [] grams) throws SQLException {
+            @NotNull SegmentTexts texts) throws SQLException {
         Sql sql = shard.database().sql();
         Optional<SegmentContent> content = Optional.empty();
         if (replacement != null) {
             long id = segmentRepository.insert(connection, sql, replacement);
-            content = Optional.of(content(id, rows, grams));
+            content = Optional.of(content(id, rows, texts));
         }
         segmentRepository.delete(connection, sql, List.of(segment.id()));
         cache.forget(shard.database(), segment.id());
@@ -644,9 +652,9 @@ public final class Archive {
      * it is not cached), in one statement; computes no ids and builds no rows.
      */
     private @NotNull SegmentMatch match(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull SegmentRow segment, @NotNull EventFilter filter) throws SQLException {
+            @NotNull SegmentRow segment, @NotNull EventFilter filter, long unitMask) throws SQLException {
         SegmentHeader header = header(shard, segment);
-        int[] units = header.units(filter);
+        int[] units = units(header, filter, unitMask);
         if (units.length == 0) {
             return Segments.match(header, filter, Optional.empty(), units, List.of(), segment.rolledBack());
         }
@@ -677,8 +685,8 @@ public final class Archive {
      * search reads the payloads of the matches.
      */
     private long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull EventFilter filter, @NotNull ItemRule items) throws SQLException {
-        SegmentMatch match = match(connection, shard, segment, filter);
+            @NotNull EventFilter filter, @NotNull ItemRule items, long unitMask) throws SQLException {
+        SegmentMatch match = match(connection, shard, segment, filter, unitMask);
         if (match.count() == 0) {
             return 0;
         }
@@ -743,12 +751,22 @@ public final class Archive {
         return cache.header(shard.database(), segment.id(), segment.header());
     }
 
+    /** The units the header selects for a filter, less those a plan's unit mask rules out. */
+    private static int @NotNull [] units(@NotNull SegmentHeader header, @NotNull EventFilter filter, long unitMask) {
+        int[] units = header.units(filter);
+        if (unitMask == TextRow.EVERY_UNIT) {
+            return units;
+        }
+        return Arrays.stream(units).filter(unit -> TextGrams.names(unitMask, unit)).toArray();
+    }
+
     /** The places, actors and item text trigrams of a new segment's rows, for the segment index. */
-    private static @NotNull SegmentContent content(long segment, @NotNull List<EventRow> rows, long @NotNull [] grams) {
+    private static @NotNull SegmentContent content(long segment, @NotNull List<EventRow> rows,
+            @NotNull SegmentTexts texts) {
         SegmentPlaces.Builder builder = SegmentPlaces.builder(segment);
         rows.forEach(row -> builder.add(row.world(), row.position()));
         int[] actors = rows.stream().mapToInt(EventRow::actor).distinct().sorted().toArray();
-        return new SegmentContent(builder.build(), actors, grams);
+        return new SegmentContent(builder.build(), actors, texts);
     }
 
     /**
@@ -757,9 +775,9 @@ public final class Archive {
      * page), else every segment whose id range overlaps the filter's, keyset-paged.
      */
     private @NotNull SegmentPages pages(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter, long cursor, boolean newestFirst) throws SQLException {
+            @NotNull EventFilter filter, @NotNull ReadPlan plan, long cursor, boolean newestFirst) throws SQLException {
         Sql sql = shard.database().sql();
-        Optional<IdRuns> planned = segmentIndex.plan(connection, shard, filter);
+        Optional<IdRuns> planned = plan.segments();
         if (planned.isEmpty()) {
             return new KeysetPages(connection, sql, filter, cursor, newestFirst);
         }

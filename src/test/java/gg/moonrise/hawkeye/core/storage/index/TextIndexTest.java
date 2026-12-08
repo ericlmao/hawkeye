@@ -22,6 +22,7 @@ import gg.moonrise.hawkeye.core.storage.archive.SegmentCache;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
 import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
+import gg.moonrise.hawkeye.core.storage.segment.Segments;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
@@ -53,6 +54,8 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -207,6 +210,44 @@ public class TextIndexTest {
         assertEquals(2, new HashSet<>(segments.takeBodyReads()).size());
     }
 
+    @Test
+    public void aRareNameInABigSegmentIsReadFromTheOneUnitHoldingIt() throws SQLException {
+        try (SqliteHarness big = SqliteHarness.open(folder.resolve("big"));
+                ExecutorService pack = Executors.newFixedThreadPool(2)) {
+            ServerNode node = big.register("survival", "survival");
+            Random random = new Random(5);
+            int rows = 5 * Segments.UNIT_ROWS - 100;
+            List<PendingEvent> chat = new ArrayList<>();
+            for (int i = 0; i < rows; i++) {
+                // Unplaced rows are stored by id, so event i is in unit i / UNIT_ROWS.
+                byte[] item = i == 2 * Segments.UNIT_ROWS + 7 ? named("Excalibur", List.of())
+                        : named(NAMES.get(random.nextInt(NAMES.size())), List.of());
+                chat.add(new PendingEvent(EventIds.stamp(T0 + i * 10L, 0), "world", 0, Actor.player(new UUID(0, 1),
+                        "player1"), Action.ITEM_DROP, "minecraft:diamond_sword", null, 1,
+                        PayloadCodec.encode(new Payload.Item(item))));
+            }
+            store.writeArchived(big.shard(), node, "survival", chat, pack);
+            LookupQuery query = search(Set.of("excalibur"), Set.of());
+            ReadPlan plan = big.database().read(connection -> index.readPlan(connection, big.shard(),
+                    resolver().resolve(connection, big.shard(), query, ALL).orElseThrow()));
+            long segment = plan.segments().orElseThrow().min();
+            assertEquals(TextGrams.unitBit(2), plan.units(segment), "only unit 2 can hold it");
+            assertEquals(TextRow.EVERY_UNIT, big.database().read(connection -> index.readPlan(connection, big.shard(),
+                    resolver().resolve(connection, big.shard(), search(Set.of("iron sword"), Set.of()), ALL)
+                            .orElseThrow())).units(segment), "a name in every unit keeps no mask");
+            segments.takeBodyReads();
+            segments.takeRangeCounts();
+            assertEquals(1, store.count(big.shard(), query, ALL));
+            assertEquals(List.of(1), segments.takeRangeCounts(), "one statement for one unit's frames");
+            assertEquals(1, store.find(big.shard(), query, ALL, 0, 10, true).size());
+            assertEquals(1, store.count(big.shard(), search(Set.of("calibu"), Set.of()), ALL));
+            segments.takeRangeCounts();
+            assertEquals(1, store.count(big.shard(), search(Set.of("xc"), Set.of()), ALL),
+                    "a needle too short for trigrams reads every unit");
+            assertEquals(List.of(5), segments.takeRangeCounts());
+        }
+    }
+
     private void assertSearchesMatchReference(String label) throws SQLException {
         List<LookupQuery> queries = List.of(search(Set.of("excalibur"), Set.of()), search(Set.of(), Set.of("herobrine")),
                 search(Set.of("iron sword", "ender"), Set.of()), search(Set.of("pick"), Set.of("soulbound")),
@@ -250,9 +291,10 @@ public class TextIndexTest {
                     ResultSet rows = statement.executeQuery("SELECT gram, newest, body FROM "
                             + harness.database().tables().textSegment())) {
                 while (rows.next()) {
-                    IdRuns ids = IdRuns.fromBytes(rows.getBytes(3));
-                    assertEquals(ids.max(), rows.getLong(2), "newest is the row's largest id");
-                    out.put(rows.getLong(1), ids);
+                    TextRow row = TextRow.fromBytes(rows.getBytes(3));
+                    assertEquals(row.segments().max(), rows.getLong(2), "newest is the row's largest id");
+                    assertEquals(Map.of(), row.masks(), "segments of one unit keep no unit masks");
+                    out.put(rows.getLong(1), row.segments());
                 }
             }
             assertEquals(out.keySet(), new TextIndexRepository().read(connection, harness.database().sql(),

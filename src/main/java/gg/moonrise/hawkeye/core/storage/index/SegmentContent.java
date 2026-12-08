@@ -9,9 +9,9 @@ import org.jetbrains.annotations.NotNull;
  *
  * @param places the places of the segment's rows
  * @param actors the distinct actor ids of its rows, ascending (do not modify)
- * @param grams  the distinct item text trigrams of its rows, ascending ({@link TextGrams}; do not modify)
+ * @param texts  the item text trigrams of its rows and their units ({@link TextGrams})
  */
-public record SegmentContent(@NotNull SegmentPlaces places, int @NotNull [] actors, long @NotNull [] grams) {
+public record SegmentContent(@NotNull SegmentPlaces places, int @NotNull [] actors, @NotNull SegmentTexts texts) {
 
     /**
      * The segment id.

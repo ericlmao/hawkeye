@@ -12,7 +12,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -29,8 +32,16 @@ import org.jetbrains.annotations.NotNull;
  * compound ({@code text}, then {@code extra}); its plain text is what the search sees, normalized
  * ({@link SearchText#normalize}). Malformed bytes end the walk: what was read before is kept, nothing is
  * thrown.
+ *
+ * <p>An instance remembers the plain text of the string components it has read (at most
+ * {@link #REMEMBERED} of them): one search reads the same names and lore lines over and over, in items whose
+ * other components differ, and reading the JSON form of a line costs more than the rest of the item. An
+ * instance is for one thread; {@link #of(byte[])} reads with a fresh one.
  */
 public final class ItemTexts {
+
+    /** String components whose plain text an instance remembers. */
+    public static final int REMEMBERED = 16_384;
 
     /** Nested items (a shulker box in a bundle ...) and text components are followed this deep. */
     public static final int MAX_DEPTH = 64;
@@ -48,7 +59,10 @@ public final class ItemTexts {
     /** A heterogeneous NBT list wraps each element that is not a compound under this key. */
     private static final byte[] WRAPPED = new byte[0];
 
-    private ItemTexts() {
+    private final Map<String, String> plainTexts = new HashMap<>();
+
+    /** A reader that remembers the string components it reads (not thread-safe). */
+    public ItemTexts() {
     }
 
     /**
@@ -58,7 +72,7 @@ public final class ItemTexts {
      * @return one entry per item that has a name or lore, the outer item first; empty when none has
      */
     public static @NotNull List<ItemText> of(byte @NotNull [] bytes) {
-        return of(bytes, 0, bytes.length);
+        return new ItemTexts().read(bytes, 0, bytes.length);
     }
 
     /**
@@ -70,6 +84,18 @@ public final class ItemTexts {
      * @return one entry per item that has a name or lore, the outer item first; empty when none has
      */
     public static @NotNull List<ItemText> of(byte @NotNull [] bytes, int offset, int length) {
+        return new ItemTexts().read(bytes, offset, length);
+    }
+
+    /**
+     * The texts of an item stored in a slice of an array, remembering its string components for later reads.
+     *
+     * @param bytes  the array
+     * @param offset where the item's raw or gzip NBT starts
+     * @param length its length
+     * @return one entry per item that has a name or lore, the outer item first; empty when none has
+     */
+    public @NotNull List<ItemText> read(byte @NotNull [] bytes, int offset, int length) {
         if (offset < 0 || length < 0 || offset > bytes.length - length) {
             return List.of();
         }
@@ -87,7 +113,7 @@ public final class ItemTexts {
         }
         List<ItemText> out = new ArrayList<>(1);
         try {
-            new Scan(source, start, end).root(out);
+            new Scan(this, source, start, end).root(out);
         } catch (CodecException e) {
             // Malformed: keep what was read.
         }
@@ -97,11 +123,13 @@ public final class ItemTexts {
     /** One walk over the bytes of an item. */
     private static final class Scan {
 
+        private final ItemTexts texts;
         private final byte[] bytes;
         private final int end;
         private int position;
 
-        private Scan(byte @NotNull [] bytes, int start, int end) {
+        private Scan(@NotNull ItemTexts texts, byte @NotNull [] bytes, int start, int end) {
+            this.texts = texts;
             this.bytes = bytes;
             this.position = start;
             this.end = end;
@@ -205,9 +233,14 @@ public final class ItemTexts {
         }
 
         private void addText(@NotNull List<String> into, int type, int depth) {
-            StringBuilder plain = new StringBuilder();
-            text(type, plain, depth);
-            String normalized = SearchText.normalize(plain.toString()).strip();
+            String normalized;
+            if (type == NbtTag.STRING) {
+                normalized = texts.normalizedString(string());
+            } else {
+                StringBuilder plain = new StringBuilder();
+                text(type, plain, depth);
+                normalized = SearchText.normalize(plain.toString()).strip();
+            }
             if (!normalized.isEmpty()) {
                 into.add(normalized);
             }
@@ -381,8 +414,29 @@ public final class ItemTexts {
         }
     }
 
-    /** The plain text of the JSON form of a component; the string itself when it is not strict JSON. */
+    /** The normalized plain text of a string component, remembered. */
+    private @NotNull String normalizedString(@NotNull String value) {
+        String known = plainTexts.get(value);
+        if (known != null) {
+            return known;
+        }
+        String normalized = SearchText.normalize(NbtText.looksLikeJson(value) ? jsonPlain(value) : value).strip();
+        if (plainTexts.size() >= REMEMBERED) {
+            plainTexts.clear();
+        }
+        plainTexts.put(value, normalized);
+        return normalized;
+    }
+
+    /**
+     * The plain text of the JSON form of a component; the string itself when it is not strict JSON. The
+     * common shapes are read by {@link JsonText}; Gson is the fallback for anything it refuses.
+     */
     private static @NotNull String jsonPlain(@NotNull String value) {
+        Optional<String> fast = JsonText.plain(value);
+        if (fast.isPresent()) {
+            return fast.get();
+        }
         try {
             StringBuilder out = new StringBuilder();
             plain(NbtText.strictJson(value), out, 0);

@@ -22,8 +22,19 @@ public final class PayloadTexts {
      * @return one entry per item with a name or lore; empty for a payload without items
      */
     public static @NotNull List<ItemText> of(byte @NotNull [] data) {
+        return of(data, new ItemTexts());
+    }
+
+    /**
+     * The texts of a payload's items, read with a reader that remembers string components across calls.
+     *
+     * @param data   the tagged payload bytes
+     * @param reader the reader (one per thread)
+     * @return one entry per item with a name or lore; empty for a payload without items
+     */
+    public static @NotNull List<ItemText> of(byte @NotNull [] data, @NotNull ItemTexts reader) {
         List<ItemText> out = new ArrayList<>(1);
-        PayloadCodec.forEachItem(data, (bytes, offset, length) -> out.addAll(ItemTexts.of(bytes, offset, length)));
+        PayloadCodec.forEachItem(data, (bytes, offset, length) -> out.addAll(reader.read(bytes, offset, length)));
         return out;
     }
 }
