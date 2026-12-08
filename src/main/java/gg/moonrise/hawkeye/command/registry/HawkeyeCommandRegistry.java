@@ -35,7 +35,9 @@ import org.springframework.beans.factory.ObjectProvider;
  * registry, which the shadow jar excludes because it runs handlers on Cloud's async coordinator:
  * here handlers run on the calling thread ({@code simpleCoordinator}), so commands that touch the
  * world need no extra hop, and commands with slow work schedule it themselves or return a future.
- * The root and subcommand aliases come from {@code commands.yml} ({@link CommandAliasProcessor}).
+ * The root and subcommand aliases come from {@code commands.yml} ({@link CommandAliasProcessor}); each
+ * subcommand alias is registered as a literal of its own ({@link LiteralAliasExtractor}), because
+ * Cloud's Brigadier mapping drops the aliases of every literal below the root.
  * {@code verifyPluginJar} checks that this is the only command registry in the jar.
  */
 @Slf4j
@@ -87,6 +89,7 @@ public final class HawkeyeCommandRegistry implements Enableable {
         AnnotationParser<CommandSourceStack> parser = new AnnotationParser<>(target, CommandSourceStack.class);
         List<PaperCommand> beans = commands.orderedStream().toList();
         parser.stringProcessor(CommandAliasProcessor.of(configProvider.commands(), subcommandNames(beans)));
+        parser.commandExtractor(new LiteralAliasExtractor(parser.commandExtractor()));
         AtomicInteger count = new AtomicInteger();
         beans.forEach(command -> {
             if (!command.shouldEnable()) {
