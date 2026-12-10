@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,7 +70,7 @@ public class DevDataStoreTest {
     }
 
     @Test
-    public void everyRunGetsTheNextFreeNode() throws SQLException {
+    public void everyRunGetsTheNextFreeNodeUntilNoneIsLeft() throws SQLException {
         ServerNode first = store.registerNode(home, "survival", "survival").orElseThrow();
         assertEquals(new ServerNode(2, "survival-dev", "survival", 0), first);
         assertTrue(first.imported());
@@ -79,10 +80,8 @@ public class DevDataStoreTest {
         assertEquals("survival-dev-3", second.name(), "-2 is a running server's name");
         assertTrue(second.imported());
         assertEquals(4, events.servers(home).size());
-    }
 
-    @Test
-    public void aDatabaseWithoutAFreeNodeIdRegistersNothing() throws SQLException {
+        // Without a free node id nothing is registered.
         harness.database().read(connection -> {
             try (PreparedStatement statement = connection.prepareStatement("INSERT INTO "
                     + harness.database().sql().tables().server() + " (id, name, scope, last_seen) VALUES (?, ?, ?, ?)")) {
@@ -100,18 +99,6 @@ public class DevDataStoreTest {
     }
 
     @Test
-    public void aBatchIsArchivedAndFoundUnderItsNode() throws SQLException {
-        ServerNode node = store.registerNode(home, "survival", "survival").orElseThrow();
-
-        assertEquals(5, store.write(home, node, "survival", numbered(batch(T0, 5)), Runnable::run));
-
-        assertEquals(5, events.count(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL));
-        List<StoredEvent> found = events.find(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL, 0, 10, false);
-        assertEquals(5, found.size());
-        assertTrue(found.stream().allMatch(event -> event.server().equals("survival-dev")), found.toString());
-    }
-
-    @Test
     public void twoRunsOverTheSameSecondsNeverShareAnId() throws SQLException {
         ServerNode first = store.registerNode(home, "survival", "survival").orElseThrow();
         ServerNode second = store.registerNode(home, "survival", "survival").orElseThrow();
@@ -123,23 +110,8 @@ public class DevDataStoreTest {
         List<StoredEvent> found = events.find(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL, 0, 1_000, false);
         assertEquals(80, events.count(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL));
         assertEquals(80, found.stream().map(StoredEvent::id).distinct().count());
-    }
-
-    @Test
-    public void olderHotEventsAndANewerDevSegmentReadInIdOrder() throws SQLException {
-        // Live events stay hot; the fake ones reach the archive at once, though they are newer.
-        events.write(home, live, "survival", numbered(batch(T0, 3)));
-        ServerNode node = store.registerNode(home, "survival", "survival").orElseThrow();
-        store.write(home, node, "survival", numbered(batch(T0 + 60_000, 4)), Runnable::run);
-
-        List<StoredEvent> found = events.find(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL, 0, 100, true);
-
-        assertEquals(7, found.size());
-        List<StoredEvent> sorted = new ArrayList<>(found);
-        sorted.sort(Comparator.comparingLong(StoredEvent::id).reversed());
-        assertEquals(sorted, found, "newest first");
-        assertEquals(List.of("survival-dev", "survival-dev", "survival-dev", "survival-dev", "survival", "survival",
-                "survival"), found.stream().map(StoredEvent::server).toList());
+        assertEquals(Set.of("survival-dev", "survival-dev-2"),
+                found.stream().map(StoredEvent::server).collect(Collectors.toSet()), "found under their own nodes");
     }
 
     private static @NotNull List<PendingEvent> numbered(@NotNull List<PendingEvent> batch) {

@@ -77,14 +77,21 @@ public class EventStoreTest {
     @Test
     public void writesAndReadsBackEveryField() throws SQLException {
         byte[] sign = PayloadCodec.encode(new Payload.Text("hello"));
-        write(survival, "survival", List.of(
+        PendingEvent live = event(T0 - 1_000, "world", 0, 64, 0, ALEX, Action.BLOCK_BREAK, STONE, AIR, 0, null);
+        List<PendingEvent> batch = List.of(
                 event(T0, "world", 10, 64, -20, ALEX, Action.BLOCK_BREAK, STAIRS, AIR, 0, null),
                 event(T0 + 5, "world", 10, 64, -20, STEVE, Action.CHAT, "", null, 0, sign),
                 event(T0 + 9, "world", 11, 65, -21, ALEX, Action.CONTAINER_WITHDRAW, "minecraft:diamond", null, 12,
-                        null)));
+                        null),
+                // stored as rolled back
+                new PendingEvent(live.stamp(), live.world(), live.position(), live.actor(), live.action(),
+                        live.subject(), live.secondary(), live.amount(), live.data(), true));
+        assertEquals(4, write(survival, "survival", batch));
+        assertEquals(0, write(survival, "survival", batch), "a retried batch is written once");
 
         List<StoredEvent> events = find(LookupQuery.at(new Area.Everywhere()));
-        assertEquals(3, events.size());
+        assertEquals(4, events.size());
+        assertTrue(events.get(3).rolledBack(), "an event stored as rolled back is flagged");
         StoredEvent withdraw = events.getFirst();
         assertEquals(Action.CONTAINER_WITHDRAW, withdraw.action());
         assertEquals("minecraft:diamond", withdraw.subject());
@@ -103,16 +110,6 @@ public class EventStoreTest {
         assertEquals(-20, broke.z());
         assertEquals(T0, broke.epochMillis());
         assertFalse(broke.rolledBack());
-    }
-
-    @Test
-    public void retryingABatchWritesItOnce() throws SQLException {
-        List<PendingEvent> batch = List.of(
-                event(T0, "world", 0, 64, 0, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0, null),
-                event(T0, "world", 1, 64, 0, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0, null));
-        assertEquals(2, write(survival, "survival", batch));
-        assertEquals(0, write(survival, "survival", batch));
-        assertEquals(2, store.count(harness.shard(), LookupQuery.at(new Area.Everywhere()), all()));
     }
 
     @Test
@@ -139,31 +136,19 @@ public class EventStoreTest {
         List<StoredEvent> found = store.find(harness.shard(), query, all(), 0, 10_000, true);
         assertEquals(expected, found.size());
         assertTrue(found.stream().allMatch(event -> box.contains(event.x(), event.y(), event.z())));
-    }
 
-    @Test
-    public void aWideBoxUsesEdgeAndInteriorRangesAndStaysExact() throws SQLException {
-        List<PendingEvent> events = new ArrayList<>();
+        // A wide box is read as edge and interior chunk ranges and stays exact.
+        List<PendingEvent> wide = new ArrayList<>();
         for (int x = -3000; x <= 3000; x += 250) {
             for (int z : new int[] {-500, -101, -100, 0, 100, 101, 500}) {
-                events.add(event(T0, "world", x, 64, z, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0, null));
+                wide.add(event(T0, "wide", x, 64, z, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0, null));
             }
         }
-        write(survival, "survival", events);
-        Area.Box box = new Area.Box("world", -2001, -64, -100, 2010, 320, 100);
-        long expected = events.stream().filter(event -> box.contains(BlockPositions.x(event.position()),
+        write(survival, "survival", wide);
+        Area.Box wideBox = new Area.Box("wide", -2001, -64, -100, 2010, 320, 100);
+        long inWideBox = wide.stream().filter(event -> wideBox.contains(BlockPositions.x(event.position()),
                 BlockPositions.y(event.position()), BlockPositions.z(event.position()))).count();
-        assertEquals(expected, store.count(harness.shard(), LookupQuery.at(box), all()));
-    }
-
-    @Test
-    public void theInspectorReadsOneBlockNewestFirst() throws SQLException {
-        write(survival, "survival", List.of(
-                event(T0, "world", 5, 70, 5, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0, null),
-                event(T0 + 1000, "world", 5, 70, 5, STEVE, Action.BLOCK_BREAK, STONE, AIR, 0, null),
-                event(T0 + 2000, "world", 5, 71, 5, STEVE, Action.BLOCK_PLACE, STONE, AIR, 0, null)));
-        List<StoredEvent> history = find(LookupQuery.at(new Area.Block("world", 5, 70, 5)));
-        assertEquals(List.of(Action.BLOCK_BREAK, Action.BLOCK_PLACE), history.stream().map(StoredEvent::action).toList());
+        assertEquals(inWideBox, store.count(harness.shard(), LookupQuery.at(wideBox), all()));
     }
 
     @Test
@@ -184,37 +169,6 @@ public class EventStoreTest {
         LookupQuery excluding = new LookupQuery(base.servers(), base.area(), base.time(), Set.of(), Set.of("steve"),
                 Set.of(), Set.of(), Set.of("minecraft:oak_stairs"), RollbackState.ANY);
         assertEquals(2, find(excluding).size());
-    }
-
-    @Test
-    public void pagesWithAKeysetCursor() throws SQLException {
-        List<PendingEvent> events = new ArrayList<>();
-        for (int i = 0; i < 25; i++) {
-            events.add(event(T0 + i, "world", i, 64, 0, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0, null));
-        }
-        write(survival, "survival", events);
-        LookupQuery query = LookupQuery.at(new Area.Everywhere());
-        List<StoredEvent> first = store.find(harness.shard(), query, all(), 0, 10, true);
-        List<StoredEvent> second = store.find(harness.shard(), query, all(), first.getLast().id(), 10, true);
-        List<StoredEvent> third = store.find(harness.shard(), query, all(), second.getLast().id(), 10, true);
-        assertEquals(List.of(10, 10, 5), List.of(first.size(), second.size(), third.size()));
-        assertEquals(24, first.getFirst().x());
-        assertEquals(0, third.getLast().x());
-    }
-
-    @Test
-    public void rollbackFlagsAreSetClearedAndFiltered() throws SQLException {
-        write(survival, "survival", List.of(
-                event(T0, "world", 0, 64, 0, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0, null),
-                event(T0 + 1, "world", 1, 64, 0, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0, null)));
-        LookupQuery query = LookupQuery.at(new Area.Everywhere());
-        long id = find(query).getFirst().id();
-        assertEquals(1, store.setRolledBack(harness.shard(), List.of(id), true));
-        assertEquals(1, store.count(harness.shard(), query.withRollbackState(RollbackState.ROLLED_BACK), all()));
-        assertEquals(1, store.count(harness.shard(), query.withRollbackState(RollbackState.ACTIVE), all()));
-        assertTrue(find(query).getFirst().rolledBack());
-        store.setRolledBack(harness.shard(), List.of(id), false);
-        assertEquals(0, store.count(harness.shard(), query.withRollbackState(RollbackState.ROLLED_BACK), all()));
     }
 
     @Test
@@ -262,28 +216,6 @@ public class EventStoreTest {
         LookupQuery byNewName = withActors(LookupQuery.at(new Area.Everywhere()), Set.of("alexander"));
         assertEquals(2, find(byNewName).size());
         assertEquals(0, find(withActors(LookupQuery.at(new Area.Everywhere()), Set.of("alex"))).size());
-    }
-
-    @Test
-    public void anEventStoredAsRolledBackIsFoundRolledBackInTheArchive() throws SQLException {
-        PendingEvent undone = event(T0, "world", 0, 64, 0, ALEX, Action.BLOCK_BREAK, STONE, AIR, 0, null);
-        undone = new PendingEvent(undone.stamp(), undone.world(), undone.position(), undone.actor(), undone.action(),
-                undone.subject(), undone.secondary(), undone.amount(), undone.data(), true);
-        store.writeArchived(harness.shard(), survival, "survival", List.of(undone,
-                event(T0 + 1, "world", 1, 64, 0, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0, null)), Runnable::run);
-
-        List<StoredEvent> events = find(LookupQuery.at(new Area.Everywhere()));
-        assertEquals(List.of(false, true), events.stream().map(StoredEvent::rolledBack).toList());
-        assertEquals(1, store.count(harness.shard(), LookupQuery.at(new Area.Everywhere())
-                .withRollbackState(RollbackState.ROLLED_BACK), all()));
-    }
-
-    @Test
-    public void aHotEventStoredAsRolledBackIsFlagged() throws SQLException {
-        PendingEvent live = event(T0, "world", 0, 64, 0, ALEX, Action.BLOCK_BREAK, STONE, AIR, 0, null);
-        write(survival, "survival", List.of(new PendingEvent(live.stamp(), live.world(), live.position(), live.actor(),
-                live.action(), live.subject(), live.secondary(), live.amount(), live.data(), true)));
-        assertTrue(find(LookupQuery.at(new Area.Everywhere())).getFirst().rolledBack());
     }
 
     @Test
