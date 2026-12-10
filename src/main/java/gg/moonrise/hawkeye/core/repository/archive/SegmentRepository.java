@@ -457,7 +457,7 @@ public class SegmentRepository {
      * @param sql        the shard's SQL context
      * @param segment    the segment id
      * @param ranges     the ranges, each inside the body
-     * @return the bytes of each range, in the order given
+     * @return the bytes of each range, in the order given (read-only: equal ranges may share one array)
      * @throws SQLException when the query fails, the segment is gone or the body is shorter than a range
      */
     public @NotNull List<byte[]> readRanges(@NotNull Connection connection, @NotNull Sql sql, long segment,
@@ -495,7 +495,9 @@ public class SegmentRepository {
             int index = containing(fetched, range);
             ByteRange slice = fetched.get(index);
             int from = range.offset() - slice.offset();
-            out.add(Arrays.copyOfRange(slices[index], from, from + range.length()));
+            // A range that is a whole fetched slice (the common case) is handed over without a copy.
+            out.add(from == 0 && range.length() == slices[index].length ? slices[index]
+                    : Arrays.copyOfRange(slices[index], from, from + range.length()));
         }
         return out;
     }

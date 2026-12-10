@@ -76,9 +76,13 @@ public final class UnitColumns {
      * @return the columns, each length-prefixed
      */
     public byte @NotNull [] scalars() {
-        ByteWriter out = new ByteWriter(1024);
+        int length = 0;
         for (ByteWriter column : columns) {
-            out.writeBytes(column.toByteArray());
+            length += 5 + column.size();
+        }
+        ByteWriter out = new ByteWriter(length);
+        for (ByteWriter column : columns) {
+            out.writeBytes(column);
         }
         return out.toByteArray();
     }

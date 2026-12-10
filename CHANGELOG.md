@@ -90,8 +90,18 @@ second release in a quarter).
   `plugins/Hawkeye/errors` and `crash`. `scripts/smoke/run.py` also fails on an ERROR of Hawkeye's class loggers,
   not only of the `Hawkeye` logger.
 
+- Faster archive reads and writes, same stored bytes: a page of a lookup builds only the archived events that
+  can be on it instead of every match of each segment it reads (an oldest-first page of 1,000 over a busy history
+  went from 414 to 44 ms in the benchmark), planning a rollback reads each archive segment once instead of once
+  per 5,000 events (a 112,000-event rollback planned in 1.1 s instead of 3.0 s), and encoding a segment of
+  262,144 events takes about a third less time. Segments, segment index rows and payloads are byte for byte what
+  earlier builds wrote.
+
 ### Fixed
 
+- Planning a rollback or restore no longer stops early when a page of the events it reads holds an event of an
+  action this build does not know (written by a newer server sharing the database): the rest of the events were
+  left out of the plan.
 - Right-clicking with a block in hand while inspecting now shows the history of the spot the block would fill;
   it used to do nothing.
 - On SQLite, archiving failed with `SQLITE_BUSY_SNAPSHOT ... database is locked` (or `SQLITE_BUSY`) whenever

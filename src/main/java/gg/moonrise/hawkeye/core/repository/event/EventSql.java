@@ -59,6 +59,25 @@ public final class EventSql {
     }
 
     /**
+     * The ids and payloads of a page of events, nothing else: what an item search reads to test the hot rows.
+     *
+     * @param tables      the table names
+     * @param filter      the filter
+     * @param cursor      exclusive keyset bound ({@link #select})
+     * @param limit       the most rows
+     * @param newestFirst the order
+     * @return the statement, selecting {@code id, data}
+     */
+    public static @NotNull BoundSql selectData(@NotNull Tables tables, @NotNull EventFilter filter, long cursor,
+            int limit, boolean newestFirst) {
+        List<Object> parameters = new ArrayList<>();
+        String where = where(filter, cursor, newestFirst, parameters);
+        parameters.add(limit);
+        return new BoundSql("SELECT id, data FROM " + tables.event() + " WHERE " + where + " ORDER BY id "
+                + (newestFirst ? "DESC" : "ASC") + " LIMIT ?", parameters);
+    }
+
+    /**
      * The number of matching events.
      *
      * @param tables the table names

@@ -14,6 +14,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Reads and writes the {@code event} table on a borrowed connection. Stateless: the caller owns the
@@ -79,6 +80,48 @@ public final class EventRepository {
                     out.add(read(rows));
                 }
                 return out;
+            }
+        }
+    }
+
+    /** Receives the payload of one row read by {@link #scanData}. */
+    @FunctionalInterface
+    public interface PayloadSink {
+
+        /**
+         * One row.
+         *
+         * @param id   its id
+         * @param data its payload, or {@code null}
+         */
+        void accept(long id, byte @Nullable [] data);
+    }
+
+    /**
+     * Reads the ids and payloads of a page of events without building rows (two columns instead of ten).
+     *
+     * @param connection  the connection
+     * @param sql         the shard's SQL context
+     * @param filter      the filter
+     * @param cursor      the exclusive keyset bound, 0 for the first page
+     * @param limit       the most rows
+     * @param newestFirst the order
+     * @param sink        receives each row in that order
+     * @return how many rows were read
+     * @throws SQLException when the query fails
+     */
+    public int scanData(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter, long cursor,
+            int limit, boolean newestFirst, @NotNull PayloadSink sink) throws SQLException {
+        BoundSql query = EventSql.selectData(sql.tables(), filter, cursor, limit, newestFirst);
+        try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
+            query.bind(statement);
+            try (ResultSet rows = statement.executeQuery()) {
+                int read = 0;
+                while (rows.next()) {
+                    sink.accept(rows.getLong(1), rows.getBytes(2));
+                    read++;
+                }
+                return read;
             }
         }
     }

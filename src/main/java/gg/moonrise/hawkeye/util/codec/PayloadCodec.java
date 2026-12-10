@@ -139,10 +139,22 @@ public final class PayloadCodec {
      * @return {@code true} when {@link #forEachItem} may hand over an item
      */
     public static boolean holdsItems(byte @NotNull [] bytes) {
-        if (bytes.length < 2 || (bytes[0] & DEFLATED) != 0) {
+        return holdsItems(bytes, 0, bytes.length);
+    }
+
+    /**
+     * Whether a payload held in a slice of an array is of a kind that holds items ({@link #holdsItems(byte[])}).
+     *
+     * @param bytes  the array
+     * @param offset where the tagged payload starts
+     * @param length its length
+     * @return {@code true} when {@link #forEachItem} may hand over an item
+     */
+    public static boolean holdsItems(byte @NotNull [] bytes, int offset, int length) {
+        if (length < 2 || (bytes[offset] & DEFLATED) != 0) {
             return false;
         }
-        int type = bytes[0] & TYPE_MASK;
+        int type = bytes[offset] & TYPE_MASK;
         return type == ITEM || type == INVENTORY || type == SNAPSHOT || type == VIRTUAL_ITEM;
     }
 
@@ -156,13 +168,26 @@ public final class PayloadCodec {
      * @param consumer receives each item
      */
     public static void forEachItem(byte @NotNull [] bytes, @NotNull ItemSlice consumer) {
-        if (bytes.length < 2 || (bytes[0] & DEFLATED) != 0) {
+        forEachItem(bytes, 0, bytes.length, consumer);
+    }
+
+    /**
+     * {@link #forEachItem(byte[], ItemSlice)} over a payload held in a slice of an array (a unit's payload
+     * frame), read in place.
+     *
+     * @param bytes    the array
+     * @param offset   where the tagged payload starts
+     * @param length   its length
+     * @param consumer receives each item, as a slice of the same array
+     */
+    public static void forEachItem(byte @NotNull [] bytes, int offset, int length, @NotNull ItemSlice consumer) {
+        if (length < 2 || (bytes[offset] & DEFLATED) != 0) {
             return;
         }
         try {
-            ByteReader in = new ByteReader(bytes, 1, bytes.length - 1);
-            switch (bytes[0] & TYPE_MASK) {
-                case ITEM -> consumer.accept(bytes, 1, bytes.length - 1);
+            ByteReader in = new ByteReader(bytes, offset + 1, length - 1);
+            switch (bytes[offset] & TYPE_MASK) {
+                case ITEM -> consumer.accept(bytes, offset + 1, length - 1);
                 case INVENTORY -> slots(bytes, in, consumer);
                 case SNAPSHOT -> {
                     in.skip(in.readVarInt());

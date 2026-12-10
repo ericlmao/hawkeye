@@ -13,13 +13,11 @@ import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
-import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -55,9 +53,6 @@ import org.jetbrains.annotations.NotNull;
 @SpringComponent
 @RequiredArgsConstructor
 public final class RollbackService {
-
-    /** Events per page read for planning. */
-    public static final int PAGE_SIZE = 5_000;
 
     private static final long PROGRESS_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(2);
 
@@ -211,15 +206,7 @@ public final class RollbackService {
             }
             notify(() -> request.listener().started(mode, count));
             PlanBuilder builder = planner.builder(mode, options);
-            long cursor = 0;
-            while (true) {
-                List<StoredEvent> page = store.find(home, query.get(), scope, cursor, PAGE_SIZE, false);
-                page.forEach(builder::add);
-                if (page.size() < PAGE_SIZE) {
-                    break;
-                }
-                cursor = page.getLast().id();
-            }
+            store.findAll(home, query.get(), scope).forEach(builder::add);
             RollbackPlan plan = builder.build();
             return plan.isEmpty() ? new Planning.Refused(new RollbackOutcome.NothingToDo(mode))
                     : new Planning.Planned(plan);

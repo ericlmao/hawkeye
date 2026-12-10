@@ -191,18 +191,24 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   matched are the segment's ids obtained (the decoded shared frames, cached by weight, about 32 MB,
   else fetched and decoded), the id rules applied (`EventFilter.matchesId`: id range and nodes, and
   the keyset cursor) and rows built for the survivors; a unit's payload frame is decompressed only
-  when a surviving row has data. A segment whose ids all pass the id rules (id range inside the
-  filter's, beyond the cursor, its one node listed) skips the per-row id check, and a count of such a
-  segment counts column matches without computing ids. An item search (`name:`, `lore:`) is the one rule
-  that needs payloads: units without a payload frame are not selected, the column step keeps only rows
-  with a payload (the data-length column), and the rows left after the id rules have their payloads
-  decompressed and their item NBT walked without building a tag tree (`EventFilter.itemRule`,
-  `util.serialize.ItemTexts`, `JsonText` for the JSON form of components before Minecraft 1.21.5); a read
-  remembers the plain text of each string component and the answer for each repeated payload, so a stack moved
-  again and again is read once. The hot table keeps `data IS NOT NULL` in SQL and applies the search to the
-  rows in Java, a thousand rows a statement. `EventFilter.matches` is the Java twin of the
-  SQL predicate (`EventFilterTest` checks they agree); both steps use its rule methods. A page stops
-  reading segments once none can beat its worst event (by `first_id`/`last_id`).
+  when a surviving row has data. A page builds only the survivors that can still be among its best ids:
+  it carries a heap of the best ids so far (the hot rows', then each segment's) and builds no row whose
+  id cannot beat the worst one kept, so a page of 10 never builds a whole segment's matches. A segment
+  whose ids all pass the id rules (id range inside the filter's, beyond the cursor, its one node listed)
+  skips the per-row id check, and a count of such a segment counts column matches without computing
+  ids. An item search (`name:`, `lore:`) is the one rule that needs payloads: units without a payload
+  frame are not selected, the column step keeps only rows with a payload (the data-length column), and
+  the rows left after the id rules (for a page, those that can still make it) have their payloads
+  decompressed and their item NBT walked in place, without copying the payload or building a tag tree
+  (`EventFilter.itemRule`, `util.serialize.ItemTexts`, `JsonText` for the JSON form of components before
+  Minecraft 1.21.5); a read remembers the plain text of each string component and the answer for each
+  repeated payload, so a stack moved again and again is read once. The hot table keeps
+  `data IS NOT NULL` in SQL and applies the search to the rows in Java, a thousand rows a statement (a
+  count reads only their ids and payloads). `EventFilter.matches` is the Java twin of the SQL predicate
+  (`EventFilterTest` checks they agree); both steps use its rule methods. A page stops reading segments
+  once none can beat its worst event (by `first_id`/`last_id`). Planning a rollback reads every matching
+  event in one pass (`EventStore.findAll`: the hot rows, then each candidate segment once, oldest
+  first), not page by page.
 - **Counting.** `Archive.count` takes a segment budget: it reads candidates newest first and counts
   at most that many segment bodies (a candidate whose header selects no unit costs nothing); when the
   budget is spent with a candidate left that needs its body, the count stops and is a lower bound
