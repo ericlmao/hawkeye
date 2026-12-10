@@ -36,17 +36,24 @@ public final class IdAssigner {
      * stamp; then every other event by world, packed position and capture stamp. The order they were
      * added breaks any remaining tie, so the sort is total and deterministic.
      */
-    private static final Comparator<Buffered> ORDER = Comparator
-            .comparing((Buffered entry) -> EventOrder.byPlace(entry.event().action().code()))
-            .thenComparing((first, second) -> {
-                if (!EventOrder.byPlace(first.event().action().code())) {
-                    return 0;
-                }
-                int world = first.event().world().compareTo(second.event().world());
-                return world != 0 ? world : Long.compare(first.event().position(), second.event().position());
-            })
-            .thenComparingLong(entry -> entry.event().stamp())
-            .thenComparingLong(Buffered::sequence);
+    private static final Comparator<Buffered> ORDER = (first, second) -> {
+        int byPlace = Boolean.compare(first.placed(), second.placed());
+        if (byPlace != 0) {
+            return byPlace;
+        }
+        if (first.placed()) {
+            int world = first.event().world().compareTo(second.event().world());
+            if (world != 0) {
+                return world;
+            }
+            int position = Long.compare(first.event().position(), second.event().position());
+            if (position != 0) {
+                return position;
+            }
+        }
+        int stamp = Long.compare(first.event().stamp(), second.event().stamp());
+        return stamp != 0 ? stamp : Long.compare(first.sequence(), second.sequence());
+    };
 
     private final int maxRank;
     private final TreeMap<Long, List<Buffered>> buffered = new TreeMap<>();
@@ -54,6 +61,9 @@ public final class IdAssigner {
     private long floor;
     private long sequence;
     private volatile int pending;
+    /** The list of the slot the last event was added to, while it is still in {@link #buffered}; else null. */
+    private List<Buffered> lastList;
+    private long lastSlot;
 
     /** An assigner with the full {@link EventIds#MAX_RANK} ranks per slot. */
     public IdAssigner() {
@@ -77,7 +87,11 @@ public final class IdAssigner {
     public void add(@NotNull List<PendingEvent> events) {
         for (PendingEvent event : events) {
             long slot = Math.max(EventIds.stampSlot(event.stamp()), floor);
-            buffered.computeIfAbsent(slot, key -> new ArrayList<>()).add(new Buffered(event, sequence++));
+            if (lastList == null || slot != lastSlot) {
+                lastList = buffered.computeIfAbsent(slot, key -> new ArrayList<>());
+                lastSlot = slot;
+            }
+            lastList.add(new Buffered(event, EventOrder.byPlace(event.action().code()), sequence++));
         }
         pending += events.size();
     }
@@ -90,6 +104,7 @@ public final class IdAssigner {
      * @return copies of the events whose stamp is {@code slotStamp(slot, rank)}, in id order
      */
     public @NotNull List<PendingEvent> take(long nowMillis, boolean all) {
+        lastList = null;
         List<PendingEvent> out = new ArrayList<>();
         while (!buffered.isEmpty()) {
             long slot = buffered.firstKey();
@@ -174,6 +189,7 @@ public final class IdAssigner {
 
     /** Moves buffered events of slots below the floor into the floor slot. */
     private void rebase() {
+        lastList = null;
         Map<Long, List<Buffered>> below = buffered.headMap(floor);
         if (below.isEmpty()) {
             return;
@@ -188,8 +204,9 @@ public final class IdAssigner {
      * A buffered event and the order it was added in.
      *
      * @param event    the event
+     * @param placed   whether it is ordered by place ({@link EventOrder#byPlace}), worked out once
      * @param sequence the running count of added events, the last tie-breaker
      */
-    private record Buffered(@NotNull PendingEvent event, long sequence) {
+    private record Buffered(@NotNull PendingEvent event, boolean placed, long sequence) {
     }
 }
