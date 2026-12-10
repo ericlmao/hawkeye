@@ -63,9 +63,23 @@ public final class SegmentFixtures {
      * @return the drafts, in capture order
      */
     public static @NotNull List<Draft> drafts(@NotNull Random random, int placed, int unplaced) {
+        return drafts(random, placed, unplaced, 4000);
+    }
+
+    /**
+     * Random drafts covering the format's corners, placed within a square around the origin (plus the
+     * corners of the world).
+     *
+     * @param random   the source
+     * @param placed   how many placed events
+     * @param unplaced how many unplaced events
+     * @param spread   the side of the square, in blocks: fewer chunks make a smaller header
+     * @return the drafts, in capture order
+     */
+    public static @NotNull List<Draft> drafts(@NotNull Random random, int placed, int unplaced, int spread) {
         List<Long> hotSpots = new ArrayList<>();
         for (int i = 0; i < 20; i++) {
-            hotSpots.add(randomPosition(random));
+            hotSpots.add(randomPosition(random, spread));
         }
         List<Draft> drafts = new ArrayList<>(placed + unplaced);
         long slot = 50_000 + random.nextInt(1000);
@@ -88,7 +102,7 @@ public final class SegmentFixtures {
                         + random.nextInt(EventOrder.END_UNPLACED_CODE - EventOrder.FIRST_UNPLACED_CODE);
             }
             long position = random.nextInt(3) == 0 ? hotSpots.get(random.nextInt(hotSpots.size()))
-                    : randomPosition(random);
+                    : randomPosition(random, spread);
             int subject = random.nextInt(4) == 0 ? 0 : 1 + random.nextInt(300);
             int secondary = random.nextInt(3) == 0 ? 1 + random.nextInt(50) : 0;
             int amount = random.nextInt(3) == 0 ? 0 : random.nextInt(5000);
@@ -105,14 +119,31 @@ public final class SegmentFixtures {
         if (kind < 60) {
             return null;
         }
-        byte[] data = new byte[kind < 65 ? 0 : kind < 98 ? 1 + random.nextInt(40) : 2000 + random.nextInt(4000)];
+        if (kind >= 98) {
+            return largeData(random, 2000 + random.nextInt(4000));
+        }
+        byte[] data = new byte[kind < 65 ? 0 : 1 + random.nextInt(40)];
         random.nextBytes(data);
         return data;
     }
 
-    private static long randomPosition(@NotNull Random random) {
-        int x = random.nextInt(4000) - 2000;
-        int z = random.nextInt(4000) - 2000;
+    /**
+     * A multi-kilobyte payload that compresses like a real item stack: a random motif repeated with a
+     * counter mixed in, so no two lengths or offsets read alike but zstd does not grind through noise.
+     */
+    private static byte[] largeData(@NotNull Random random, int length) {
+        byte[] motif = new byte[48];
+        random.nextBytes(motif);
+        byte[] data = new byte[length];
+        for (int i = 0; i < length; i++) {
+            data[i] = (byte) (motif[i % motif.length] + i / motif.length);
+        }
+        return data;
+    }
+
+    private static long randomPosition(@NotNull Random random, int spread) {
+        int x = random.nextInt(spread) - spread / 2;
+        int z = random.nextInt(spread) - spread / 2;
         int kind = random.nextInt(20);
         int y = kind == 0 ? BlockPositions.MIN_Y : kind == 1 ? BlockPositions.MAX_Y : random.nextInt(384) - 64;
         if (kind == 2) {

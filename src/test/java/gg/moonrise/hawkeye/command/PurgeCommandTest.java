@@ -53,9 +53,14 @@ public class PurgeCommandTest {
     }
 
     @Test
-    public void theConsolePurgesOldEvents() throws Exception {
+    public void theConsolePurgesOldEventsOfOneWorldOrEverywhere() throws Exception {
         PurgeEvents.write(Duration.ofDays(40), "world", 4);
+        PurgeEvents.write(Duration.ofDays(40), "nether", 2);
         PurgeEvents.write(Duration.ofDays(1), "world", 1);
+
+        commands.run(console, "hawkeye purge t:30d r:#nether");
+        RollbackTestSupport.tickUntilReply(server, console, "Purge done: 2 event(s)");
+        assertEquals(5, PurgeEvents.count(new Area.Everywhere()));
 
         commands.run(console, "hawkeye purge t:30d");
 
@@ -66,43 +71,18 @@ public class PurgeCommandTest {
     }
 
     @Test
-    public void aPurgeCanTargetOneWorld() throws Exception {
-        PurgeEvents.write(Duration.ofDays(40), "world", 4);
-        PurgeEvents.write(Duration.ofDays(40), "nether", 2);
-
-        commands.run(console, "hawkeye purge t:30d r:#nether");
-
-        RollbackTestSupport.tickUntilReply(server, console, "Purge done: 2 event(s)");
-        assertEquals(4, PurgeEvents.count(new Area.Everywhere()));
-    }
-
-    @Test
-    public void playersOnlyPurgeOldData() throws Exception {
+    public void aPurgeTakesOnlyAnAgeAndAWorldAndPlayersOnlyPurgeOldData() throws Exception {
         PurgeEvents.write(Duration.ofDays(40), "world", 3);
-
-        commands.run(alex, "hawkeye purge t:1d");
-        RollbackTestSupport.tickUntilReply(server, alex, "In game you may only purge data older than 30 days.");
-        assertEquals(3, PurgeEvents.count(new Area.Everywhere()));
-
-        commands.run(alex, "he purge t:31d");
-        RollbackTestSupport.tickUntilReply(server, alex, "Purge done: 3 event(s)");
-    }
-
-    @Test
-    public void aPurgeNeedsATime() {
         commands.run(console, "hawkeye purge r:#world");
         assertEquals(List.of("Add a time, e.g. t:2h."), TestPlugins.drain(console));
-    }
-
-    @Test
-    public void aPurgeTakesOnlyAnAgeAndAWorld() throws Exception {
-        PurgeEvents.write(Duration.ofDays(40), "world", 3);
         for (String parameters : List.of("t:30d u:alex", "t:30d a:block", "t:1d-40d", "t:30d i:stone")) {
             commands.run(console, "hawkeye purge " + parameters);
             assertEquals(List.of(UNSUPPORTED), TestPlugins.drain(console), parameters);
         }
         commands.run(alex, "hawkeye purge t:31d r:10");
         assertEquals(List.of(UNSUPPORTED), TestPlugins.drain(alex));
+        commands.run(alex, "hawkeye purge t:1d");
+        RollbackTestSupport.tickUntilReply(server, alex, "In game you may only purge data older than 30 days.");
         assertEquals(3, PurgeEvents.count(new Area.Everywhere()));
     }
 }

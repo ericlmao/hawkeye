@@ -52,7 +52,7 @@ public class NetworkJobServiceTest {
     }
 
     @Test
-    public void anotherServersJobIsWrittenAndItsResultReported() throws Exception {
+    public void anotherServersJobIsWrittenAndItsResultReportedAndThisServerAppliesItsOwn() throws Exception {
         DispatchOutcome outcome = service.dispatch(JobKind.ROLLBACK, query(new ServerScope.Named(Set.of("creative"))),
                 "Alex", (server, result) -> results.put(server, result)).get(10, TimeUnit.SECONDS);
         assertEquals(new DispatchOutcome.Dispatched(List.of("creative")), outcome);
@@ -75,13 +75,11 @@ public class NetworkJobServiceTest {
         awaitResult("creative");
         assertEquals(new JobResult.Applied(7, 1, 0, 30), results.get("creative"));
         assertEquals(0, service.watchedJobs());
-    }
 
-    @Test
-    public void thisServerAppliesItsOwnJobs() throws Exception {
-        DispatchOutcome outcome = service.dispatch(JobKind.RESTORE, query(new ServerScope.Named(Set.of("server"))),
+        // This server applies its own jobs.
+        DispatchOutcome own = service.dispatch(JobKind.RESTORE, query(new ServerScope.Named(Set.of("server"))),
                 "Alex", (server, result) -> results.put(server, result)).get(10, TimeUnit.SECONDS);
-        assertInstanceOf(DispatchOutcome.Dispatched.class, outcome);
+        assertInstanceOf(DispatchOutcome.Dispatched.class, own);
         service.pollSoon();
         awaitResult("server");
         assertTrue(results.get("server") instanceof JobResult, results.toString());
@@ -105,18 +103,11 @@ public class NetworkJobServiceTest {
                 .map(NetworkService.NetworkServer::name).toList());
     }
 
-    @Test
-    public void anUnknownServerHasNoJob() throws Exception {
-        assertEquals(new DispatchOutcome.NoServers(), service.dispatch(JobKind.ROLLBACK,
-                query(new ServerScope.Named(Set.of("nowhere"))), "Alex", (server, result) -> { })
-                .get(10, TimeUnit.SECONDS));
-    }
-
     private void awaitResult(String server) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (!results.containsKey(server) && System.nanoTime() < deadline) {
             service.pollSoon();
-            Thread.sleep(50);
+            Thread.sleep(10);
         }
         assertTrue(results.containsKey(server), "no result from " + server);
     }

@@ -7,7 +7,10 @@ import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.moss.spring.SpringComponent;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
+import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.jetbrains.annotations.NotNull;
@@ -26,6 +29,8 @@ public final class BlockCapture {
 
     private final @NotNull EventRecorder recorder;
     private final @NotNull CauseTracker causes;
+    /** {@link BlockContents#canHoldContents} per material, learned on first sight. */
+    private final Map<Material, Boolean> holdsContents = new ConcurrentHashMap<>();
 
     /**
      * Records the block's current state as broken: with its container items or sign text, and air (or
@@ -40,7 +45,7 @@ public final class BlockCapture {
             return;
         }
         recorder.record(Action.BLOCK_BREAK, actor, block.getWorld(), block.getX(), block.getY(), block.getZ(),
-                before.getAsString(), BlockChanges.remains(before), 0, BlockContents.of(block).orElse(null));
+                before.getAsString(), BlockChanges.remains(before), 0, contents(block, before.getMaterial()));
         removed(actor, block);
     }
 
@@ -55,7 +60,7 @@ public final class BlockCapture {
     public void changed(@NotNull Actor actor, @NotNull Block block, @NotNull BlockData before,
             @NotNull BlockData after) {
         BlockChanges.classify(before, after).ifPresent(change -> record(actor, block, change,
-                change.action() == Action.BLOCK_BREAK ? BlockContents.of(block).orElse(null) : null));
+                change.action() == Action.BLOCK_BREAK ? contents(block, block.getType()) : null));
     }
 
     /**
@@ -76,6 +81,19 @@ public final class BlockCapture {
         if (change.action() == Action.BLOCK_BREAK) {
             removed(actor, block);
         }
+    }
+
+    /**
+     * What a block about to be removed holds. Most broken blocks (stone, dirt, leaves) can hold nothing, so
+     * their state is not read at all.
+     */
+    private @Nullable Payload contents(@NotNull Block block, @NotNull Material material) {
+        Boolean holds = holdsContents.get(material);
+        if (holds == null) {
+            holds = BlockContents.canHoldContents(material);
+            holdsContents.put(material, holds);
+        }
+        return holds ? BlockContents.of(block).orElse(null) : null;
     }
 
     private void removed(@NotNull Actor actor, @NotNull Block block) {

@@ -29,7 +29,6 @@ import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mariadb.jdbc.MariaDbDataSource;
@@ -52,8 +51,8 @@ public class ImportServiceIntegrationTest {
 
     private ImportService service;
 
-    @BeforeEach
-    public void setUp() {
+    /** Loads the plugin; called once a test's engine is known to be there, so a skipped test boots nothing. */
+    private void boot() {
         MockBukkit.mock();
         TestPlugins.load();
         TestPlugins.awaitStorage();
@@ -62,12 +61,15 @@ public class ImportServiceIntegrationTest {
 
     @AfterEach
     public void tearDown() {
-        MockBukkit.unmock();
+        if (MockBukkit.isMocked()) {
+            MockBukkit.unmock();
+        }
     }
 
     @Test
     public void importsFromMysql() throws Exception {
         URI uri = uri("HAWKEYE_TEST_COREPROTECT_MYSQL");
+        boot();
         String[] user = credentials(uri);
         String prefix = prefix();
         MariaDbDataSource writer = new MariaDbDataSource("jdbc:mariadb://" + uri.getHost() + ":" + uri.getPort()
@@ -93,6 +95,7 @@ public class ImportServiceIntegrationTest {
     @Test
     public void wrongMysqlCredentialsAreNeitherShownNorLogged() throws Exception {
         URI uri = uri("HAWKEYE_TEST_COREPROTECT_MYSQL");
+        boot();
         String user = "hk_nobody_" + Long.toHexString(System.nanoTime());
         String password = "hk-wrong-password-4711";
         Path config = config("database-type: mysql", "mysql-host: " + uri.getHost(), "mysql-port: " + uri.getPort(),
@@ -109,6 +112,7 @@ public class ImportServiceIntegrationTest {
     public void importsFromDuckDb() throws Exception {
         assumeTrue("1".equals(System.getenv("HAWKEYE_TEST_COREPROTECT_DUCKDB")),
                 "HAWKEYE_TEST_COREPROTECT_DUCKDB is not set");
+        boot();
         Driver driver = driver(DriverArtifact.DUCKDB, SourceType.DUCKDB);
         Path file = folder.resolve("database.duckdb");
         try (CoreProtectFixture db = CoreProtectFixture.duckdb(file, driver, Layout.CURRENT)) {
@@ -120,6 +124,7 @@ public class ImportServiceIntegrationTest {
     @Test
     public void importsFromClickHouse() throws Exception {
         URI uri = uri("HAWKEYE_TEST_COREPROTECT_CLICKHOUSE");
+        boot();
         String[] user = credentials(uri);
         String prefix = prefix();
         SourceSettings settings = SourceSettings.ofServer(SourceType.CLICKHOUSE, uri.getHost(), uri.getPort(),

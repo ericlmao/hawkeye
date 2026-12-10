@@ -48,56 +48,41 @@ public class DispenserListenerTest {
     }
 
     @Test
-    public void aDispensedWaterBucketIsAPlaceByTheDispenserAndItsFlowIsRemembered() {
+    public void aDispensedBucketIsThePlaceOfTheDispenserOnceAndNothingElseOrADropperIsRecorded() {
         dispense(dispenser, Material.WATER_BUCKET);
         front.setType(Material.WATER);
         server.getScheduler().performOneTick();
-
-        StoredEvent event = Recorded.only(Action.BLOCK_PLACE);
+        StoredEvent event = Recorded.onlyAt(1, Action.BLOCK_PLACE);
         assertEquals("#dispenser", event.actor().name());
-        assertEquals(1, event.x());
         assertEquals("minecraft:air", event.secondary());
         assertEquals("#dispenser", TestPlugins.bean(CauseTracker.class).fluidCause(front).orElseThrow().name());
-    }
 
-    @Test
-    public void anEmptyBucketPickingUpWaterIsABreak() {
-        front.setType(Material.WATER);
-        dispense(dispenser, Material.BUCKET);
-        front.setType(Material.AIR);
+        Block second = facingEast(10, 64, Material.DISPENSER);
+        Block ahead = world.getBlockAt(11, 64, 0);
+        dispense(second, Material.ARROW);
         server.getScheduler().performOneTick();
-
-        StoredEvent event = Recorded.only(Action.BLOCK_BREAK);
-        assertEquals("#dispenser", event.actor().name());
-        assertTrue(event.subject().startsWith("minecraft:water"), event.subject());
-    }
-
-    @Test
-    public void nothingChangedOrAChangeAlreadyRecordedIsNotRecordedAgain() {
-        dispense(dispenser, Material.ARROW);
+        dispense(second, Material.FLINT_AND_STEEL);
+        server.getPluginManager().callEvent(new BlockIgniteEvent(ahead, BlockIgniteEvent.IgniteCause.FLINT_AND_STEEL,
+                second));
+        ahead.setType(Material.FIRE);
         server.getScheduler().performOneTick();
-        dispense(dispenser, Material.FLINT_AND_STEEL);
-        server.getPluginManager().callEvent(new BlockIgniteEvent(front, BlockIgniteEvent.IgniteCause.FLINT_AND_STEEL,
-                dispenser));
-        front.setType(Material.FIRE);
-        server.getScheduler().performOneTick();
-
-        StoredEvent fire = Recorded.only(Action.BLOCK_PLACE);
+        StoredEvent fire = Recorded.onlyAt(11, Action.BLOCK_PLACE);
         assertEquals("#dispenser", fire.actor().name(), "the fire listener's own record");
-        assertTrue(Recorded.events(Action.BLOCK_BREAK, Action.BLOCK_CHANGE).isEmpty());
-    }
 
-    @Test
-    public void aDropperIsSkipped() {
-        Block dropper = world.getBlockAt(0, 70, 0);
-        Directional facing = (Directional) Material.DROPPER.createBlockData();
-        facing.setFacing(BlockFace.EAST);
-        dropper.setBlockData(facing);
+        Block dropper = facingEast(20, 70, Material.DROPPER);
         dispense(dropper, Material.WATER_BUCKET);
         dropper.getRelative(BlockFace.EAST).setType(Material.WATER);
         server.getScheduler().performOneTick();
+        assertTrue(Recorded.at(21).isEmpty(), "a dropper is skipped");
+        assertTrue(Recorded.events(Action.BLOCK_BREAK, Action.BLOCK_CHANGE).isEmpty());
+    }
 
-        assertTrue(Recorded.events().isEmpty());
+    private Block facingEast(int x, int y, Material material) {
+        Block block = world.getBlockAt(x, y, 0);
+        Directional facing = (Directional) material.createBlockData();
+        facing.setFacing(BlockFace.EAST);
+        block.setBlockData(facing);
+        return block;
     }
 
     private void dispense(Block from, Material item) {

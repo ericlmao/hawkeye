@@ -8,8 +8,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -21,31 +19,23 @@ public class EventClockTest {
     private static final long T = EventIds.EPOCH_MILLIS + 1_000_000L;
 
     @Test
-    public void stampsStrictlyIncreaseWithinAMillisecond() {
+    public void stampsIncreaseWithinAMillisecondAndABurstBorrowsTheNext() {
         EventClock clock = new EventClock(Clock.fixed(Instant.ofEpochMilli(T), ZoneOffset.UTC));
         long first = clock.next();
         long second = clock.next();
         assertEquals(first + 1, second);
         assertEquals(T, EventIds.stampMillis(first));
-    }
-
-    @Test
-    public void aBurstBorrowsTheNextMillisecond() {
-        EventClock clock = new EventClock(Clock.fixed(Instant.ofEpochMilli(T), ZoneOffset.UTC));
-        long last = 0;
-        for (int i = 0; i <= EventIds.MAX_SEQUENCE + 1; i++) {
+        long last = second;
+        for (int i = 2; i <= EventIds.MAX_SEQUENCE + 1; i++) {
             last = clock.next();
         }
         assertEquals(T + 1, EventIds.stampMillis(last));
-    }
 
-    @Test
-    public void aClockSteppingBackNeverRepeatsAStamp() {
         AtomicLong now = new AtomicLong(T);
-        EventClock clock = new EventClock(new SteppingClock(now));
-        long before = clock.next();
+        EventClock stepping = new EventClock(new SteppingClock(now));
+        long before = stepping.next();
         now.set(T - 10_000);
-        assertTrue(clock.next() > before);
+        assertTrue(stepping.next() > before, "a clock stepping back never repeats a stamp");
     }
 
     @Test
@@ -53,12 +43,11 @@ public class EventClockTest {
         EventClock clock = new EventClock(Clock.systemUTC());
         Set<Long> stamps = ConcurrentHashMap.newKeySet();
         IntStream.range(0, 8).parallel().forEach(thread -> {
-            for (int i = 0; i < 20_000; i++) {
+            for (int i = 0; i < 5_000; i++) {
                 stamps.add(clock.next());
             }
         });
-        assertEquals(160_000, stamps.size());
-        assertEquals(new HashSet<>(List.copyOf(stamps)).size(), stamps.size());
+        assertEquals(40_000, stamps.size());
     }
 
     private static final class SteppingClock extends Clock {

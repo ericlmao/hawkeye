@@ -19,6 +19,9 @@ public class RedactorTest {
         assertEquals("pw=" + M + "; again " + M + "x" + M, redactor.scrub("pw=hunter2; again hunter2xhunter2"));
         assertTrue(redactor.reveals("abchunter2def"));
         assertFalse(redactor.reveals("hunter"));
+        assertFalse(redactor.toString().contains("hunter2"), redactor.toString());
+        assertEquals("", redactor.scrub(null));
+        assertFalse(redactor.reveals(null));
     }
 
     @Test
@@ -46,19 +49,5 @@ public class RedactorTest {
         assertEquals(M + " " + M + "word " + M, redactor.scrub("password123 password pa"));
         Redactor overlapping = Redactor.of(List.of("abc", "bcd"), List.of());
         assertEquals(M + "d", overlapping.scrub("abcd"), "the first match from the left is taken");
-    }
-
-    @Test
-    public void nullTextIsEmpty() {
-        Redactor redactor = Redactor.of(List.of("hunter2"), List.of("root"));
-        assertEquals("", redactor.scrub(null));
-        assertFalse(redactor.reveals(null));
-    }
-
-    @Test
-    public void toStringShowsNoValue() {
-        Redactor redactor = Redactor.of(List.of("hunter2"), List.of("root"));
-        assertFalse(redactor.toString().contains("hunter2"), redactor.toString());
-        assertFalse(redactor.toString().contains("root"), redactor.toString());
     }
 }

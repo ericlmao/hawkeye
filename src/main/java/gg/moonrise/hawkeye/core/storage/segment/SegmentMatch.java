@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.repository.event.ItemRule;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.LongPredicate;
 import org.jetbrains.annotations.NotNull;
@@ -98,7 +99,7 @@ public final class SegmentMatch {
         for (int u = 0; u < scans.size(); u++) {
             UnitScan scan = scans.get(u);
             for (int row : matches.get(u)) {
-                if (items.test(scan.data(row))) {
+                if (scan.dataPasses(row, items)) {
                     out++;
                 }
             }
@@ -122,7 +123,7 @@ public final class SegmentMatch {
             UnitScan scan = scans.get(u);
             int start = scan.start();
             for (int row : matches.get(u)) {
-                if (idRule.test(ids[start + row]) && items.test(scan.data(row))) {
+                if (idRule.test(ids[start + row]) && scan.dataPasses(row, items)) {
                     out++;
                 }
             }
@@ -163,7 +164,7 @@ public final class SegmentMatch {
             for (int row : matches.get(u)) {
                 int ordinal = start + row;
                 long id = ids[ordinal];
-                if (!idRule.test(id) || items != null && !items.test(scan.data(row))) {
+                if (!idRule.test(id) || items != null && !scan.dataPasses(row, items)) {
                     continue;
                 }
                 while (flagAt < rolledBack.length && rolledBack[flagAt] < ordinal) {
@@ -172,6 +173,70 @@ public final class SegmentMatch {
                 int flags = flagAt < rolledBack.length && rolledBack[flagAt] == ordinal ? EventRow.ROLLED_BACK : 0;
                 out.add(scan.row(row, id, flags, shared.palettes()));
             }
+        }
+        return out;
+    }
+
+    /**
+     * Builds only the matching rows that can make a page of the best ids: those that pass the id rule and the
+     * item search and that {@code best} still keeps after every candidate was offered to it. A row whose id
+     * cannot beat the worst kept id when it is reached is skipped before its payload is tested or the row is
+     * built (rows are visited in stored order, which keeps a repeated payload's cached answer close). The ids
+     * that pass are offered to {@code best}, so it carries the page's state on to the next segment.
+     *
+     * @param shared the segment's decoded shared frames
+     * @param idRule the rules that need the id
+     * @param items  the item search, or {@code null} for none
+     * @param best   the best ids of the page so far (hot rows and earlier segments); updated
+     * @return the rows, unit by unit in the order scanned, each in stored order
+     * @throws CodecException when a column is corrupt
+     */
+    public @NotNull List<EventRow> rows(@NotNull SharedColumns shared, @NotNull LongPredicate idRule,
+            @Nullable ItemRule items, @NotNull BestIds best) {
+        long[] ids = shared.ids();
+        int[] candidateUnits = new int[Math.min(count, 1_024)];
+        int[] candidateRows = new int[candidateUnits.length];
+        long[] candidateIds = new long[candidateUnits.length];
+        int size = 0;
+        for (int u = 0; u < scans.size(); u++) {
+            UnitScan scan = scans.get(u);
+            int start = scan.start();
+            for (int row : matches.get(u)) {
+                long id = ids[start + row];
+                if (!idRule.test(id) || !best.accepts(id) || items != null && !scan.dataPasses(row, items)) {
+                    continue;
+                }
+                best.offer(id);
+                if (size == candidateIds.length) {
+                    int grown = Math.min(count, size * 2);
+                    candidateUnits = Arrays.copyOf(candidateUnits, grown);
+                    candidateRows = Arrays.copyOf(candidateRows, grown);
+                    candidateIds = Arrays.copyOf(candidateIds, grown);
+                }
+                candidateUnits[size] = u;
+                candidateRows[size] = row;
+                candidateIds[size] = id;
+                size++;
+            }
+        }
+        List<EventRow> out = new ArrayList<>();
+        int unit = -1;
+        int flagAt = 0;
+        for (int i = 0; i < size; i++) {
+            if (!best.keeps(candidateIds[i])) {
+                continue;
+            }
+            UnitScan scan = scans.get(candidateUnits[i]);
+            if (candidateUnits[i] != unit) {
+                unit = candidateUnits[i];
+                flagAt = UnitDecoder.firstAtOrAfter(rolledBack, scan.start());
+            }
+            int ordinal = scan.start() + candidateRows[i];
+            while (flagAt < rolledBack.length && rolledBack[flagAt] < ordinal) {
+                flagAt++;
+            }
+            int flags = flagAt < rolledBack.length && rolledBack[flagAt] == ordinal ? EventRow.ROLLED_BACK : 0;
+            out.add(scan.row(candidateRows[i], candidateIds[i], flags, shared.palettes()));
         }
         return out;
     }

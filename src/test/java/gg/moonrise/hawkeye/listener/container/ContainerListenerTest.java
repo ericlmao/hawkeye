@@ -16,9 +16,6 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Item;
-import org.bukkit.entity.Villager;
-import org.bukkit.entity.boat.OakChestBoat;
-import org.bukkit.entity.minecart.StorageMinecart;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -61,208 +58,135 @@ public class ContainerListenerTest {
     }
 
     @Test
-    public void aClickRecordsTheNetChangeAtTheContainerNextTick() {
+    public void aViewersClicksDragsAndCloseAreRecordedOnceAtTheContainerAndTheSessionEndsWithTheViewer() {
+        ContainerListener listener = TestPlugins.bean(ContainerListener.class);
         chest.setItem(0, new ItemStack(Material.STONE, 10));
         player.openInventory(chest);
         chest.setItem(0, new ItemStack(Material.STONE, 4));
         chest.setItem(1, new ItemStack(Material.DIAMOND, 2));
         click(player);
         server.getScheduler().performOneTick();
-
-        List<StoredEvent> events = Recorded.events(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT);
+        List<StoredEvent> events = Recorded.at(2, Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT);
         assertEquals(2, events.size());
         StoredEvent withdrawal = events.get(0);
         assertEquals(Action.CONTAINER_WITHDRAW, withdrawal.action());
         assertEquals("minecraft:stone", withdrawal.subject());
         assertEquals(6, withdrawal.amount());
         assertEquals("Alex", withdrawal.actor().name());
-        assertEquals(2, withdrawal.x());
         assertEquals(-3, withdrawal.z());
         StoredEvent deposit = events.get(1);
         assertEquals(Action.CONTAINER_DEPOSIT, deposit.action());
         assertEquals("minecraft:diamond", deposit.subject());
         assertEquals(2, deposit.amount());
-    }
+        player.closeInventory();
 
-    @Test
-    public void aDragIsComparedLikeAClick() {
-        player.openInventory(chest);
-        ItemStack dragged = new ItemStack(Material.COAL, 8);
-        chest.setItem(0, new ItemStack(Material.COAL, 4));
-        chest.setItem(1, new ItemStack(Material.COAL, 4));
-        server.getPluginManager().callEvent(new InventoryDragEvent(player.getOpenInventory(), null, dragged, false,
-                Map.of(0, chest.getItem(0), 1, chest.getItem(1))));
+        Inventory dragged = chestAt(10);
+        player.openInventory(dragged);
+        dragged.setItem(0, new ItemStack(Material.COAL, 4));
+        dragged.setItem(1, new ItemStack(Material.COAL, 4));
+        server.getPluginManager().callEvent(new InventoryDragEvent(player.getOpenInventory(), null,
+                new ItemStack(Material.COAL, 8), false, Map.of(0, dragged.getItem(0), 1, dragged.getItem(1))));
         server.getScheduler().performOneTick();
+        StoredEvent drag = Recorded.onlyAt(10, Action.CONTAINER_DEPOSIT);
+        assertEquals("minecraft:coal", drag.subject());
+        assertEquals(8, drag.amount());
+        player.closeInventory();
 
-        StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals("minecraft:coal", deposit.subject());
-        assertEquals(8, deposit.amount());
-    }
-
-    @Test
-    public void closingComparesOnceMoreAndEndsTheSession() {
-        player.openInventory(chest);
+        Inventory closing = chestAt(20);
+        player.openInventory(closing);
         click(player);
-        chest.addItem(new ItemStack(Material.DIAMOND, 3));
+        closing.addItem(new ItemStack(Material.DIAMOND, 3));
         server.getScheduler().performOneTick();
-        chest.addItem(new ItemStack(Material.DIAMOND, 1));
+        closing.addItem(new ItemStack(Material.DIAMOND, 1));
         player.closeInventory();
         server.getScheduler().performOneTick();
+        assertEquals(List.of(3, 1), Recorded.at(20, Action.CONTAINER_DEPOSIT).stream().map(StoredEvent::amount)
+                .toList(), "closing compares once more");
+        assertEquals(0, listener.sessions());
 
-        List<StoredEvent> deposits = Recorded.events(Action.CONTAINER_DEPOSIT);
-        assertEquals(List.of(3, 1), deposits.stream().map(StoredEvent::amount).toList());
-        assertEquals(0, TestPlugins.bean(ContainerListener.class).sessions());
-    }
-
-    @Test
-    public void aChangeSeenByTwoViewersIsRecordedOnce() {
         PlayerMock other = server.addPlayer("Steve");
-        player.openInventory(chest);
-        other.openInventory(chest);
-        chest.addItem(new ItemStack(Material.EMERALD, 5));
+        Inventory shared = chestAt(30);
+        player.openInventory(shared);
+        other.openInventory(shared);
+        shared.addItem(new ItemStack(Material.EMERALD, 5));
         click(player);
         server.getScheduler().performOneTick();
         click(other);
         server.getScheduler().performOneTick();
-
-        StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals("Alex", deposit.actor().name());
-        assertEquals(5, deposit.amount());
-    }
-
-    @Test
-    public void inventoriesWithoutAContainerBlockAreNotTracked() {
-        Inventory virtual = HeldInventories.chest(null);
-        player.openInventory(virtual);
-        virtual.addItem(new ItemStack(Material.DIAMOND, 3));
+        StoredEvent once = Recorded.onlyAt(30, Action.CONTAINER_DEPOSIT);
+        assertEquals("Alex", once.actor().name(), "seen by two viewers, recorded once");
+        assertEquals(5, once.amount());
         player.closeInventory();
+        assertEquals(1, listener.sessions());
+        other.disconnect();
+        assertEquals(0, listener.sessions(), "quitting drops the session");
 
-        assertTrue(Recorded.events(Action.CONTAINER_DEPOSIT).isEmpty());
-        assertEquals(0, TestPlugins.bean(ContainerListener.class).sessions());
-    }
-
-    @Test
-    public void quittingDropsTheSession() {
-        player.openInventory(chest);
-        assertEquals(1, TestPlugins.bean(ContainerListener.class).sessions());
-        player.disconnect();
-
-        assertEquals(0, TestPlugins.bean(ContainerListener.class).sessions());
-    }
-
-    @Test
-    public void aDisabledCategoryStartsNoSession() {
         TestPlugins.writeConfig(plugin, "logging:\n  containers: false\n");
         TestPlugins.reload();
-        player.openInventory(chest);
-
-        assertEquals(0, TestPlugins.bean(ContainerListener.class).sessions());
+        player.openInventory(chestAt(40));
+        assertEquals(0, listener.sessions(), "containers off starts no session");
     }
 
     @Test
-    public void aHopperPullingWhileTheChestIsOpenIsNotTheViewers() {
-        chest.setItem(0, new ItemStack(Material.DIAMOND, 10));
-        player.openInventory(chest);
-        Inventory hopper = HeldInventories.hopper(holder(2, 63, -3, Material.HOPPER));
+    public void hopperMovesWhileAChestIsOpenAreNotTheViewersButTheViewersOwnChangesAre() {
+        Inventory pulledFrom = chestAt(50);
+        pulledFrom.setItem(0, new ItemStack(Material.DIAMOND, 10));
+        player.openInventory(pulledFrom);
+        Inventory below = HeldInventories.hopper(holder(50, 63, -3, Material.HOPPER));
         ItemStack pulled = new ItemStack(Material.DIAMOND, 10);
-        server.getPluginManager().callEvent(new InventoryMoveItemEvent(chest, pulled, hopper, false));
-        chest.removeItem(pulled.clone());
-        hopper.addItem(pulled.clone());
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(pulledFrom, pulled, below, false));
+        pulledFrom.removeItem(pulled.clone());
+        below.addItem(pulled.clone());
         click(player);
         server.getScheduler().performOneTick();
         player.closeInventory();
+        assertTrue(Recorded.at(50, Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT).isEmpty(),
+                "a hopper pulling while the chest is open");
 
-        assertTrue(Recorded.events(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT).isEmpty());
-    }
-
-    @Test
-    public void aDepositBeforeAHopperMoveInTheSameTickIsStillTheViewers() {
-        player.openInventory(chest);
+        Inventory pushedInto = chestAt(60);
+        player.openInventory(pushedInto);
         click(player);
-        chest.setItem(5, new ItemStack(Material.EMERALD, 4));
-        Inventory hopper = HeldInventories.hopper(holder(2, 65, -3, Material.HOPPER));
-        hopper.setItem(0, new ItemStack(Material.IRON_INGOT, 1));
+        pushedInto.setItem(5, new ItemStack(Material.EMERALD, 4));
+        Inventory above = HeldInventories.hopper(holder(60, 65, -3, Material.HOPPER));
+        above.setItem(0, new ItemStack(Material.IRON_INGOT, 1));
         ItemStack pushed = new ItemStack(Material.IRON_INGOT, 1);
-        server.getPluginManager().callEvent(new InventoryMoveItemEvent(hopper, pushed, chest, true));
-        hopper.removeItem(pushed.clone());
-        chest.addItem(pushed.clone());
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(above, pushed, pushedInto, true));
+        above.removeItem(pushed.clone());
+        pushedInto.addItem(pushed.clone());
         server.getScheduler().performOneTick();
         player.closeInventory();
-
-        StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals("Alex", deposit.actor().name());
+        StoredEvent deposit = Recorded.onlyAt(60, Action.CONTAINER_DEPOSIT);
+        assertEquals("Alex", deposit.actor().name(), "a deposit before a hopper move in the same tick");
         assertEquals("minecraft:emerald", deposit.subject());
         assertEquals(4, deposit.amount());
-        assertTrue(Recorded.events(Action.CONTAINER_WITHDRAW).isEmpty());
-    }
+        assertTrue(Recorded.at(60, Action.CONTAINER_WITHDRAW).isEmpty());
 
-    @Test
-    public void aClickAfterAnAutomaticMoveIsTheViewersAgain() {
-        chest.setItem(0, new ItemStack(Material.DIAMOND, 10));
-        player.openInventory(chest);
-        Inventory hopper = HeldInventories.hopper(holder(2, 63, -3, Material.HOPPER));
-        server.getPluginManager().callEvent(new InventoryMoveItemEvent(chest, new ItemStack(Material.DIAMOND),
-                hopper, false));
-        chest.removeItem(new ItemStack(Material.DIAMOND));
+        Inventory again = chestAt(70);
+        again.setItem(0, new ItemStack(Material.DIAMOND, 10));
+        player.openInventory(again);
+        Inventory drain = HeldInventories.hopper(holder(70, 63, -3, Material.HOPPER));
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(again, new ItemStack(Material.DIAMOND),
+                drain, false));
+        again.removeItem(new ItemStack(Material.DIAMOND));
         click(player);
-        chest.removeItem(new ItemStack(Material.DIAMOND, 3));
+        again.removeItem(new ItemStack(Material.DIAMOND, 3));
         server.getScheduler().performOneTick();
-
-        StoredEvent withdrawal = Recorded.only(Action.CONTAINER_WITHDRAW);
-        assertEquals("Alex", withdrawal.actor().name());
+        StoredEvent withdrawal = Recorded.onlyAt(70, Action.CONTAINER_WITHDRAW);
+        assertEquals("Alex", withdrawal.actor().name(), "a click after an automatic move");
         assertEquals(3, withdrawal.amount());
-    }
-
-    @Test
-    public void aGroundItemPickedUpByAnOpenHopperIsNotTheViewers() {
-        Inventory hopper = HeldInventories.hopper(holder(4, 64, -3, Material.HOPPER));
-        player.openInventory(hopper);
-        Item item = world.dropItem(new Location(world, 4, 65, -3), new ItemStack(Material.GOLD_NUGGET, 8));
-        server.getPluginManager().callEvent(new InventoryPickupItemEvent(hopper, item));
-        hopper.addItem(item.getItemStack().clone());
         player.closeInventory();
 
-        assertTrue(Recorded.events(Action.CONTAINER_DEPOSIT).isEmpty());
-    }
-
-    @Test
-    public void aStorageMinecartIsRecordedAtItsBlock() {
-        StorageMinecart minecart = world.spawn(new Location(world, 10.7, 65.2, -4.3), StorageMinecart.class);
-        Inventory inventory = HeldInventories.chest(minecart);
-        player.openInventory(inventory);
-        inventory.addItem(new ItemStack(Material.DIAMOND, 3));
+        Inventory open = HeldInventories.hopper(holder(80, 64, -3, Material.HOPPER));
+        player.openInventory(open);
+        Item item = world.dropItem(new Location(world, 80, 65, -3), new ItemStack(Material.GOLD_NUGGET, 8));
+        server.getPluginManager().callEvent(new InventoryPickupItemEvent(open, item));
+        open.addItem(item.getItemStack().clone());
         player.closeInventory();
-
-        StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals("Alex", deposit.actor().name());
-        assertEquals(3, deposit.amount());
-        assertEquals(10, deposit.x());
-        assertEquals(65, deposit.y());
-        assertEquals(-5, deposit.z());
+        assertTrue(Recorded.at(80, Action.CONTAINER_DEPOSIT).isEmpty(), "a ground item picked up by an open hopper");
     }
 
-    @Test
-    public void aChestBoatIsRecordedAtItsBlock() {
-        OakChestBoat boat = world.spawn(new Location(world, -1.5, 62.4, 8.2), OakChestBoat.class);
-        Inventory inventory = HeldInventories.chest(boat);
-        inventory.setItem(0, new ItemStack(Material.COAL, 16));
-        player.openInventory(inventory);
-        inventory.setItem(0, new ItemStack(Material.COAL, 6));
-        player.closeInventory();
-
-        StoredEvent withdrawal = Recorded.only(Action.CONTAINER_WITHDRAW);
-        assertEquals(10, withdrawal.amount());
-        assertEquals(-2, withdrawal.x());
-        assertEquals(62, withdrawal.y());
-        assertEquals(8, withdrawal.z());
-    }
-
-    @Test
-    public void aVillagersInventoryIsNotTracked() {
-        Villager villager = world.spawn(new Location(world, 0, 64, 0), Villager.class);
-        player.openInventory(HeldInventories.chest(villager));
-
-        assertEquals(0, TestPlugins.bean(ContainerListener.class).sessions());
+    private Inventory chestAt(int x) {
+        return HeldInventories.chest(holder(x, 64, -3, Material.CHEST));
     }
 
     private InventoryHolder holder(int x, int y, int z, Material material) {

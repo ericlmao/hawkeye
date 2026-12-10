@@ -62,8 +62,24 @@ check the skip count in the test report.
   script. Repositories are declared in `settings.gradle.kts` only. The engine's runtime libraries
   (Moss, Spring, Jakarta annotations, Cloud, ConfigLib) stay `compileOnly` and in step with the
   engine; never shade them.
-- Every new or changed behaviour comes with tests (JUnit 6, MockBukkit). Tests mirror the package of
-  the class they test.
+- Tests (JUnit 6, MockBukkit) follow `docs/testing.md`; they mirror the package of the class they test.
+
+## Tests
+
+A test earns its place only by failing on a plausible bug that nothing else catches (`docs/testing.md`). Before
+adding a test or reviewing one, load the `test-review` skill (`.claude/skills/test-review/SKILL.md`).
+
+- New or changed behaviour gets tests for its branches, a fixed bug gets a regression test, and an operator contract
+  (config keys, commands and permissions, placeholders, stored data, the multi-server protocol) stays pinned.
+- Never add a test that: repeats a branch another test already asserts; restates a default, constant, message text
+  or SQL text; tests accessors, records, Lombok, `equals`/`toString` or enum lists; tests a library, MockBukkit or
+  the JDK; asserts only that a mock was called; or checks pure delegation or "the plugin enables".
+- Extend the existing scenario before writing a new method: add a row to a table or `@ParameterizedTest`, or a step
+  to a test that already boots the plugin or holds the fixture. One plugin boot per class where possible; no fixed
+  sleeps; the smallest dataset that still crosses the boundary under test.
+- Removing, merging or shrinking a test needs evidence: no coverage lost (`scripts/tests/coverage_diff.py`) and no
+  mutant lost on the classes it covered (`scripts/tests/pit.sh`).
+- Benchmarks are opt-in (`HAWKEYE_BENCH_*`) and record their figures in `docs/knowledge/README.md`.
 
 ## Documentation
 

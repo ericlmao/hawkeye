@@ -72,7 +72,7 @@ public class ImportStoreTest {
     }
 
     @Test
-    public void beginCreatesTheStateAndItsImportNodeOnce() throws SQLException {
+    public void beginCreatesTheStateAndItsImportNodeOnceAndFurtherSourcesTakeTheNextName() throws SQLException {
         assertEquals(Optional.empty(), store.load(home, SOURCE));
         ImportState state = store.begin(home, SOURCE, "survival", "survival", "rowid", 1_000);
         assertEquals(ImportState.fresh("survival-coreprotect", "rowid", 1_000), state);
@@ -82,12 +82,9 @@ public class ImportStoreTest {
 
         assertEquals(state, store.begin(home, SOURCE, "survival", "survival", "rowid", 9_000), "already begun");
         assertEquals(2, events.servers(home).size(), "no second node");
-    }
 
-    @Test
-    public void furtherSourcesTakeTheNextFreeNodeName() throws SQLException {
+        // Further sources take the next free node name.
         harness.register("survival-coreprotect-2", "survival");
-        store.begin(home, SOURCE, "survival", "survival", "rowid", 1_000);
         ImportState second = store.begin(home, SOURCE + "b", "survival", "survival", "time", 1_000);
         assertEquals("survival-coreprotect-3", second.node(), "-2 is a running server's name");
         assertEquals("time", second.order());
@@ -95,7 +92,7 @@ public class ImportStoreTest {
     }
 
     @Test
-    public void aWriteCommitsTheSegmentWithTheCheckpoint() throws SQLException {
+    public void aWriteCommitsTheSegmentWithTheCheckpointAndASaveTheCheckpointAlone() throws SQLException {
         ImportState state = store.begin(home, SOURCE, "survival", "survival", "rowid", 1_000);
         ServerNode node = store.node(home, state);
         ImportState next = advanced(state, 2, 2_000);
@@ -109,6 +106,15 @@ public class ImportStoreTest {
         assertEquals(List.of("survival-coreprotect", "survival-coreprotect"),
                 found.stream().map(StoredEvent::server).toList(), "found by world scope, numbered by the import node");
         assertEquals(List.of(true, false), found.stream().map(StoredEvent::rolledBack).toList());
+
+        // Saving writes the checkpoint alone.
+        ImportState complete = new ImportState(saved.revision(), saved.node(), saved.order(), saved.cursors(), 0, 0,
+                0, Map.of(SkipReason.NO_EQUIVALENT, 4L), true, saved.startedMillis(), 5_000);
+        ImportState done = assertInstanceOf(CheckpointResult.Saved.class, store.save(home, SOURCE, complete)).state();
+        assertEquals(3, done.revision());
+        assertEquals(done, store.load(home, SOURCE).orElseThrow());
+        assertEquals(new CheckpointResult.Superseded(), store.save(home, SOURCE, complete));
+        assertEquals(2, events.count(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL), "no event written");
     }
 
     @Test
@@ -126,20 +132,6 @@ public class ImportStoreTest {
         assertEquals(new CheckpointResult.Superseded(), stale);
         assertEquals(2, events.count(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL), "its segment rolled back");
         assertEquals(first.withRevision(2, 2_000), store.load(home, SOURCE).orElseThrow());
-    }
-
-    @Test
-    public void saveWritesTheCheckpointAlone() throws SQLException {
-        ImportState state = store.begin(home, SOURCE, "survival", "survival", "rowid", 1_000);
-        ImportState complete = new ImportState(state.revision(), state.node(), state.order(), state.cursors(), 0, 0,
-                0, Map.of(SkipReason.NO_EQUIVALENT, 4L), true, state.startedMillis(), 5_000);
-
-        ImportState saved = assertInstanceOf(CheckpointResult.Saved.class, store.save(home, SOURCE, complete)).state();
-
-        assertEquals(2, saved.revision());
-        assertEquals(saved, store.load(home, SOURCE).orElseThrow());
-        assertEquals(new CheckpointResult.Superseded(), store.save(home, SOURCE, complete));
-        assertEquals(0, events.count(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL));
     }
 
     private static ImportState advanced(ImportState state, long rows, long now) {

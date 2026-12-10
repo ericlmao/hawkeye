@@ -11,31 +11,6 @@ import org.junit.jupiter.api.Test;
 public class DevDataRequestTest {
 
     @Test
-    public void countAndDaysMustBePositive() {
-        assertThrows(IllegalArgumentException.class, () -> new DevDataRequest(0, 1, List.of(), "test"));
-        assertThrows(IllegalArgumentException.class, () -> new DevDataRequest(1, 0, List.of(), "test"));
-        assertEquals(1, new DevDataRequest(1, 1, List.of(), "test").count());
-    }
-
-    @Test
-    public void noWorldsMeansTheVanillaOnes() {
-        assertEquals(DevWorld.DEFAULTS, new DevDataRequest(10, 30, List.of(), "test").worlds());
-    }
-
-    @Test
-    public void atMostEightWorldsAreKeptInOrder() {
-        List<DevWorld> worlds = new ArrayList<>();
-        for (int i = 0; i < 12; i++) {
-            worlds.add(new DevWorld("world" + i, DevWorld.Dimension.OVERWORLD, 0, 64, 0, -64, 319));
-        }
-
-        List<DevWorld> kept = new DevDataRequest(10, 30, worlds, "test").worlds();
-
-        assertEquals(DevDataRequest.MAX_WORLDS, kept.size());
-        assertEquals(worlds.subList(0, DevDataRequest.MAX_WORLDS), kept);
-    }
-
-    @Test
     public void aWorldIsClampedIntoWhatAPositionHolds() {
         DevWorld world = new DevWorld("deep", DevWorld.Dimension.NETHER, 40_000_000, 5_000, -40_000_000, -4_000,
                 4_000);

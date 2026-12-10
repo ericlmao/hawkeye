@@ -25,20 +25,6 @@ public class VirtualTransfersTest {
     }
 
     @Test
-    public void itemsTheContainerGainedAndTheViewerLostAreADeposit() {
-        List<InventoryDiff.Delta> moves = VirtualTransfers.match(List.of(delta(Material.DIAMOND, 5)),
-                List.of(delta(Material.DIAMOND, -5)));
-        assertEquals(List.of(5), amounts(moves));
-        assertEquals(Material.DIAMOND, moves.getFirst().item().getType());
-    }
-
-    @Test
-    public void itemsTheContainerLostAndTheViewerGainedAreAWithdrawal() {
-        assertEquals(List.of(-3), amounts(VirtualTransfers.match(List.of(delta(Material.EMERALD, -3)),
-                List.of(delta(Material.EMERALD, 3)))));
-    }
-
-    @Test
     public void onlyTheSmallerCountMoved() {
         assertEquals(List.of(4), amounts(VirtualTransfers.match(List.of(delta(Material.COAL, 10)),
                 List.of(delta(Material.COAL, -4)))));
@@ -47,23 +33,16 @@ public class VirtualTransfersTest {
     }
 
     @Test
-    public void aMenuChangingItsOwnPageIsNothing() {
-        List<InventoryDiff.Delta> pageFlip = List.of(delta(Material.DIAMOND, -1), delta(Material.EMERALD, 1),
-                delta(Material.BARRIER, 1));
-        assertTrue(VirtualTransfers.match(pageFlip, List.of()).isEmpty());
-    }
-
-    @Test
-    public void aShopGivingAnItemIsNothing() {
-        assertTrue(VirtualTransfers.match(List.of(), List.of(delta(Material.DIAMOND_SWORD, 1))).isEmpty());
-    }
-
-    @Test
-    public void changesInTheSameDirectionAreNothing() {
+    public void changesWithoutAnOppositeChangeAreNothing() {
         assertTrue(VirtualTransfers.match(List.of(delta(Material.STONE, 5)), List.of(delta(Material.STONE, 5)))
-                .isEmpty());
+                .isEmpty(), "the same direction");
         assertTrue(VirtualTransfers.match(List.of(delta(Material.STONE, -5)), List.of(delta(Material.STONE, -5)))
                 .isEmpty());
+        List<InventoryDiff.Delta> pageFlip = List.of(delta(Material.DIAMOND, -1), delta(Material.EMERALD, 1),
+                delta(Material.BARRIER, 1));
+        assertTrue(VirtualTransfers.match(pageFlip, List.of()).isEmpty(), "a menu changing its own page");
+        assertTrue(VirtualTransfers.match(List.of(), List.of(delta(Material.DIAMOND_SWORD, 1))).isEmpty(),
+                "a shop giving an item");
     }
 
     @Test

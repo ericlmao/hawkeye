@@ -9,6 +9,9 @@ update them in the same change when you learn something durable or an entry stop
 - `AGENTS.md` holds the rules; this file holds the facts behind them.
 - The build files are the executable authority: `gradle/libs.versions.toml` for versions,
   `settings.gradle.kts` for repositories, `build.gradle.kts` for packaging and the jar check.
+- `docs/testing.md` is the test policy (what earns a test, what was purged in December 2026, and how to prove a
+  removal loses no signal); the `test-review` skill is its procedure and `scripts/tests/` holds the coverage,
+  mutation and timing tools.
 - `src/main/resources/paper-plugin.yml` is hand-written; `PaperPluginYmlTest` and `verifyPluginJar`
   keep it in step with the classes.
 
@@ -36,7 +39,7 @@ update them in the same change when you learn something durable or an entry stop
   types are the worst case; the codec stores replayed real history in about 1.2 bytes per event. Since 2026-12-08 the test
   subtracts each side's empty schema (every table and index holds pages before its first row, so schema version
   8's `text_segment` alone added 0.14 bytes per event to the whole-file figure): hot 71.7, archived 4.7,
-  CoreProtect 79.9.
+  CoreProtect 79.9. With archive format 3 (2026-12-10): archived 4.4.
 - Full-scale footprint (`StorageBenchmark`, opt-in: `HAWKEYE_BENCH_EVENTS`, `HAWKEYE_BENCH_DIR` on disk,
   optional `HAWKEYE_BENCH_DAYS`; set `SQLITE_TMPDIR` off `/tmp`). It numbers ids through `IdAssigner`
   and archives with the default settings once a simulated minute. The 100M-event figures measured with
@@ -85,6 +88,12 @@ update them in the same change when you learn something durable or an entry stop
   version-4 ones): an older build then fails on its first index statement instead of misreading rows,
   and the migration needs no "empty and reset" step. The archiver's catch-up indexes a migrated
   archive again; lookups stay correct meanwhile.
+- Deferred to the next index schema revision (2026-12-10 compression audit, not done with archive format 3 because
+  an index row format change needs new table names and a catch-up): splitting `PlaceChunk` and `PlaceRegion`
+  bodies into one stream per field (keys, flags, exact firsts, gaps, lengths, older runs) before zstd 9 measured
+  -18% of `block_segment` bodies on the 10 million item-event database (7.3 MB of 40.1), -3.3% on the replay
+  database's, and `region_segment` -7.3%, with 1.2-1.7x faster compression. Coarser splits (4 streams) were worse
+  on the replay database (+2%).
 - `PlaceChunk.EXACT_SEGMENTS` (64) trades bytes for read precision: per busy-chunk position, the newest
   64 segment ids are exact and older ones are buckets of 16. Measured on the full replay database's
   27,082,679 busy-chunk positions (126,965,244 position-segment pairs; study with zstd 9, later
@@ -97,7 +106,7 @@ update them in the same change when you learn something durable or an entry stop
   touched in thousands of segments.
 - Reading 5,337 rows of three longs through sqlite-jdbc costs about 3 ms (every column is a JNI call),
   as much as the rest of a short lookup: a read that names many segments therefore walks the covering
-  index in reading order page by page (`Archive.WalkedPages`, 64 ranges first) instead of reading every
+  index in reading order page by page (`SegmentPages.WalkedPages`, 64 ranges first) instead of reading every
   segment's id range up front. The first statements of a lookup by an active player cost 0.5 ms either
   way (state row 0.07, actor row 0.09, 64 ranges 0.16, 4 headers 0.2; the keyset page of 32 headers
   0.5 plus 1.6 to parse them when they are not cached).
@@ -139,6 +148,11 @@ update them in the same change when you learn something durable or an entry stop
   benchmarks with `--rerun`.
 - ConfigLib (through the engine's `Configuration.config`) writes the file back on load: a removed key
   (`archive.batch-events`) is dropped and new keys are added with their defaults.
+- Every key `config.yml`, `messages.yml` and `commands.yml` write, in written order, is pinned in
+  `src/test/resources/gg/moonrise/hawkeye/config/provider/written-keys.txt`
+  (`HawkeyeConfigProviderTest.writtenKeysAreTheOperatorContract`): a new key gets a line there in the same change, and
+  a renamed, removed or moved one fails the test. `HawkeyeConfigProviderTest` runs the provider on a bare
+  `MockBukkit.createMockPlugin` (it only reads `getDataPath()`), not on a full plugin load.
 - Paper 26.3's `UnsafeValues#serializeEntity` rejects an entity that is no longer valid unless it is
   passed `EntitySerializationFlag.FORCE`, and a mob in its `EntityDeathEvent` is no longer valid.
   `ForcedEntitySerializer` passes it (before, `/kill`ed zombies, villagers, cows and skeletons were
@@ -271,6 +285,11 @@ update them in the same change when you learn something durable or an entry stop
   Paper's default (the legacy title deserialized).
 - `Recorded.events()` in listener tests includes the JOIN and the (empty) SNAPSHOT_JOIN that
   `server.addPlayer` records; tests that count every event turn `sessions` and `join-snapshots` off.
+- A plugin boot is the cost of a listener or command test (verified 2026-12-10), so a test class runs
+  its cases as steps of one or a few tests: each case at its own x, read back with `Recorded.at`/`onlyAt`,
+  logging switches and cancelled events checked as steps after a reload. A check that no reply arrives
+  uses `AwaitReplies.quiet` (waits until Hawkeye's query pool stays idle across two ticks), never a
+  fixed sleep. `CommandPermissionsTest` holds the permission of every `@Command`; a new command needs a row.
 - MockBukkit 4.120 `PlayerMock#teleport` fires `PlayerTeleportEvent` (cause `PLUGIN` unless given) and,
   for another world, `PlayerChangedWorldEvent` after the move; `setLocation` fires nothing. It never fires
   `PlayerPortalEvent`. `setItemOnCursor`/`getItemOnCursor` work and `getContents()` has 41 slots.
@@ -329,6 +348,37 @@ update them in the same change when you learn something durable or an entry stop
     `EntityPlaceEvent` and `BlockDestroyEvent` have their own and never reach a parent's handler;
     `EntityBlockFormEvent`, `BlockMultiPlaceEvent`, `EntityBreakDoorEvent`, `PlayerDeathEvent` and
     `HangingBreakByEntityEvent` share their parent's.
+
+## Capture cost on the server thread (verified 2026-12-10)
+
+- `CaptureBenchmark` (opt-in: `HAWKEYE_BENCH_CAPTURE=<report file>`) times capture and rollback work on MockBukkit
+  with the plugin loaded and prints one `capture-bench` line per scenario (median ns per operation over 11 rounds,
+  5 warm-up rounds). It fires events through each `HandlerList` itself: MockBukkit's `callEvent` appends every
+  event to a copy-on-write list, so a round of 20,000 events became quadratic (1.2 ms per hopper move). It times
+  only the break events and counts the next-tick rechecks (`tasksPerOp`): MockBukkit's scheduler copies every
+  pending task on each tick, which made a break look like 440 us. `WorldMock#getBlockAt` is also far slower than
+  Paper's `getRelative`, so the figures rank changes; they are not Paper's costs.
+- Measured against commit `3104049` (three alternating runs per side, load 5-17, median of the run medians):
+  block break in a stone cube 86.0 -> 7.6 us and 1.12 -> 0 recheck tasks per break; explosion 26.4 -> 4.1 us per
+  block; hopper move with 50 chests open (hoppers not logged) 1,686 -> 122 ns; recorded hopper move of an item with
+  meta 67.0 -> 35.0 us; rolled-back block 7.4 -> 1.0 us; kill payload after Paper's serializer 65 -> 56 us; chest
+  break payload (27 items) 469 -> 323 us. The payload CRCs are the same on both sides.
+- `CauseTracker` writes one entry per removed block and `recentCause` probes 31 keys (the block's own remember,
+  the removal at the block, beside it, above it and up to `COLUMN` below it), newest write wins.
+  `CauseTrackerTest` replays random removals against the earlier 30-entry form.
+- No occluding block (`Material#isOccluding` is the default state's `isRedstoneConductor` on 1.21.1 and 26.3)
+  is removed without an event when a neighbour goes. Checked by bootstrapping both server jars, listing the
+  occluding blocks by class (371 of 1,060 on 1.21.1, 397 of 1,286 on 26.3) and scanning those classes' bytecode
+  for `removeBlock`/`destroyBlock`/`setBlock`: only falling blocks turn to air, two ticks later through
+  `FallingBlockEntity.fall`, which calls `callEntityChangeBlockEvent` on both. The silent removals (rails,
+  redstone wire, repeaters, comparators) and TNT are not occluding.
+- `BlockData#createBlockState()` (1.21.1 API, Paper and MockBukkit) builds a detached default state whose type
+  depends only on the material; `BlockContents.canHoldContents` uses it to skip `getState` for blocks that can
+  hold nothing.
+- `Location#hashCode` of whole block coordinates collides badly (the doubles' low bits are zero), so maps keyed
+  by block locations use a record of world UUID and block ints.
+- `NbtGzip.gunzip` keeps one raw `Inflater` per thread (a `ThreadLocal`, never closed; its native memory is
+  freed when the thread ends) and falls back to `GZIPInputStream` for anything but one plain member.
 
 ## Dev mode facts (verified 2026-11-27)
 
@@ -417,8 +467,39 @@ update them in the same change when you learn something durable or an entry stop
   index 4.50 s, `deleteIds` 1.17 s. A pass now holds the write lock (SQLite) or the row locks only for the
   check, the insert, the index update and the delete; encoding runs before. `archive.segment-events` may be
   up to 1,048,576, so a lock held over the encoding could outlast the 15 s busy timeout of a waiting writer.
-- `Archive.purge` still re-encodes a straddling or partly purged segment inside its transaction, so on SQLite
-  it holds the write lock for one re-encode of up to `archive.segment-events` rows per rewritten segment.
+- `Archive.purge` re-encodes a straddling or partly purged segment before its own short swap transaction, and the
+  segment index catch-up reads and decodes each batch before its transaction (as `TextIndex.catchUp` does).
+  Before that a purge batch held the write lock for up to 8 re-encodes and a catch-up batch for reading and
+  decoding 64 segments; see "Concurrency facts" for the measured stalls.
+
+## Concurrency facts (verified 2026-12-10)
+
+- The writer's two sleeps are different waits on `EventQueue`: `awaitWork` (ends at a full batch, a wake or the
+  flush interval) and `pause` (ends at a wake or the delay only). A pause must never end on a full batch: the
+  queue is not drained while the database is unreachable, so it stays full and the old code (back-off through
+  `awaitWork`) spun. `WriterOutageBenchmark` (opt-in, `HAWKEYE_BENCH_WRITER=<report file>`), three alternating runs
+  per side at load 6-11, medians: not ready 909 -> 0.5 ms writer CPU per second; inserts failing 927 -> 0.8 ms
+  CPU per second and 14,233 -> 0.5 attempts per second; `offer` while not ready 258 -> 62 ns (contended lock).
+  `EventWriterOutageTest` guards both.
+- Lettuce 7.9: every `RedisClient.create` owns its Netty threads (`lettuce-nioEventLoop-*`, `lettuce-timer-*`);
+  a client whose `connectPubSub` threw keeps them until `shutdown()`. `shutdown()` is already `shutdown(0, 2,
+  SECONDS)` (no quiet period, at most 2 s), so the bus's close needs no shorter bound. `SyncBusReconnectTest`
+  connects to port 1 and counts those threads (2 left per failed attempt before the fix, 0 after).
+- `ArchiveLockBenchmark` (opt-in, `HAWKEYE_BENCH_LOCKS=<folder on disk>`; builds a template of 64 segments of
+  65,536 synthetic events once, then a writer thread writes 100 hot events every 10 ms during each pass), three
+  alternating runs per side at load 4-19, medians. Index catch-up from empty: the writer's longest write 4,404 ->
+  1,464 ms (what is left is `PlaceIndex.apply` re-encoding index rows inside the transaction), its 99th
+  percentile = longest -> 85 ms, the catch-up 5.9 -> 7.3 s (the writer gets about 3x as many writes in). Purging
+  one of three worlds from all 64 segments: longest write 15,464 -> 508 ms, 99th percentile 15,464 -> 134 ms,
+  writes failing with `SQLITE_BUSY` 2-8 a run -> 0, the purge 84 -> 86 s. The SHA-256 of every archive and index
+  row after each pass is the same before and after. `ArchiveWriteLockTest` probes the write lock (busy timeout 0)
+  from another connection at every segment read of a purge and a catch-up.
+- SQLite pool size: `DatabaseFactory.SQLITE_MAX_POOL` (8) caps `storage.pool-size` (default 6), which gives the
+  writer, the four `Hawkeye-Query` threads and `Hawkeye-Maintenance` a connection each; WAL readers do not block
+  each other or the writer. The cap was 4, so four query tasks (two lookups: page and count each) held every
+  connection and the writer waited in HikariCP although SQLite's write lock was free. `ArchiveLockBenchmark`'s
+  `lookups` pass (four exact counts side by side for 8 s, `HAWKEYE_BENCH_LOCKS_PASSES=lookups`), three alternating
+  runs per side at load 5-16, medians: the writer's longest write 3,990 -> 247 ms, writes done 10 -> 223.
 
 ## Item searches (verified 2026-12-08)
 
@@ -445,6 +526,86 @@ update them in the same change when you learn something durable or an entry stop
     every payload decoded): 32 s, 0.85 s a segment.
   - writing (`writeArchived`, 3 pack threads) ran at about 5,000 events a second: zstd level 19 over about 50 MB
     of raw item NBT per segment, not the trigrams (the catch-up above decodes and indexes a segment in 0.85 s).
+
+## Single-thread read and write paths (verified 2026-12-10)
+
+- Opt-in benchmarks that compare two builds (results are tab-separated median lines; digest lines must match
+  between builds): `SegmentCodecBenchmark` (`HAWKEYE_BENCH_SEGMENT=<dir>`, in memory: numbering, encoding 262,144
+  synthetic events with frames stored and with zstd, decoding, matching), `ArchiveReadBenchmark`
+  (`HAWKEYE_BENCH_ARCHIVE=<dir>`, 8 archived segments plus 100,000 hot rows on SQLite, built once and kept,
+  `HAWKEYE_BENCH_REUSE=1` measures it again; digests of every segment, flag, index and hot table),
+  `RollbackPlanBenchmark` (same folder, run after it) and `ItemSearchBenchmark` (`HAWKEYE_BENCH_ITEM_DB=<folder of
+  a kept ItemTextBenchmark hawkeye.db>`; opening writes the WAL, so use a copy). Compare builds with a `git
+  worktree` of the old commit holding only these classes (`RollbackPlanBenchmark`'s copy pages `find` as the old
+  `RollbackService.plan` did, since `EventStore.findAll` is new).
+- Measured 2026-12-10 against the commit before the change (3104049), alternating builds, medians of three
+  runs a side, host load 4-16 (other agents' builds; single runs moved up to 2x): encoding 262,144 events with
+  frames stored 1,593 -> 1,104 ms (on three nodes, with the rank column, 1,668 -> 993), with zstd 9.7 -> 6.8 s;
+  decoding a segment's shared frames (all ids) 12.6 -> 5.7 ms; numbering 262,144 events (`IdAssigner`) 243 ->
+  187 ms. Byte-identical: the same digests for both builds' segments (stored, zstd, three nodes), numbered stamps
+  and the whole archive-read database (segments, index tables, hot rows).
+- Building only the rows a page can use (`BestIds`): an oldest-first page of 1,000 over every event 414 -> 44 ms,
+  over block breaks 125 -> 43 ms; before, every match of each segment read was built (payload copied) and
+  sorted to keep the page. Small lookups (a block with 32 events, 10-40 ms, mostly SQL and JDBC) did not move
+  beyond the noise. Planning a rollback of two hours of a synthetic server (111,658 events)
+  2,967 -> 1,098 ms, of a player's 3,358 events 210 -> 109 ms (the old loop read the same segments once per
+  5,000 events).
+- Item searches on the 10 million event `ItemTextBenchmark` database cost payload parsing (zstd and NBT
+  walking), not copies: exact counts (25-38 s each at load 10-13) came out 0.75-1.01x of before, medians of three
+  runs whose single runs varied up to 2x, so no claim beyond the noise. A payload cache keyed by a slice must not
+  hash byte by byte: `Arrays.hashCode` of a copy is a vectorized intrinsic, and the scalar loop made the hot-table
+  count 1.3-1.5x slower; `ItemRule` hashes eight bytes a step. Testing a page's candidates best id first (to stop
+  early) jumps between units and away from the cached answers of repeated payloads: a page that tests every
+  candidate took 55 s in one run against 31 s before; in stored order, skipping rows that cannot make the page, it
+  is 27 s (median of three, before 28 s).
+
+## Archive format 3 (verified 2026-12-10)
+
+- `SegmentRepackBenchmark` (opt-in: `HAWKEYE_BENCH_REPACK=<hawkeye.db>`, opened read-only;
+  `HAWKEYE_BENCH_REPACK_SEGMENTS`, 10 by default; `HAWKEYE_BENCH_REPACK_OUT=<folder>`) decodes a stratified
+  sample of a kept database's segments, encodes their rows again with the running build and prints the bytes of
+  every part and the encode, decode and match times. It compiles against the format 2 build too, so two builds
+  compare on the same rows. Re-encoding keeps the stored payload bytes (a deflated text row stays deflated).
+- Measured against commit eb3967c (format 2), 20 of the replay database's 5,337 segments (5,242,880 events) and
+  4 of the 10 million item-event database's 38 (1,048,576 events), bytes exact, times the median of three
+  alternating runs a side at load 3-7:
+
+  | | replay format 2 | replay format 3 | item format 2 | item format 3 |
+  |---|---:|---:|---:|---:|
+  | header | 82,470 | 29,934 | 1,444,879 | 129,709 |
+  | time frame | 1,604,611 | 1,604,606 | 2,548,896 | 2,137,714 |
+  | unit scalars | 2,949,346 | 2,375,191 | 5,288,929 | 4,767,972 |
+  | unit payloads | 1,576,044 | 1,575,602 | 6,525,728 | 6,525,536 |
+  | total (B/event) | 6,230,401 (1.188) | 5,603,189 (1.069) | 15,811,399 (15.08) | 13,563,885 (12.94) |
+  | encode, one thread | 52.2 s | 43.1 s | 257 s | 283 s |
+  | decode every row | 2,372 ms | 2,233 ms | 2,365 ms | 2,179 ms |
+  | shared frames | 96 ms | 96 ms | 54 ms | 39 ms |
+  | match: busy block / chunks around it | 24 / 59 ms | 14 / 33 ms | 8.0 / 7.8 ms | 7.7 / 7.1 ms |
+  | match: actor / action / both | 144 / 136 / 152 ms | 104 / 101 / 90 ms | 56 / 58 / 65 ms | 44 / 44 / 36 ms |
+
+  The item encode is zstd 19 over about 50 MB of payloads a segment (the same bytes in both formats); its run
+  medians moved between 0.93x and 1.10x of format 2 over five sets of runs, so no claim either way.
+  `StorageFootprintTest` (60,000 random block events): archived 4.7 -> 4.4 bytes per event, hot unchanged.
+- Where the bytes went: a busy block's rows repeat their place (77-86% of placed replay rows repeat the row
+  before), so places are stored once per run; units averaging at least eight rows a tuple store (actor, action,
+  subject, secondary, amount 0/1/other) once in a table; scattered rows' times are byte-plane offsets (deltas of
+  random slots compress worse); the header is one zstd 9 frame (item-heavy headers were 9% of that archive).
+- Tried and left out (measured on the same samples): grouping a unit's payloads by (action, subject) saved 3% of
+  replay payload bytes and none on items, and made building rows in stored order 1.3-1.5x slower
+  (`SegmentCodecBenchmark`: the payload frame is read out of order); keeping the time column's steps back apart
+  saved 0.5% of replay time bytes and decoded slower than plain zig-zag deltas; a tuple table for units with up
+  to one tuple per two rows wrote two-byte varint indexes that made matching slower than format 2 (the indexes
+  are now one or two byte planes and the table needs eight rows a tuple). zstd frames without the content size
+  decode at the same speed as with it (0.5 ms for a 280 KB time frame either way) and save 3 bytes a frame.
+- `SegmentCodecBenchmark` (synthetic, 262,144 events, most units without runs or a table) at the same commits:
+  encoding with zstd 4.60 -> 4.46 s, decoding every row 300 -> 293 ms, matching within the noise, except "match
+  and count: busiest block" (a chat position: one unplaced and one placed unit), 2.4 -> 3.5 ms in every set of
+  runs, which a same-JVM comparison of the two formats on those units does not reproduce (1.4-1.7 ms both).
+- `ArchiveReadBenchmark` (8 segments and 100,000 hot rows on SQLite, a database written by each build): every
+  lookup, page and count within the run-to-run noise (0.82-1.18x, single runs up to 2x apart); counts of
+  everything 0.93x, block breaks 0.96-1.01x, name searches 0.99-1.03x.
+- Rolled-back flags as runs: a rollback of 50,000 neighbouring rows is a few bytes instead of 50,000
+  (`FlagOrdinalsTest`).
 
 ## SQLite space (verified 2026-12-06, sqlite-jdbc 3.54.1.0)
 
@@ -956,6 +1117,37 @@ update them in the same change when you learn something durable or an entry stop
   `paperOldest` (same module) and bumped `paperOldest` 1.21.1 to `26.3.build.263-stable` (ericlmao/hawkeye#32),
   which would drop every server below 26.3. Move both Paper versions by hand.
 - `processResources` expands `${version}` in `paper-plugin.yml`; `release.yml` passes `-Pversion=<tag>`.
+- Test speed (verified 2026-12-10, 6-core host shared with other builds): a test worker JVM peaks at 0.9-1.1 GiB
+  resident with the 512 MiB heap (class metadata, code cache, native SQLite and zstd), and pays about 15 s of
+  cold MockBukkit and Spring start once. `maxParallelForks` is half the cores, at most 4, at most one per
+  1.5 GiB of memory beyond 3 GiB (`HAWKEYE_TEST_FORKS` overrides it); `forkEvery` stays 0. Gradle also caps
+  forks at `--max-workers`: the agent host's `~/.gradle/gradle.properties` sets `org.gradle.workers.max=2`, so
+  tests run in 2 workers there. The build performance audit measured `-XX:TieredStopAtLevel=1` making the segment
+  codec decoding about 15x slower, so the test JVMs keep the default compilers.
+- `support.TestHawkeyePlugin` scans `gg.moonrise.hawkeye` on the first plugin load in a JVM and registers the
+  classes found (133 components) on every later one: the same bean definitions in the same order (checked
+  definition by definition on 2026-12-10). A component class added at run time would not be picked up.
+- `ArchitectureTest` and `ApiConditionTest` import the main and newerApi class directories
+  (`support.PluginClasses`, system property `hawkeye.plugin.classes`) with
+  `resolveMissingDependenciesFromClassPath=false` (`src/test/resources/archunit.properties`): the same 788
+  classes as `importPackages` with `DO_NOT_INCLUDE_TESTS`, and the same violations for rules on our own
+  packages. A rule on outside classes still sees the dependency, but an unresolved interface prints as
+  "extends class" instead of "implements interface".
+- The test task passes paths through `CommandLineArgumentProvider`s (inputs by content), so its build cache key
+  does not depend on the checkout's location. `@TempDir` folders go under `build/tmp/test`
+  (`java.io.tmpdir`): `/tmp` is tmpfs on the agent host, where fsync is free and memory is shared.
+  `SqliteHarness` opens SQLite with `synchronous=OFF` (otherwise the production pool): on disk the five
+  SQLite-heavy store test classes took 62 s instead of 80 s.
+- Suite size and time after the December 2026 purge (verified 2026-12-10, `./gradlew test --rerun`, three
+  alternating runs each on the shared agent host, load 3-11): pre-purge `5b138d8`, 1,324 test methods, median
+  303 s wall; purged suite, 699 methods (652 kept from the old suite plus later regression and format tests),
+  median 143 s. Coverage went from 89.8% to 90.3% for lines and from 81.3% to 82.1% for branches. The figures and
+  the PIT comparison are in `docs/testing.md`.
+- PIT on this project: pass system properties through `JAVA_TOOL_OPTIONS`, because PIT's `--jvmArgs` splits on
+  commas and breaks a class path. Add commons-text and commons-lang3 to PIT's class path, since
+  pitest-junit5-plugin 1.2.3 needs them. A full-codebase run takes many hours: plugin-boot tests cover most
+  classes, so every surviving mutant re-runs hundreds of tests. Scope runs with `scripts/tests/pit.sh`, or sample
+  with `--features=+CLASSLIMIT(limit[6])`.
 - CI pins `gradle/actions/setup-gradle@v5` on purpose. v6 (2026-03) moved caching into the closed-source
   `gradle-actions-caching` component; using v6 accepts the Gradle Terms of Use. Dependabot ignores
   `gradle/actions >= 6` until the owner decides to accept them.

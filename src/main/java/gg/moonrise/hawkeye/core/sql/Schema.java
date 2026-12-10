@@ -12,7 +12,7 @@ import org.jetbrains.annotations.NotNull;
 public final class Schema {
 
     /** The schema version this build writes. */
-    public static final int CURRENT = 8;
+    public static final int CURRENT = 9;
 
     /** The {@code data_migration} row of the kill victim migration (version 7). */
     public static final String KILL_VICTIMS = "kill-victims";
@@ -70,6 +70,9 @@ public final class Schema {
                 case MYSQL -> mysqlV8(tables);
                 case POSTGRESQL -> postgresV8(tables);
             };
+            // No table changes: the archive writes what builds before this version cannot read (archive format 3
+            // segments, rolled-back ordinals as runs), and an older build refuses a database at a newer version.
+            case 9 -> List.of();
             default -> throw new IllegalArgumentException("unknown schema version " + version);
         };
     }

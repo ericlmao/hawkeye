@@ -43,6 +43,9 @@ public final class SegmentIndex {
     /** Segments indexed per catch-up transaction. */
     public static final int CATCH_UP_BATCH = 64;
 
+    /** Batches read again in one call because a purge or rewrite changed them before their transaction. */
+    private static final int CATCH_UP_RETRIES = 3;
+
     private final @NotNull SegmentIndexRepository state;
     private final @NotNull PlaceIndex places;
     private final @NotNull ActorIndex actors;
@@ -110,7 +113,10 @@ public final class SegmentIndex {
 
     /**
      * Indexes up to some of the segments below {@code indexed_from}, newest first, a batch per
-     * transaction, lowering {@code indexed_from} with each batch. Once the places and actors of every
+     * transaction, lowering {@code indexed_from} with each batch. Each batch is read and decoded on a
+     * connection of its own first; its transaction then only checks that {@code indexed_from} and the batch's
+     * segments are unchanged and writes the rows, so the write lock is never held for reading and decoding
+     * (a batch that changed meanwhile is read again). Once the places and actors of every
      * segment are indexed and budget is left, the item text part catches up too, at most
      * {@link TextIndex#CATCH_UP_BATCH} segments per call (each needs its payloads decoded).
      *
@@ -121,14 +127,31 @@ public final class SegmentIndex {
      */
     public @NotNull CatchUp catchUp(@NotNull Shard shard, int maxSegments) throws SQLException {
         Database database = shard.database();
+        Sql sql = database.sql();
         int done = 0;
+        int retries = 0;
         while (done < maxSegments) {
             int batch = Math.min(CATCH_UP_BATCH, maxSegments - done);
-            int indexed = database.transaction(connection -> catchUpBatch(connection, shard, batch));
-            if (indexed == 0) {
+            Optional<PendingBatch> pending = database.read(connection -> pending(connection, shard, batch));
+            if (pending.isEmpty()) {
                 break;
             }
-            done += indexed;
+            PendingBatch read = pending.get();
+            boolean written = database.transaction(connection -> {
+                long indexedFrom = state.lockIndexedFrom(connection, sql);
+                if (indexedFrom != read.indexedFrom()
+                        || !segments.idsBelow(connection, sql, indexedFrom, read.ids().size()).equals(read.ids())) {
+                    return false;
+                }
+                apply(connection, shard, read.contents(), Optional.empty());
+                state.setIndexedFrom(connection, sql, read.ids().getLast());
+                return true;
+            });
+            if (written) {
+                done += read.ids().size();
+            } else if (++retries > CATCH_UP_RETRIES) {
+                break;
+            }
         }
         boolean placesMissing = database.read(connection -> missing(connection, database.sql()));
         if (!placesMissing && done < maxSegments) {
@@ -228,12 +251,21 @@ public final class SegmentIndex {
         return Optional.of(out);
     }
 
-    private int catchUpBatch(@NotNull Connection connection, @NotNull Shard shard, int batch) throws SQLException {
+    /**
+     * The next batch of segments to catch up, read and decoded without a lock; empty when none is missing.
+     * A segment deleted between listing and reading is simply left out: the transaction sees the ids change
+     * and the batch is read again.
+     */
+    private @NotNull Optional<PendingBatch> pending(@NotNull Connection connection, @NotNull Shard shard, int batch)
+            throws SQLException {
         Sql sql = shard.database().sql();
-        long indexedFrom = state.lockIndexedFrom(connection, sql);
-        List<Long> ids = segments.idsBelow(connection, sql, indexedFrom, batch);
+        Optional<Long> indexedFrom = state.indexedFrom(connection, sql);
+        if (indexedFrom.isEmpty()) {
+            throw new SQLException("the segment index has no state row");
+        }
+        List<Long> ids = segments.idsBelow(connection, sql, indexedFrom.get(), batch);
         if (ids.isEmpty()) {
-            return 0;
+            return Optional.empty();
         }
         List<SegmentContent> added = new ArrayList<>(ids.size());
         for (SegmentRow segment : segments.rows(connection, sql, ids)) {
@@ -241,9 +273,17 @@ public final class SegmentIndex {
             added.add(new SegmentContent(placesOf(connection, shard, segment.id(), header), header.actorIds(),
                     SegmentTexts.NONE));
         }
-        apply(connection, shard, added, Optional.empty());
-        state.setIndexedFrom(connection, sql, ids.getLast());
-        return ids.size();
+        return Optional.of(new PendingBatch(indexedFrom.get(), ids, added));
+    }
+
+    /**
+     * A catch-up batch read ahead of its transaction.
+     *
+     * @param indexedFrom {@code indexed_from} when it was read
+     * @param ids         the segments below it, newest first
+     * @param contents    their places and actors
+     */
+    private record PendingBatch(long indexedFrom, @NotNull List<Long> ids, @NotNull List<SegmentContent> contents) {
     }
 
     private boolean missing(@NotNull Connection connection, @NotNull Sql sql) throws SQLException {

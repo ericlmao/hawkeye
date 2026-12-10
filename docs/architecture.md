@@ -12,7 +12,7 @@ commit as the code.
 |---|---|---|
 | Code structure | Static state (`ConfigHandler` has 132 public statics), classes of 1,000-3,900 lines, hand-parsed commands, raw `Thread`s | Spring beans with constructor injection, layered packages checked by ArchUnit, Cloud 2 annotation commands, owned executors, no class near 1,000 lines |
 | Row size | `time int` (overflows 2038), separate x/y/z, `rowid`, 3+ B-tree indexes per table | One 64-bit id carries the second, the server and the rank in that second; one 64-bit packed position; two secondary indexes |
-| Old data | The fork packs cold SQLite data into segments; MySQL and the other engines keep full rows | Every engine packs settled events into immutable segments of 262,144 events (archive format 2) read by byte range. A real history of 1.40 billion events that takes 3.40 GB in the fork's SQLite database takes 1.52 GB in Hawkeye's: 1.09 bytes per event against 2.43 (`ReplayBenchmark`) |
+| Old data | The fork packs cold SQLite data into segments; MySQL and the other engines keep full rows | Every engine packs settled events into immutable segments of 262,144 events (archive format 3) read by byte range. A real history of 1.40 billion events that takes 3.40 GB in the fork's SQLite database takes 1.52 GB in Hawkeye's: 1.09 bytes per event against 2.43 (`ReplayBenchmark`) |
 | Storage engines | Four engines and four query builders (DuckDB, ClickHouse, SQLite segments, MySQL) | One schema, one query builder, three dialects (SQLite, MySQL/MariaDB, PostgreSQL) behind a small `Dialect` seam |
 | Multi-server | One writer per database; id allocation is an in-memory counter that races under several writers | Ids are generated locally and never collide; dictionaries are insert-or-get against unique keys; any number of servers share one database |
 | Sharding | None | Each server writes to its home shard; network lookups fan out to every shard and merge by id |
@@ -78,7 +78,7 @@ All tables carry the configured prefix (default `hawkeye_`).
 | `job` | network jobs (see below) | PK `id`, index `(target, status)` |
 | `lease` | `name`, `holder`, `expires` | PK `name` |
 | `segment` | `id` (auto-increment, never reused), `first_id BIGINT`, `last_id BIGINT`, `events INT`, `header` (small blob), `body` (SQLite `BLOB`, MySQL `LONGBLOB`, PostgreSQL `BYTEA` stored `EXTERNAL`) | PK `id`, indexes `(last_id, id, first_id)` (reading order, and covering for every segment's id range) and `(first_id)` |
-| `segment_flag` | `segment`, `ordinals` (blob: ascending ordinals of the rolled-back rows, delta varints) | PK `segment` |
+| `segment_flag` | `segment`, `ordinals` (blob: ascending ordinals of the rolled-back rows as delta varints, or, when smaller, a 0 byte and then runs: `core.repository.archive.FlagOrdinals`) | PK `segment` |
 | `region_segment` | `world INT`, `region BIGINT`, `newest BIGINT`, `body` (a compressed frame) | PK `(world, region)`, index `(newest)` |
 | `block_segment` | `world INT`, `chunk BIGINT`, `newest BIGINT`, `body` (a compressed frame) | PK `(world, chunk)`, index `(newest)` |
 | `actor_segment` | `actor INT`, `newest BIGINT`, `body` (raw `IdRuns` bytes) | PK `actor`, index `(newest)` |
@@ -125,13 +125,18 @@ All tables carry the configured prefix (default `hawkeye_`).
   which compresses many rows together, finds what repeats between snapshots; rows in Paper's own gzip
   form (from earlier builds) read the same. Entity snapshots are normalized first
   (`util.serialize.EntitySnapshots`): what a respawn resets, re-rolls or takes from the event row is stripped.
-  Large text and sign payloads are deflated; nothing else is compressed per row.
+  No payload is compressed by itself: the archive compresses many rows together, which finds what repeats
+  between texts and signs too. Rows of earlier builds may hold text and sign bodies of 128 bytes or more
+  deflated (tag bit `0x80`); they read the same.
 
 ### Archive
 
 The `event` table is the hot tier: every row individually indexed, cheap to insert and to flag. The
-cold tier is `segment`: immutable segments of archive format 2 (`core.storage.segment`), written
-by `core.storage.archive.Archive` under the `archive` lease (one server per shard).
+cold tier is `segment`: immutable segments of archive format 3 (`core.storage.segment`), written
+by `core.storage.archive.Archive` under the `archive` lease (one server per shard). Segments of format 2,
+written by builds before schema version 9, stay as they are and are read forever: the header's first byte
+names the format, and every decoder keeps both layouts. Nothing converts them; a purge or a kill-victim
+rewrite of one writes format 3.
 
 - **Packing.** Every `archive.interval-minutes` (1) a run packs the `archive.segment-events` (262,144)
   oldest hot events that are older than `archive.settle-seconds` (60) into one segment and deletes
@@ -165,9 +170,10 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   position, id); the world order is the worlds by (scope, name), the order the writer ranks in. Rows
   are numbered 0..n-1 in this order (*ordinals*) and cut into *units* of 16,384 rows; unplaced and
   placed rows never share a unit.
-- **Header** (uncompressed, about 1-2 KB for a full segment, cached parsed by segment id): version
-  (2), counts, base slot, the world, node and actor lists, an action mask, every distinct chunk of
-  the placed rows, every distinct region (32 x 32 chunks, `chunk >> 5`) of the unplaced rows as
+- **Header** (cached parsed by segment id): version (3), then one compressed frame (zstd level 9; format 2
+  headers are not compressed) holding counts, base slot, the world, node and actor lists, an action mask, every
+  distinct chunk of the placed rows (grouped by world: per world its chunk count, then each chunk's x step and
+  z step from the previous one), every distinct region (32 x 32 chunks, `chunk >> 5`) of the unplaced rows as
   sorted, delta-coded (world index, region x, region z) entries, the lengths of the shared frames
   and, per unit, its row count, first key, frame lengths, actors, action mask and slot range. From it
   a reader decides whether the segment and which units can match an `EventFilter`, and where their
@@ -175,11 +181,25 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   (a world or area that reaches none of those regions skips them). The byte layout is in the
   `SegmentHeader` Javadoc.
 - **Body.** Frames (`util.codec.binary.Compression`: stored, zstd level 19, or deflate level 9 when zstd's
-  native library does not load). First the shared frames: per row the slot delta, the node index (with
-  several nodes), the rank difference from the expected rank (omitted when all are 0, the normal case
-  for ids the writer issued), and the actor and type palettes. Then per unit a scalar frame (world,
-  chunk x/z deltas, local x/z byte, y delta, actor, action, subject, secondary, amount, data length)
-  and a payload frame.
+  native library does not load; a zstd frame leaves out its optional content-size field, since the frame header
+  states the raw length and every reader decompresses into a buffer of that length). First the shared frames:
+  the time column (`TimeColumn`: per row its slot, as the zig-zag delta from the previous row's slot, or, when
+  fewer than a fifth of the rows repeat the slot before them, as offsets from the base slot in byte planes,
+  which zstd compresses better than deltas as random as the slots themselves), the node index (with several
+  nodes), the rank difference from the expected rank (omitted when all are 0, the normal case for ids the writer
+  issued), and the actor and type palettes. Then per unit a scalar frame and a payload frame (`UnitColumns`).
+  The scalar frame starts with a mode byte with two choices, each made per unit when it pays: the place columns
+  (world, chunk x/z deltas, local x/z byte, y) are written once per run of rows at the same place (hopper lines,
+  farms and pistons repeat one block thousands of times; a run-length column follows), and within a chunk of a
+  placed unit the local and y are written as increases, since rows are sorted by position; and the rest of a row
+  (actor, action, subject, secondary, amount) is either five columns or an index into a table of the unit's
+  distinct (actor, action, subject, secondary, amount 0 / 1 / other) tuples, most frequent first (each row's
+  tuple index in one or two byte planes, read without a varint), with the other amounts apart; the table is used
+  when the unit averages at least eight rows a tuple. The data length column ends the frame, and the payload
+  frame holds the rows' payloads in row order. Format 2 has only the time deltas and eleven columns per unit
+  (one value a row each). Grouping payloads by (action, subject) was measured and left out: 3% fewer payload
+  bytes on replayed history (0.75% of the archive), none on item-heavy history, and building rows in stored
+  order then reads the payload frame out of order (1.3-1.5x slower in `SegmentCodecBenchmark`).
 - **Reading.** Candidates are found by id range on `last_id` (header and flags, never the body), in
   reading order (`last_id DESC` or `first_id ASC`, keyset paged). Each header selects the units that
   can match; a read then has two steps. (1) One statement fetches the selected units by `substr` on the
@@ -191,18 +211,24 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   matched are the segment's ids obtained (the decoded shared frames, cached by weight, about 32 MB,
   else fetched and decoded), the id rules applied (`EventFilter.matchesId`: id range and nodes, and
   the keyset cursor) and rows built for the survivors; a unit's payload frame is decompressed only
-  when a surviving row has data. A segment whose ids all pass the id rules (id range inside the
-  filter's, beyond the cursor, its one node listed) skips the per-row id check, and a count of such a
-  segment counts column matches without computing ids. An item search (`name:`, `lore:`) is the one rule
-  that needs payloads: units without a payload frame are not selected, the column step keeps only rows
-  with a payload (the data-length column), and the rows left after the id rules have their payloads
-  decompressed and their item NBT walked without building a tag tree (`EventFilter.itemRule`,
-  `util.serialize.ItemTexts`, `JsonText` for the JSON form of components before Minecraft 1.21.5); a read
-  remembers the plain text of each string component and the answer for each repeated payload, so a stack moved
-  again and again is read once. The hot table keeps `data IS NOT NULL` in SQL and applies the search to the
-  rows in Java, a thousand rows a statement. `EventFilter.matches` is the Java twin of the
-  SQL predicate (`EventFilterTest` checks they agree); both steps use its rule methods. A page stops
-  reading segments once none can beat its worst event (by `first_id`/`last_id`).
+  when a surviving row has data. A page builds only the survivors that can still be among its best ids:
+  it carries a heap of the best ids so far (the hot rows', then each segment's) and builds no row whose
+  id cannot beat the worst one kept, so a page of 10 never builds a whole segment's matches. A segment
+  whose ids all pass the id rules (id range inside the filter's, beyond the cursor, its one node listed)
+  skips the per-row id check, and a count of such a segment counts column matches without computing
+  ids. An item search (`name:`, `lore:`) is the one rule that needs payloads: units without a payload
+  frame are not selected, the column step keeps only rows with a payload (the data-length column), and
+  the rows left after the id rules (for a page, those that can still make it) have their payloads
+  decompressed and their item NBT walked in place, without copying the payload or building a tag tree
+  (`EventFilter.itemRule`, `util.serialize.ItemTexts`, `JsonText` for the JSON form of components before
+  Minecraft 1.21.5); a read remembers the plain text of each string component and the answer for each
+  repeated payload, so a stack moved again and again is read once. The hot table keeps
+  `data IS NOT NULL` in SQL and applies the search to the rows in Java, a thousand rows a statement (a
+  count reads only their ids and payloads). `EventFilter.matches` is the Java twin of the SQL predicate
+  (`EventFilterTest` checks they agree); both steps use its rule methods. A page stops reading segments
+  once none can beat its worst event (by `first_id`/`last_id`). Planning a rollback reads every matching
+  event in one pass (`EventStore.findAll`: the hot rows, then each candidate segment once, oldest
+  first), not page by page.
 - **Counting.** `Archive.count` takes a segment budget: it reads candidates newest first and counts
   at most that many segment bodies (a candidate whose header selects no unit costs nothing); when the
   budget is spent with a candidate left that needs its body, the count stops and is a lower bound
@@ -241,7 +267,10 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   for a flag.
 - **Purging.** A segment entirely older than the bound is deleted with its flags. A segment that
   straddles it, or that holds purged worlds next to others, is decoded with its flags, re-encoded
-  without the purged rows as a new segment and the old one deleted. At most 8 segments per batch.
+  without the purged rows as a new segment and the old one deleted. At most 8 segments per batch. A
+  rewrite reads and encodes without a lock and is swapped in like `Archive.replace` (a short transaction
+  that checks the flags first and reads the segment again when a rollback changed them); the whole
+  segments of the batch are deleted and the index trimmed in one short transaction at its end.
 - **Space on SQLite.** SQLite keeps the pages that deletes free (packed hot rows, purges) inside the file. A
   new database starts with `auto_vacuum=INCREMENTAL` (`core.sql.SqliteSpace.initialize`, before the first
   migration), and the write-ahead log is cut back to 64 MiB at checkpoints (`journal_size_limit`). At the end of
@@ -270,10 +299,13 @@ Measured on 2.43 million replayed real events (bytes per event):
 | ... units of 16,384 rows (the format) | 1.22 |
 | ... 1,048,576 events per segment | 1.09 |
 
-On SQLite, `StorageFootprintTest` (60,000 uniformly random block events, the worst case) measures 73
-bytes per hot event and 6.2 archived, against 80 for CoreProtect's relational layout.
+On SQLite, `StorageFootprintTest` (60,000 uniformly random block events, the worst case) measures 72
+bytes per hot event and 4.4 archived (format 3; 4.7 with format 2), against 80 for CoreProtect's relational
+layout. Re-encoding a sample of 20 segments of the replay database below in format 3 takes 1.07 bytes per event
+against 1.19 in format 2 (-10%), and 4 segments of item-heavy history 12.9 against 15.1 (-14%)
+(`SegmentRepackBenchmark`, docs/knowledge).
 
-At full scale (`ReplayBenchmark`, 2026-11-16): every packed row of a real CoreProtect database of the
+At full scale (`ReplayBenchmark`, 2026-11-16, archive format 2): every packed row of a real CoreProtect database of the
 `ericlmao/CoreProtect` fork (1,398,675,414 rows over 59 days, 98% hopper, piston and block activity,
 3.40 GB as that fork's SQLite file) replayed as the events Hawkeye would have captured, numbered by
 `IdAssigner` and packed with the default settings:
@@ -361,7 +393,7 @@ rows).
   trigrams would mean decoding it): readers ignore ids that no longer exist, and trimming drops them.
 - **Writing.** Storing a new segment (`Archive.store` for compaction and bulk imports, `Archive.purge`'s
   rewrite) updates the index in the transaction that inserts the segment; compaction and imports encode
-  the segment before that transaction begins, a purge rewrite still encodes inside it. Every writer first locks the `segment_index` row (`FOR UPDATE`
+  the segment before that transaction begins, and so does a purge rewrite. Every writer first locks the `segment_index` row (`FOR UPDATE`
   on MySQL and PostgreSQL), so two writers never rewrite a row from the same old version. The region
   rows of the segment's chunks get its id, and so do the actor rows of every actor it holds (the
   distinct actors of the packed rows; the header's actor list when catching up: the same set); a chunk that now crosses `BUSY_SEGMENTS` gets a
@@ -384,7 +416,9 @@ rows).
   more than the largest existing segment id. After its packing passes the archiver spends up to
   `Archiver.CATCH_UP_TIME` (20 s) per run, under its lease, indexing the newest missing segments in
   transactions of `CATCH_UP_BATCH` (64; positions only are decoded) and lowering `indexed_from` in the
-  same transaction (`Archive.catchUpIndex`). Emptying the index tables and resetting `indexed_from`
+  same transaction (`Archive.catchUpIndex`). Each batch is read and decoded on a connection of its own
+  first; its transaction only checks that `indexed_from` and the batch's segment ids are unchanged (else
+  the batch is read again) and writes the rows. Emptying the index tables and resetting `indexed_from`
   (`SegmentIndexRepository.reset`) rebuilds the index the same way; the rows equal the ones packing
   wrote.
 - **Reading.** `SegmentIndex.plan` combines two optional plans. The place plan: a filter with an area
@@ -402,7 +436,7 @@ rows).
   of all its trigrams (one `IN` list); per needle the segments holding all of them (in each, the units every
   masked row allows), any needle of a kind, names and lore intersected; every segment below the text
   part's own `indexed_from` is added. It is intersected with the place or actor plan, and its unit masks
-  narrow the units the header selects (`Archive.match`). A shorter needle has no trigram: it is not
+  narrow the units the header selects (`SegmentReader.match`). A shorter needle has no trigram: it is not
   narrowed and reads every unit with payloads.
 - **Candidate ranges.** How the planned segments are put in reading order depends on how many there
   are. A plan of at most 16 runs and 64 ids reads their id ranges by primary-key ranges
@@ -641,14 +675,17 @@ segments, dictionary rows and one `server` row per run.
 |---|---|
 | Capturing an event (block state strings, item bytes) | The event's own thread (the owning region on Folia); never blocks |
 | Queueing | Lock-free `EventQueue` (bounded; overflow is counted and reported, never blocks the game) |
-| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, resolves dictionaries, writes one transaction per batch, retries with back-off |
-| Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor |
+| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
+| Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |
 | Replies to a command sender | The sender's own thread |
 | Hawkeye's warnings, errors and crashes (`core.diagnostic`) | Sorted on the logging thread by a log4j filter on the root logger (no I/O, never blocks); one `Hawkeye-ErrorLog` thread writes `errors/` and `crash/`; one `Hawkeye-Webhook` thread posts first times to Discord (50 waiting at most) |
 | Files waiting for review (`/he errors`, the notice on join) | Listed (and for `/he errors` read) on the `Hawkeye-Query` executor; the join notice only counts the folder listings. Marked reviewed (moved) on the `Hawkeye-ErrorLog` thread between two writes, or on `Hawkeye-Query` when the error log is not running; replies on the receiver's thread |
+
+Capture inflates Paper's gzip item and entity NBT on the event's thread with one `Inflater` per thread
+(`util.nbt.NbtGzip`), kept for the thread's life.
 
 Every executor is owned by a bean with a `Disableable` shutdown path, except the error log: `HawkeyePlugin`
 opens it before the Spring context (so a context that fails to start is a crash file) and closes it last in
@@ -666,7 +703,8 @@ opens it before the Spring context (so a context that fails to start is a crash 
   the newest-first pages are merged by id.
 - **Network jobs.** A server can only change its own worlds. `rollback`/`restore` with a server
   filter becomes one `job` row per target server, in the target's shard. The target claims the row
-  atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result; the issuer
+  atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result (on the
+  `Hawkeye-Maintenance` thread, never on the region thread that finished applying it); the issuer
   reports progress and the result to the sender.
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every
@@ -678,5 +716,12 @@ opens it before the Spring context (so a context that fails to start is a crash 
   `NetworkSettings.redisUri`). MySQL/MariaDB and PostgreSQL pools get a `core.sql.RedactingDataSource`:
   the user, password and parameters are its driver properties only, and every driver exception passes
   through `util.redact.Redactor` (`util.redact.RedactedErrors` rebuilds a graph that names a credential).
+- **Mixed builds.** Every server sharing a database must run a build that reads what the others write. A
+  build refuses a database whose schema version is newer than its own (`MigrationResult.DatabaseAhead`: it logs
+  an error and writes nothing until it is updated), and a change to what is stored that an older build cannot
+  read takes a new schema version for that reason, even without a table change. Schema version 9 is such a
+  version: archive format 3 segments and rolled-back ordinals stored as runs. A server already running an older
+  build checks the version only when it starts: until it is updated, its reads of newer segments fail with an
+  error (nothing is misread or overwritten).
 - **Leases.** Maintenance that must run once per shard (auto-purge, archiving) takes the `lease`
   row; the holder renews it, and another server takes over when it expires.

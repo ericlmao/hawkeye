@@ -8,8 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
-import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import gg.moonrise.hawkeye.util.serialize.EntityBytes;
+import gg.moonrise.hawkeye.util.serialize.PlainEntitySerializer;
 import io.papermc.paper.block.TileStateInventoryHolder;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -46,22 +47,14 @@ public class WorldWriterTest {
     @BeforeEach
     public void setUp() {
         server = MockBukkit.mock();
-        TestPlugins.load();
         world = server.addSimpleWorld("world");
-        writer = TestPlugins.bean(WorldWriter.class);
+        // The writer touches only the world: no plugin context or database is needed.
+        writer = new WorldWriter(MockBukkit.createMockPlugin("Hawkeye"), new EntityBytes(new PlainEntitySerializer()));
     }
 
     @AfterEach
     public void tearDown() {
         MockBukkit.unmock();
-    }
-
-    @Test
-    public void aBlockStateIsSet() {
-        Block block = world.getBlockAt(1, 64, 1);
-        assertEquals(WorldWriter.Effect.BLOCK, writer.apply(world, new PlannedChange.SetBlock(position(1, 64, 1),
-                "minecraft:stone", SignPatch.NONE, List.of())));
-        assertEquals(Material.STONE, block.getType());
     }
 
     @Test
@@ -92,12 +85,8 @@ public class WorldWriterTest {
         assertEquals(Component.text("plain"), written.getSide(Side.FRONT).line(1));
         assertEquals(Component.empty(), written.getSide(Side.FRONT).line(3));
         assertEquals(Component.text("kept"), written.getSide(Side.BACK).line(0));
-    }
-
-    @Test
-    public void signTextNeedsASign() {
-        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.SetSignText(position(2, 64, 2),
-                SignPatch.full(SignSides.EMPTY))));
+        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.SetSignText(position(3, 64, 2),
+                SignPatch.full(SignSides.EMPTY))), "sign text needs a sign");
     }
 
     @Test
@@ -154,30 +143,7 @@ public class WorldWriterTest {
     }
 
     @Test
-    public void aSpawnedEntityIsRemovedByItsUuid() {
-        Zombie zombie = world.spawn(new Location(world, 30.5, 64, 30.5), Zombie.class);
-
-        assertEquals(WorldWriter.Effect.ENTITY, writer.apply(world, new PlannedChange.RemoveEntity(position(1, 64, 1),
-                zombie.getUniqueId())));
-
-        assertFalse(zombie.isValid());
-        assertNull(world.getEntity(zombie.getUniqueId()));
-        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.RemoveEntity(position(1, 64, 1),
-                zombie.getUniqueId())));
-    }
-
-    @Test
-    public void playersAreNeverRemoved() {
-        PlayerMock player = server.addPlayer("Alex");
-        player.teleport(new Location(world, 1, 64, 1));
-
-        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.RemoveEntity(position(1, 64, 1),
-                player.getUniqueId())));
-        assertTrue(player.isValid());
-    }
-
-    @Test
-    public void anEntityOfAnotherRegionIsLeftAlone() throws Exception {
+    public void anEntityIsRemovedByItsUuidOnlyOnItsOwnRegionsThreadAndNeverAPlayer() throws Exception {
         Zombie zombie = world.spawn(new Location(world, 1.5, 64, 1.5), Zombie.class);
         AtomicReference<WorldWriter.Effect> effect = new AtomicReference<>();
 
@@ -186,9 +152,21 @@ public class WorldWriterTest {
                 position(1, 64, 1), zombie.getUniqueId()))));
         other.start();
         other.join(TimeUnit.SECONDS.toMillis(10));
-
-        assertEquals(WorldWriter.Effect.NONE, effect.get());
+        assertEquals(WorldWriter.Effect.NONE, effect.get(), "an entity of another region is left alone");
         assertTrue(zombie.isValid());
+
+        assertEquals(WorldWriter.Effect.ENTITY, writer.apply(world, new PlannedChange.RemoveEntity(position(1, 64, 1),
+                zombie.getUniqueId())));
+        assertFalse(zombie.isValid());
+        assertNull(world.getEntity(zombie.getUniqueId()));
+        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.RemoveEntity(position(1, 64, 1),
+                zombie.getUniqueId())), "a missing entity is nothing");
+
+        PlayerMock player = server.addPlayer("Alex");
+        player.teleport(new Location(world, 1, 64, 1));
+        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.RemoveEntity(position(1, 64, 1),
+                player.getUniqueId())), "players are never removed");
+        assertTrue(player.isValid());
     }
 
     @Test

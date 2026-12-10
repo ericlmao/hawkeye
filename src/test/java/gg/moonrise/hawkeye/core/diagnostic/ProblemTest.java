@@ -31,15 +31,11 @@ public class ProblemTest {
 
         assertNotEquals(sql.fingerprint(), bug.fingerprint());
         assertNotEquals(sql.fingerprint(), wrapped.fingerprint());
-    }
 
-    @Test
-    public void aCrashIsNotTheSameProblemAsAnError() {
         Problem error = problem("Failed", null);
         Problem crash = new Problem(0, ProblemKind.CRASH, "ERROR", "gg.moonrise.hawkeye.Test", "main", TEMPLATE,
                 "Failed", null);
-
-        assertNotEquals(error.fingerprint(), crash.fingerprint());
+        assertNotEquals(error.fingerprint(), crash.fingerprint(), "a crash is not the same problem as an error");
     }
 
     @Test
@@ -49,10 +45,6 @@ public class ProblemTest {
 
         assertEquals("The writer loop failed (attempt 3), retrying: SQLException: database is locked",
                 wrapped.headline());
-    }
-
-    @Test
-    public void theHeadlineOfAProblemWithoutExceptionIsItsMessage() {
         assertEquals("Could not connect", problem("Could not connect", null).headline());
         assertEquals("Failed: NullPointerException", problem("Failed", new NullPointerException()).headline());
     }

@@ -1,0 +1,148 @@
+package gg.moonrise.hawkeye.core.service.network;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.bus.SyncBus;
+import gg.moonrise.hawkeye.core.repository.network.JobRepository;
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.service.query.QueryTargets;
+import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
+import gg.moonrise.hawkeye.core.storage.shard.StorageState;
+import gg.moonrise.hawkeye.entity.job.JobKind;
+import gg.moonrise.hawkeye.entity.job.JobResult;
+import gg.moonrise.hawkeye.entity.job.JobStatus;
+import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.entity.query.ServerScope;
+import gg.moonrise.hawkeye.entity.query.TimeWindow;
+import gg.moonrise.hawkeye.support.TestPlugins;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+
+/**
+ * A job's run ends on the thread that finishes applying it, a region thread on Folia. Recording the result is
+ * a database write, so it must not run there: it used to, inside the {@code complete} call of that thread.
+ */
+public class NetworkJobFinishTest {
+
+    private final CountDownLatch pluginMaintenance = new CountDownLatch(1);
+
+    @BeforeEach
+    public void setUp() throws Exception {
+        MockBukkit.mock();
+        TestPlugins.load();
+        TestPlugins.awaitStorage();
+        // The plugin's own service polls on its maintenance thread: keep it from claiming this test's job.
+        CountDownLatch blocked = new CountDownLatch(1);
+        TestPlugins.bean(HawkeyeExecutors.class).maintenance().execute(() -> {
+            blocked.countDown();
+            await(pluginMaintenance);
+        });
+        assertTrue(blocked.await(10, TimeUnit.SECONDS));
+    }
+
+    @AfterEach
+    public void tearDown() {
+        pluginMaintenance.countDown();
+        MockBukkit.unmock();
+    }
+
+    @Test
+    public void theResultIsRecordedOffTheThreadThatEndedTheRun() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        CompletableFuture<JobResult> applying = new CompletableFuture<>();
+        CountDownLatch started = new CountDownLatch(1);
+        JobRunner runner = (kind, query, issuer) -> {
+            started.countDown();
+            return applying;
+        };
+        HawkeyeExecutors executors = new HawkeyeExecutors();
+        NetworkJobService service = new NetworkJobService(TestPlugins.bean(StorageManager.class),
+                TestPlugins.bean(QueryTargets.class), TestPlugins.bean(JobRepository.class),
+                TestPlugins.bean(SyncBus.class), executors, TestPlugins.bean(HawkeyeConfigProvider.class),
+                TestPlugins.bean(Clock.class),
+                new StaticListableBeanFactory(Map.of("runner", runner)).getBeanProvider(JobRunner.class));
+        try {
+            service.dispatch(JobKind.ROLLBACK, new LookupQuery(new ServerScope.Named(Set.of("server")),
+                    new Area.Everywhere(), new TimeWindow(0, System.currentTimeMillis()), Set.of("alex"), Set.of(),
+                    Set.of(), Set.of(), Set.of(), RollbackState.ANY), "Alex", (server, result) -> { })
+                    .get(10, TimeUnit.SECONDS);
+            assertTrue(started.await(10, TimeUnit.SECONDS), "the job was claimed and run");
+            long job = newestJob(ready);
+            CountDownLatch maintenance = new CountDownLatch(1);
+            executors.maintenance().execute(() -> await(maintenance));
+
+            AtomicReference<JobStatus> whenEnded = new AtomicReference<>();
+            Thread region = new Thread(() -> {
+                applying.complete(new JobResult.Applied(1, 0, 0, 5));
+                whenEnded.set(status(ready, job));
+            }, "Region Scheduler Thread #0");
+            region.start();
+            region.join(10_000);
+            maintenance.countDown();
+
+            assertEquals(JobStatus.RUNNING, whenEnded.get(), "the region thread wrote the result itself");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (status(ready, job) != JobStatus.DONE && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(JobStatus.DONE, status(ready, job));
+        } finally {
+            executors.shutdown();
+        }
+    }
+
+    private static long newestJob(@NotNull StorageState.Ready ready) throws SQLException {
+        return ready.home().database().read(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("SELECT MAX(id) FROM "
+                    + ready.home().database().sql().tables().job());
+                    ResultSet rows = statement.executeQuery()) {
+                rows.next();
+                return rows.getLong(1);
+            }
+        });
+    }
+
+    private static @NotNull JobStatus status(@NotNull StorageState.Ready ready, long job) {
+        try {
+            int code = ready.home().database().read(connection -> {
+                try (PreparedStatement statement = connection.prepareStatement("SELECT status FROM "
+                        + ready.home().database().sql().tables().job() + " WHERE id = ?")) {
+                    statement.setLong(1, job);
+                    try (ResultSet rows = statement.executeQuery()) {
+                        rows.next();
+                        return rows.getInt(1);
+                    }
+                }
+            });
+            return JobStatus.byCode(code).orElseThrow();
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void await(@NotNull CountDownLatch latch) {
+        try {
+            latch.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}

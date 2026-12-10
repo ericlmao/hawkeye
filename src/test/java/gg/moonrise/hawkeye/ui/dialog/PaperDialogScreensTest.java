@@ -53,29 +53,23 @@ public class PaperDialogScreensTest {
     }
 
     @Test
-    public void theServerSupportsDialogs() {
+    public void aScreenIsShownOnceAsAPaperDialogWhoseButtonsPassWhatWasEntered() {
         assertTrue(screens.supported());
-    }
+        assertTrue(alex.lastDialog().isEmpty());
+        AtomicReference<DialogAnswers> received = new AtomicReference<>();
 
-    @Test
-    public void theTitleBodyAndBaseAreMapped() {
-        ShownDialog shown = show(listed(300, press("Search", answers -> {
-        })));
+        ShownDialog shown = show(listed(250, press("Other", answers -> {
+        }), press("Search", received::set)));
 
         assertEquals(TITLE, shown.title());
         assertEquals(BODY, shown.body());
+        assertSame(BODY.get(1), shown.body().get(1));
         assertEquals(List.of("1. Alex broke stone", "2. Steve placed dirt"), shown.plainBody());
-        assertEquals(List.of(300, 300), shown.bodyWidths());
+        assertEquals(List.of(250, 250), shown.bodyWidths());
         assertEquals(DialogBase.DialogAfterAction.CLOSE, shown.afterAction());
         assertFalse(shown.pause());
         assertTrue(shown.canCloseWithEscape());
         assertNull(shown.base().externalTitle());
-    }
-
-    @Test
-    public void theFieldsAreMappedInOrder() {
-        ShownDialog shown = show(listed(250, press("Search", answers -> {
-        })));
 
         assertEquals(List.of("user", "time", "count", "network"), List.copyOf(shown.inputLabels().keySet()));
         assertEquals(Map.of("user", "User", "time", "Time", "count", "Count only", "network", "Network"),
@@ -84,6 +78,21 @@ public class PaperDialogScreensTest {
         assertEquals(Map.of("user", 16, "time", 8), shown.maxLengths());
         assertEquals(Map.of("user", 250, "time", 250), shown.textWidths());
         assertEquals(Map.of("count", true, "network", false), shown.toggleInitials());
+
+        assertEquals(1, shown.options("Search").uses());
+        assertEquals(Duration.ofHours(1), shown.options("Search").lifetime());
+        shown.press("Search", Map.of("user", "Steve", "time", "2d"), Map.of("count", false, "network", true));
+        assertEquals(new DialogAnswers(Map.of("user", "Steve", "time", "2d"),
+                Map.of("count", false, "network", true)), received.get());
+
+        ShownDialog choice = show(new DialogScreen(TITLE, BODY, 200, FIELDS, new DialogScreen.Buttons.Choice(
+                press("Apply", answers -> {
+                }), new DialogScreen.Close(Component.text("Cancel")))));
+        assertTrue(choice.isChoice());
+        assertEquals(List.of("Apply"), choice.buttons());
+        assertEquals("Cancel", choice.exit());
+        assertNull(choice.exitButton().action());
+        assertEquals(100, choice.button("Apply").width());
     }
 
     @Test
@@ -114,42 +123,6 @@ public class PaperDialogScreensTest {
     }
 
     @Test
-    public void aChoiceIsAConfirmation() {
-        DialogScreen screen = new DialogScreen(TITLE, BODY, 200, FIELDS, new DialogScreen.Buttons.Choice(
-                press("Apply", answers -> {
-                }), new DialogScreen.Close(Component.text("Cancel"))));
-
-        ShownDialog shown = show(screen);
-
-        assertTrue(shown.isChoice());
-        assertEquals(List.of("Apply"), shown.buttons());
-        assertEquals("Cancel", shown.exit());
-        assertNull(shown.exitButton().action());
-        assertEquals(100, shown.button("Apply").width());
-    }
-
-    @Test
-    public void aButtonsCallbackWorksOnceForAnHour() {
-        ShownDialog shown = show(listed(200, press("Search", answers -> {
-        })));
-
-        assertEquals(1, shown.options("Search").uses());
-        assertEquals(Duration.ofHours(1), shown.options("Search").lifetime());
-    }
-
-    @Test
-    public void pressingAButtonPassesWhatWasEntered() {
-        AtomicReference<DialogAnswers> received = new AtomicReference<>();
-        ShownDialog shown = show(listed(200, press("Other", answers -> {
-        }), press("Search", received::set)));
-
-        shown.press("Search", Map.of("user", "Steve", "time", "2d"), Map.of("count", false, "network", true));
-
-        assertEquals(new DialogAnswers(Map.of("user", "Steve", "time", "2d"),
-                Map.of("count", false, "network", true)), received.get());
-    }
-
-    @Test
     public void whatTheClientLeftOutArrivesEmptyAndUnticked() {
         AtomicReference<DialogAnswers> received = new AtomicReference<>();
         ShownDialog shown = show(listed(200, press("Search", received::set)));
@@ -175,32 +148,19 @@ public class PaperDialogScreensTest {
     }
 
     @Test
-    public void aDialogThatCannotBeShownReportsFalse() {
+    public void aDialogThatCannotBeShownReportsFalseAndOldServersShowNone() {
         FailingPlayer steve = new FailingPlayer(server, "Steve");
         server.addPlayer(steve);
+        DialogScreen screen = listed(200, press("Search", answers -> {
+        }));
 
-        assertFalse(screens.show(steve, listed(200, press("Search", answers -> {
-        }))));
+        assertFalse(screens.show(steve, screen));
         assertEquals(0, steve.dialogCount());
-    }
 
-    @Test
-    public void aShownDialogReportsTrueAndReachesThePlayerOnce() {
-        assertTrue(alex.lastDialog().isEmpty());
-
-        assertTrue(screens.show(alex, listed(200, press("Search", answers -> {
-        }))));
-
-        assertEquals(1, alex.dialogCount());
-        assertTrue(alex.lastDialog().isPresent());
-    }
-
-    @Test
-    public void theBodyKeepsTheScreensComponents() {
-        ShownDialog shown = show(listed(200, press("Search", answers -> {
-        })));
-
-        assertSame(BODY.get(1), shown.body().get(1));
+        NoDialogScreens none = new NoDialogScreens();
+        assertFalse(none.supported());
+        assertFalse(none.show(alex, screen));
+        assertEquals(0, alex.dialogCount());
     }
 
     private @NotNull ShownDialog show(@NotNull DialogScreen screen) {

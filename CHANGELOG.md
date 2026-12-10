@@ -72,6 +72,15 @@ second release in a quarter).
 
 ### Changed
 
+- Less work on the server thread while recording: a break remembers its cause once instead of for 30 blocks
+  around it, a player's break rereads only thin neighbours (rails, redstone, torches) a tick later instead of
+  every solid one, breaking a block that can hold nothing no longer reads its block state, a recorded hopper
+  move serializes its item once, a hopper move no longer scans every open container, item and entity NBT is
+  inflated and parsed without stream wrappers, and a rollback parses each distinct block state once. What is
+  recorded and stored is unchanged.
+- SQLite pools now get `storage.pool-size` connections up to 8 (6 by default) instead of at most 4. With 4, two
+  players opening a lookup (page and count side by side) took every connection and the event writer waited for one
+  for seconds; measured with four counts running, its longest wait fell from about 4 s to 0.25 s.
 - `/hawkeye status` shows a stalled archive: on SQLite the database file's size and how much of it is free pages,
   the age of the oldest event still waiting to be archived and when this server's last archiving run succeeded,
   and, when runs fail, how many failed in a row with the last error. New `messages.yml` keys under `status`
@@ -83,8 +92,48 @@ second release in a quarter).
   `plugins/Hawkeye/errors` and `crash`. `scripts/smoke/run.py` also fails on an ERROR of Hawkeye's class loggers,
   not only of the `Hawkeye` logger.
 
+- Faster archive reads and writes, same stored bytes: a page of a lookup builds only the archived events that
+  can be on it instead of every match of each segment it reads (an oldest-first page of 1,000 over a busy history
+  went from 414 to 44 ms in the benchmark), planning a rollback reads each archive segment once instead of once
+  per 5,000 events (a 112,000-event rollback planned in 1.1 s instead of 3.0 s), and encoding a segment of
+  262,144 events takes about a third less time. Segments, segment index rows and payloads are byte for byte what
+  earlier builds wrote.
+
+- Smaller archive: zstd frames no longer repeat their length inside the frame, rolled-back flags of archived
+  events are stored as runs where that is smaller (a rolled-back crater of 50,000 rows takes a few bytes instead
+  of 50,000), and chat, command and sign text is no longer deflated row by row (the archive compresses it better
+  together with the other rows). Rows written by earlier builds read as before.
+- Archive format 3 for new segments: a busy block's repeated rows store their place once, rows that repeat
+  what happened (the same hopper moving the same item) store it once per unit, and timestamps and segment
+  headers are stored more compactly. Segments written by earlier
+  builds (format 2) are read as they are and never converted; a purge that rewrites one writes format 3.
+- Breaking for networks: schema version 9 (no table changes) marks data that builds before it cannot read
+  (archive format 3 segments, rolled-back flags stored as runs). Every
+  server sharing a database must run this build or a newer one; an older build refuses the database when it
+  starts (it logs an error and writes nothing), and one still running reads the newer archive data with errors
+  until it is updated. Update all servers of a database together.
+
 ### Fixed
 
+- Planning a rollback or restore no longer stops early when a page of the events it reads holds an event of an
+  action this build does not know (written by a newer server sharing the database): the rest of the events were
+  left out of the plan.
+- A lookup that ran past `lookup.timeout-seconds` kept reading the archive to the end after it was reported as timed
+  out, holding a query thread and a database connection; it now stops at the next segment.
+- The result of a network rollback or restore is recorded on Hawkeye's maintenance thread; it could be written from
+  the server (region) thread that finished applying it.
+- Shutdown no longer hangs when the error log's queue is full and its writer is stuck on a slow disk: closing waits
+  at most its usual 5 s.
+- Purges and the segment index catch-up no longer keep the database's write lock while they read, decode and
+  re-encode segments. On SQLite a world purge held it for 15 s and more per batch, so events failed to write with
+  `SQLITE_BUSY` and lookups waited for the writer; now the writer waits at most about half a second during a purge
+  and 1.5 s during a catch-up (64 segments of 65,536 events).
+- With `network.bus: REDIS` and Redis unreachable, every reconnect attempt (one each 30 s) left two Lettuce threads
+  running for good; a failed attempt now shuts its client down. Connecting also moved off the maintenance thread,
+  so a Redis host that drops packets no longer delays heartbeats and job polls by the connect timeout.
+- The writer no longer spins at a full core while the database is not ready, and really backs off between retries
+  during a database outage: once a full batch was queued it retried a failing batch about 14,000 times a second
+  instead of waiting 0.25 s to 30 s.
 - Right-clicking with a block in hand while inspecting now shows the history of the spot the block would fill;
   it used to do nothing.
 - On SQLite, archiving failed with `SQLITE_BUSY_SNAPSHOT ... database is locked` (or `SQLITE_BUSY`) whenever
@@ -115,6 +164,10 @@ second release in a quarter).
 - `scripts/smoke/dev-data.txt` runs dev mode on a real server: fake data is generated, looked up and rolled
   back, and a long run reports its progress and is cancelled. `scripts/smoke/run.py` now waits up to a minute
   for an expected reply that takes longer than three seconds.
+- The test suite is half its size and runs in half the time: 1,324 test methods down to 652, and a median of 303 s
+  down to 143 s for `./gradlew test --rerun`. Coverage rose and a mutation comparison found no lost signal. The
+  policy behind the cut, and the rules for new tests, are in `docs/testing.md`, the `test-review` skill and
+  `AGENTS.md`. `scripts/tests/` holds the coverage diff, the PIT runner and the per-class timing tools.
 
 ## [26.4] - 2026-11-26
 

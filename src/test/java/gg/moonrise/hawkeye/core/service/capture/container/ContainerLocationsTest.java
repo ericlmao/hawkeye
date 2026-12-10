@@ -38,24 +38,18 @@ public class ContainerLocationsTest {
     }
 
     @Test
-    public void aContainerBlockIsRecordedAtItsBlock() {
-        Block block = world.getBlockAt(3, 64, -7);
-        block.setType(Material.BARREL);
-        assertEquals(block.getLocation(), ContainerLocations.of((Container) block.getState()).orElseThrow());
-    }
+    public void containersAreRecordedAtTheirBlockAndOtherHoldersHaveNone() {
+        Block barrel = world.getBlockAt(3, 64, -7);
+        barrel.setType(Material.BARREL);
+        assertEquals(barrel.getLocation(), ContainerLocations.of((Container) barrel.getState()).orElseThrow());
 
-    @Test
-    public void entitiesThatCarryAContainerAreRecordedAtTheirBlock() {
         Location at = new Location(world, 10.7, 65.2, -4.3);
         Location block = new Location(world, 10, 65, -5);
         assertEquals(block, ContainerLocations.of(world.spawn(at, StorageMinecart.class)).orElseThrow());
         assertEquals(block, ContainerLocations.of(world.spawn(at, HopperMinecart.class)).orElseThrow());
         assertEquals(block, ContainerLocations.of(world.spawn(at, OakChestBoat.class)).orElseThrow());
         assertEquals(block, ContainerLocations.of(world.spawn(at, Donkey.class)).orElseThrow());
-    }
 
-    @Test
-    public void otherEntitiesAndVirtualInventoriesHaveNoBlock() {
         InventoryHolder player = server.addPlayer("Alex");
         assertTrue(ContainerLocations.of(player).isEmpty());
         assertTrue(ContainerLocations.of(world.spawn(new Location(world, 0, 64, 0), Villager.class)).isEmpty());

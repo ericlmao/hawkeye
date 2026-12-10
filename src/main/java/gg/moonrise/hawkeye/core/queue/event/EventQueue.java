@@ -18,7 +18,9 @@ import org.jetbrains.annotations.NotNull;
  * The hand-off between the game threads and the writer. {@link #offer} is lock-free and never blocks:
  * when the queue holds {@code writer.queue-capacity} events (the database has been down for a long
  * time) new events are dropped and counted. The writer sleeps in {@link #awaitWork} until a full
- * batch is waiting, the flush interval passes or {@link #wake()} is called.
+ * batch is waiting, the flush interval passes or {@link #wake()} is called, and in {@link #pause} (while
+ * the database is unreachable) until {@link #wake()} is called or the delay passes: a backed-up queue
+ * does not end a pause, so the writer never spins on a queue it cannot drain.
  */
 @SpringComponent
 @RequiredArgsConstructor
@@ -30,7 +32,10 @@ public final class EventQueue {
     private final LongAdder accepted = new LongAdder();
     private final LongAdder dropped = new LongAdder();
     private final ReentrantLock lock = new ReentrantLock();
+    /** Signalled by a full batch and by {@link #wake()}. */
     private final Condition work = lock.newCondition();
+    /** Signalled by {@link #wake()} only. */
+    private final Condition woke = lock.newCondition();
     private volatile boolean woken;
 
     /**
@@ -50,7 +55,7 @@ public final class EventQueue {
         events.add(event);
         accepted.increment();
         if (queued % configProvider.get().writer().batchSize() == 0) {
-            wake();
+            signalBatch();
         }
         return true;
     }
@@ -93,11 +98,51 @@ public final class EventQueue {
         }
     }
 
-    /** Wakes the writer now (a flush request, a full batch, shutdown). */
+    /**
+     * Waits until {@link #wake()} is called or the delay passes. A full batch does not end the wait, and
+     * the wake is left set, so the {@link #awaitWork} after it returns at once.
+     *
+     * @param delayMillis the longest wait
+     * @throws InterruptedException when the writer thread is interrupted
+     */
+    public void pause(long delayMillis) throws InterruptedException {
+        long remaining = TimeUnit.MILLISECONDS.toNanos(delayMillis);
+        lock.lock();
+        try {
+            while (!woken && remaining > 0) {
+                remaining = woke.awaitNanos(remaining);
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Forgets a wake not yet consumed, so the next {@link #pause} waits for a new one. */
+    public void clearWake() {
+        lock.lock();
+        try {
+            woken = false;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Wakes the writer now (a flush request, the database becoming ready, shutdown). */
     public void wake() {
         lock.lock();
         try {
             woken = true;
+            work.signalAll();
+            woke.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Tells a writer waiting in {@link #awaitWork} that a full batch is queued; a pause goes on. */
+    private void signalBatch() {
+        lock.lock();
+        try {
             work.signalAll();
         } finally {
             lock.unlock();

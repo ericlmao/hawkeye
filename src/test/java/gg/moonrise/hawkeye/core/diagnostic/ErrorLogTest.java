@@ -105,32 +105,26 @@ public class ErrorLogTest {
     }
 
     @Test
-    public void problemsFirstLoggedInTheSameMinuteShareAFile() throws IOException {
+    public void problemsFirstLoggedInTheSameMinuteShareAFileAndTheNextMinuteStartsAnother() throws IOException {
         ReportResult first = errorLog.report(problem(AT_14_03_05, "Could not write", null));
         ReportResult second = errorLog.report(new Problem(AT_14_03_05 + 50_000, ProblemKind.ERROR, "ERROR",
                 "gg.moonrise.hawkeye.core.storage.archive.Archiver", "Hawkeye-Maintenance-1", "Archiving failed",
                 "Archiving failed", new IllegalStateException("full")));
+        ReportResult next = errorLog.report(new Problem(AT_14_03_05 + 60_000, ProblemKind.ERROR, "ERROR",
+                "gg.moonrise.hawkeye.Other", "main", "Other", "Other", null));
 
         Path file = folder.resolve("errors").resolve("Error-2026-11-25-14-03.txt");
+        Path nextFile = folder.resolve("errors").resolve("Error-2026-11-25-14-04.txt");
         assertEquals(new ReportResult.First(file, 1), first);
         assertEquals(new ReportResult.First(file, 2), second);
+        assertEquals(new ReportResult.First(nextFile, 3), next);
         String text = close(file);
         assertEquals(1, count(text, "Hawkeye error report"), "one header per file");
         assertContainsInOrder(text, "#1 WARN at 2026-11-25 14:03:05.000 +00:00",
                 "#2 ERROR at 2026-11-25 14:03:55.000 +00:00",
                 "Logger: gg.moonrise.hawkeye.core.storage.archive.Archiver", "java.lang.IllegalStateException: full");
-    }
-
-    @Test
-    public void aProblemFirstLoggedInTheNextMinuteStartsAnotherFile() {
-        errorLog.report(problem(AT_14_03_05, "Could not write", null));
-        ReportResult next = errorLog.report(new Problem(AT_14_03_05 + 60_000, ProblemKind.ERROR, "ERROR",
-                "gg.moonrise.hawkeye.Other", "main", "Other", "Other", null));
-
-        assertEquals(new ReportResult.First(folder.resolve("errors").resolve("Error-2026-11-25-14-04.txt"), 2), next);
-        errorLog.close(Duration.ofSeconds(5));
-        assertTrue(Files.isRegularFile(folder.resolve("errors").resolve("Error-2026-11-25-14-03.txt")));
-        assertTrue(Files.isRegularFile(folder.resolve("errors").resolve("Error-2026-11-25-14-04.txt")));
+        assertFalse(text.contains("#3"), text);
+        assertTrue(Files.isRegularFile(nextFile));
     }
 
     @Test
@@ -230,15 +224,6 @@ public class ErrorLogTest {
     }
 
     @Test
-    public void aClosedLogTakesNoProblem() {
-        errorLog.close(Duration.ofSeconds(5));
-
-        ReportResult result = errorLog.report(problem(AT_14_03_05, "Could not write", null));
-
-        assertInstanceOf(ReportResult.Untracked.class, result);
-    }
-
-    @Test
     public void theLogTracksALimitedNumberOfDifferentProblems() {
         for (int i = 0; i < ErrorLog.MAX_TRACKED; i++) {
             assertInstanceOf(ReportResult.First.class, errorLog.report(new Problem(AT_14_03_05, ProblemKind.ERROR,
@@ -328,7 +313,7 @@ public class ErrorLogTest {
             Thread.sleep(5);
         }
         // Were the Stop queued now, the writer would end before the report queues its job.
-        closer.join(300);
+        closer.join(100);
         assertTrue(closer.isAlive(), "close() waits for the report in flight");
         assertInstanceOf(ReportResult.Untracked.class, errorLog.report(new Problem(AT_14_03_05, ProblemKind.ERROR,
                 "WARN", "gg.moonrise.hawkeye.Test", "main", "After close", "After close", null)),

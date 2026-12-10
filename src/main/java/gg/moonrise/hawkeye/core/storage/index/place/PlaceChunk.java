@@ -320,7 +320,8 @@ public final class PlaceChunk {
                 throw new CodecException("position " + local + " lists no segment");
             }
             boolean wanted = accepts.test(local);
-            IdRuns exact = new IdRuns();
+            // Runs are built only for wanted positions: a lookup skips most positions of a busy chunk.
+            IdRuns exact = null;
             if (wanted) {
                 exact = IdRuns.readRuns(in, exactRuns, previousExact);
                 if (exactRuns > 0) {
@@ -329,7 +330,7 @@ public final class PlaceChunk {
             } else if (exactRuns > 0) {
                 previousExact = IdRuns.skipRuns(in, exactRuns, previousExact);
             }
-            IdRuns older = new IdRuns();
+            IdRuns older = null;
             if (hasOlder) {
                 int olderRuns = in.readVarInt();
                 if (olderRuns < 1) {
@@ -343,7 +344,7 @@ public final class PlaceChunk {
                 }
             }
             if (wanted) {
-                sink.accept(local, exact, older);
+                sink.accept(local, exact, older == null ? new IdRuns() : older);
             }
         }
         if (in.hasRemaining()) {

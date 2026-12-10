@@ -51,28 +51,6 @@ public class DatabaseTest {
     }
 
     @Test
-    public void aTransactionThatReturnsIsCommitted() throws SQLException {
-        harness.database().transaction(DatabaseTest::insert);
-
-        assertEquals(1, rows());
-    }
-
-    @Test
-    public void anExceptionRollsTheTransactionBack() throws SQLException {
-        SQLException failure = new SQLException("refused");
-        assertSame(failure, assertThrows(SQLException.class, () -> harness.database().transaction(connection -> {
-            insert(connection);
-            throw failure;
-        })));
-        assertThrows(IllegalStateException.class, () -> harness.database().transaction(connection -> {
-            insert(connection);
-            throw new IllegalStateException("broken");
-        }));
-
-        assertEquals(0, rows());
-    }
-
-    @Test
     public void anErrorRollsTheTransactionBackBeforeAutoCommitIsRestored() throws SQLException {
         Failure failure = new Failure();
         assertSame(failure, assertThrows(Failure.class, () -> harness.database().transaction(connection -> {

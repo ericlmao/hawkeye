@@ -52,71 +52,55 @@ public class EntityContainerListenerTest {
     }
 
     @Test
-    public void anItemPutIntoAFrameIsOneDepositedAtItsBlock() {
+    public void framesAndStandsTradeOneItemAtTheirBlockLikeTheServerDoesUnlessSwitchedOff() {
         call(new PlayerItemFrameChangeEvent(alex, frame, new ItemStack(Material.DIAMOND, 64),
                 ItemFrameChangeAction.PLACE));
+        StoredEvent put = Recorded.onlyAt(3, Action.CONTAINER_DEPOSIT);
+        assertEquals("Alex", put.actor().name());
+        assertEquals("minecraft:diamond", put.subject());
+        assertEquals(1, put.amount());
+        assertEquals(List.of(3, 64, 3), List.of(put.x(), put.y(), put.z()));
 
-        StoredEvent event = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:diamond", event.subject());
-        assertEquals(1, event.amount());
-        assertEquals(List.of(3, 64, 3), List.of(event.x(), event.y(), event.z()));
-    }
+        ItemFrame other = world.spawn(new Location(world, 13.5, 64.5, 13.97), ItemFrame.class);
+        call(new PlayerItemFrameChangeEvent(alex, other, new ItemStack(Material.MAP), ItemFrameChangeAction.ROTATE));
+        call(new PlayerItemFrameChangeEvent(alex, other, new ItemStack(Material.MAP), ItemFrameChangeAction.REMOVE));
+        StoredEvent taken = Recorded.onlyAt(13, Action.CONTAINER_WITHDRAW);
+        assertEquals("minecraft:map", taken.subject());
+        assertEquals(1, taken.amount());
+        assertTrue(Recorded.at(13, Action.CONTAINER_DEPOSIT).isEmpty(), "rotating is nothing");
 
-    @Test
-    public void anItemTakenFromAFrameIsAWithdrawalAndRotatingItIsNothing() {
-        call(new PlayerItemFrameChangeEvent(alex, frame, new ItemStack(Material.MAP), ItemFrameChangeAction.ROTATE));
-        call(new PlayerItemFrameChangeEvent(alex, frame, new ItemStack(Material.MAP), ItemFrameChangeAction.REMOVE));
-
-        StoredEvent event = Recorded.only(Action.CONTAINER_WITHDRAW);
-        assertEquals("minecraft:map", event.subject());
-        assertEquals(1, event.amount());
-        assertTrue(Recorded.events(Action.CONTAINER_DEPOSIT).isEmpty());
-    }
-
-    @Test
-    public void swappingWithAStandWithdrawsItsItemAndDepositsThePlayers() {
-        manipulate(new ItemStack(Material.DIAMOND_HELMET), new ItemStack(Material.IRON_HELMET));
-
-        StoredEvent withdrawn = Recorded.only(Action.CONTAINER_WITHDRAW);
+        manipulate(stand, new ItemStack(Material.DIAMOND_HELMET), new ItemStack(Material.IRON_HELMET));
+        StoredEvent withdrawn = Recorded.onlyAt(6, Action.CONTAINER_WITHDRAW);
         assertEquals("minecraft:iron_helmet", withdrawn.subject());
         assertEquals(List.of(6, 64, 6), List.of(withdrawn.x(), withdrawn.y(), withdrawn.z()));
-        StoredEvent deposited = Recorded.only(Action.CONTAINER_DEPOSIT);
+        StoredEvent deposited = Recorded.onlyAt(6, Action.CONTAINER_DEPOSIT);
         assertEquals("minecraft:diamond_helmet", deposited.subject());
         assertEquals("Alex", deposited.actor().name());
-    }
 
-    @Test
-    public void anEmptyHandOnlyTakesAndAnEmptySlotOnlyTakesOneOfAStack() {
-        manipulate(new ItemStack(Material.AIR), new ItemStack(Material.IRON_SWORD));
-        manipulate(new ItemStack(Material.DIAMOND, 5), new ItemStack(Material.AIR));
+        ArmorStand partial = world.spawn(new Location(world, 16.5, 64, 6.5), ArmorStand.class);
+        manipulate(partial, new ItemStack(Material.AIR), new ItemStack(Material.IRON_SWORD));
+        manipulate(partial, new ItemStack(Material.DIAMOND, 5), new ItemStack(Material.AIR));
+        assertEquals("minecraft:iron_sword", Recorded.onlyAt(16, Action.CONTAINER_WITHDRAW).subject(),
+                "an empty hand only takes");
+        StoredEvent one = Recorded.onlyAt(16, Action.CONTAINER_DEPOSIT);
+        assertEquals("minecraft:diamond", one.subject());
+        assertEquals(1, one.amount(), "an empty slot takes one of a stack");
 
-        assertEquals("minecraft:iron_sword", Recorded.only(Action.CONTAINER_WITHDRAW).subject());
-        StoredEvent deposited = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals("minecraft:diamond", deposited.subject());
-        assertEquals(1, deposited.amount());
-    }
+        ArmorStand occupied = world.spawn(new Location(world, 26.5, 64, 6.5), ArmorStand.class);
+        manipulate(occupied, new ItemStack(Material.DIAMOND, 5), new ItemStack(Material.STICK));
+        assertTrue(Recorded.at(26, Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).isEmpty(),
+                "a stack is not swapped with an occupied slot");
 
-    @Test
-    public void aStackIsNotSwappedWithAnOccupiedSlot() {
-        manipulate(new ItemStack(Material.DIAMOND, 5), new ItemStack(Material.STICK));
-
-        assertTrue(Recorded.events(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).isEmpty());
-    }
-
-    @Test
-    public void aDisabledCategoryRecordsNothing() {
         TestPlugins.writeConfig(plugin, "logging:\n  containers: false\n");
         TestPlugins.reload();
-
         call(new PlayerItemFrameChangeEvent(alex, frame, new ItemStack(Material.DIAMOND), ItemFrameChangeAction.PLACE));
-        manipulate(new ItemStack(Material.DIAMOND_HELMET), new ItemStack(Material.IRON_HELMET));
-
-        assertTrue(Recorded.events(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).isEmpty());
+        manipulate(stand, new ItemStack(Material.DIAMOND_HELMET), new ItemStack(Material.IRON_HELMET));
+        assertEquals(6, Recorded.events(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).size(),
+                "containers off records nothing");
     }
 
-    private void manipulate(ItemStack playerItem, ItemStack standItem) {
-        call(new PlayerArmorStandManipulateEvent(alex, stand, playerItem, standItem, EquipmentSlot.HEAD,
+    private void manipulate(ArmorStand target, ItemStack playerItem, ItemStack standItem) {
+        call(new PlayerArmorStandManipulateEvent(alex, target, playerItem, standItem, EquipmentSlot.HEAD,
                 EquipmentSlot.HAND));
     }
 

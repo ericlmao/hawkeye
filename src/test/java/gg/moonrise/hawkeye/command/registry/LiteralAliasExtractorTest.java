@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 public class LiteralAliasExtractorTest {
 
     @Test
-    public void eachSubcommandAliasBecomesItsOwnCommand() {
+    public void eachSubcommandAliasBecomesItsOwnCommandSoNoLiteralBelowTheRootKeepsAnAlias() {
         TestCommandManager manager = new TestCommandManager();
         AnnotationParser<CommandSourceStack> parser = parser(manager);
 
@@ -33,13 +33,8 @@ public class LiteralAliasExtractorTest {
                 "hawkeye|he near radius",
                 "hawkeye|he restore parameters",
                 "hawkeye|he rs parameters"), syntaxes);
-    }
 
-    @Test
-    public void noLiteralBelowTheRootKeepsAnAlias() {
-        TestCommandManager manager = new TestCommandManager();
-        parser(manager).parse(new Sample());
-
+        parser.parse(new Sample());
         CommandNode<CommandSourceStack> root = manager.commandTree().getNamedNode("hawkeye");
         assertEquals(Set.of("hawkeye", "he"), Set.copyOf(root.component().aliases()));
         Set<String> subcommands = new TreeSet<>();

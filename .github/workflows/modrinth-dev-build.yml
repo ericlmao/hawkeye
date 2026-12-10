@@ -66,7 +66,15 @@ jobs:
           if [ -z "${MODRINTH_PROJECT_ID}" ]; then
             unset MODRINTH_PROJECT_ID
           fi
-          version="$(./gradlew -q properties | sed -n 's/^version: //p')"
+          # The jar is named after the version (build/libs/Hawkeye-26.4-SNAPSHOT.jar); asking Gradle (`properties`)
+          # would start another configuration without the configuration cache.
+          jars=(build/libs/Hawkeye-*.jar)
+          if [ "${#jars[@]}" -ne 1 ] || [ ! -f "${jars[0]}" ]; then
+            echo "expected exactly one build/libs/Hawkeye-*.jar, found: ${jars[*]}" >&2
+            exit 1
+          fi
+          version="${jars[0]##*/Hawkeye-}"
+          version="${version%.jar}"
           short_sha="${GITHUB_SHA::7}"
           subject="$(git log -1 --format=%s)"
           commit_url="https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"

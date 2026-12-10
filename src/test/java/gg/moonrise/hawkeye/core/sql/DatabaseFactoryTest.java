@@ -13,6 +13,7 @@ import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.config.file.StorageType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -126,20 +127,18 @@ public class DatabaseFactoryTest {
     }
 
     @Test
-    public void sqliteIsUnchanged() {
+    public void sqliteKeepsItsSettingsCreatesItsFolderAndCapsTheWriteAheadLogAt64MiB() throws Exception {
         HikariConfig config = new DatabaseFactory(name -> Optional.empty()).config("home",
                 new StorageSettings().withSqliteFile("data/hawkeye.db"), folder);
         assertEquals("jdbc:sqlite:" + folder.resolve("data/hawkeye.db").toAbsolutePath(), config.getJdbcUrl());
         assertEquals("org.sqlite.JDBC", config.getDriverClassName());
         assertEquals("WAL", config.getDataSourceProperties().getProperty("journal_mode"));
         assertNull(config.getDataSource());
-        assertEquals(4, config.getMaximumPoolSize());
-    }
+        assertEquals(6, config.getMaximumPoolSize(), "the default pool-size, below SQLITE_MAX_POOL");
 
-    @Test
-    public void sqliteConnectionsCapTheWriteAheadLogAt64MiB() throws Exception {
         try (Database database = new DatabaseFactory(ENVIRONMENT).open("home",
-                new StorageSettings().withSqliteFile("hawkeye.db"), folder)) {
+                new StorageSettings().withSqliteFile("data/hawkeye.db"), folder)) {
+            assertTrue(Files.isDirectory(folder.resolve("data")), "the missing folder is created");
             for (int i = 0; i < 3; i++) {
                 assertEquals(DatabaseFactory.JOURNAL_SIZE_LIMIT, (long) database.<Long>read(connection -> {
                     try (Statement statement = connection.createStatement();

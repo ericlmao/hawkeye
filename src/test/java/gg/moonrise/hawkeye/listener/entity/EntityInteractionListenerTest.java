@@ -58,76 +58,48 @@ public class EntityInteractionListenerTest {
     }
 
     @Test
-    public void shearingIsRecordedAtTheEntity() {
-        shear();
-
-        StoredEvent event = Recorded.only(Action.ENTITY_SHEAR);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:sheep", event.subject());
-        assertEquals(2, event.x());
-    }
-
-    @Test
-    public void namingKeepsTheNewNameAsPlainText() {
-        Component name = Component.text("Dinner").append(Component.text("bone", NamedTextColor.RED));
-
-        call(new PlayerNameEntityEvent(alex, sheep, name, true));
-
-        StoredEvent event = Recorded.only(Action.ENTITY_NAME);
-        assertEquals(new Payload.Text("Dinnerbone"), event.payload().orElseThrow());
-    }
-
-    @Test
-    public void leashingAndUnleashingAreThePlayers() {
-        call(new PlayerLeashEntityEvent(wolf, alex, alex, EquipmentSlot.HAND));
-        call(new PlayerUnleashEntityEvent(wolf, alex, EquipmentSlot.HAND, true));
-
-        assertEquals("Alex", Recorded.only(Action.ENTITY_LEASH).actor().name());
-        assertEquals("minecraft:wolf", Recorded.only(Action.ENTITY_UNLEASH).subject());
-    }
-
-    @Test
     @SuppressWarnings("deprecation")
-    public void aNamedEntityKeepsItsNameAndAnUnnamedOneNothing() {
-        call(new PlayerLeashEntityEvent(wolf, alex, alex, EquipmentSlot.HAND));
-        assertTrue(Recorded.only(Action.ENTITY_LEASH).payload().isEmpty());
+    public void shearingNamingLeashingTamingAndDyeingAreThePlayersAtTheEntityUnlessSwitchedOff() {
+        shear();
+        StoredEvent sheared = Recorded.only(Action.ENTITY_SHEAR);
+        assertEquals("Alex", sheared.actor().name());
+        assertEquals("minecraft:sheep", sheared.subject());
+        assertEquals(2, sheared.x());
 
+        Component name = Component.text("Dinner").append(Component.text("bone", NamedTextColor.RED));
+        call(new PlayerNameEntityEvent(alex, sheep, name, true));
+        assertEquals(new Payload.Text("Dinnerbone"), Recorded.only(Action.ENTITY_NAME).payload().orElseThrow(),
+                "the new name as plain text");
+
+        call(new PlayerLeashEntityEvent(wolf, alex, alex, EquipmentSlot.HAND));
+        StoredEvent leashed = Recorded.only(Action.ENTITY_LEASH);
+        assertEquals("Alex", leashed.actor().name());
+        assertTrue(leashed.payload().isEmpty(), "an unnamed entity keeps nothing");
         wolf.customName(Component.text("Rex", NamedTextColor.GOLD));
         call(new PlayerUnleashEntityEvent(wolf, alex, EquipmentSlot.HAND, true));
-
+        StoredEvent unleashed = Recorded.only(Action.ENTITY_UNLEASH);
+        assertEquals("minecraft:wolf", unleashed.subject());
         assertEquals(new Payload.EntityInfo(wolf.getUniqueId(), "Rex", wolf.getMaxHealth()),
-                Recorded.only(Action.ENTITY_UNLEASH).payload().orElseThrow());
-    }
+                unleashed.payload().orElseThrow());
 
-    @Test
-    public void tamingIsTheNewOwners() {
         call(new EntityTameEvent(wolf, alex));
+        StoredEvent tamed = Recorded.only(Action.ENTITY_TAME);
+        assertEquals("Alex", tamed.actor().name(), "the new owner");
+        assertEquals("minecraft:wolf", tamed.subject());
 
-        StoredEvent event = Recorded.only(Action.ENTITY_TAME);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:wolf", event.subject());
-    }
-
-    @Test
-    public void dyeingKeepsTheColourAndNeedsAPlayer() {
         call(new EntityDyeEvent(sheep, DyeColor.LIGHT_BLUE, alex));
         call(new EntityDyeEvent(sheep, DyeColor.RED, null));
+        StoredEvent dyed = Recorded.only(Action.ENTITY_DYE);
+        assertEquals("Alex", dyed.actor().name(), "dyeing needs a player");
+        assertEquals(new Payload.Text("light_blue"), dyed.payload().orElseThrow());
 
-        StoredEvent event = Recorded.only(Action.ENTITY_DYE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals(new Payload.Text("light_blue"), event.payload().orElseThrow());
-    }
-
-    @Test
-    public void aDisabledCategoryRecordsNothing() {
         TestPlugins.writeConfig(plugin, "logging:\n  entity-interactions: false\n");
         TestPlugins.reload();
-
         shear();
         call(new EntityTameEvent(wolf, alex));
         call(new EntityDyeEvent(sheep, DyeColor.RED, alex));
-
-        assertTrue(Recorded.events(Action.ENTITY_SHEAR, Action.ENTITY_TAME, Action.ENTITY_DYE).isEmpty());
+        assertEquals(3, Recorded.events(Action.ENTITY_SHEAR, Action.ENTITY_TAME, Action.ENTITY_DYE).size(),
+                "entity-interactions off records nothing");
     }
 
     private void shear() {

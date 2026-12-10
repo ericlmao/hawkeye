@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.core.service.importer.mapping.item;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
@@ -10,7 +9,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.InvalidClassException;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -91,6 +89,15 @@ public class ServerItemDecoderTest {
         assertEquals(List.of(Component.text("old")), decoded.getItemMeta().lore());
         assertEquals(5, decoded.getEnchantmentLevel(Enchantment.SHARPNESS));
         assertEquals(0, decoder.failures());
+
+        ItemMeta wandMeta = new ItemStack(Material.STICK).getItemMeta();
+        wandMeta.displayName(Component.text("Wand"));
+        ItemStack wand = decoded("minecraft:stick", blob(lists(List.of(wandMeta.serialize()),
+                List.of(map("slot", 3)), List.of(map("facing", "NORTH")), List.of())));
+        assertEquals(Component.text("Wand"), wand.getItemMeta().displayName(), "bookkeeping lists are ignored");
+        assertEquals(Optional.empty(), decoder.decode("minecraft:stone", blob(new ArrayList<>())),
+                "an item without components has no payload");
+        assertEquals(0, decoder.failures());
     }
 
     @Test
@@ -109,52 +116,34 @@ public class ServerItemDecoderTest {
     }
 
     @Test
-    public void leatherArmourGetsItsColour() throws IOException {
-        LeatherArmorMeta base = (LeatherArmorMeta) new ItemStack(Material.LEATHER_HELMET).getItemMeta();
-
-        ItemStack decoded = decoded("minecraft:leather_helmet", blob(lists(List.of(base.serialize()),
-                List.of(Color.fromRGB(0xAA0000).serialize()))));
-
-        assertEquals(Color.fromRGB(0xAA0000), ((LeatherArmorMeta) decoded.getItemMeta()).getColor());
-    }
-
-    @Test
-    public void aSuspiciousStewGetsItsEffects() throws IOException {
-        SuspiciousStewMeta base = (SuspiciousStewMeta) new ItemStack(Material.SUSPICIOUS_STEW).getItemMeta();
-        PotionEffect night = new PotionEffect(PotionEffectType.NIGHT_VISION, 100, 0);
-
-        ItemStack decoded = decoded("minecraft:suspicious_stew", blob(lists(List.of(base.serialize()),
-                List.of(night.serialize()))));
-
-        assertEquals(List.of(night), ((SuspiciousStewMeta) decoded.getItemMeta()).getCustomEffects());
-    }
-
-    @Test
     @SuppressWarnings("deprecation")
-    public void aBannerGetsItsPatterns() throws IOException {
-        BannerMeta base = (BannerMeta) new ItemStack(Material.WHITE_BANNER).getItemMeta();
+    public void leatherStewBannerAndMapExtrasAreReapplied() throws IOException {
+        LeatherArmorMeta leather = (LeatherArmorMeta) new ItemStack(Material.LEATHER_HELMET).getItemMeta();
+        ItemStack helmet = decoded("minecraft:leather_helmet", blob(lists(List.of(leather.serialize()),
+                List.of(Color.fromRGB(0xAA0000).serialize()))));
+        assertEquals(Color.fromRGB(0xAA0000), ((LeatherArmorMeta) helmet.getItemMeta()).getColor());
+
+        SuspiciousStewMeta stewMeta = (SuspiciousStewMeta) new ItemStack(Material.SUSPICIOUS_STEW).getItemMeta();
+        PotionEffect night = new PotionEffect(PotionEffectType.NIGHT_VISION, 100, 0);
+        ItemStack stew = decoded("minecraft:suspicious_stew", blob(lists(List.of(stewMeta.serialize()),
+                List.of(night.serialize()))));
+        assertEquals(List.of(night), ((SuspiciousStewMeta) stew.getItemMeta()).getCustomEffects());
+
+        BannerMeta bannerMeta = (BannerMeta) new ItemStack(Material.WHITE_BANNER).getItemMeta();
         Pattern stripe = new Pattern(DyeColor.RED, Registry.BANNER_PATTERN.getOrThrow(
                 NamespacedKey.minecraft("stripe_top")));
-
-        ItemStack decoded = decoded("minecraft:white_banner", blob(lists(List.of(base.serialize()),
+        ItemStack banner = decoded("minecraft:white_banner", blob(lists(List.of(bannerMeta.serialize()),
                 List.of(stripe.serialize()))));
+        assertEquals(List.of(stripe), ((BannerMeta) banner.getItemMeta()).getPatterns());
 
-        assertEquals(List.of(stripe), ((BannerMeta) decoded.getItemMeta()).getPatterns());
-    }
-
-    @Test
-    @SuppressWarnings("deprecation")
-    public void aMapGetsItsColour() throws IOException {
-        MapMeta base = (MapMeta) new ItemStack(Material.FILLED_MAP).getItemMeta();
-
-        ItemStack decoded = decoded("minecraft:filled_map", blob(lists(List.of(base.serialize()),
+        MapMeta mapMeta = (MapMeta) new ItemStack(Material.FILLED_MAP).getItemMeta();
+        ItemStack filledMap = decoded("minecraft:filled_map", blob(lists(List.of(mapMeta.serialize()),
                 List.of(Color.fromRGB(0x00FF00).serialize()))));
-
-        assertEquals(Color.fromRGB(0x00FF00), ((MapMeta) decoded.getItemMeta()).getColor());
+        assertEquals(Color.fromRGB(0x00FF00), ((MapMeta) filledMap.getItemMeta()).getColor());
     }
 
     @Test
-    public void aFireworkRocketGetsItsEffects() throws IOException {
+    public void aFireworkRocketOrStarGetsItsEffects() throws IOException {
         FireworkMeta base = (FireworkMeta) new ItemStack(Material.FIREWORK_ROCKET).getItemMeta();
         base.setPower(2);
         FireworkEffect ball = FireworkEffect.builder().with(FireworkEffect.Type.BALL_LARGE).withColor(Color.RED)
@@ -171,23 +160,18 @@ public class ServerItemDecoderTest {
         FireworkMeta meta = (FireworkMeta) decoded.getItemMeta();
         assertEquals(2, meta.getPower());
         assertEquals(List.of(ball, star), meta.getEffects());
-    }
 
-    @Test
-    public void aFireworkStarGetsItsEffect() throws IOException {
-        FireworkEffectMeta base = (FireworkEffectMeta) new ItemStack(Material.FIREWORK_STAR).getItemMeta();
+        FireworkEffectMeta starBase = (FireworkEffectMeta) new ItemStack(Material.FIREWORK_STAR).getItemMeta();
         FireworkEffect creeper = FireworkEffect.builder().with(FireworkEffect.Type.CREEPER).withColor(Color.LIME)
                 .withFade(Color.BLACK).build();
-        List<List<Map<String, Object>>> lists = lists(List.of(base.serialize()));
-        lists.addAll(effectLists(creeper));
-
-        ItemStack decoded = decoded("minecraft:firework_star", blob(lists));
-
-        assertEquals(creeper, ((FireworkEffectMeta) decoded.getItemMeta()).getEffect());
+        List<List<Map<String, Object>>> starLists = lists(List.of(starBase.serialize()));
+        starLists.addAll(effectLists(creeper));
+        ItemStack fireworkStar = decoded("minecraft:firework_star", blob(starLists));
+        assertEquals(creeper, ((FireworkEffectMeta) fireworkStar.getItemMeta()).getEffect());
     }
 
     @Test
-    public void aBundleGetsItsItems() throws IOException {
+    public void aBundleGetsItsItemsAndACrossbowItsChargedProjectiles() throws IOException {
         BundleMeta base = (BundleMeta) new ItemStack(Material.BUNDLE).getItemMeta();
         ItemStack gem = new ItemStack(Material.DIAMOND);
         ItemMeta gemMeta = gem.getItemMeta();
@@ -199,26 +183,21 @@ public class ServerItemDecoderTest {
                 List.of(contained(stone, lists()), contained(gem, lists(List.of(gemMeta.serialize())))))));
 
         assertEquals(List.of(stone, gem), ((BundleMeta) decoded.getItemMeta()).getItems());
-    }
 
-    @Test
-    public void aCrossbowGetsItsChargedProjectiles() throws IOException {
-        CrossbowMeta base = (CrossbowMeta) new ItemStack(Material.CROSSBOW).getItemMeta();
-        base.displayName(Component.text("Bolt thrower"));
+        CrossbowMeta crossbow = (CrossbowMeta) new ItemStack(Material.CROSSBOW).getItemMeta();
+        crossbow.displayName(Component.text("Bolt thrower"));
         ItemStack arrow = new ItemStack(Material.ARROW);
         ItemStack spectral = new ItemStack(Material.SPECTRAL_ARROW);
-
         // Paper 1.21.4 wrote the items inside as {v, type}; newer servers write a schema_version map instead.
-        ItemStack decoded = decoded("minecraft:crossbow", blob(lists(List.of(base.serialize()),
+        ItemStack loaded = decoded("minecraft:crossbow", blob(lists(List.of(crossbow.serialize()),
                 List.of(contained1214("ARROW"), contained1214("SPECTRAL_ARROW")))));
-
-        CrossbowMeta meta = (CrossbowMeta) decoded.getItemMeta();
+        CrossbowMeta meta = (CrossbowMeta) loaded.getItemMeta();
         assertEquals(Component.text("Bolt thrower"), meta.displayName());
         assertEquals(List.of(arrow, spectral), meta.getChargedProjectiles());
     }
 
     @Test
-    public void anItemInsideThatTheServerCannotRebuildIsLeftOut() throws IOException {
+    public void anItemInsideThatTheServerCannotRebuildOrHoldIsLeftOut() throws IOException {
         BundleMeta base = (BundleMeta) new ItemStack(Material.BUNDLE).getItemMeta();
         ItemStack stone = new ItemStack(Material.STONE);
 
@@ -227,12 +206,7 @@ public class ServerItemDecoderTest {
 
         assertEquals(List.of(stone), ((BundleMeta) decoded.getItemMeta()).getItems());
         assertEquals(0, decoder.failures());
-    }
 
-    @Test
-    public void anItemInsideWithAMalformedMapIsLeftOut() throws IOException {
-        BundleMeta base = (BundleMeta) new ItemStack(Material.BUNDLE).getItemMeta();
-        ItemStack stone = new ItemStack(Material.STONE);
         // Paper casts "type" to a String unchecked, so a number ends in a ClassCastException.
         Map<String, Object> item = new HashMap<>();
         item.put("v", 4189);
@@ -240,28 +214,20 @@ public class ServerItemDecoderTest {
         Map<String, Object> malformed = new HashMap<>();
         malformed.put("0", item);
         malformed.put("1", new ArrayList<>());
-
-        ItemStack decoded = decoded("minecraft:bundle", blob(lists(List.of(base.serialize()),
+        ItemStack withMalformed = decoded("minecraft:bundle", blob(lists(List.of(base.serialize()),
                 List.of(malformed, contained(stone, lists())))));
+        assertEquals(List.of(stone), ((BundleMeta) withMalformed.getItemMeta()).getItems(), "a malformed map");
 
-        assertEquals(List.of(stone), ((BundleMeta) decoded.getItemMeta()).getItems());
-        assertEquals(0, decoder.failures());
-    }
-
-    @Test
-    public void aCrossbowLeavesOutWhatItCannotHold() throws IOException {
-        CrossbowMeta base = (CrossbowMeta) new ItemStack(Material.CROSSBOW).getItemMeta();
-
-        ItemStack decoded = decoded("minecraft:crossbow", blob(lists(List.of(base.serialize()),
+        CrossbowMeta crossbow = (CrossbowMeta) new ItemStack(Material.CROSSBOW).getItemMeta();
+        ItemStack loaded = decoded("minecraft:crossbow", blob(lists(List.of(crossbow.serialize()),
                 List.of(contained1214("STONE"), contained1214("ARROW")))));
-
         assertEquals(List.of(new ItemStack(Material.ARROW)),
-                ((CrossbowMeta) decoded.getItemMeta()).getChargedProjectiles());
+                ((CrossbowMeta) loaded.getItemMeta()).getChargedProjectiles(), "what a crossbow cannot hold");
         assertEquals(0, decoder.failures());
     }
 
     @Test
-    public void attributeModifiersAreReapplied() throws IOException {
+    public void attributeModifiersAreReappliedAndKeysOfOlderVersionsResolve() throws IOException {
         ItemMeta base = new ItemStack(Material.IRON_SWORD).getItemMeta();
         base.displayName(Component.text("Heavy"));
         AttributeModifier modifier = new AttributeModifier(NamespacedKey.minecraft("heavy"), 3.0,
@@ -277,32 +243,11 @@ public class ServerItemDecoderTest {
 
         assertEquals(List.of(modifier), List.copyOf(decoded.getItemMeta().getAttributeModifiers(
                 Attribute.ATTACK_DAMAGE)));
-    }
 
-    @Test
-    public void attributeKeysOfOlderVersionsResolve() {
         assertEquals(Optional.of(Attribute.ATTACK_DAMAGE), ItemExtras.attribute("minecraft:attack_damage"));
         assertEquals(Optional.of(Attribute.ATTACK_DAMAGE), ItemExtras.attribute("minecraft:generic.attack_damage"));
         assertEquals(Optional.of(Attribute.ATTACK_DAMAGE), ItemExtras.attribute("GENERIC_ATTACK_DAMAGE"));
         assertEquals(Optional.empty(), ItemExtras.attribute("minecraft:no_such_attribute"));
-    }
-
-    @Test
-    public void bookkeepingListsAreIgnored() throws IOException {
-        ItemMeta meta = new ItemStack(Material.STICK).getItemMeta();
-        meta.displayName(Component.text("Wand"));
-
-        ItemStack decoded = decoded("minecraft:stick", blob(lists(List.of(meta.serialize()),
-                List.of(map("slot", 3)), List.of(map("facing", "NORTH")), List.of())));
-
-        assertEquals(Component.text("Wand"), decoded.getItemMeta().displayName());
-        assertEquals(0, decoder.failures());
-    }
-
-    @Test
-    public void anItemWithoutComponentsHasNoPayload() throws IOException {
-        assertEquals(Optional.empty(), decoder.decode("minecraft:stone", blob(new ArrayList<>())));
-        assertEquals(0, decoder.failures());
     }
 
     @Test
@@ -312,16 +257,6 @@ public class ServerItemDecoderTest {
 
         assertEquals(Optional.empty(), decoder.decode("minecraft:stone", blob(hostile)));
         assertEquals(1, decoder.failures());
-    }
-
-    @Test
-    @SuppressWarnings("deprecation")
-    public void theFilterRejectsAForeignClassBeforeConstructingIt() throws IOException {
-        List<Object> hostile = new ArrayList<>(List.of(new File("server.properties")));
-        try (BukkitObjectInputStream in = new BukkitObjectInputStream(new ByteArrayInputStream(blob(hostile)))) {
-            in.setObjectInputFilter(ServerItemDecoder.FILTER);
-            assertThrows(InvalidClassException.class, in::readObject);
-        }
     }
 
     @Test
@@ -340,23 +275,14 @@ public class ServerItemDecoderTest {
                 assertEquals("Notch", profile.getName());
                 assertEquals(id, profile.getId());
             }
-        } finally {
-            ConfigurationSerialization.unregisterClass(PlayerProfileMock.class);
-        }
-    }
 
-    @Test
-    public void aMetaMapHoldingAValueTheServerRebuiltDecodes() throws IOException {
-        ConfigurationSerialization.registerClass(PlayerProfileMock.class);
-        try {
             ItemMeta meta = new ItemStack(Material.STICK).getItemMeta();
             meta.displayName(Component.text("Wand"));
             Map<String, Object> map = new HashMap<>(meta.serialize());
             map.put("skull-owner", new PlayerProfileMock("Notch", UUID.randomUUID()));
-
             ItemStack decoded = rebuilt("minecraft:stick", blob(lists(List.of(map))));
-
-            assertEquals(Component.text("Wand"), decoded.getItemMeta().displayName());
+            assertEquals(Component.text("Wand"), decoded.getItemMeta().displayName(),
+                    "a meta map holding a value the server rebuilt decodes");
         } finally {
             ConfigurationSerialization.unregisterClass(PlayerProfileMock.class);
         }

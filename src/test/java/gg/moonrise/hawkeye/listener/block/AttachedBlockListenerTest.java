@@ -18,7 +18,6 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.block.Sign;
 import org.bukkit.block.sign.Side;
 import org.bukkit.entity.Creeper;
@@ -52,20 +51,7 @@ public class AttachedBlockListenerTest {
     }
 
     @Test
-    public void aTorchThatFallsOffABlockAPlayerBrokeCountsForThePlayer() {
-        Block support = block(0, 64, Material.STONE);
-        Block torch = block(0, 65, Material.TORCH);
-        breakBlock(support);
-        destroy(torch);
-
-        StoredEvent event = breakAt(65);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:torch", event.subject());
-        assertEquals("minecraft:air", event.secondary());
-    }
-
-    @Test
-    public void aCascadeInheritsTheCause() {
+    public void aCascadeInheritsThePlayersOrExplodersCauseAndAnUnknownCauseIsPhysicsKeepingItsText() {
         Block support = block(0, 64, Material.STONE);
         Block first = block(1, 64, Material.WALL_TORCH);
         Block second = block(2, 64, Material.WHITE_CARPET);
@@ -76,32 +62,26 @@ public class AttachedBlockListenerTest {
 
         List<StoredEvent> breaks = Recorded.events(Action.BLOCK_BREAK);
         assertEquals(3, breaks.size());
+        assertEquals("Alex", breaks.get(1).actor().name(), "the torch on the broken block");
+        assertEquals("minecraft:wall_torch", breaks.get(1).subject().replaceAll("\\[.*", ""));
+        assertEquals("minecraft:air", breaks.get(1).secondary());
         assertEquals(2, breaks.get(2).x());
         assertEquals("Alex", breaks.get(2).actor().name(), "two blocks away, through the torch");
-    }
 
-    @Test
-    public void aBlockWithNoKnownCauseIsPhysicsAndKeepsItsText() {
-        Block sign = block(0, 64, Material.OAK_SIGN);
-        ((Sign) sign.getState()).getSide(Side.FRONT).line(0, Component.text("Hello"));
-        destroy(sign);
-
-        StoredEvent event = Recorded.only(Action.BLOCK_BREAK);
-        assertEquals("#physics", event.actor().name());
-        assertTrue(event.payload().orElseThrow() instanceof Payload.Sign);
-    }
-
-    @Test
-    public void aTorchBlownOffByAnExplosionCountsForTheExploder() {
-        Block wall = block(1, 64, Material.STONE);
-        Block torch = block(2, 64, Material.WALL_TORCH);
-        Creeper creeper = world.spawn(new Location(world, 1, 64, 0), Creeper.class);
+        Block wall = block(11, 64, Material.STONE);
+        Block torch = block(12, 64, Material.WALL_TORCH);
+        Creeper creeper = world.spawn(new Location(world, 11, 64, 0), Creeper.class);
         server.getPluginManager().callEvent(new EntityExplodeEvent(creeper, creeper.getLocation(),
                 new ArrayList<>(List.of(wall)), 1, ExplosionResult.DESTROY));
         destroy(torch);
+        assertEquals("#creeper", at(12, Action.BLOCK_BREAK).actor().name());
 
-        assertEquals("#creeper", Recorded.events(Action.BLOCK_BREAK).stream().filter(event -> event.x() == 2)
-                .findFirst().orElseThrow().actor().name());
+        Block sign = block(20, 64, Material.OAK_SIGN);
+        ((Sign) sign.getState()).getSide(Side.FRONT).line(0, Component.text("Hello"));
+        destroy(sign);
+        StoredEvent physics = at(20, Action.BLOCK_BREAK);
+        assertEquals("#physics", physics.actor().name());
+        assertTrue(physics.payload().orElseThrow() instanceof Payload.Sign);
     }
 
     @Test
@@ -119,7 +99,7 @@ public class AttachedBlockListenerTest {
     }
 
     @Test
-    public void aRailThatVanishesWithoutAnEventCountsForThePlayerNextTick() {
+    public void onlyAVanishedNeighbourThatNothingElseRecordedCountsForThePlayerNextTickUnlessSwitchedOff() {
         Block support = block(0, 64, Material.STONE);
         Block rail = block(0, 65, Material.RAIL);
         Block side = block(1, 64, Material.DIRT);
@@ -133,40 +113,50 @@ public class AttachedBlockListenerTest {
         assertTrue(event.subject().startsWith("minecraft:rail"), event.subject());
         assertEquals(Material.DIRT, side.getType());
         assertEquals(2, Recorded.events(Action.BLOCK_BREAK).size(), "the untouched neighbour is not recorded");
-    }
 
-    @Test
-    public void onlyAVanishedNeighbourThatNothingElseRecordedCountsNextTick() {
-        Block support = block(0, 64, Material.STONE);
-        Block torch = block(0, 65, Material.TORCH);
-        Block grass = block(1, 64, Material.GRASS_BLOCK);
-        Block fire = block(-1, 64, Material.FIRE);
-        Block moving = block(0, 63, Material.MOVING_PISTON);
-        breakBlock(support);
+        Block stone = block(10, 64, Material.STONE);
+        Block torch = block(10, 65, Material.TORCH);
+        Block grass = block(11, 64, Material.GRASS_BLOCK);
+        Block fire = block(9, 64, Material.FIRE);
+        Block moving = block(10, 63, Material.MOVING_PISTON);
+        breakBlock(stone);
         destroy(torch);
         torch.setType(Material.AIR);
         grass.setType(Material.DIRT);
         fire.setType(Material.AIR);
         moving.setType(Material.AIR);
         server.getScheduler().performOneTick();
+        assertEquals(2, between(9, 11, Action.BLOCK_BREAK).size(), "the break and the torch, nothing next tick");
 
-        assertEquals(2, Recorded.events(Action.BLOCK_BREAK).size());
+        // A watched neighbour that turns into another block next tick (not air) is not a break and not logged.
+        Block under = block(30, 64, Material.STONE);
+        Block reshaped = block(30, 65, Material.RAIL);
+        breakBlock(under);
+        reshaped.setType(Material.POWERED_RAIL);
+        server.getScheduler().performOneTick();
+        assertEquals(1, between(30, 30, Action.BLOCK_BREAK).size(), "only the broken block");
         assertTrue(Recorded.events(Action.BLOCK_CHANGE).isEmpty());
-    }
 
-    @Test
-    public void attachedBlocksOffRecordsNeither() {
         TestPlugins.writeConfig(plugin, "logging:\n  attached-blocks: false\n");
         TestPlugins.reload();
-        Block support = block(0, 64, Material.STONE);
-        Block torch = block(0, 65, Material.TORCH);
-        Block rail = block(1, 64, Material.RAIL);
-        breakBlock(support);
-        destroy(torch);
-        rail.setType(Material.AIR);
+        Block base = block(20, 64, Material.STONE);
+        Block off = block(20, 65, Material.TORCH);
+        Block offRail = block(21, 64, Material.RAIL);
+        breakBlock(base);
+        destroy(off);
+        offRail.setType(Material.AIR);
         server.getScheduler().performOneTick();
+        assertEquals(1, between(20, 21, Action.BLOCK_BREAK).size(), "attached-blocks off records neither");
+    }
 
-        assertEquals(1, Recorded.events(Action.BLOCK_BREAK).size());
+    private StoredEvent at(int x, Action action) {
+        List<StoredEvent> events = between(x, x, action);
+        assertEquals(1, events.size(), "one " + action + " at x " + x + ": " + events);
+        return events.getFirst();
+    }
+
+    private List<StoredEvent> between(int fromX, int toX, Action action) {
+        return Recorded.events(action).stream().filter(event -> event.x() >= fromX && event.x() <= toX).toList();
     }
 
     private StoredEvent breakAt(int y) {

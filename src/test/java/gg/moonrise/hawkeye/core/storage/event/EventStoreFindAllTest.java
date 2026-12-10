@@ -1,0 +1,134 @@
+package gg.moonrise.hawkeye.core.storage.event;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import gg.moonrise.hawkeye.core.queue.id.IdAssigner;
+import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
+import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
+import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.sql.SqliteHarness;
+import gg.moonrise.hawkeye.core.storage.archive.Archive;
+import gg.moonrise.hawkeye.core.storage.archive.Archives;
+import gg.moonrise.hawkeye.core.storage.benchmark.SyntheticServer;
+import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.actor.ActorKind;
+import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.entity.query.ServerScope;
+import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.entity.query.TimeWindow;
+import gg.moonrise.hawkeye.entity.server.ServerNode;
+import gg.moonrise.hawkeye.util.event.EventIds;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * {@link EventStore#findAll} (one pass over the archive, what a rollback plans from) returns the same events in the
+ * same order as paging {@link EventStore#find} oldest first to the end, over three archived segments and the hot
+ * table; and every page of 10 newest first, which reads segments with page-sized row building, matches the newest
+ * of them.
+ */
+public class EventStoreFindAllTest {
+
+    private static final long START = EventIds.EPOCH_MILLIS + Duration.ofDays(500).toMillis();
+    private static final ShardScope ALL = new ShardScope.All();
+
+    @TempDir
+    private Path folder;
+
+    @Test
+    public void oneReadReturnsWhatPagingReturns() throws SQLException {
+        try (SqliteHarness harness = SqliteHarness.open(folder)) {
+            Archive archive = Archives.create();
+            EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                    new ActorRepository()), archive);
+            ServerNode node = harness.register("survival", "survival");
+            SyntheticServer server = new SyntheticServer(7, START, 40.0);
+            List<PendingEvent> captured = new ArrayList<>();
+            for (int i = 0; i < 9_000; i++) {
+                captured.add(server.next());
+            }
+            IdAssigner ids = new IdAssigner();
+            ids.add(captured);
+            List<PendingEvent> numbered = ids.take(Long.MAX_VALUE / 2, true);
+            for (int from = 0; from < 7_500; from += 2_500) {
+                store.writeArchived(harness.shard(), node, "survival", numbered.subList(from, from + 2_500),
+                        Archive.CALLING_THREAD);
+            }
+            store.write(harness.shard(), node, "survival", numbered.subList(7_500, numbered.size()));
+            List<Long> rolledBack = numbered.stream().filter(event -> event.stamp() % 7 == 0)
+                    .map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList();
+            store.setRolledBack(harness.shard(), rolledBack, true);
+
+            PendingEvent sample = numbered.stream().filter(event -> event.actor().kind() == ActorKind.PLAYER)
+                    .skip(4_000).findFirst().orElseThrow();
+            for (Map.Entry<String, LookupQuery> entry : queries(sample).entrySet()) {
+                LookupQuery query = entry.getValue();
+                List<StoredEvent> all = store.findAll(harness.shard(), query, ALL);
+                List<StoredEvent> paged = new ArrayList<>();
+                long cursor = 0;
+                while (true) {
+                    List<StoredEvent> page = store.find(harness.shard(), query, ALL, cursor, 97, false);
+                    paged.addAll(page);
+                    if (page.isEmpty()) {
+                        break;
+                    }
+                    cursor = page.getLast().id();
+                }
+                assertTrue(all.size() > 1, entry.getKey() + " matches events");
+                assertEquals(ids(paged), ids(all), entry.getKey());
+                assertEquals(paged.stream().map(EventStoreFindAllTest::fields).toList(),
+                        all.stream().map(EventStoreFindAllTest::fields).toList(), entry.getKey());
+                assertEquals(store.count(harness.shard(), query, ALL), all.size(), entry.getKey());
+                List<StoredEvent> newest = store.find(harness.shard(), query, ALL, 0, 10, true);
+                assertEquals(ids(all.reversed().subList(0, Math.min(10, all.size()))), ids(newest),
+                        entry.getKey() + ", newest 10");
+            }
+        }
+    }
+
+    private static Map<String, LookupQuery> queries(PendingEvent sample) {
+        int x = BlockPositions.x(sample.position());
+        int y = BlockPositions.y(sample.position());
+        int z = BlockPositions.z(sample.position());
+        Map<String, LookupQuery> out = new LinkedHashMap<>();
+        out.put("everything", query(new Area.Everywhere(), Set.of(), Set.of(), RollbackState.ANY));
+        out.put("a player, not rolled back", query(new Area.Everywhere(), Set.of(sample.actor().name()), Set.of(),
+                RollbackState.ACTIVE));
+        out.put("a box", query(new Area.Box(sample.world(), x - 30, y - 30, z - 30, x + 30, y + 30, z + 30), Set.of(),
+                Set.of(), RollbackState.ANY));
+        out.put("block changes", query(new Area.Everywhere(), Set.of(), Set.of(Action.BLOCK_BREAK,
+                Action.BLOCK_PLACE), RollbackState.ROLLED_BACK));
+        return out;
+    }
+
+    private static LookupQuery query(Area area, Set<String> actors, Set<Action> actions, RollbackState state) {
+        return new LookupQuery(new ServerScope.Local(), area, TimeWindow.ALL, actors, Set.of(), actions, Set.of(),
+                Set.of(), state);
+    }
+
+    /** Every field, the payload by content. */
+    private static String fields(StoredEvent event) {
+        return new StoredEvent(event.id(), event.server(), event.world(), event.position(), event.actor(), event.action(),
+                event.subject(), event.secondary(), event.amount(), event.rolledBack(), null) + " "
+                + (event.data() == null ? "-" : HexFormat.of().formatHex(event.data()));
+    }
+
+    private static List<Long> ids(List<StoredEvent> events) {
+        return events.stream().map(StoredEvent::id).toList();
+    }
+}

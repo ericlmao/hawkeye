@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.core.storage.archive;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
-import gg.moonrise.hawkeye.core.repository.archive.SegmentRange;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.event.ArchiveRows;
@@ -12,17 +11,13 @@ import gg.moonrise.hawkeye.core.repository.event.ItemRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.storage.index.SegmentContent;
-import gg.moonrise.hawkeye.core.storage.index.ReadPlan;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.index.SegmentTexts;
 import gg.moonrise.hawkeye.core.storage.index.TextGrams;
 import gg.moonrise.hawkeye.core.storage.index.TextRow;
-import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
 import gg.moonrise.hawkeye.core.storage.index.place.SegmentPlaces;
-import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
-import gg.moonrise.hawkeye.core.storage.segment.ColumnRules;
+import gg.moonrise.hawkeye.core.storage.segment.BestIds;
 import gg.moonrise.hawkeye.core.storage.segment.PackedSegment;
-import gg.moonrise.hawkeye.core.storage.segment.Palettes;
 import gg.moonrise.hawkeye.core.storage.segment.SegmentHeader;
 import gg.moonrise.hawkeye.core.storage.segment.SegmentMatch;
 import gg.moonrise.hawkeye.core.storage.segment.Segments;
@@ -37,25 +32,21 @@ import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -76,11 +67,10 @@ import org.jetbrains.annotations.Nullable;
  * ({@link #prepare}) and stored inside it ({@link #store}), so the write lock is held only for the write.
  * Every method but {@link #compact}, {@link #prepareCompaction}, {@link #commitCompaction},
  * {@link #prepare}, {@link #totals} and {@link #catchUpIndex} runs on the caller's connection and
- * transaction.
+ * transaction. The read path (candidate pages, matching, counting, decoding) is {@link SegmentReader}.
  */
 @Slf4j
 @SpringComponent
-@RequiredArgsConstructor
 public final class Archive {
 
     /** Segments read per candidate query. */
@@ -97,6 +87,9 @@ public final class Archive {
 
     /** Compresses frames on the calling thread: no burst of cores on a game server. */
     public static final Executor CALLING_THREAD = Runnable::run;
+
+    /** Times a purge reads a segment again because a rollback changed its flags before its rewrite was stored. */
+    private static final int REWRITE_ATTEMPTS = 3;
 
     /**
      * How many times one {@link #compact} call reads and encodes again after the hot rows it read changed
@@ -117,9 +110,27 @@ public final class Archive {
     private final @NotNull SegmentRepository segmentRepository;
     private final @NotNull SegmentCache cache;
     private final @NotNull SegmentIndex segmentIndex;
+    private final @NotNull SegmentReader reader;
     /** Per shard: the id of the newest hot row left behind as unencodable; passes read after it. */
     private final Map<String, Long> skipFloors = new ConcurrentHashMap<>();
     private volatile long payloadBudget = PAYLOAD_BUDGET;
+
+    /**
+     * The archive of every shard.
+     *
+     * @param eventRepository   the hot table
+     * @param segmentRepository the segment tables
+     * @param cache             parsed headers, shared frames and palettes
+     * @param segmentIndex      the segment index
+     */
+    public Archive(@NotNull EventRepository eventRepository, @NotNull SegmentRepository segmentRepository,
+            @NotNull SegmentCache cache, @NotNull SegmentIndex segmentIndex) {
+        this.eventRepository = eventRepository;
+        this.segmentRepository = segmentRepository;
+        this.cache = cache;
+        this.segmentIndex = segmentIndex;
+        this.reader = new SegmentReader(segmentRepository, cache, segmentIndex);
+    }
 
     /**
      * One packing pass: takes the {@code segment-events} oldest hot events that are older than
@@ -311,7 +322,8 @@ public final class Archive {
     /**
      * Archived events matching a filter, in reading order beyond a cursor. Reads segments in order and
      * stops once no further segment can hold one of the {@code limit} best events, counting the hot
-     * events already found.
+     * events already found; within a segment it builds only the rows that can still be among them
+     * ({@link SegmentMatch#rows(SharedColumns, LongPredicate, ItemRule, BestIds)}).
      *
      * @param connection  a connection
      * @param shard       the shard
@@ -320,41 +332,37 @@ public final class Archive {
      * @param limit       the most events wanted in total
      * @param newestFirst the order
      * @param hot         the hot-tier events already found for the same page
-     * @return the archived events (possibly more than needed; the caller merges and trims)
+     * @return the archived events that can be among the {@code limit} best together with the hot ones (possibly
+     *         more than needed; the caller merges and trims)
      * @throws SQLException when reading fails
      */
     public @NotNull List<EventRow> find(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull EventFilter filter, long cursor, int limit, boolean newestFirst, @NotNull List<EventRow> hot)
             throws SQLException {
-        Comparator<Long> worstFirst = newestFirst ? Comparator.naturalOrder() : Comparator.reverseOrder();
-        PriorityQueue<Long> best = new PriorityQueue<>(worstFirst);
-        hot.forEach(row -> keep(best, row.id(), limit));
-        List<EventRow> found = new ArrayList<>();
-        ItemRule items = filter.filtersItems() ? filter.itemRule() : null;
-        ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
-        SegmentPages pages = pages(connection, shard, filter, plan, cursor, newestFirst);
-        while (true) {
-            List<SegmentRow> page = pages.next();
-            if (page.isEmpty()) {
-                return found;
-            }
-            for (SegmentRow segment : page) {
-                if (best.size() >= limit && cannotImprove(segment, best.peek(), newestFirst)) {
-                    return found;
-                }
-                SegmentMatch match = match(connection, shard, segment, filter, plan.units(segment.id()));
-                if (match.count() == 0) {
-                    continue;
-                }
-                SegmentHeader header = header(shard, segment);
-                SharedColumns shared = shared(connection, shard, segment, header);
-                for (EventRow row : match.rows(shared, idRule(segment, header, filter, cursor, newestFirst), items)) {
-                    found.add(row);
-                    keep(best, row.id(), limit);
-                }
-            }
+        if (limit <= 0) {
+            return List.of();
         }
+        BestIds best = new BestIds(limit, newestFirst);
+        hot.forEach(row -> best.offer(row.id()));
+        return reader.read(connection, shard, filter, cursor, newestFirst, best);
     }
+
+    /**
+     * Every archived event matching a filter, each candidate segment read once (oldest segments first; the
+     * caller orders the rows): what a rollback plans from, where a page loop would read the same segments again
+     * for every page.
+     *
+     * @param connection a connection
+     * @param shard      the shard
+     * @param filter     the filter
+     * @return the archived events, in no particular order
+     * @throws SQLException when reading fails
+     */
+    public @NotNull List<EventRow> findAll(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter) throws SQLException {
+        return reader.read(connection, shard, filter, 0, false, null);
+    }
+
 
     /**
      * Counts archived events matching a filter, every candidate segment.
@@ -385,28 +393,7 @@ public final class Archive {
      */
     public @NotNull EventCount count(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull EventFilter filter, int maxSegments) throws SQLException {
-        long count = 0;
-        int read = 0;
-        ItemRule items = filter.itemRule();
-        ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
-        SegmentPages pages = pages(connection, shard, filter, plan, 0, true);
-        while (true) {
-            List<SegmentRow> page = pages.next();
-            if (page.isEmpty()) {
-                return EventCount.of(count);
-            }
-            for (SegmentRow segment : page) {
-                long units = plan.units(segment.id());
-                if (units(header(shard, segment), filter, units).length == 0) {
-                    continue;
-                }
-                if (read >= maxSegments) {
-                    return EventCount.atLeast(count);
-                }
-                read++;
-                count += count(connection, shard, segment, filter, items, units);
-            }
-        }
+        return reader.count(connection, shard, filter, maxSegments);
     }
 
     /**
@@ -442,7 +429,7 @@ public final class Archive {
                 if (stored.isEmpty()) {
                     continue;
                 }
-                long[] rowIds = shared(connection, shard, segment, header(shard, segment)).ids();
+                long[] rowIds = reader.shared(connection, shard, segment, reader.header(shard, segment)).ids();
                 BitSet flags = new BitSet(rowIds.length);
                 Arrays.stream(stored.get()).forEach(flags::set);
                 int here = 0;
@@ -466,19 +453,21 @@ public final class Archive {
     /**
      * Deletes archived events older than an id. A segment entirely older is deleted; a segment that
      * straddles the bound, or holds purged worlds next to others, is rewritten without the purged rows
-     * (its flags kept) and the old one deleted.
+     * (its flags kept) and the old one deleted. Like {@link #replace}, a rewrite reads and encodes without a
+     * lock and swaps in a short transaction of its own (read again when a rollback changed its flags
+     * meanwhile); the whole segments are deleted and the index trimmed in one short transaction at the end.
      *
-     * @param connection a connection inside a transaction
-     * @param shard      the shard
-     * @param belowId    the exclusive id bound
-     * @param worlds     world ids to purge, or empty for every world
-     * @param segments   the most segments to delete or rewrite in this call
+     * @param shard    the shard
+     * @param belowId  the exclusive id bound
+     * @param worlds   world ids to purge, or empty for every world
+     * @param segments the most segments to delete or rewrite in this call
      * @return the number of archived events deleted; 0 when nothing older is left
      * @throws SQLException when reading or writing fails
      */
-    public int purge(@NotNull Connection connection, @NotNull Shard shard, long belowId,
-            @NotNull Collection<Integer> worlds, int segments) throws SQLException {
-        Sql sql = shard.database().sql();
+    public int purge(@NotNull Shard shard, long belowId, @NotNull Collection<Integer> worlds, int segments)
+            throws SQLException {
+        Database database = shard.database();
+        Sql sql = database.sql();
         Set<Integer> purgedWorlds = Set.copyOf(worlds);
         EventFilter purged = new EventFilter(0, belowId - 1, purgedWorlds, List.of(), EventFilter.Bounds.NONE,
                 Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
@@ -489,13 +478,15 @@ public final class Archive {
         List<Long> whole = new ArrayList<>();
         SegmentRow after = null;
         while (touched < segments) {
-            List<SegmentRow> page = segmentRepository.olderThan(connection, sql, belowId, after, SEGMENT_PAGE);
+            SegmentRow from = after;
+            List<SegmentRow> page = database.read(connection -> segmentRepository.olderThan(connection, sql, belowId,
+                    from, SEGMENT_PAGE));
             for (SegmentRow segment : page) {
                 if (touched >= segments) {
                     break;
                 }
                 after = segment;
-                SegmentHeader header = header(shard, segment);
+                SegmentHeader header = reader.header(shard, segment);
                 if (!header.mayMatch(purged)) {
                     continue;
                 }
@@ -507,10 +498,11 @@ public final class Archive {
                     touched++;
                     continue;
                 }
-                if (!purgedWorlds.isEmpty() && count(connection, shard, segment, purged, purged.itemRule(), TextRow.EVERY_UNIT) == 0) {
+                if (!purgedWorlds.isEmpty() && database.read(connection -> reader.count(connection, shard, segment,
+                        purged, purged.itemRule(), TextRow.EVERY_UNIT)) == 0) {
                     continue;
                 }
-                int removed = rewrite(connection, shard, segment, header, drop);
+                int removed = rewrite(shard, segment.id(), header, drop);
                 if (removed > 0) {
                     deleted += removed;
                     touched++;
@@ -520,10 +512,12 @@ public final class Archive {
                 break;
             }
         }
-        segmentRepository.delete(connection, sql, whole);
-        whole.forEach(id -> cache.forget(shard.database(), id));
         if (deleted > 0) {
-            segmentIndex.trim(connection, shard);
+            database.transaction(connection -> {
+                segmentRepository.delete(connection, sql, whole);
+                return segmentIndex.trim(connection, shard);
+            });
+            whole.forEach(id -> cache.forget(database, id));
         }
         return deleted;
     }
@@ -552,31 +546,34 @@ public final class Archive {
     }
 
     /**
-     * Rewrites a segment without some rows: decodes everything with its flags, encodes what is kept as a
-     * new segment (flags included) and deletes the old one.
+     * Rewrites a segment without some rows: decodes everything with its current flags, encodes what is kept
+     * as a new segment (flags included) and swaps it in through {@link #replace}, reading it again (up to
+     * {@link #REWRITE_ATTEMPTS} times) when a rollback changed its flags before the swap.
      *
-     * @return the number of rows dropped (0 leaves the segment as it is)
+     * @return the number of rows dropped (0 leaves the segment as it is, or it is gone)
      */
-    private int rewrite(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull SegmentHeader header, @NotNull Predicate<EventRow> drop) throws SQLException {
-        Sql sql = shard.database().sql();
-        Optional<int[]> flags = segmentRepository.flagsForUpdate(connection, sql, segment.id());
-        if (flags.isEmpty()) {
-            return 0;
+    private int rewrite(@NotNull Shard shard, long segmentId, @NotNull SegmentHeader header,
+            @NotNull Predicate<EventRow> drop) throws SQLException {
+        Database database = shard.database();
+        int[] units = IntStream.range(0, header.unitCount()).toArray();
+        for (int attempt = 0; attempt < REWRITE_ATTEMPTS; attempt++) {
+            Optional<SegmentRow> segment = database.read(connection -> segmentRepository.rows(connection,
+                    database.sql(), List.of(segmentId)).stream().findFirst());
+            if (segment.isEmpty()) {
+                return 0;
+            }
+            List<EventRow> rows = database.read(connection -> reader.decode(connection, shard, segment.get(), header,
+                    units));
+            List<EventRow> kept = rows.stream().filter(drop.negate()).toList();
+            int removed = rows.size() - kept.size();
+            if (removed == 0) {
+                return 0;
+            }
+            if (replace(shard, segment.get(), kept)) {
+                return removed;
+            }
         }
-        SegmentRow locked = new SegmentRow(segment.id(), segment.firstId(), segment.lastId(), segment.events(),
-                segment.header(), flags.get());
-        List<EventRow> rows = decode(connection, shard, locked, header,
-                IntStream.range(0, header.unitCount()).toArray());
-        List<EventRow> kept = rows.stream().filter(drop.negate()).toList();
-        int removed = rows.size() - kept.size();
-        if (removed == 0) {
-            return 0;
-        }
-        PackedSegment packed = kept.isEmpty() ? null : Segments.encode(kept, worldOrder(header), CALLING_THREAD);
-        swap(connection, shard, segment, header, packed, kept,
-                packed == null ? SegmentTexts.NONE : TextGrams.of(kept, packed.rowUnits()));
-        return removed;
+        return 0;
     }
 
     /**
@@ -591,12 +588,13 @@ public final class Archive {
      */
     public @NotNull Optional<List<EventRow>> rows(@NotNull Shard shard, @NotNull SegmentRow segment,
             @NotNull EventFilter mayMatch) throws SQLException {
-        SegmentHeader header = header(shard, segment);
+        SegmentHeader header = reader.header(shard, segment);
         if (!header.mayMatch(mayMatch)) {
             return Optional.empty();
         }
         int[] units = IntStream.range(0, header.unitCount()).toArray();
-        return Optional.of(shard.database().read(connection -> decode(connection, shard, segment, header, units)));
+        return Optional.of(shard.database().read(connection -> reader.decode(connection, shard, segment, header,
+                units)));
     }
 
     /**
@@ -607,15 +605,15 @@ public final class Archive {
      *
      * @param shard   the shard
      * @param segment the segment, as listed
-     * @param rows    its rows, changed
+     * @param rows    its rows, changed (empty deletes it)
      * @return whether the segment was replaced
      * @throws SQLException when writing fails
      */
     public boolean replace(@NotNull Shard shard, @NotNull SegmentRow segment, @NotNull List<EventRow> rows)
             throws SQLException {
-        SegmentHeader header = header(shard, segment);
-        PackedSegment packed = Segments.encode(rows, worldOrder(header), CALLING_THREAD);
-        SegmentTexts texts = TextGrams.of(rows, packed.rowUnits());
+        SegmentHeader header = reader.header(shard, segment);
+        PackedSegment packed = rows.isEmpty() ? null : Segments.encode(rows, worldOrder(header), CALLING_THREAD);
+        SegmentTexts texts = packed == null ? SegmentTexts.NONE : TextGrams.of(rows, packed.rowUnits());
         Sql sql = shard.database().sql();
         return shard.database().transaction(connection -> {
             Optional<int[]> flags = segmentRepository.flagsForUpdate(connection, sql, segment.id());
@@ -646,120 +644,6 @@ public final class Archive {
         return Arrays.stream(header.worldIds()).boxed().toList();
     }
 
-    /**
-     * The first step of a read: the rows of a segment whose columns pass the filter's column rules.
-     * Fetches only the units the header selects (and the palette frame, when the filter needs it and
-     * it is not cached), in one statement; computes no ids and builds no rows.
-     */
-    private @NotNull SegmentMatch match(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull SegmentRow segment, @NotNull EventFilter filter, long unitMask) throws SQLException {
-        SegmentHeader header = header(shard, segment);
-        int[] units = units(header, filter, unitMask);
-        if (units.length == 0) {
-            return Segments.match(header, filter, Optional.empty(), units, List.of(), segment.rolledBack());
-        }
-        Database database = shard.database();
-        boolean needsPalettes = ColumnRules.needsPalettes(filter);
-        Optional<Palettes> palettes = needsPalettes ? cache.palettes(database, segment.id()) : Optional.empty();
-        boolean fetchPalettes = needsPalettes && palettes.isEmpty();
-        List<ByteRange> ranges = new ArrayList<>(units.length + 1);
-        for (int unit : units) {
-            ranges.add(header.unit(unit));
-        }
-        if (fetchPalettes) {
-            ranges.add(header.palettes());
-        }
-        List<byte[]> bytes = segmentRepository.readRanges(connection, database.sql(), segment.id(), ranges);
-        if (fetchPalettes) {
-            Palettes decoded = Segments.palettes(header, bytes.getLast());
-            cache.keep(database, segment.id(), decoded);
-            palettes = Optional.of(decoded);
-            bytes = bytes.subList(0, units.length);
-        }
-        return Segments.match(header, filter, palettes, units, bytes, segment.rolledBack());
-    }
-
-    /**
-     * How many events of a segment match a filter: column matches counted directly when the
-     * segment's ids all pass the id rules, else with ids computed for the matches (never rows). An item
-     * search reads the payloads of the matches.
-     */
-    private long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull EventFilter filter, @NotNull ItemRule items, long unitMask) throws SQLException {
-        SegmentMatch match = match(connection, shard, segment, filter, unitMask);
-        if (match.count() == 0) {
-            return 0;
-        }
-        SegmentHeader header = header(shard, segment);
-        if (idsAllPass(segment, header, filter, 0, false)) {
-            return filter.filtersItems() ? match.count(items) : match.count();
-        }
-        SharedColumns shared = shared(connection, shard, segment, header);
-        LongPredicate idRule = idRule(segment, header, filter, 0, false);
-        return filter.filtersItems() ? match.count(shared, idRule, items) : match.count(shared, idRule);
-    }
-
-    /** The id rules for a segment's rows: none when every id of the segment passes them. */
-    private static @NotNull LongPredicate idRule(@NotNull SegmentRow segment, @NotNull SegmentHeader header,
-            @NotNull EventFilter filter, long cursor, boolean newestFirst) {
-        if (idsAllPass(segment, header, filter, cursor, newestFirst)) {
-            return id -> true;
-        }
-        return id -> filter.matchesId(id) && beyond(id, cursor, newestFirst);
-    }
-
-    private @NotNull List<EventRow> decode(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull SegmentRow segment, @NotNull SegmentHeader header, int @NotNull [] units) throws SQLException {
-        Database database = shard.database();
-        Optional<SharedColumns> cached = cache.shared(database, segment.id());
-        List<ByteRange> ranges = new ArrayList<>(units.length + 1);
-        if (cached.isEmpty()) {
-            ranges.add(header.shared());
-        }
-        for (int unit : units) {
-            ranges.add(header.unit(unit));
-        }
-        List<byte[]> bytes = segmentRepository.readRanges(connection, database.sql(), segment.id(), ranges);
-        SharedColumns shared;
-        List<byte[]> frames;
-        if (cached.isPresent()) {
-            shared = cached.get();
-            frames = bytes;
-        } else {
-            shared = Segments.shared(header, bytes.getFirst());
-            cache.keep(database, segment.id(), shared);
-            frames = bytes.subList(1, bytes.size());
-        }
-        return Segments.decodeUnits(header, shared, units, frames, segment.rolledBack());
-    }
-
-    private @NotNull SharedColumns shared(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull SegmentRow segment, @NotNull SegmentHeader header) throws SQLException {
-        Database database = shard.database();
-        Optional<SharedColumns> cached = cache.shared(database, segment.id());
-        if (cached.isPresent()) {
-            return cached.get();
-        }
-        byte[] bytes = segmentRepository.readRanges(connection, database.sql(), segment.id(),
-                List.of(header.shared())).getFirst();
-        SharedColumns shared = Segments.shared(header, bytes);
-        cache.keep(database, segment.id(), shared);
-        return shared;
-    }
-
-    private @NotNull SegmentHeader header(@NotNull Shard shard, @NotNull SegmentRow segment) {
-        return cache.header(shard.database(), segment.id(), segment.header());
-    }
-
-    /** The units the header selects for a filter, less those a plan's unit mask rules out. */
-    private static int @NotNull [] units(@NotNull SegmentHeader header, @NotNull EventFilter filter, long unitMask) {
-        int[] units = header.units(filter);
-        if (unitMask == TextRow.EVERY_UNIT) {
-            return units;
-        }
-        return Arrays.stream(units).filter(unit -> TextGrams.names(unitMask, unit)).toArray();
-    }
-
     /** The places, actors and item text trigrams of a new segment's rows, for the segment index. */
     private static @NotNull SegmentContent content(long segment, @NotNull List<EventRow> rows,
             @NotNull SegmentTexts texts) {
@@ -767,143 +651,6 @@ public final class Archive {
         rows.forEach(row -> builder.add(row.world(), row.position()));
         int[] actors = rows.stream().mapToInt(EventRow::actor).distinct().sorted().toArray();
         return new SegmentContent(builder.build(), actors, texts);
-    }
-
-    /**
-     * The candidate segments of a read, page by page in reading order: those the segment index names when
-     * it narrows the filter (their id ranges fetched first and ordered, then header and flags page by
-     * page), else every segment whose id range overlaps the filter's, keyset-paged.
-     */
-    private @NotNull SegmentPages pages(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter, @NotNull ReadPlan plan, long cursor, boolean newestFirst) throws SQLException {
-        Sql sql = shard.database().sql();
-        Optional<IdRuns> planned = plan.segments();
-        if (planned.isEmpty()) {
-            return new KeysetPages(connection, sql, filter, cursor, newestFirst);
-        }
-        if (newestFirst && SegmentRepository.scattered(planned.get())) {
-            return new WalkedPages(connection, sql, filter, cursor, planned.get());
-        }
-        Comparator<SegmentRange> order = newestFirst
-                ? Comparator.comparingLong(SegmentRange::lastId).thenComparingLong(SegmentRange::id).reversed()
-                : Comparator.comparingLong(SegmentRange::firstId).thenComparingLong(SegmentRange::id);
-        List<Long> ids = segmentRepository.ranges(connection, sql, planned.get(), filter.minId(), filter.maxId())
-                .stream().filter(range -> cursor == 0 || (newestFirst ? range.firstId() < cursor : range.lastId() > cursor))
-                .sorted(order).map(SegmentRange::id).toList();
-        return new PlannedPages(connection, sql, ids);
-    }
-
-    /** Candidate segments, a page at a time; an empty page ends them. */
-    private interface SegmentPages {
-        @NotNull List<SegmentRow> next() throws SQLException;
-    }
-
-    /** Every segment whose id range overlaps the filter's, by the {@code last_id}/{@code first_id} keyset. */
-    @RequiredArgsConstructor
-    private final class KeysetPages implements SegmentPages {
-
-        private final @NotNull Connection connection;
-        private final @NotNull Sql sql;
-        private final @NotNull EventFilter filter;
-        private final long cursor;
-        private final boolean newestFirst;
-        private @Nullable SegmentRow after;
-        private boolean done;
-
-        @Override
-        public @NotNull List<SegmentRow> next() throws SQLException {
-            if (done) {
-                return List.of();
-            }
-            List<SegmentRow> page = segmentRepository.candidates(connection, sql, filter, cursor, after, SEGMENT_PAGE,
-                    newestFirst);
-            done = page.size() < SEGMENT_PAGE;
-            if (!page.isEmpty()) {
-                after = page.getLast();
-            }
-            return page;
-        }
-    }
-
-    /**
-     * The segments the segment index named, in reading order: small first pages, so a lookup that stops
-     * after a segment or two fetches few headers.
-     */
-    @RequiredArgsConstructor
-    private final class PlannedPages implements SegmentPages {
-
-        private final @NotNull Connection connection;
-        private final @NotNull Sql sql;
-        private final @NotNull List<Long> ids;
-        private int next;
-        private int size = 4;
-
-        @Override
-        public @NotNull List<SegmentRow> next() throws SQLException {
-            while (next < ids.size()) {
-                List<Long> page = ids.subList(next, Math.min(ids.size(), next + size));
-                next += page.size();
-                size = Math.min(SEGMENT_PAGE, size * 2);
-                List<SegmentRow> rows = segmentRepository.rows(connection, sql, page);
-                if (!rows.isEmpty()) {
-                    return rows;
-                }
-            }
-            return List.of();
-        }
-    }
-
-    /**
-     * The segments the segment index named, newest first, when they are many (a busy place, an actor
-     * seen all the time): the covering index is walked in reading order a page at a time and the named
-     * ones are kept, so a lookup that fills its page from the newest segments never reads the id ranges
-     * of the rest. A read of every candidate walks {@link #MAX_WALK} ranges a statement.
-     */
-    @RequiredArgsConstructor
-    private final class WalkedPages implements SegmentPages {
-
-        private final @NotNull Connection connection;
-        private final @NotNull Sql sql;
-        private final @NotNull EventFilter filter;
-        private final long cursor;
-        private final @NotNull IdRuns planned;
-        private final Deque<Long> pending = new ArrayDeque<>();
-        private @Nullable SegmentRange after;
-        private boolean walked;
-        private int walk = FIRST_WALK;
-        private int size = 4;
-
-        @Override
-        public @NotNull List<SegmentRow> next() throws SQLException {
-            while (true) {
-                while (pending.size() < size && !walked) {
-                    List<SegmentRange> ranges = segmentRepository.newestRanges(connection, sql, filter, cursor, after,
-                            walk);
-                    walked = ranges.size() < walk;
-                    if (!ranges.isEmpty()) {
-                        after = ranges.getLast();
-                    }
-                    for (SegmentRange range : ranges) {
-                        if (planned.contains(range.id())) {
-                            pending.add(range.id());
-                        }
-                    }
-                    walk = Math.min(MAX_WALK, walk * 4);
-                }
-                if (pending.isEmpty()) {
-                    return List.of();
-                }
-                List<Long> page = new ArrayList<>(size);
-                while (page.size() < size && !pending.isEmpty()) {
-                    page.add(pending.poll());
-                }
-                size = Math.min(SEGMENT_PAGE, size * 2);
-                List<SegmentRow> rows = segmentRepository.rows(connection, sql, page);
-                if (!rows.isEmpty()) {
-                    return rows;
-                }
-            }
-        }
     }
 
     /**
@@ -934,36 +681,5 @@ public final class Archive {
         int at = Arrays.binarySearch(sorted, from);
         int index = at >= 0 ? at : -at - 1;
         return index < sorted.length && sorted[index] <= to;
-    }
-
-    private static void keep(@NotNull PriorityQueue<Long> best, long id, int limit) {
-        best.add(id);
-        if (best.size() > limit) {
-            best.poll();
-        }
-    }
-
-    private static boolean cannotImprove(@NotNull SegmentRow segment, @Nullable Long worstKept, boolean newestFirst) {
-        if (worstKept == null) {
-            return false;
-        }
-        return newestFirst ? segment.lastId() < worstKept : segment.firstId() > worstKept;
-    }
-
-    /**
-     * Whether every id of a segment passes the id rules: its id range inside the filter's, entirely
-     * beyond the cursor, and its only node a listed one (or no nodes listed).
-     */
-    private static boolean idsAllPass(@NotNull SegmentRow segment, @NotNull SegmentHeader header,
-            @NotNull EventFilter filter, long cursor, boolean newestFirst) {
-        boolean inRange = segment.firstId() >= filter.minId() && segment.lastId() <= filter.maxId();
-        boolean pastCursor = cursor == 0 || (newestFirst ? segment.lastId() < cursor : segment.firstId() > cursor);
-        int[] nodes = header.nodeIds();
-        boolean nodesPass = filter.nodes().isEmpty() || nodes.length == 1 && filter.nodes().contains(nodes[0]);
-        return inRange && pastCursor && nodesPass;
-    }
-
-    private static boolean beyond(long id, long cursor, boolean newestFirst) {
-        return cursor == 0 || (newestFirst ? id < cursor : id > cursor);
     }
 }

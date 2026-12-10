@@ -71,4 +71,31 @@ public final class Recorded {
         }
         return events.getFirst();
     }
+
+    /**
+     * The events of some actions at one x, for tests that run several scenarios side by side.
+     *
+     * @param x       the x coordinate
+     * @param actions the actions, none for every action
+     * @return the events, oldest first
+     */
+    public static @NotNull List<StoredEvent> at(int x, @NotNull Action @NotNull ... actions) {
+        return (actions.length == 0 ? events() : events(actions)).stream().filter(event -> event.x() == x).toList();
+    }
+
+    /**
+     * The only event of an action at one x.
+     *
+     * @param x      the x coordinate
+     * @param action the action
+     * @return the event
+     * @throws AssertionError when there is not exactly one
+     */
+    public static @NotNull StoredEvent onlyAt(int x, @NotNull Action action) {
+        List<StoredEvent> events = at(x, action);
+        if (events.size() != 1) {
+            throw new AssertionError("expected one " + action + " event at x " + x + ", found " + events);
+        }
+        return events.getFirst();
+    }
 }

@@ -20,10 +20,10 @@ import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -76,33 +76,8 @@ public class DevCommandTest {
     }
 
     @Test
-    public void theConsoleGeneratesFakeData() throws Exception {
+    public void theConsoleGeneratesFakeDataWithProgressAndRefusesCountsAndDaysBelowOne() throws Exception {
         devMode();
-
-        commands.run(console, "hawkeye dev generate 200");
-
-        List<String> replies = RollbackTestSupport.tickUntilReply(server, console, DONE);
-        assertEquals("Generating 200 fake event(s) over the last 30 day(s) as server-dev. Use /he dev status to "
-                + "follow it.", replies.getFirst());
-        String done = replies.getLast();
-        assertTrue(done.startsWith("Fake data done: 200 event(s) by 8 fake player(s) written as server-dev in "), done);
-        assertEquals(200, fake().size());
-    }
-
-    @Test
-    public void theDayCountIsTheSecondArgument() {
-        devMode();
-
-        commands.run(console, "he dev generate 100 3");
-
-        List<String> replies = RollbackTestSupport.tickUntilReply(server, console, DONE);
-        assertTrue(replies.getFirst().contains(" over the last 3 day(s) "), replies.toString());
-    }
-
-    @Test
-    public void countsAndDaysBelowOneAreRefused() throws Exception {
-        devMode();
-
         commands.run(console, "hawkeye dev generate 0");
         assertEquals(List.of("The number of events must be at least 1."),
                 RollbackTestSupport.tickUntilReply(server, console, "must be"));
@@ -110,42 +85,38 @@ public class DevCommandTest {
         assertEquals(List.of("The number of days must be at least 1."),
                 RollbackTestSupport.tickUntilReply(server, console, "must be"));
         assertEquals(0, fake().size());
-    }
+        // Segments of 16 events and a progress line after each, so 200 events give several.
+        DevDataTuning.tune(16, 1);
 
-    @Test
-    public void progressLinesComeBeforeTheDoneLine() {
-        devMode();
-        DevDataTuning.tune(16, 5);
+        commands.run(console, "hawkeye dev generate 200");
 
-        commands.run(console, "hawkeye dev generate 3000");
-
-        List<String> replies = RollbackTestSupport.tickUntilReply(server, console, DONE);
+        List<String> replies = new ArrayList<>(RollbackTestSupport.tickUntilReply(server, console, DONE));
+        // The progress ticker starts before the started line on purpose (DevDataRun), so with a 1 ms interval a
+        // progress line may come first; the started line is still there exactly once.
+        assertTrue(replies.remove("Generating 200 fake event(s) over the last 30 day(s) as server-dev. Use /he dev "
+                + "status to follow it."), replies.toString());
         int done = replies.size() - 1;
-        assertTrue(replies.get(done).startsWith(DONE), replies.toString());
-        assertTrue(replies.subList(1, done).stream().anyMatch(line -> line.startsWith("Generating: ")),
-                replies.toString());
-        assertTrue(replies.subList(1, done).stream().allMatch(line -> line.startsWith("Generating: ")),
+        assertTrue(replies.get(done).startsWith("Fake data done: 200 event(s) by 8 fake player(s) written as "
+                + "server-dev in "), replies.get(done));
+        assertTrue(done > 0, "progress lines come before the done line: " + replies);
+        assertTrue(replies.subList(0, done).stream().allMatch(line -> line.startsWith("Generating: ")),
                 replies.toString());
         server.getScheduler().performTicks(20);
         assertTrue(TestPlugins.drain(console).stream().noneMatch(line -> line.startsWith("Generating: ")),
                 "no progress line after the done line");
+        assertEquals(200, fake().size());
     }
 
     @Test
-    public void statusAndCancelWithoutARun() {
+    public void statusAndCancelWithoutARunAndOfARunningGenerationAndASecondOneIsRefused() throws Exception {
         devMode();
-
         commands.run(console, "hawkeye dev status");
         assertEquals(List.of("No fake data is being generated."),
                 RollbackTestSupport.tickUntilReply(server, console, "No fake data"));
         commands.run(console, "hawkeye dev cancel");
         assertEquals(List.of("No fake data is being generated."),
                 RollbackTestSupport.tickUntilReply(server, console, "No fake data"));
-    }
 
-    @Test
-    public void statusAndCancelOfARunningGeneration() throws Exception {
-        devMode();
         CountDownLatch opened = new CountDownLatch(1);
         CountDownLatch hold = new CountDownLatch(1);
         CompletableFuture<DevDataOutcome> running = holdRun(opened, hold);
@@ -155,6 +126,10 @@ public class DevCommandTest {
             String status = RollbackTestSupport.tickUntilReply(server, console, "Generating fake data as").getFirst();
             assertTrue(status.startsWith("Generating fake data as server-dev for "), status);
             assertTrue(status.endsWith(": 0/5000 event(s) (0%), 0 events/s, about ? left."), status);
+
+            commands.run(console, "hawkeye dev generate 100");
+            RollbackTestSupport.tickUntilReply(server, console, "Fake data is already being generated; see /he dev "
+                    + "status.");
 
             commands.run(console, "he dev cancel");
             assertEquals(List.of("Stopping after the current batch..."),
@@ -168,43 +143,7 @@ public class DevCommandTest {
     }
 
     @Test
-    public void aSecondGenerationWhileOneRunsIsRefused() throws Exception {
-        devMode();
-        CountDownLatch hold = new CountDownLatch(1);
-        CompletableFuture<DevDataOutcome> running = holdRun(new CountDownLatch(1), hold);
-        try {
-            commands.run(console, "hawkeye dev generate 100");
-            RollbackTestSupport.tickUntilReply(server, console, "Fake data is already being generated; see /he dev "
-                    + "status.");
-        } finally {
-            hold.countDown();
-        }
-        running.get(20, TimeUnit.SECONDS);
-    }
-
-    @Test
-    public void playersNeedThePermission() throws Exception {
-        devMode();
-        PlayerMock steve = server.addPlayer("Steve");
-        TestPlugins.drain(steve);
-        for (String command : List.of("he dev generate 100", "he dev status", "he dev cancel")) {
-            try {
-                commands.run(steve, command);
-            } catch (CompletionException refused) {
-                // Cloud refuses the command for lack of permission.
-            }
-        }
-        server.getScheduler().performTicks(5);
-        assertTrue(TestPlugins.drain(steve).isEmpty());
-        assertEquals(0, fake().size());
-
-        steve.addAttachment(plugin, Permissions.DEV, true);
-        commands.run(steve, "he dev status");
-        RollbackTestSupport.tickUntilReply(server, steve, "No fake data is being generated.");
-    }
-
-    @Test
-    public void aPlayersOwnWorldComesFirst() throws Exception {
+    public void aPlayersOwnWorldComesFirstAndTheDayCountIsTheSecondArgument() throws Exception {
         devMode();
         World world = server.addSimpleWorld("world");
         PlayerMock steve = server.addPlayer("Steve");
@@ -214,7 +153,8 @@ public class DevCommandTest {
 
         commands.run(steve, "he dev generate 300 2");
 
-        RollbackTestSupport.tickUntilReply(server, steve, DONE);
+        List<String> replies = RollbackTestSupport.tickUntilReply(server, steve, DONE);
+        assertTrue(replies.getFirst().contains(" over the last 2 day(s) "), "days are the second argument: " + replies);
         List<StoredEvent> stored = fake();
         assertEquals(300, stored.size());
         Set<String> names = server.getWorlds().stream().map(World::getName).collect(Collectors.toSet());

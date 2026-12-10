@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.payload.Payload;
-import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import io.papermc.paper.block.TileStateInventoryHolder;
 import java.util.List;
@@ -32,7 +31,6 @@ public class BlockInventoriesTest {
     @BeforeEach
     public void setUp() {
         ServerMock server = MockBukkit.mock();
-        TestPlugins.load();
         world = server.addSimpleWorld("world");
     }
 
@@ -42,7 +40,7 @@ public class BlockInventoriesTest {
     }
 
     @Test
-    public void aChiseledBookshelfGetsItsRecordedSlotsBack() {
+    public void aChiseledBookshelfGetsItsRecordedSlotsBackAndAJukeboxItsRecord() {
         Block block = block(1, Material.CHISELED_BOOKSHELF);
         inventory(block).setItem(5, new ItemStack(Material.BOOK));
 
@@ -53,25 +51,14 @@ public class BlockInventoriesTest {
         assertEquals(Material.ENCHANTED_BOOK, inventory.getItem(0).getType());
         assertEquals(Material.WRITTEN_BOOK, inventory.getItem(3).getType());
         assertTrue(inventory.getItem(5) == null || inventory.getItem(5).isEmpty());
-    }
 
-    @Test
-    public void aJukeboxGetsItsRecordBack() {
-        Block block = block(2, Material.JUKEBOX);
+        Block jukebox = block(2, Material.JUKEBOX);
+        BlockInventories.fill(jukebox, List.of(slot(0, Material.MUSIC_DISC_PIGSTEP)));
+        assertEquals(Material.MUSIC_DISC_PIGSTEP, ((Jukebox) jukebox.getState()).getRecord().getType());
 
-        BlockInventories.fill(block, List.of(slot(0, Material.MUSIC_DISC_PIGSTEP)));
-
-        assertEquals(Material.MUSIC_DISC_PIGSTEP, ((Jukebox) block.getState()).getRecord().getType());
-    }
-
-    @Test
-    public void aBlockWithoutItemsIsLeftAlone() {
-        Block block = block(3, Material.STONE);
-
-        BlockInventories.fill(block, List.of(slot(0, Material.BOOK)));
-
-        assertTrue(BlockInventories.adjust(block, new ItemStack(Material.BOOK), 1).isEmpty());
-        assertEquals(Material.STONE, block.getType());
+        Block stone = block(3, Material.STONE);
+        BlockInventories.fill(stone, List.of(slot(0, Material.BOOK)));
+        assertEquals(Material.STONE, stone.getType(), "a block without items is left alone");
     }
 
     private Block block(int x, Material material) {

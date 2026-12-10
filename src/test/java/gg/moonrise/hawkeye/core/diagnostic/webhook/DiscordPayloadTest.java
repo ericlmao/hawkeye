@@ -34,15 +34,11 @@ public class DiscordPayloadTest {
         assertEquals("Paper 26.3-262 (MC: 26.3)",
                 embed.getAsJsonArray("fields").get(1).getAsJsonObject().get("value").getAsString());
         assertEquals(2, embed.getAsJsonArray("fields").size());
-    }
 
-    @Test
-    public void warningsAndErrorsAreToldApart() {
         JsonObject warning = embed(DiscordPayload.json(report(ProblemKind.ERROR, "WARN", "Could not connect"),
                 "lobby", "Paper", "errors/Error.txt", true, 0));
         JsonObject error = embed(DiscordPayload.json(report(ProblemKind.ERROR, "ERROR", "The writer failed"),
                 "lobby", "Paper", "errors/Error.txt", true, 0));
-
         assertEquals("Warning on lobby", warning.get("title").getAsString());
         assertEquals(0xF1C40F, warning.get("color").getAsInt());
         assertEquals("Error on lobby", error.get("title").getAsString());

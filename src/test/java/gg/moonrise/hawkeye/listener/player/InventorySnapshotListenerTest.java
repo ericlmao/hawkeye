@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.listener.player;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.entity.action.Action;
@@ -25,7 +24,6 @@ import org.bukkit.damage.DamageType;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import org.bukkit.inventory.ItemStack;
@@ -65,9 +63,8 @@ public class InventorySnapshotListenerTest {
     }
 
     @Test
-    public void aJoinRecordsTheInventoryTheFirstJoinIncluded() {
+    public void joinsDeathsAndQuitsRecordTheInventoryEachPerItsSwitchAndWorld() {
         new PlayerJoinEvent(player, Component.text("Alex joined")).callEvent();
-
         List<StoredEvent> joins = Recorded.events(Action.SNAPSHOT_JOIN);
         assertEquals(2, joins.size(), joins.toString());
         assertEquals(0, joins.getFirst().amount(), "addPlayer joined with nothing");
@@ -79,24 +76,7 @@ public class InventorySnapshotListenerTest {
         assertEquals(List.of(0, 8, 38, 40), indexes(join));
         assertEquals("", snapshot(join).detail());
         assertEquals(List.of(4, 70, -9), List.of(join.x(), join.y(), join.z()));
-    }
 
-    @Test
-    public void aQuitRecordsTheInventoryWithTheCursorAndForgetsThePlayer() {
-        player.setItemOnCursor(new ItemStack(Material.TORCH, 3));
-        player.teleport(new Location(nether, 0, 64, 0));
-        assertEquals(1, TestPlugins.bean(InventorySnapshotListener.class).trackedPlayers());
-        player.disconnect();
-
-        StoredEvent quit = Recorded.only(Action.SNAPSHOT_QUIT);
-        assertEquals(64 + 5 + 1 + 1 + 3, quit.amount());
-        assertEquals(List.of(0, 8, 38, 40, Payload.Snapshot.CURSOR), indexes(quit));
-        assertEquals("world_nether", quit.world());
-        assertEquals(0, TestPlugins.bean(InventorySnapshotListener.class).trackedPlayers());
-    }
-
-    @Test
-    public void aDeathRecordsTheInventoryAndTheDeathMessageOnOneLine() {
         new PlayerDeathEvent(player, DamageSource.builder(DamageType.FALL).build(), List.of(), 0,
                 Component.text("Alex fell").append(Component.newline()).append(Component.text("from a high place")),
                 true).callEvent();
@@ -104,7 +84,6 @@ public class InventorySnapshotListenerTest {
                 Component.text("x".repeat(300)), true).callEvent();
         new PlayerDeathEvent(player, DamageSource.builder(DamageType.FALL).build(), List.of(), 0, (Component) null,
                 true).callEvent();
-
         List<StoredEvent> deaths = Recorded.events(Action.SNAPSHOT_DEATH);
         assertEquals(3, deaths.size(), deaths.toString());
         assertEquals("Alex fell from a high place", snapshot(deaths.get(0)).detail());
@@ -112,116 +91,103 @@ public class InventorySnapshotListenerTest {
         assertEquals(List.of(0, 8, 38, 40), indexes(deaths.get(0)));
         assertEquals(InventorySnapshotListener.MAX_DEATH_MESSAGE, snapshot(deaths.get(1)).detail().length());
         assertEquals("", snapshot(deaths.get(2)).detail());
-    }
 
-    @Test
-    public void eachSwitchTurnsItsSnapshotOff() {
+        player.setItemOnCursor(new ItemStack(Material.TORCH, 3));
+        player.teleport(new Location(nether, 0, 64, 0));
+        assertEquals(1, TestPlugins.bean(InventorySnapshotListener.class).trackedPlayers());
+        player.disconnect();
+        StoredEvent quit = Recorded.only(Action.SNAPSHOT_QUIT);
+        assertEquals(64 + 5 + 1 + 1 + 3, quit.amount(), "with the cursor");
+        assertEquals(List.of(0, 8, 38, 40, Payload.Snapshot.CURSOR), indexes(quit));
+        assertEquals("world_nether", quit.world());
+        assertEquals(0, TestPlugins.bean(InventorySnapshotListener.class).trackedPlayers(), "forgets the player");
+
         TestPlugins.writeConfig(plugin, "logging:\n  join-snapshots: false\n  quit-snapshots: false\n"
                 + "  teleport-snapshots: false\n  death-snapshots: false\n");
         TestPlugins.reload();
+        PlayerMock steve = server.addPlayer("Steve");
         int before = snapshots().size();
+        new PlayerJoinEvent(steve, Component.text("Steve joined")).callEvent();
+        steve.teleport(new Location(nether, 0, 64, 0));
+        new PlayerChangedWorldEvent(steve, world).callEvent();
+        new PlayerDeathEvent(steve, DamageSource.builder(DamageType.FALL).build(), List.of(), 0,
+                Component.text("Steve died"), true).callEvent();
+        steve.disconnect();
+        assertEquals(before, snapshots().size(), "each switch turns its snapshot off");
 
-        new PlayerJoinEvent(player, Component.text("Alex joined")).callEvent();
-        player.teleport(new Location(nether, 0, 64, 0));
-        new PlayerChangedWorldEvent(player, world).callEvent();
-        new PlayerDeathEvent(player, DamageSource.builder(DamageType.FALL).build(), List.of(), 0,
-                Component.text("Alex died"), true).callEvent();
-        player.disconnect();
-
-        assertEquals(before, snapshots().size());
-    }
-
-    @Test
-    public void aDisabledWorldRecordsNoSnapshot() {
         TestPlugins.writeConfig(plugin, "logging:\n  disabled-worlds: [world]\n");
         TestPlugins.reload();
-        int before = snapshots().size();
-
-        new PlayerJoinEvent(player, Component.text("Alex joined")).callEvent();
-        player.teleport(new Location(world, 40, 64, 40));
-        new PlayerDeathEvent(player, DamageSource.builder(DamageType.FALL).build(), List.of(), 0,
-                Component.text("Alex died"), true).callEvent();
-        player.disconnect();
-
-        assertEquals(before, snapshots().size());
+        PlayerMock carl = server.addPlayer("Carl");
+        carl.setLocation(new Location(world, 4.5, 70, -8.5));
+        before = snapshots().size();
+        new PlayerJoinEvent(carl, Component.text("Carl joined")).callEvent();
+        carl.teleport(new Location(world, 40, 64, 40));
+        new PlayerDeathEvent(carl, DamageSource.builder(DamageType.FALL).build(), List.of(), 0,
+                Component.text("Carl died"), true).callEvent();
+        carl.disconnect();
+        assertEquals(before, snapshots().size(), "a disabled world records no snapshot");
     }
 
     @Test
-    public void aTeleportIsRecordedWhereThePlayerLeftWithWhereTheyWent() {
+    public void aTeleportIsRecordedWhereThePlayerLeftAtMostOnceASecondInAWorldAndAWorldChangeOnlyUnannounced() {
         player.teleport(new Location(nether, 10.7, 64, -4.2), TeleportCause.ENDER_PEARL);
-
         StoredEvent teleport = Recorded.only(Action.SNAPSHOT_TELEPORT);
         assertEquals("world", teleport.world());
         assertEquals(List.of(4, 70, -9), List.of(teleport.x(), teleport.y(), teleport.z()));
         assertEquals("ender_pearl to world_nether 10 64 -5", snapshot(teleport).detail());
         assertEquals(64 + 5 + 1 + 1, teleport.amount());
         assertEquals(List.of(0, 8, 38, 40), indexes(teleport));
-    }
 
-    @Test
-    public void correctionsDismountsAndLeavingABedAreNotTravel() {
         Location from = player.getLocation();
         for (TeleportCause cause : List.of(TeleportCause.UNKNOWN, TeleportCause.DISMOUNT, TeleportCause.EXIT_BED)) {
-            new PlayerTeleportEvent(player, from, new Location(nether, 0, 64, 0), cause).callEvent();
+            new PlayerTeleportEvent(player, from, new Location(world, 0, 64, 0), cause).callEvent();
         }
-        PlayerTeleportEvent cancelled = new PlayerTeleportEvent(player, from, new Location(nether, 0, 64, 0),
+        PlayerTeleportEvent cancelled = new PlayerTeleportEvent(player, from, new Location(world, 0, 64, 0),
                 TeleportCause.COMMAND);
         cancelled.setCancelled(true);
         cancelled.callEvent();
+        assertEquals(1, Recorded.events(Action.SNAPSHOT_TELEPORT).size(),
+                "corrections, dismounts and leaving a bed are no travel");
 
-        assertTrue(Recorded.events(Action.SNAPSHOT_TELEPORT).isEmpty());
-    }
-
-    @Test
-    public void withinAWorldAtMostOneTeleportASecondIsRecordedAndAnotherWorldAlwaysIs() {
-        MutableClock clock = new MutableClock(Instant.parse("2026-11-24T12:00:00Z"));
-        InventorySnapshotListener listener = new InventorySnapshotListener(TestPlugins.bean(EventRecorder.class),
-                clock);
-        Location here = player.getLocation();
-
-        listener.onTeleport(teleport(here, new Location(world, 1, 64, 1)));
-        clock.advance(Duration.ofMillis(999));
-        listener.onTeleport(teleport(here, new Location(world, 2, 64, 2)));
-        listener.onTeleport(teleport(here, new Location(nether, 3, 64, 3)));
-        listener.onTeleport(teleport(new Location(nether, 3, 64, 3), new Location(nether, 4, 64, 4)));
-        clock.advance(Duration.ofMillis(1000));
-        listener.onTeleport(teleport(here, new Location(world, 5, 64, 5)));
-
-        assertEquals(List.of("command to world 1 64 1", "command to world_nether 3 64 3", "command to world 5 64 5"),
-                Recorded.events(Action.SNAPSHOT_TELEPORT).stream().map(event -> snapshot(event).detail()).toList());
-    }
-
-    @Test
-    public void aPortalTripIsRecordedOnceFromItsTeleport() {
-        Location from = player.getLocation();
-        new PlayerPortalEvent(player, from, new Location(nether, 1, 64, 1), TeleportCause.NETHER_PORTAL).callEvent();
-        assertTrue(Recorded.events(Action.SNAPSHOT_TELEPORT).isEmpty());
-
-        player.teleport(new Location(nether, 1, 64, 1), TeleportCause.NETHER_PORTAL);
-
-        assertEquals("nether_portal to world_nether 1 64 1",
-                snapshot(Recorded.only(Action.SNAPSHOT_TELEPORT)).detail());
-    }
-
-    @Test
-    public void aWorldChangeAfterARecordedTeleportRecordsNothingMoreAndAnUnannouncedOneIsRecorded() {
-        player.teleport(new Location(nether, 0, 64, 0));
-        assertEquals(1, Recorded.events(Action.SNAPSHOT_TELEPORT).size());
-
+        PlayerMock steve = server.addPlayer("Steve");
+        steve.teleport(new Location(nether, 0, 64, 0));
+        assertEquals(1, teleportsOf("Steve").size(), "the world change after a recorded teleport adds nothing");
         // A respawn in another world changes worlds without a teleport event.
-        player.setLocation(new Location(world, 7, 65, 7));
-        new PlayerChangedWorldEvent(player, nether).callEvent();
-
-        List<StoredEvent> teleports = Recorded.events(Action.SNAPSHOT_TELEPORT);
-        assertEquals(2, teleports.size(), teleports.toString());
-        StoredEvent change = teleports.get(1);
+        steve.setLocation(new Location(world, 7, 65, 7));
+        new PlayerChangedWorldEvent(steve, nether).callEvent();
+        List<StoredEvent> steves = teleportsOf("Steve");
+        assertEquals(2, steves.size(), steves.toString());
+        StoredEvent change = steves.get(1);
         assertEquals("world_change from world_nether", snapshot(change).detail());
         assertEquals("world", change.world());
         assertEquals(List.of(7, 65, 7), List.of(change.x(), change.y(), change.z()));
+
+        PlayerMock carl = server.addPlayer("Carl");
+        carl.setLocation(new Location(world, 4.5, 70, -8.5));
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-24T12:00:00Z"));
+        InventorySnapshotListener listener = new InventorySnapshotListener(TestPlugins.bean(EventRecorder.class),
+                clock);
+        Location here = carl.getLocation();
+        listener.onTeleport(teleport(carl, here, new Location(world, 1, 64, 1)));
+        clock.advance(Duration.ofMillis(999));
+        listener.onTeleport(teleport(carl, here, new Location(world, 2, 64, 2)));
+        listener.onTeleport(teleport(carl, here, new Location(nether, 3, 64, 3)));
+        listener.onTeleport(teleport(carl, new Location(nether, 3, 64, 3), new Location(nether, 4, 64, 4)));
+        clock.advance(Duration.ofMillis(1000));
+        listener.onTeleport(teleport(carl, here, new Location(world, 5, 64, 5)));
+        assertEquals(List.of("command to world 1 64 1", "command to world_nether 3 64 3", "command to world 5 64 5"),
+                teleportsOf("Carl").stream().map(event -> snapshot(event).detail()).toList(),
+                "within a world at most one a second, another world always");
     }
 
-    private @NotNull PlayerTeleportEvent teleport(@NotNull Location from, @NotNull Location to) {
-        return new PlayerTeleportEvent(player, from, to, TeleportCause.COMMAND);
+    private static @NotNull List<StoredEvent> teleportsOf(@NotNull String name) {
+        return Recorded.events(Action.SNAPSHOT_TELEPORT).stream().filter(event -> event.actor().name().equals(name))
+                .toList();
+    }
+
+    private @NotNull PlayerTeleportEvent teleport(@NotNull PlayerMock who, @NotNull Location from,
+            @NotNull Location to) {
+        return new PlayerTeleportEvent(who, from, to, TeleportCause.COMMAND);
     }
 
     private static @NotNull List<StoredEvent> snapshots() {

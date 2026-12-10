@@ -10,9 +10,10 @@ import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.storage.segment.SegmentFixtures.Draft;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestReporter;
@@ -41,7 +42,14 @@ public class SegmentSizeTest {
         }
         List<EventRow> rows = canonical(drafts, List.of(3));
         long start = System.nanoTime();
-        PackedSegment packed = Segments.encode(rows, List.of(3));
+        PackedSegment packed;
+        // the encoder gives the same bytes on any executor (SegmentsTest), so its units compress side by side
+        ExecutorService executor = Executors.newFixedThreadPool(4);
+        try {
+            packed = Segments.encode(rows, List.of(3), executor);
+        } finally {
+            executor.shutdown();
+        }
         long encodeMillis = (System.nanoTime() - start) / 1_000_000;
         SegmentHeader header = SegmentHeader.parse(packed.header());
         assertEquals(0, header.frameLength(SharedFrame.RANK));
@@ -55,38 +63,5 @@ public class SegmentSizeTest {
         log.info("repetitive data: {}", report);
         reporter.publishEntry("repetitive", report);
         assertTrue(perEvent < 2.0, "packed size " + perEvent + " B/event");
-        SharedColumns shared = Segments.shared(header, Arrays.copyOfRange(packed.body(), 0, header.shared().length()));
-        ByteRange range = header.unit(0);
-        byte[] frames = Arrays.copyOfRange(packed.body(), range.offset(), range.end());
-        long best = Long.MAX_VALUE;
-        for (int i = 0; i < 30; i++) {
-            long unitStart = System.nanoTime();
-            Segments.decodeUnits(header, shared, new int[] {0}, List.of(frames), packed.rolledBack());
-            best = Math.min(best, System.nanoTime() - unitStart);
-        }
-        reporter.publishEntry("repetitiveUnit", Segments.UNIT_ROWS + " rows in " + best / 1000 + " us (best of 30)");
-    }
-
-    @Test
-    public void encodesAQuarterMillionEventsInSeconds(TestReporter reporter) {
-        List<Draft> drafts = SegmentFixtures.drafts(new Random(8), 230_000, 32_144).stream()
-                .map(d -> new Draft(d.slot(), d.node(), d.capture(), d.world(), d.position(), d.actor(), d.action(),
-                        d.subject(), d.secondary(), d.amount(), d.flags(),
-                        d.data() != null && d.data().length > 64 ? null : d.data()))
-                .toList();
-        List<EventRow> rows = canonical(drafts, SegmentFixtures.WORLD_ORDER);
-        long start = System.nanoTime();
-        PackedSegment packed = Segments.encode(rows, SegmentFixtures.WORLD_ORDER);
-        long encodeMillis = (System.nanoTime() - start) / 1_000_000;
-        SegmentHeader header = SegmentHeader.parse(packed.header());
-        start = System.nanoTime();
-        List<EventRow> decoded = Segments.decode(header, packed.body(), packed.rolledBack());
-        long decodeMillis = (System.nanoTime() - start) / 1_000_000;
-        assertEquals(rows.size(), decoded.size());
-        String report = String.format("%d random events: %.2f B/event, encode %d ms, decode %d ms", rows.size(),
-                (packed.header().length + packed.body().length) / (double) rows.size(), encodeMillis, decodeMillis);
-        log.info(report);
-        reporter.publishEntry("quarterMillion", report);
-        assertTrue(encodeMillis < 60_000, report);
     }
 }

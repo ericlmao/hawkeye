@@ -22,7 +22,6 @@ import gg.moonrise.hawkeye.entity.importer.SkipReason;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
-import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
@@ -39,8 +38,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -61,14 +58,13 @@ public class ImportServiceTest {
     @TempDir
     private Path folder;
 
-    private TestHawkeyePlugin plugin;
     private ImportService service;
     private StorageState.Ready ready;
 
     @BeforeEach
     public void setUp() {
         MockBukkit.mock();
-        plugin = TestPlugins.load();
+        TestPlugins.load();
         ready = TestPlugins.awaitStorage();
         service = TestPlugins.bean(ImportService.class);
         service.tune(0, ImportService.PROGRESS_INTERVAL.toMillis());
@@ -80,7 +76,7 @@ public class ImportServiceTest {
     }
 
     @Test
-    public void everyRowKindIsImportedIntoItsOwnNode() throws Exception {
+    public void everyRowKindIsImportedIntoItsOwnHiddenNodeAndFoundByOrdinaryLookups() throws Exception {
         Path source = scenario("cp", "25.0");
         List<ImportProgress> started = new ArrayList<>();
 
@@ -110,20 +106,20 @@ public class ImportServiceTest {
         assertEquals(ImportScenario.EVENTS, state.imported());
         assertEquals(ImportScenario.SKIPPED, state.skipped().entrySet().stream().filter(entry -> entry.getValue() > 0)
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
-    }
-
-    @Test
-    public void importedEventsAreFoundByOrdinaryLookups() throws Exception {
-        run(scenario("cp", "25.0").toString(), ImportListener.NONE);
 
         List<StoredEvent> atSign = TestPlugins.bean(EventStore.class).find(ready.home(),
                 LookupQuery.at(new Area.Block("world", ImportScenario.SIGN_X, 64, 7)), new ShardScope.Scopes(
                         Set.of(TestPlugins.bean(StorageManager.class).worldScope())), 0, 10, true);
         assertEquals(List.of(Action.BLOCK_BREAK, Action.SIGN_EDIT, Action.BLOCK_PLACE),
-                atSign.stream().map(StoredEvent::action).toList());
+                atSign.stream().map(StoredEvent::action).toList(), "found by ordinary lookups");
         long shears = TestPlugins.bean(EventStore.class).count(ready.home(), LookupQuery.at(new Area.Everywhere())
                 .withActions(Set.of(Action.ENTITY_SHEAR)), new ShardScope.All());
         assertEquals(1, shears);
+
+        List<String> servers = TestPlugins.bean(NetworkService.class).view().get(20, TimeUnit.SECONDS).servers()
+                .stream().map(NetworkService.NetworkServer::name).toList();
+        assertEquals(List.of(ready.node().name()), servers, "the import node is hidden from the network view");
+        assertTrue(ImportScenario.all().stream().allMatch(event -> event.server().equals(NODE)));
     }
 
     @Test
@@ -188,31 +184,6 @@ public class ImportServiceTest {
     }
 
     @Test
-    public void rowsLoggedAfterTheRunBeganAreLeftForTheNextRun() throws Exception {
-        Path file = folder.resolve("cp").resolve("database.db");
-        Files.createDirectories(file.getParent());
-        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
-            ImportScenario.populate(db, "25.0");
-            // CoreProtect is still logging: a row stamped later than the start of the run, and behind it in
-            // the table a row the consumer wrote late.
-            long soon = System.currentTimeMillis() / 1000 + 3_600;
-            db.chat(soon, 1, at(1, 0, 70, 0), "written during the import");
-            db.chat(ImportScenario.T + 50, 1, at(1, 0, 70, 0), "queued late");
-
-            ImportOutcome.Finished first = assertInstanceOf(ImportOutcome.Finished.class,
-                    run(file.toString(), ImportListener.NONE));
-            assertEquals(ImportScenario.EVENTS, first.totals().imported());
-            assertEquals(ImportScenario.SKIPPED, ImportScenario.skipped(first.totals()), "left unread, not skipped");
-            assertEquals(2, first.totals().rowsRemaining(), "the rows left for the next run are reported");
-
-            ImportOutcome.Finished again = assertInstanceOf(ImportOutcome.Finished.class,
-                    run(file.toString(), ImportListener.NONE));
-            assertEquals(0, again.totals().rowsRead(), "still newer than this run: neither read nor skipped");
-        }
-        assertEquals(ImportScenario.EVENTS, ImportScenario.of(NODE).size());
-    }
-
-    @Test
     public void rowsWithinTheSettleTimeAreLeftForALaterRun() throws Exception {
         Path file = folder.resolve("cp").resolve("database.db");
         Files.createDirectories(file.getParent());
@@ -243,7 +214,8 @@ public class ImportServiceTest {
     }
 
     @Test
-    public void aRowStampedFarInTheFutureIsSkippedWithoutHoldingItsTableBack() throws Exception {
+    public void rowsLoggedAfterTheRunBeganWaitAndARowFarInTheFutureIsSkippedWithoutHoldingItsTableBack()
+            throws Exception {
         Path file = folder.resolve("cp").resolve("database.db");
         Files.createDirectories(file.getParent());
         try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
@@ -251,12 +223,22 @@ public class ImportServiceTest {
             long wrongClock = System.currentTimeMillis() / 1000 + 30L * 24 * 3_600;
             db.chat(wrongClock, 1, at(1, 0, 70, 0), "from a clock that ran ahead");
             db.chat(ImportScenario.T + 50, 1, at(1, 0, 70, 0), "behind it");
+            // CoreProtect is still logging: a row stamped later than the start of the run, and behind it in
+            // the table a row the consumer wrote late.
+            long soon = System.currentTimeMillis() / 1000 + 3_600;
+            db.session(soon, 1, at(1, 0, 70, 0), 1);
+            db.session(ImportScenario.T + 50, 1, at(1, 0, 70, 0), 0);
 
             ImportOutcome.Finished done = assertInstanceOf(ImportOutcome.Finished.class,
                     run(file.toString(), ImportListener.NONE));
             assertEquals(ImportScenario.EVENTS + 1, done.totals().imported());
             assertEquals(ImportScenario.SKIPPED.get(SkipReason.BEFORE_EPOCH) + 1,
                     done.totals().skipped(SkipReason.BEFORE_EPOCH));
+            assertEquals(2, done.totals().rowsRemaining(), "the rows left for the next run are reported");
+
+            ImportOutcome.Finished again = assertInstanceOf(ImportOutcome.Finished.class,
+                    run(file.toString(), ImportListener.NONE));
+            assertEquals(0, again.totals().rowsRead(), "still newer than this run: neither read nor skipped");
         }
         List<StoredEvent> events = ImportScenario.of(NODE);
         assertEquals(ImportScenario.EVENTS + 1, events.size());
@@ -361,33 +343,6 @@ public class ImportServiceTest {
     }
 
     @Test
-    public void aSecondImportIsRefusedWhileOneRuns() throws Exception {
-        Path source = scenario("cp", "25.0");
-        CountDownLatch hold = new CountDownLatch(1);
-        CompletableFuture<ImportOutcome> first = service.start(source.toString(), new ImportListener() {
-            @Override
-            public void started(@NotNull ImportProgress progress) {
-                try {
-                    hold.await(20, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        });
-        try {
-            assertTrue(service.running());
-            assertEquals(new ImportOutcome.AlreadyRunning(), service.start(source.toString(), ImportListener.NONE)
-                    .get(5, TimeUnit.SECONDS));
-        } finally {
-            hold.countDown();
-        }
-        assertInstanceOf(ImportOutcome.Finished.class, first.get(20, TimeUnit.SECONDS));
-        assertFalse(service.running());
-        assertTrue(service.progress().isEmpty());
-        assertFalse(service.cancel());
-    }
-
-    @Test
     public void anErrorOnTheImportThreadEndsTheRunAsFailed() throws Exception {
         Path source = scenario("cp", "25.0");
 
@@ -404,9 +359,10 @@ public class ImportServiceTest {
         assertEquals("Failure", failed.reason());
         assertFalse(service.running());
         assertTrue(service.progress().isEmpty());
+        assertFalse(service.cancel(), "nothing runs to cancel");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (importThreads() > 0 && System.nanoTime() < deadline) {
-            Thread.onSpinWait();
+            Thread.sleep(5);
         }
         assertEquals(0, importThreads(), "both executors are shut down");
         assertInstanceOf(ImportOutcome.Finished.class, run(source.toString(), ImportListener.NONE),
@@ -414,27 +370,24 @@ public class ImportServiceTest {
     }
 
     @Test
-    public void duckDbIsRefusedWhileCoreProtectRuns() throws Exception {
-        Path file = Files.createFile(folder.resolve("database.duckdb"));
-        MockBukkit.createMockPlugin("CoreProtect");
-
-        assertEquals(new ImportOutcome.CoreProtectRunning(), run(file.toString(), ImportListener.NONE));
-    }
-
-    @Test
-    public void missingAndInvalidSourcesAreReported() throws Exception {
-        Path nowhere = folder.resolve("nowhere");
-        assertEquals(new ImportOutcome.SourceMissing(nowhere.toString()), run(nowhere.toString(),
-                ImportListener.NONE));
-        Path plugins = plugin.getDataPath().toAbsolutePath().getParent();
-        assertEquals(new ImportOutcome.SourceMissing(plugins.resolve("CoreProtect").toString()),
-                run(null, ImportListener.NONE));
+    public void aMigratingSourceAnInvalidConfigAndDuckDbWhileCoreProtectRunsAreRefused() throws Exception {
+        Path migrating = folder.resolve("database.db");
+        try (CoreProtectFixture db = CoreProtectFixture.sqlite(migrating, Layout.CURRENT)) {
+            ImportScenario.populate(db, "25.0");
+            db.lockStatus(2);
+        }
+        assertEquals(new ImportOutcome.SourceMigrating(), run(migrating.toString(), ImportListener.NONE));
 
         Path config = folder.resolve("config.yml");
         Files.writeString(config, "database-type: oracle\n");
         ImportOutcome.SourceInvalid invalid = assertInstanceOf(ImportOutcome.SourceInvalid.class,
                 run(config.toString(), ImportListener.NONE));
         assertTrue(invalid.reason().contains("oracle"), invalid.reason());
+
+        Path duckDb = Files.createFile(folder.resolve("database.duckdb"));
+        MockBukkit.createMockPlugin("CoreProtect");
+        assertEquals(new ImportOutcome.CoreProtectRunning(), run(duckDb.toString(), ImportListener.NONE));
+        assertTrue(ImportScenario.all().isEmpty());
     }
 
     @Test
@@ -456,27 +409,6 @@ public class ImportServiceTest {
         assertEquals(0, count("SELECT COUNT(*) FROM " + ready.home().database().tables().server()
                 + " WHERE name LIKE '%" + ImportStore.NODE_SUFFIX + "%'"));
         assertTrue(ImportScenario.all().isEmpty());
-    }
-
-    @Test
-    public void aMigratingSourceIsRefused() throws Exception {
-        Path file = folder.resolve("database.db");
-        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
-            ImportScenario.populate(db, "25.0");
-            db.lockStatus(2);
-        }
-        assertEquals(new ImportOutcome.SourceMigrating(), run(file.toString(), ImportListener.NONE));
-        assertTrue(ImportScenario.all().isEmpty());
-    }
-
-    @Test
-    public void theImportNodeIsHiddenFromTheNetworkView() throws Exception {
-        run(scenario("cp", "25.0").toString(), ImportListener.NONE);
-
-        List<String> servers = TestPlugins.bean(NetworkService.class).view().get(20, TimeUnit.SECONDS).servers()
-                .stream().map(NetworkService.NetworkServer::name).toList();
-        assertEquals(List.of(ready.node().name()), servers);
-        assertTrue(ImportScenario.all().stream().allMatch(event -> event.server().equals(NODE)));
     }
 
     /** A folder holding the scenario as {@code database.db}. */

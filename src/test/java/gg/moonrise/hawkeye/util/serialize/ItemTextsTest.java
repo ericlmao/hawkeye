@@ -70,6 +70,19 @@ public class ItemTextsTest {
         assertTrue(new ItemSearch(Set.of(), Set.of("stolen")).matches(ItemTexts.of(shulker)));
         assertFalse(new ItemSearch(Set.of("loot"), Set.of("stolen")).matches(ItemTexts.of(shulker)),
                 "name and lore must be on one item");
+
+        // A crafted item nested past MAX_DEPTH stops the scan instead of recursing on: its innermost name is never
+        // read (the guard against hostile payloads in searches and the text index).
+        NbtTag.NbtCompound inner = compound("id", str("minecraft:diamond"), "count", new NbtTag.NbtInt(1),
+                "components", compound("minecraft:custom_name", str("Deepest")));
+        for (int level = 0; level < ItemTexts.MAX_DEPTH; level++) {
+            inner = compound("id", str("minecraft:shulker_box"), "count", new NbtTag.NbtInt(1), "components",
+                    compound("minecraft:container", list(NbtTag.COMPOUND,
+                            compound("slot", new NbtTag.NbtInt(0), "item", inner))));
+        }
+        byte[] deep = item("minecraft:shulker_box", compound("minecraft:container", list(NbtTag.COMPOUND,
+                compound("slot", new NbtTag.NbtInt(0), "item", inner))));
+        assertFalse(new ItemSearch(Set.of("deepest"), Set.of()).matches(ItemTexts.of(deep)));
     }
 
     @Test

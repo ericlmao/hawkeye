@@ -19,7 +19,7 @@ public class SourceDialectTest {
             "default", "default", "pw", "co_", true);
 
     @Test
-    public void urlsAndQuotingPerEngine() {
+    public void urlsQuotingAndPrefixesPerEngine() {
         assertEquals("jdbc:mariadb://db:3306/mc", SourceDialect.MYSQL.url(MYSQL));
         assertEquals("jdbc:clickhouse:https://[::1]:8443/default", SourceDialect.CLICKHOUSE.url(CLICKHOUSE));
         Path file = Path.of("/srv/plugins/CoreProtect/database.duckdb");
@@ -30,6 +30,14 @@ public class SourceDialectTest {
         assertThrows(IllegalArgumentException.class, () -> SourceDialect.MYSQL.quote("a`b"));
         assertEquals("rowid", SourceDialect.DUCKDB.order().key());
         assertEquals("time", SourceDialect.CLICKHOUSE.order().key());
+
+        // prefixes are CoreProtect identifiers
+        assertTrue(SourceDialect.validPrefix("co_"));
+        assertTrue(SourceDialect.validPrefix("_Server2_"));
+        assertFalse(SourceDialect.validPrefix(""));
+        assertFalse(SourceDialect.validPrefix("2co"));
+        assertFalse(SourceDialect.validPrefix("co-"));
+        assertFalse(SourceDialect.validPrefix("co_`"));
     }
 
     @Test
@@ -50,13 +58,4 @@ public class SourceDialectTest {
         assertEquals(0, mode & 6, "neither SQLITE_OPEN_READWRITE nor SQLITE_OPEN_CREATE");
     }
 
-    @Test
-    public void prefixesAreCoreProtectIdentifiers() {
-        assertTrue(SourceDialect.validPrefix("co_"));
-        assertTrue(SourceDialect.validPrefix("_Server2_"));
-        assertFalse(SourceDialect.validPrefix(""));
-        assertFalse(SourceDialect.validPrefix("2co"));
-        assertFalse(SourceDialect.validPrefix("co-"));
-        assertFalse(SourceDialect.validPrefix("co_`"));
-    }
 }

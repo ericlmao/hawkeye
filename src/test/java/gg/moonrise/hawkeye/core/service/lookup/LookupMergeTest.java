@@ -30,17 +30,11 @@ public class LookupMergeTest {
         assertTrue(page.hasMore());
         assertEquals(page.events().getLast().id(), page.nextCursor());
         assertTrue(page.warnings().isEmpty());
-    }
 
-    @Test
-    public void theExtraRowDecidesWhetherMoreFollow() {
-        List<ShardResult<List<StoredEvent>>> results = List.of(
-                new ShardResult.Read<>("home", List.of(event(4, 1), event(5, 1))));
-
-        LookupOutcome.Page page = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(results, 2));
-
-        assertEquals(2, page.events().size());
-        assertFalse(page.hasMore());
+        LookupOutcome.Page exact = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(List.of(
+                new ShardResult.Read<>("home", List.of(event(4, 1), event(5, 1)))), 2));
+        assertEquals(2, exact.events().size());
+        assertFalse(exact.hasMore(), "the extra row decides whether more follow");
     }
 
     @Test
@@ -64,13 +58,10 @@ public class LookupMergeTest {
         LookupOutcome.Failed several = assertInstanceOf(LookupOutcome.Failed.class, LookupMerge.count(List.of(
                 new ShardResult.Unreadable<>("home", "a"), new ShardResult.Unreadable<>("east", "b"))));
         assertEquals("home: a; east: b", several.reason());
-    }
 
-    @Test
-    public void noTargetsIsAnEmptyResult() {
-        LookupOutcome.Page page = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(List.of(), 8));
-        assertTrue(page.events().isEmpty());
-        assertEquals(0, page.nextCursor());
+        LookupOutcome.Page none = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(List.of(), 8));
+        assertTrue(none.events().isEmpty(), "no targets is an empty result, not a failure");
+        assertEquals(0, none.nextCursor());
         assertEquals(new LookupOutcome.Count(0, true, List.of()), LookupMerge.count(List.of()));
     }
 
@@ -83,15 +74,12 @@ public class LookupMergeTest {
         assertEquals(42, count.total());
         assertTrue(count.exact());
         assertEquals(List.of(new LookupWarning("west", "timeout")), count.warnings());
-    }
 
-    @Test
-    public void aTotalIsExactOnlyWhenEveryShardsCountIs() {
-        LookupOutcome.Count count = assertInstanceOf(LookupOutcome.Count.class, LookupMerge.count(List.of(
+        LookupOutcome.Count bound = assertInstanceOf(LookupOutcome.Count.class, LookupMerge.count(List.of(
                 new ShardResult.Read<>("home", EventCount.of(12)), new ShardResult.Read<>("east",
                         EventCount.atLeast(30)))));
 
-        assertEquals(new LookupOutcome.Count(42, false, List.of()), count);
+        assertEquals(new LookupOutcome.Count(42, false, List.of()), bound, "exact only when every shard's count is");
     }
 
     /** An event {@code age} seconds old, recorded by {@code node}. */

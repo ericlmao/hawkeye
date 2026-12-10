@@ -74,6 +74,13 @@ public final class BlockRecheck {
      * @param onChange  called for each block whose state differs then
      */
     public void afterTick(@NotNull List<Snapshot> snapshots, @NotNull Change onChange) {
+        if (snapshots.isEmpty()) {
+            return;
+        }
+        if (inOneChunk(snapshots)) {
+            schedule(snapshots, onChange);
+            return;
+        }
         Map<Long, List<Snapshot>> byChunk = new LinkedHashMap<>();
         for (Snapshot snapshot : snapshots) {
             Block block = snapshot.block();
@@ -81,15 +88,33 @@ public final class BlockRecheck {
             byChunk.computeIfAbsent(chunk, key -> new ArrayList<>()).add(snapshot);
         }
         for (List<Snapshot> chunk : byChunk.values()) {
-            Block first = chunk.getFirst().block();
-            threads.runAtChunk(first.getWorld(), first.getX() >> 4, first.getZ() >> 4, () -> {
-                for (Snapshot snapshot : chunk) {
-                    BlockData after = snapshot.block().getBlockData();
-                    if (!after.equals(snapshot.before())) {
-                        onChange.changed(snapshot.block(), snapshot.before(), after);
-                    }
-                }
-            });
+            schedule(chunk, onChange);
         }
+    }
+
+    private static boolean inOneChunk(@NotNull List<Snapshot> snapshots) {
+        Block first = snapshots.getFirst().block();
+        int chunkX = first.getX() >> 4;
+        int chunkZ = first.getZ() >> 4;
+        for (int index = 1; index < snapshots.size(); index++) {
+            Block block = snapshots.get(index).block();
+            if (block.getX() >> 4 != chunkX || block.getZ() >> 4 != chunkZ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Reads one chunk's blocks again on the chunk's thread. */
+    private void schedule(@NotNull List<Snapshot> chunk, @NotNull Change onChange) {
+        Block first = chunk.getFirst().block();
+        threads.runAtChunk(first.getWorld(), first.getX() >> 4, first.getZ() >> 4, () -> {
+            for (Snapshot snapshot : chunk) {
+                BlockData after = snapshot.block().getBlockData();
+                if (!after.equals(snapshot.before())) {
+                    onChange.changed(snapshot.block(), snapshot.before(), after);
+                }
+            }
+        });
     }
 }

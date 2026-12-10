@@ -43,44 +43,34 @@ public class PortalListenerTest {
     }
 
     @Test
-    public void aPortalLitByAPlayerIsPlacedByThePlayerAndItsFrameIsSkipped() {
+    public void aPortalIsPlacedByItsPlayerElseThePortalSkippingTheFrameClearingTheWayAndFollowingTheNaturalSwitch() {
         PlayerMock player = server.addPlayer("Alex");
         Block frame = block(0, Material.OBSIDIAN);
         Block inside = block(1, Material.AIR);
         create(player, PortalCreateEvent.CreateReason.FIRE, state(frame, Material.OBSIDIAN),
                 state(inside, Material.NETHER_PORTAL));
-
-        StoredEvent event = Recorded.only(Action.BLOCK_PLACE);
+        StoredEvent event = Recorded.onlyAt(1, Action.BLOCK_PLACE);
         assertEquals("Alex", event.actor().name());
         assertTrue(event.subject().startsWith("minecraft:nether_portal"), event.subject());
-        assertEquals(1, event.x());
         assertEquals(1, Recorded.events(BLOCK_ACTIONS).size(), "the unchanged frame is not recorded");
-    }
 
-    @Test
-    public void aPortalWithoutAPlayerIsThePortalAndClearsWhatWasInTheWay() {
-        Block stone = block(0, Material.STONE);
-        Block air = block(1, Material.AIR);
+        Block stone = block(10, Material.STONE);
+        Block air = block(11, Material.AIR);
         create(null, PortalCreateEvent.CreateReason.NETHER_PAIR, state(stone, Material.OBSIDIAN),
-                state(air, Material.NETHER_PORTAL), state(block(2, Material.DIRT), Material.AIR));
+                state(air, Material.NETHER_PORTAL), state(block(12, Material.DIRT), Material.AIR));
+        StoredEvent framed = Recorded.onlyAt(10, Action.BLOCK_CHANGE);
+        assertEquals("minecraft:obsidian", framed.subject());
+        StoredEvent cleared = Recorded.onlyAt(12, Action.BLOCK_BREAK);
+        assertEquals("minecraft:dirt", cleared.subject());
+        for (StoredEvent paired : List.of(framed, Recorded.onlyAt(11, Action.BLOCK_PLACE), cleared)) {
+            assertEquals("#portal", paired.actor().name());
+        }
 
-        List<StoredEvent> events = Recorded.events(BLOCK_ACTIONS);
-        assertEquals(3, events.size());
-        assertTrue(events.stream().allMatch(event -> event.actor().name().equals("#portal")));
-        assertEquals(Action.BLOCK_CHANGE, events.get(0).action());
-        assertEquals("minecraft:obsidian", events.get(0).subject());
-        assertEquals(Action.BLOCK_PLACE, events.get(1).action());
-        assertEquals(Action.BLOCK_BREAK, events.get(2).action());
-        assertEquals("minecraft:dirt", events.get(2).subject());
-    }
-
-    @Test
-    public void aNaturalPortalFollowsTheNaturalSwitch() {
         TestPlugins.writeConfig(plugin, "logging:\n  natural: false\n");
         TestPlugins.reload();
-        create(null, PortalCreateEvent.CreateReason.NETHER_PAIR, state(block(1, Material.AIR), Material.NETHER_PORTAL));
-
-        assertTrue(Recorded.events(BLOCK_ACTIONS).isEmpty());
+        create(null, PortalCreateEvent.CreateReason.NETHER_PAIR,
+                state(block(21, Material.AIR), Material.NETHER_PORTAL));
+        assertTrue(Recorded.at(21, BLOCK_ACTIONS).isEmpty(), "a natural portal follows the natural switch");
     }
 
     private void create(Entity entity, PortalCreateEvent.CreateReason reason, BlockState... states) {

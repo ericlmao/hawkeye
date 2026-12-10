@@ -9,12 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.core.repository.archive.CountingSegmentRepository;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.index.SegmentIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.TextIndexRepository;
+import gg.moonrise.hawkeye.core.sql.SqliteFiles;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
@@ -41,6 +43,7 @@ import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.nbt.NbtTag;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -57,6 +60,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -80,6 +84,9 @@ public class TextIndexTest {
             "Lucky Rod", "Old Map");
 
     @TempDir
+    private static Path template;
+
+    @TempDir
     private Path folder;
 
     private SqliteHarness harness;
@@ -90,36 +97,53 @@ public class TextIndexTest {
     private SegmentIndex index;
     private CountingSegmentRepository segments;
 
+    /** Packs the fixture once; every test starts from a copy of it. */
+    @BeforeAll
+    public static void packOnce() throws SQLException {
+        try (SqliteHarness packing = SqliteHarness.open(template.resolve("archived"));
+                SqliteHarness hotOnly = SqliteHarness.open(template.resolve("reference"))) {
+            Archive packer = Archives.create(new SegmentRepository(), 2, 4);
+            EventStore packingStore = new EventStore(new EventRepository(), resolver(), packer);
+            EventStore hotStore = new EventStore(new EventRepository(), resolver(), Archives.create());
+            ServerNode node = packing.register("survival", "survival");
+            ServerNode hotNode = hotOnly.register("survival", "survival");
+            Random random = new Random(29);
+            List<PendingEvent> events = new ArrayList<>();
+            for (int i = 0; i < EVENTS; i++) {
+                events.add(event(random, i, T0 + i * STEP));
+            }
+            hotStore.write(hotOnly.shard(), hotNode, "survival", events);
+            packingStore.write(packing.shard(), node, "survival", events);
+            int packed = 0;
+            int pass;
+            while ((pass = packer.compact(packing.shard(), SEGMENTS_OF_50, END + 3 * 3_600_000L)) > 0) {
+                packed += pass;
+            }
+            assertEquals(EVENTS, packed);
+            List<PendingEvent> hot = List.of(itemEvent(END + 10_000, "world", named("§6Excalibur", List.of())),
+                    itemEvent(END + 20_000, "world", named("Iron Sword", List.of("Soulbound"))));
+            hotStore.write(hotOnly.shard(), hotNode, "survival", hot);
+            packingStore.write(packing.shard(), node, "survival", hot);
+        }
+    }
+
     @BeforeEach
-    public void setUp() throws SQLException {
+    public void setUp() throws IOException, SQLException {
+        SqliteFiles.copy(template.resolve("archived"), folder.resolve("archived"));
+        SqliteFiles.copy(template.resolve("reference"), folder.resolve("reference"));
         harness = SqliteHarness.open(folder.resolve("archived"));
         reference = SqliteHarness.open(folder.resolve("reference"));
+        referenceStore = new EventStore(new EventRepository(), resolver(), Archives.create());
+        freshReaders();
+    }
+
+    /** A new archive over the same database, with empty caches and counters: what a separate test starts with. */
+    private void freshReaders() {
         segments = new CountingSegmentRepository();
         SegmentCache cache = new SegmentCache();
         index = Archives.index(segments, cache, 2, 4);
         archive = new Archive(new EventRepository(), segments, cache, index);
         store = new EventStore(new EventRepository(), resolver(), archive);
-        referenceStore = new EventStore(new EventRepository(), resolver(), Archives.create());
-        ServerNode node = harness.register("survival", "survival");
-        ServerNode referenceNode = reference.register("survival", "survival");
-        Random random = new Random(29);
-        List<PendingEvent> events = new ArrayList<>();
-        for (int i = 0; i < EVENTS; i++) {
-            events.add(event(random, i, T0 + i * STEP));
-        }
-        referenceStore.write(reference.shard(), referenceNode, "survival", events);
-        store.write(harness.shard(), node, "survival", events);
-        int packed = 0;
-        int pass;
-        while ((pass = archive.compact(harness.shard(), SEGMENTS_OF_50, END + 3 * 3_600_000L)) > 0) {
-            packed += pass;
-        }
-        assertEquals(EVENTS, packed);
-        List<PendingEvent> hot = List.of(itemEvent(END + 10_000, "world", named("§6Excalibur", List.of())),
-                itemEvent(END + 20_000, "world", named("Iron Sword", List.of("Soulbound"))));
-        referenceStore.write(reference.shard(), referenceNode, "survival", hot);
-        store.write(harness.shard(), node, "survival", hot);
-        segments.takeBodyReads();
     }
 
     @AfterEach
@@ -129,7 +153,14 @@ public class TextIndexTest {
     }
 
     @Test
-    public void aRareNameReadsOnlyTheSegmentsHoldingIt() throws SQLException {
+    public void searchesReadOnlyTheSegmentsHoldingTheirItems() throws SQLException {
+        aRareNameReadsOnlyTheSegmentsHoldingIt();
+        loreInsideAShulkerBoxIsFoundAndNamesAndLoreMustShareAnItem();
+        commonShortAndCombinedSearchesMatchTheReference();
+    }
+
+    /** "Excalibur" is in two of 80 segments and one hot event: only those two segments are read. */
+    private void aRareNameReadsOnlyTheSegmentsHoldingIt() throws SQLException {
         assertEquals(80, archive.totals(harness.shard()).segments());
         LookupQuery query = search(Set.of("excalibur"), Set.of());
         List<Long> expected = pages(referenceStore, reference, query, true);
@@ -142,8 +173,9 @@ public class TextIndexTest {
         assertEquals(expected, pages(store, harness, search(Set.of("CALIB"), Set.of()), true), "any part, any case");
     }
 
-    @Test
-    public void loreInsideAShulkerBoxIsFoundAndNamesAndLoreMustShareAnItem() throws SQLException {
+    /** Lore inside a shulker box is found, and a name and a lore line must be on one item. */
+    private void loreInsideAShulkerBoxIsFoundAndNamesAndLoreMustShareAnItem() throws SQLException {
+        freshReaders();
         LookupQuery lore = search(Set.of(), Set.of("herobrine"));
         List<Long> expected = pages(referenceStore, reference, lore, true);
         assertEquals(1, expected.size());
@@ -156,8 +188,9 @@ public class TextIndexTest {
                 "a name is not lore");
     }
 
-    @Test
-    public void commonShortAndCombinedSearchesMatchTheReference() throws SQLException {
+    /** Short needles are not narrowed, and a name narrows an area or a lore search further. */
+    private void commonShortAndCombinedSearchesMatchTheReference() throws SQLException {
+        freshReaders();
         assertTrue(plan(search(Set.of("ex"), Set.of())).isEmpty(), "a needle under three characters is not narrowed");
         assertSearchesMatchReference("packed");
         LookupQuery both = search(Set.of("iron sword"), Set.of("soulbound"));

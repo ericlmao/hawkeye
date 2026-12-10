@@ -15,19 +15,16 @@ import org.junit.jupiter.api.Test;
 public class ItemSummaryTest {
 
     @Test
-    public void readsTheMaterialAndCountOfRawAndGzipItemNbt() {
+    public void readsTheMaterialAndCountOfRawAndGzipItemNbtAndAMissingCountIsOne() {
         byte[] raw = item("minecraft:diamond", 12);
         assertEquals(Optional.of(new ItemSummary("minecraft:diamond", 12)), ItemSummary.of(raw));
         assertEquals(Optional.of(new ItemSummary("minecraft:diamond", 12)), ItemSummary.of(NbtGzip.gzip(raw)));
-    }
 
-    @Test
-    public void aMissingCountIsOne() {
         Map<String, NbtTag> values = new LinkedHashMap<>();
         values.put("id", new NbtTag.NbtString("minecraft:elytra"));
         values.put("DataVersion", new NbtTag.NbtInt(4800));
         byte[] bytes = new NbtRoot("", new NbtTag.NbtCompound(values)).write();
-        assertEquals(Optional.of(new ItemSummary("minecraft:elytra", 1)), ItemSummary.of(bytes));
+        assertEquals(Optional.of(new ItemSummary("minecraft:elytra", 1)), ItemSummary.of(bytes), "a missing count");
     }
 
     @Test

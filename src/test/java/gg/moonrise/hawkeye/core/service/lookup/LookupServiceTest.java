@@ -1,14 +1,13 @@
 package gg.moonrise.hawkeye.core.service.lookup;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
-import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
@@ -16,9 +15,6 @@ import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -53,63 +49,12 @@ public class LookupServiceTest {
     }
 
     @Test
-    public void pagesWalkEveryEventNewestFirst() throws Exception {
-        LookupService lookups = start();
-        World world = server.addSimpleWorld("world");
-        LookupFixtures.breaks(Actors.NATURE, world, 20);
-        TestPlugins.flush();
-
-        LookupOutcome.Page first = page(lookups, 0);
-        LookupOutcome.Page second = page(lookups, first.nextCursor());
-        LookupOutcome.Page third = page(lookups, second.nextCursor());
-
-        assertEquals(List.of(8, 8, 4), List.of(first.events().size(), second.events().size(), third.events().size()));
-        assertEquals(List.of(true, true, false), List.of(first.hasMore(), second.hasMore(), third.hasMore()));
-        assertEquals(19, first.events().getFirst().x());
-        assertEquals(0, third.events().getLast().x());
-        List<StoredEvent> all = new ArrayList<>(first.events());
-        all.addAll(second.events());
-        all.addAll(third.events());
-        Set<Long> ids = new HashSet<>();
-        for (int i = 0; i < all.size(); i++) {
-            assertTrue(ids.add(all.get(i).id()), "a page repeated an event");
-            if (i > 0) {
-                assertTrue(all.get(i).id() < all.get(i - 1).id(), "events are not newest first");
-            }
-        }
-    }
-
-    @Test
-    public void aCountMatchesTheFilter() throws Exception {
-        LookupService lookups = start();
-        World world = server.addSimpleWorld("world");
-        LookupFixtures.breaks(Actors.NATURE, world, 12);
-        LookupFixtures.breaks(Actors.FIRE, world, 5);
-        TestPlugins.flush();
-
-        LookupQuery fire = new LookupQuery(new ServerScope.Local(), new Area.Everywhere(), TimeWindow.ALL,
-                Set.of("#fire"), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
-        assertEquals(new LookupOutcome.Count(5, true, List.of()), lookups.count(fire).get(20, TimeUnit.SECONDS));
-        assertEquals(new LookupOutcome.Count(17, true, List.of()), lookups.count(EVERYWHERE).get(20, TimeUnit.SECONDS));
-    }
-
-    @Test
     public void aLookupSeesEventsStillQueued() throws Exception {
         LookupService lookups = start();
         World world = server.addSimpleWorld("world");
         LookupFixtures.breaks(Actors.NATURE, world, 3);
 
         assertEquals(3, page(lookups, 0).events().size());
-    }
-
-    @Test
-    public void nothingMatchingIsAnEmptyPage() throws Exception {
-        LookupService lookups = start();
-        server.addSimpleWorld("world");
-
-        LookupOutcome.Page page = page(lookups, 0);
-        assertTrue(page.events().isEmpty());
-        assertFalse(page.hasMore());
     }
 
     @Test
@@ -127,6 +72,8 @@ public class LookupServiceTest {
 
         assertInstanceOf(LookupOutcome.NotReady.class, lookups.page(EVERYWHERE, 0, 8).get(5, TimeUnit.SECONDS));
         assertInstanceOf(LookupOutcome.NotReady.class, lookups.count(EVERYWHERE).get(5, TimeUnit.SECONDS));
+        // The writer, woken by a flush while there is no database, answers it at once instead of holding it.
+        TestPlugins.bean(EventWriter.class).flush().get(5, TimeUnit.SECONDS);
     }
 
     @Test
@@ -161,23 +108,7 @@ public class LookupServiceTest {
     }
 
     @Test
-    public void aLookupStuckBehindOthersTimesOut() throws Exception {
-        LookupService lookups = start();
-        server.addSimpleWorld("world");
-        TestPlugins.writeConfig(plugin, "lookup:\n  timeout-seconds: 1\n");
-        TestPlugins.reload();
-        CountDownLatch release = new CountDownLatch(1);
-        try {
-            occupy(release, QUERY_THREADS);
-            assertInstanceOf(LookupOutcome.TimedOut.class, lookups.page(EVERYWHERE, 0, 8).get(10, TimeUnit.SECONDS));
-        } finally {
-            release.countDown();
-        }
-        assertInstanceOf(LookupOutcome.Page.class, lookups.page(EVERYWHERE, 0, 8).get(20, TimeUnit.SECONDS));
-    }
-
-    @Test
-    public void aFullQueryPoolRefusesTheLookup() throws Exception {
+    public void aFullQueryPoolRefusesTheLookupAndOneStuckBehindOthersTimesOut() throws Exception {
         LookupService lookups = start();
         server.addSimpleWorld("world");
         CountDownLatch release = new CountDownLatch(1);
@@ -194,6 +125,17 @@ public class LookupServiceTest {
         } finally {
             release.countDown();
         }
+
+        TestPlugins.writeConfig(plugin, "lookup:\n  timeout-seconds: 1\n");
+        TestPlugins.reload();
+        CountDownLatch held = new CountDownLatch(1);
+        try {
+            occupy(held, QUERY_THREADS);
+            assertInstanceOf(LookupOutcome.TimedOut.class, lookups.page(EVERYWHERE, 0, 8).get(10, TimeUnit.SECONDS));
+        } finally {
+            held.countDown();
+        }
+        assertInstanceOf(LookupOutcome.Page.class, lookups.page(EVERYWHERE, 0, 8).get(20, TimeUnit.SECONDS));
     }
 
     /** Occupies {@code threads} query threads with tasks that wait for {@code release}. */

@@ -60,53 +60,38 @@ public class BuiltEntitySpawnListenerTest {
     }
 
     @Test
-    public void aBuiltIronGolemIsSpawnedByThePlayerWhoPlacedItsHead() {
+    public void aBuiltEntityIsSpawnedByThePlayerWhoPlacedItsHeadInThePatternElseByItsTypeUnlessSwitchedOff() {
         placePumpkin(world.getBlockAt(11, 66, 10));
         IronGolem golem = world.spawn(new Location(world, 11.5, 64.05, 10.5), IronGolem.class);
-
         listener.onSpawn(new CreatureSpawnEvent(golem, SpawnReason.BUILD_IRONGOLEM));
-
-        StoredEvent spawned = Recorded.only(Action.ENTITY_SPAWN);
+        StoredEvent spawned = Recorded.onlyAt(11, Action.ENTITY_SPAWN);
         assertEquals("Alex", spawned.actor().name());
         assertEquals("minecraft:iron_golem", spawned.subject());
         assertEquals(new Payload.EntityRef(golem.getUniqueId()), spawned.payload().orElseThrow());
         assertEquals(Actors.of(alex), Actors.taggedCause(golem).orElseThrow());
         assertTrue(Recorded.events(Action.BLOCK_BREAK).isEmpty(), "the spawn event names no pattern blocks");
-    }
 
-    @Test
-    public void aBuiltEntityNobodyIsRememberedForIsSpawnedByItsType() {
         Wither wither = world.spawn(new Location(world, 21.5, 64.55, 20.5), Wither.class);
-
         listener.onSpawn(new CreatureSpawnEvent(wither, SpawnReason.BUILD_WITHER));
-
-        assertEquals("#wither", Recorded.only(Action.ENTITY_SPAWN).actor().name());
+        assertEquals("#wither", Recorded.onlyAt(21, Action.ENTITY_SPAWN).actor().name());
         assertTrue(Actors.taggedCause(wither).isEmpty());
-    }
 
-    @Test
-    public void aBuilderFurtherAwayThanThePatternOrAnotherSpawnReasonIsNotUsed() {
-        placePumpkin(world.getBlockAt(11, 68, 10));
-        IronGolem golem = world.spawn(new Location(world, 11.5, 64.05, 10.5), IronGolem.class);
-        IronGolem natural = world.spawn(new Location(world, 30.5, 64.05, 30.5), IronGolem.class);
-
-        listener.onSpawn(new CreatureSpawnEvent(golem, SpawnReason.BUILD_IRONGOLEM));
+        placePumpkin(world.getBlockAt(41, 68, 40));
+        IronGolem farther = world.spawn(new Location(world, 41.5, 64.05, 40.5), IronGolem.class);
+        IronGolem natural = world.spawn(new Location(world, 60.5, 64.05, 60.5), IronGolem.class);
+        listener.onSpawn(new CreatureSpawnEvent(farther, SpawnReason.BUILD_IRONGOLEM));
         listener.onSpawn(new CreatureSpawnEvent(natural, SpawnReason.VILLAGE_DEFENSE));
+        assertEquals("#iron_golem", Recorded.onlyAt(41, Action.ENTITY_SPAWN).actor().name(),
+                "a builder further away than the pattern");
+        assertTrue(Recorded.at(60, Action.ENTITY_SPAWN).isEmpty(), "another spawn reason");
 
-        assertEquals("#iron_golem", Recorded.only(Action.ENTITY_SPAWN).actor().name());
-    }
-
-    @Test
-    public void aDisabledCategoryRecordsAndTagsNothing() {
         TestPlugins.writeConfig(plugin, "logging:\n  entities: false\n");
         TestPlugins.reload();
-        placePumpkin(world.getBlockAt(11, 66, 10));
-        IronGolem golem = world.spawn(new Location(world, 11.5, 64.05, 10.5), IronGolem.class);
-
-        listener.onSpawn(new CreatureSpawnEvent(golem, SpawnReason.BUILD_IRONGOLEM));
-
-        assertTrue(Recorded.events(Action.ENTITY_SPAWN).isEmpty());
-        assertTrue(Actors.taggedCause(golem).isEmpty());
+        placePumpkin(world.getBlockAt(81, 66, 80));
+        IronGolem off = world.spawn(new Location(world, 81.5, 64.05, 80.5), IronGolem.class);
+        listener.onSpawn(new CreatureSpawnEvent(off, SpawnReason.BUILD_IRONGOLEM));
+        assertTrue(Recorded.at(81, Action.ENTITY_SPAWN).isEmpty());
+        assertTrue(Actors.taggedCause(off).isEmpty());
     }
 
     private void placePumpkin(Block block) {

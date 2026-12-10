@@ -37,22 +37,27 @@ public class InventoryDiffTest {
         assertEquals(-10, deltas.get(0).amount());
         assertEquals(Material.DIAMOND, deltas.get(1).item().getType());
         assertEquals(3, deltas.get(1).amount());
+
+        ItemStack[] split = {new ItemStack(Material.STONE, 5), new ItemStack(Material.STONE, 5)};
+        ItemStack[] joined = {new ItemStack(Material.STONE, 64), new ItemStack(Material.STONE, 1)};
+        List<InventoryDiff.Delta> net = InventoryDiff.diff(split, joined);
+        assertEquals(1, net.size(), "only the net count of similar items");
+        assertEquals(55, net.getFirst().amount());
     }
 
     @Test
-    public void movingOrSplittingAStackChangesNothing() {
+    public void movingOrSplittingAStackChangesNothingAndACopyIsDetached() {
         ItemStack[] before = {new ItemStack(Material.STONE, 64), null, null};
         ItemStack[] after = {null, new ItemStack(Material.STONE, 32), new ItemStack(Material.STONE, 32)};
         assertTrue(InventoryDiff.diff(before, after).isEmpty());
-    }
 
-    @Test
-    public void onlyTheNetCountOfSimilarItemsIsReported() {
-        ItemStack[] before = {new ItemStack(Material.STONE, 5), new ItemStack(Material.STONE, 5)};
-        ItemStack[] after = {new ItemStack(Material.STONE, 64), new ItemStack(Material.STONE, 1)};
-        List<InventoryDiff.Delta> deltas = InventoryDiff.diff(before, after);
-        assertEquals(1, deltas.size());
-        assertEquals(55, deltas.getFirst().amount());
+        ItemStack live = new ItemStack(Material.STONE, 5);
+        ItemStack[] copy = InventoryDiff.copy(new ItemStack[] {live, new ItemStack(Material.AIR), null});
+        live.setAmount(1);
+        assertNotSame(live, copy[0]);
+        assertEquals(5, copy[0].getAmount());
+        assertNull(copy[1]);
+        assertNull(copy[2]);
     }
 
     @Test
@@ -68,16 +73,5 @@ public class InventoryDiffTest {
         assertEquals(-1, deltas.get(0).amount());
         assertEquals(1, deltas.get(1).amount());
         assertTrue(deltas.get(1).item().hasItemMeta());
-    }
-
-    @Test
-    public void aCopyIsDetachedFromTheLiveStacks() {
-        ItemStack live = new ItemStack(Material.STONE, 5);
-        ItemStack[] copy = InventoryDiff.copy(new ItemStack[] {live, new ItemStack(Material.AIR), null});
-        live.setAmount(1);
-        assertNotSame(live, copy[0]);
-        assertEquals(5, copy[0].getAmount());
-        assertNull(copy[1]);
-        assertNull(copy[2]);
     }
 }

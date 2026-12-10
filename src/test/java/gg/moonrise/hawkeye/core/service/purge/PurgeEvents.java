@@ -16,6 +16,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jetbrains.annotations.NotNull;
@@ -51,14 +52,16 @@ public final class PurgeEvents {
     }
 
     /**
-     * Counts the events of a world (or all worlds).
+     * Counts the block breaks of a world (or all worlds): the events {@link #write} makes. The test player's own
+     * join and teleport events reach the store whenever the writer flushes, so they are left out.
      *
      * @param area where
      * @return the count
      * @throws SQLException when reading fails
      */
     public static long count(@NotNull Area area) throws SQLException {
-        return TestPlugins.bean(EventStore.class).count(TestPlugins.awaitStorage().home(), LookupQuery.at(area),
+        LookupQuery breaks = LookupQuery.at(area).withActions(Set.of(Action.BLOCK_BREAK));
+        return TestPlugins.bean(EventStore.class).count(TestPlugins.awaitStorage().home(), breaks,
                 new ShardScope.All());
     }
 }

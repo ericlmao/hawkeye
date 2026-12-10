@@ -44,13 +44,10 @@ public class RedactedErrorsTest {
         String printed = printed(safe) + printed(safe.getNextException());
         assertFalse(printed.contains("alex") || printed.contains("hunter2"), printed);
         assertFalse(RedactedErrors.reveals(safe, REDACTOR));
-    }
 
-    @Test
-    public void aRevealingRuntimeExceptionBecomesAnSqlException() {
-        Throwable safe = RedactedErrors.safe(new IllegalArgumentException("user alex"), REDACTOR);
-        assertInstanceOf(SQLException.class, safe);
-        assertEquals("java.lang.IllegalArgumentException: user " + Redactor.MASK, safe.getMessage());
+        Throwable runtime = RedactedErrors.safe(new IllegalArgumentException("user alex"), REDACTOR);
+        assertInstanceOf(SQLException.class, runtime, "a revealing runtime exception becomes an SQLException");
+        assertEquals("java.lang.IllegalArgumentException: user " + Redactor.MASK, runtime.getMessage());
     }
 
     @Test

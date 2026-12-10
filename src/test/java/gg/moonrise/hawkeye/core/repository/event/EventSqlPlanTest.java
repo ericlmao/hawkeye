@@ -45,7 +45,25 @@ public class EventSqlPlanTest {
     }
 
     @Test
-    public void anAreaIsIndexRangeScansOnWorldAndPosition() throws SQLException {
+    public void hotLookupsUseTheIndexTheyAreBuiltFor() throws SQLException {
+        anAreaIsIndexRangeScansOnWorldAndPosition();
+        aSingleBlockIsOneIndexSeek();
+        wholeWorldsScanThePrimaryKeyNewestFirst();
+        anActorUsesTheActorIndex();
+    }
+
+    @Test
+    public void archiveAndSegmentIndexReadsSeekTheirIndexesWithoutSorting() throws SQLException {
+        archiveCandidatesWalkTheLastIdIndexAndSeekTheirFlags();
+        aLaterPageOfArchiveCandidatesSeeksToWhereThePreviousOneEnded();
+        aWalkOfTheNewestIdRangesIsAnsweredFromTheIndexInItsOrder();
+        placeIndexRowsAreReadByPrimaryKey();
+        actorIndexRowsAreReadByPrimaryKeyAndTrimmedByNewest();
+        plannedSegmentsAreReadByPrimaryKeyRanges();
+        theIdRangesOfEverySegmentComeFromTheIndexAlone();
+    }
+
+    private void anAreaIsIndexRangeScansOnWorldAndPosition() throws SQLException {
         List<EventFilter.WorldRange> ranges = new ArrayList<>();
         for (BlockPositions.Range range : BlockPositions.blockRanges(-20, -20, 20, 20)) {
             ranges.add(new EventFilter.WorldRange(1, range.from(), range.to(), 3, 12));
@@ -54,29 +72,25 @@ public class EventSqlPlanTest {
         assertTrue(plan.contains("USING INDEX hawkeye_event_pos (world=? AND pos>? AND pos<?)"), plan);
     }
 
-    @Test
-    public void aSingleBlockIsOneIndexSeek() throws SQLException {
+    private void aSingleBlockIsOneIndexSeek() throws SQLException {
         long position = BlockPositions.pack(1, 2, 3);
         String plan = plan(filter(Set.of(), List.of(EventFilter.WorldRange.of(1, position, position)),
                 EventFilter.Bounds.NONE, Set.of()));
         assertTrue(plan.contains("USING INDEX hawkeye_event_pos (world=? AND pos=?"), plan);
     }
 
-    @Test
-    public void wholeWorldsScanThePrimaryKeyNewestFirst() throws SQLException {
+    private void wholeWorldsScanThePrimaryKeyNewestFirst() throws SQLException {
         String plan = plan(filter(Set.of(1, 2), List.of(), EventFilter.Bounds.NONE, Set.of()));
         assertTrue(plan.contains("USING INTEGER PRIMARY KEY"), plan);
         assertTrue(!plan.contains("hawkeye_event_pos"), plan);
     }
 
-    @Test
-    public void anActorUsesTheActorIndex() throws SQLException {
+    private void anActorUsesTheActorIndex() throws SQLException {
         String plan = plan(filter(Set.of(), List.of(), EventFilter.Bounds.NONE, Set.of(7, 8)));
         assertTrue(plan.contains("hawkeye_event_actor"), plan);
     }
 
-    @Test
-    public void archiveCandidatesWalkTheLastIdIndexAndSeekTheirFlags() throws SQLException {
+    private void archiveCandidatesWalkTheLastIdIndexAndSeekTheirFlags() throws SQLException {
         BoundSql query = SegmentRepository.candidateQuery(harness.database().sql(), EventFilter.everything(5, 9_000),
                 0, null, 32, true);
         String plan = explain(query);
@@ -85,8 +99,7 @@ public class EventSqlPlanTest {
         assertTrue(!plan.contains("TEMP B-TREE"), "no sort: " + plan);
     }
 
-    @Test
-    public void aLaterPageOfArchiveCandidatesSeeksToWhereThePreviousOneEnded() throws SQLException {
+    private void aLaterPageOfArchiveCandidatesSeeksToWhereThePreviousOneEnded() throws SQLException {
         SegmentRow previous = new SegmentRow(40, 1_000, 5_000, 10, new byte[0], new int[0]);
         Sql sql = harness.database().sql();
 
@@ -101,8 +114,7 @@ public class EventSqlPlanTest {
         assertTrue(!oldestFirst.contains("TEMP B-TREE"), "no sort: " + oldestFirst);
     }
 
-    @Test
-    public void aWalkOfTheNewestIdRangesIsAnsweredFromTheIndexInItsOrder() throws SQLException {
+    private void aWalkOfTheNewestIdRangesIsAnsweredFromTheIndexInItsOrder() throws SQLException {
         Sql sql = harness.database().sql();
         String first = explain(SegmentRepository.newestRangesQuery(sql, EventFilter.everything(5, 9_000), 0, null, 64));
         assertTrue(first.contains("USING COVERING INDEX hawkeye_segment_last (last_id>?)"), first);
@@ -114,8 +126,7 @@ public class EventSqlPlanTest {
         assertTrue(!later.contains("TEMP B-TREE"), "no sort: " + later);
     }
 
-    @Test
-    public void placeIndexRowsAreReadByPrimaryKey() throws SQLException {
+    private void placeIndexRowsAreReadByPrimaryKey() throws SQLException {
         for (PlaceIndexRepository.Kind kind : PlaceIndexRepository.Kind.values()) {
             String plan = explain(PlaceIndexRepository.readQuery(harness.database().sql(), kind, 1,
                     List.of(5L, 9L, 12L)));
@@ -127,8 +138,7 @@ public class EventSqlPlanTest {
         }
     }
 
-    @Test
-    public void actorIndexRowsAreReadByPrimaryKeyAndTrimmedByNewest() throws SQLException {
+    private void actorIndexRowsAreReadByPrimaryKeyAndTrimmedByNewest() throws SQLException {
         Sql sql = harness.database().sql();
         String plan = explain(ActorIndexRepository.readQuery(sql, List.of(5, 9, 12)));
         assertTrue(plan.contains("SEARCH " + sql.tables().actorSegment() + " USING INTEGER PRIMARY KEY (rowid=?)"),
@@ -138,8 +148,7 @@ public class EventSqlPlanTest {
         assertTrue(trim.contains(sql.tables().actorSegment() + "_newest (newest<?)"), trim);
     }
 
-    @Test
-    public void plannedSegmentsAreReadByPrimaryKeyRanges() throws SQLException {
+    private void plannedSegmentsAreReadByPrimaryKeyRanges() throws SQLException {
         String ranges = explain(SegmentRepository.rangeQuery(harness.database().sql(), IdRuns.of(3, 7, 8, 9, 40), 0,
                 3));
         assertTrue(ranges.contains("USING INTEGER PRIMARY KEY (rowid=?)"), ranges);
@@ -150,8 +159,7 @@ public class EventSqlPlanTest {
         assertTrue(!rows.contains("SCAN"), rows);
     }
 
-    @Test
-    public void theIdRangesOfEverySegmentComeFromTheIndexAlone() throws SQLException {
+    private void theIdRangesOfEverySegmentComeFromTheIndexAlone() throws SQLException {
         String plan = explain(SegmentRepository.everyRangeQuery(harness.database().sql(), 5, 9_000));
         assertTrue(plan.contains("USING COVERING INDEX hawkeye_segment_last (last_id>?)"), plan);
         String all = explain(SegmentRepository.everyRangeQuery(harness.database().sql(), 0, Long.MAX_VALUE));

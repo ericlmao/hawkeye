@@ -128,6 +128,30 @@ public final class EventRecorder {
     }
 
     /**
+     * Records an automatic transfer between two containers: a withdrawal at the source and a deposit at the
+     * destination, with the item serialized once for both.
+     *
+     * @param actor       who moved it (a hopper or dropper)
+     * @param source      the source container's location, or {@code null} when it is not recorded
+     * @param destination the destination container's location, or {@code null} when it is not recorded
+     * @param item        the item (its amount is ignored)
+     * @param amount      how many moved
+     */
+    public void transfer(@NotNull Actor actor, @Nullable Location source, @Nullable Location destination,
+            @NotNull ItemStack item, int amount) {
+        if (item.isEmpty() || amount <= 0 || (source == null && destination == null)) {
+            return;
+        }
+        Payload payload = itemPayload(item);
+        if (source != null) {
+            recordItem(Action.CONTAINER_WITHDRAW, actor, source, item, amount, payload);
+        }
+        if (destination != null) {
+            recordItem(Action.CONTAINER_DEPOSIT, actor, destination, item, amount, payload);
+        }
+    }
+
+    /**
      * Records the net changes of a container's contents: a deposit for every kind of item there is more
      * of, a withdrawal for every kind there is less of.
      *
@@ -364,9 +388,18 @@ public final class EventRecorder {
         if (item.isEmpty() || amount <= 0) {
             return;
         }
-        Payload payload = item.hasItemMeta() ? new Payload.Item(ItemBytes.serialize(item.asOne())) : null;
+        recordItem(action, actor, location, item, amount, itemPayload(item));
+    }
+
+    private void recordItem(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
+            @NotNull ItemStack item, int amount, @Nullable Payload payload) {
         record(action, actor, location.getWorld(), location.getBlockX(), location.getBlockY(), location.getBlockZ(),
                 item.getType().getKey().toString(), null, amount, payload);
+    }
+
+    /** The item's NBT when it has components; a plain stack needs none. */
+    private static @Nullable Payload itemPayload(@NotNull ItemStack item) {
+        return item.hasItemMeta() ? new Payload.Item(ItemBytes.serialize(item.asOne())) : null;
     }
 
     private static void requireFamily(@NotNull Action action, @NotNull ActionFamily family) {

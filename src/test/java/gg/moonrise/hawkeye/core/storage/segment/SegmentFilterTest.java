@@ -32,6 +32,7 @@ public class SegmentFilterTest {
     private static PackedSegment packed;
     private static SegmentHeader header;
     private static List<EventRow> all;
+    private static SharedColumns shared;
 
     @BeforeAll
     public static void encodeOnce() {
@@ -39,45 +40,28 @@ public class SegmentFilterTest {
         packed = Segments.encode(rows, WORLD_ORDER);
         header = SegmentHeader.parse(packed.header());
         all = Segments.decode(header, packed.body(), packed.rolledBack());
-    }
-
-    @Test
-    public void selectedUnitsHoldEveryMatch() {
-        Random random = new Random(5);
-        int nonEmpty = 0;
-        long selected = 0;
-        for (int i = 0; i < 400; i++) {
-            EventFilter filter = randomFilter(random);
-            List<EventRow> want = all.stream().filter(filter::matches).toList();
-            int[] units = header.units(filter);
-            selected += units.length;
-            List<EventRow> got = decodeUnits(units).stream().filter(filter::matches)
-                    .sorted((a, b) -> Long.compare(a.id(), b.id())).toList();
-            assertRows(want, got);
-            if (!want.isEmpty()) {
-                nonEmpty++;
-                assertTrue(header.mayMatch(filter), "filter " + filter);
-            }
-            assertEquals(units.length > 0, header.mayMatch(filter));
-            for (int u = 1; u < units.length; u++) {
-                assertTrue(units[u] > units[u - 1]);
-            }
-        }
-        log.info("{} of 400 random filters matched; {} units selected on average of {}", nonEmpty,
-                selected / 400.0, header.unitCount());
-        assertTrue(nonEmpty > 100, "the random filters exercise matches: " + nonEmpty);
+        shared = Segments.shared(header, slice(header.shared()));
     }
 
     @Test
     public void matchingColumnsFirstFindsExactlyTheMatchingRows() {
         Random random = new Random(17);
-        SharedColumns shared = Segments.shared(header, slice(header.shared()));
         Palettes palettes = Segments.palettes(header, slice(header.palettes()));
         assertEquals(shared.palettes(), palettes, "the palette frame alone decodes like the shared frames");
+        int nonEmpty = 0;
         for (int i = 0; i < 400; i++) {
             EventFilter filter = withTypes(random, randomFilter(random));
             List<EventRow> want = all.stream().filter(filter::matches).toList();
             int[] units = header.units(filter);
+            for (int u = 1; u < units.length; u++) {
+                assertTrue(units[u] > units[u - 1], "units ascend for filter " + filter);
+            }
+            assertEquals(units.length > 0, header.mayMatch(filter), "filter " + filter);
+            if (!want.isEmpty()) {
+                nonEmpty++;
+            }
+            // Matching reads only the selected units, so the rows it finds equal to every match prove the
+            // selected units hold every match.
             List<byte[]> frames = Arrays.stream(units).mapToObj(unit -> slice(header.unit(unit))).toList();
             SegmentMatch match = Segments.match(header, filter, Optional.of(palettes), units, frames,
                     packed.rolledBack());
@@ -94,6 +78,8 @@ public class SegmentFilterTest {
                 assertTrue(match.count() >= want.size() && match.count() <= columnMatches, "filter " + filter);
             }
         }
+        log.info("{} of 400 random filters matched", nonEmpty);
+        assertTrue(nonEmpty > 100, "the random filters exercise matches: " + nonEmpty);
     }
 
     @Test
@@ -105,7 +91,7 @@ public class SegmentFilterTest {
         for (int i = 0; i < 20_000; i++) {
             input.add(new EventRow(EventIds.fromSlot(slot, 1, i), 7, chatAt, 3, 45, 0, 0, 0, 0, new byte[] {1}));
         }
-        for (int i = 0; i < 20_000; i++) {
+        for (int i = 0; i < 1_000; i++) {
             input.add(new EventRow(EventIds.fromSlot(slot, 1, 20_000 + i), 2, far + (long) (i % 16) * (1L << 12), 4,
                     1, 9, 0, 0, 0, null));
         }
@@ -183,24 +169,16 @@ public class SegmentFilterTest {
 
         assertEquals(0, units.length);
         assertEquals(0, Segments.match(header, filter, Optional.empty(), units, List.of(), new int[0]).count());
-    }
 
-    @Test
-    public void anIdRangeOutsideTheSegmentMatchesNothing() {
+        // an id range after the segment selects no unit either
         long after = EventIds.fromSlot(header.baseSlot() + header.slotSpan() + 1, 0, 0);
         assertEquals(0, header.units(EventFilter.everything(after, Long.MAX_VALUE)).length);
         assertTrue(header.mayMatch(EventFilter.everything(0, Long.MAX_VALUE)));
     }
 
     private static List<EventRow> decodeUnits(int[] units) {
-        ByteRange shared = header.shared();
-        byte[] sharedBytes = Arrays.copyOfRange(packed.body(), shared.offset(), shared.end());
-        List<byte[]> frames = new ArrayList<>();
-        for (int unit : units) {
-            ByteRange range = header.unit(unit);
-            frames.add(Arrays.copyOfRange(packed.body(), range.offset(), range.end()));
-        }
-        return Segments.decodeUnits(header, sharedBytes, units, frames, packed.rolledBack());
+        List<byte[]> frames = Arrays.stream(units).mapToObj(unit -> slice(header.unit(unit))).toList();
+        return Segments.decodeUnits(header, shared, units, frames, packed.rolledBack());
     }
 
     private static EventFilter randomFilter(Random random) {

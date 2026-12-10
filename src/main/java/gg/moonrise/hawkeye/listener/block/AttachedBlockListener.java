@@ -88,9 +88,9 @@ public final class AttachedBlockListener implements Listener {
         }
         List<BlockRecheck.Snapshot> neighbours = new ArrayList<>(NEIGHBOURS.length);
         for (BlockFace face : NEIGHBOURS) {
-            BlockRecheck.Snapshot neighbour = BlockRecheck.Snapshot.of(block.getRelative(face));
-            if (watched(neighbour.before().getMaterial())) {
-                neighbours.add(neighbour);
+            Block neighbour = block.getRelative(face);
+            if (watched(neighbour.getType())) {
+                neighbours.add(BlockRecheck.Snapshot.of(neighbour));
             }
         }
         if (neighbours.isEmpty()) {
@@ -106,12 +106,17 @@ public final class AttachedBlockListener implements Listener {
     }
 
     /**
-     * Whether a neighbour can fall off: not air, and not a fluid, fire or a block a piston is moving,
-     * which change on their own (and must never come back in a rollback).
+     * Whether a neighbour can fall off without an event: not air, and not a fluid, fire or a block a piston
+     * is moving, which change on their own (and must never come back in a rollback). Nor a full, solid block
+     * ({@link Material#isOccluding}, the default state's {@code isRedstoneConductor} on Paper 1.21.1 to 26.3),
+     * which is most neighbours of a mined block: no such block is removed silently when its support goes. The
+     * silent removals (rails, redstone wire, repeaters, comparators) are thin; a full block that falls (sand,
+     * gravel, concrete powder, suspicious blocks) does so two ticks later as a falling block, which raises
+     * {@code EntityChangeBlockEvent}; TNT that a changed signal primes is not occluding and raises its own event.
      */
     private static boolean watched(@NotNull Material material) {
-        return !material.isAir() && !BlockChanges.isFire(material) && material != Material.WATER
-                && material != Material.LAVA && material != Material.BUBBLE_COLUMN
+        return !material.isAir() && !material.isOccluding() && !BlockChanges.isFire(material)
+                && material != Material.WATER && material != Material.LAVA && material != Material.BUBBLE_COLUMN
                 && material != Material.MOVING_PISTON;
     }
 }

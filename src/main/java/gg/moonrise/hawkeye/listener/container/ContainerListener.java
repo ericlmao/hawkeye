@@ -9,11 +9,13 @@ import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -57,6 +59,11 @@ public final class ContainerListener implements Listener {
     private final @NotNull EventRecorder recorder;
     private final @NotNull ServerThreads threads;
     private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
+    /**
+     * The same sessions by container block, so a transfer finds its viewers without looking at every session.
+     * Keyed by world and block coordinates: {@code Location#hashCode} of whole block coordinates collides.
+     */
+    private final Map<Place, Set<Session>> viewers = new ConcurrentHashMap<>();
 
     /**
      * Starts a session for a container.
@@ -70,13 +77,13 @@ public final class ContainerListener implements Listener {
         }
         UUID id = player.getUniqueId();
         if (!recorder.enabled(LogCategory.CONTAINERS, player.getWorld())) {
-            sessions.remove(id);
+            end(id);
             return;
         }
         Inventory top = event.getInventory();
         ContainerLocations.of(top).ifPresentOrElse(
-                location -> sessions.put(id, new Session(player, location, top, InventoryDiff.copy(top.getContents()))),
-                () -> sessions.remove(id));
+                location -> start(id, new Session(player, location, top, InventoryDiff.copy(top.getContents()))),
+                () -> end(id));
     }
 
     /**
@@ -133,7 +140,7 @@ public final class ContainerListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onClose(@NotNull InventoryCloseEvent event) {
         if (event.getPlayer() instanceof Player player) {
-            Session session = sessions.remove(player.getUniqueId());
+            Session session = end(player.getUniqueId());
             if (session != null) {
                 compare(player, session);
             }
@@ -147,7 +154,7 @@ public final class ContainerListener implements Listener {
      */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onQuit(@NotNull PlayerQuitEvent event) {
-        sessions.remove(event.getPlayer().getUniqueId());
+        end(event.getPlayer().getUniqueId());
     }
 
     /**
@@ -157,6 +164,36 @@ public final class ContainerListener implements Listener {
      */
     public int sessions() {
         return sessions.size();
+    }
+
+    /** Starts a player's session, replacing one they still had (a container opened without closing the last). */
+    private void start(@NotNull UUID id, @NotNull Session session) {
+        // Added inside compute, so a concurrent forget cannot drop the set between finding it and adding.
+        viewers.compute(session.place, (place, open) -> {
+            Set<Session> next = open != null ? open : ConcurrentHashMap.newKeySet();
+            next.add(session);
+            return next;
+        });
+        Session previous = sessions.put(id, session);
+        if (previous != null) {
+            forget(previous);
+        }
+    }
+
+    /** Ends a player's session. */
+    private @Nullable Session end(@NotNull UUID id) {
+        Session session = sessions.remove(id);
+        if (session != null) {
+            forget(session);
+        }
+        return session;
+    }
+
+    private void forget(@NotNull Session session) {
+        viewers.computeIfPresent(session.place, (place, open) -> {
+            open.remove(session);
+            return open.isEmpty() ? null : open;
+        });
     }
 
     private void schedule(@NotNull HumanEntity viewer) {
@@ -183,7 +220,7 @@ public final class ContainerListener implements Listener {
     }
 
     private void automatic(@NotNull Location location) {
-        for (Session session : sessions.values()) {
+        for (Session session : viewers.getOrDefault(Place.of(location), Set.of())) {
             if (session.location.equals(location)) {
                 compare(session.player, session);
                 session.automatic = true;
@@ -202,7 +239,7 @@ public final class ContainerListener implements Listener {
         if (deltas.isEmpty()) {
             return;
         }
-        for (Session other : sessions.values()) {
+        for (Session other : viewers.getOrDefault(session.place, Set.of())) {
             if (other != session && other.location.equals(session.location)) {
                 other.snapshot = current;
             }
@@ -223,6 +260,7 @@ public final class ContainerListener implements Listener {
 
         private final Player player;
         private final Location location;
+        private final Place place;
         private final Inventory inventory;
         private final AtomicBoolean pending = new AtomicBoolean();
         private volatile @Nullable ItemStack @NotNull [] snapshot;
@@ -232,8 +270,19 @@ public final class ContainerListener implements Listener {
                 @Nullable ItemStack @NotNull [] snapshot) {
             this.player = player;
             this.location = location;
+            this.place = Place.of(location);
             this.inventory = inventory;
             this.snapshot = snapshot;
+        }
+    }
+
+    /** A container's block, as the index key. */
+    private record Place(@Nullable UUID world, int x, int y, int z) {
+
+        private static @NotNull Place of(@NotNull Location location) {
+            World world = location.getWorld();
+            return new Place(world == null ? null : world.getUID(), location.getBlockX(), location.getBlockY(),
+                    location.getBlockZ());
         }
     }
 }

@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.listener.player;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.service.capture.text.WrittenBooks;
 import gg.moonrise.hawkeye.entity.action.Action;
@@ -10,6 +9,7 @@ import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import java.util.List;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.event.player.PlayerEditBookEvent;
@@ -42,31 +42,23 @@ public class BookListenerTest {
     }
 
     @Test
-    public void anEditRecordsThePagesWhereThePlayerStands() {
+    public void anEditRecordsThePagesWhereThePlayerStandsAndASignedBookItsTitleFirstUnlessSwitchedOff() {
         edit(WrittenBooks.book(null, "shopping list", "eggs\nflour"), false);
+        edit(WrittenBooks.book("Rules", "be nice"), true);
 
-        StoredEvent event = Recorded.only(Action.BOOK_EDIT);
+        List<StoredEvent> edits = Recorded.events(Action.BOOK_EDIT);
+        assertEquals(2, edits.size(), edits.toString());
+        StoredEvent event = edits.get(0);
         assertEquals("Alex", event.actor().name());
         assertEquals(new Payload.Text("shopping list | eggs flour"), event.payload().orElseThrow());
         assertEquals(-3, event.x());
         assertEquals(11, event.z());
-    }
+        assertEquals(new Payload.Text("title: Rules | be nice"), edits.get(1).payload().orElseThrow());
 
-    @Test
-    public void signingRecordsTheTitleFirst() {
-        edit(WrittenBooks.book("Rules", "be nice"), true);
-
-        assertEquals(new Payload.Text("title: Rules | be nice"), Recorded.only(Action.BOOK_EDIT).payload()
-                .orElseThrow());
-    }
-
-    @Test
-    public void aDisabledCategoryRecordsNothing() {
         TestPlugins.writeConfig(plugin, "logging:\n  books: false\n");
         TestPlugins.reload();
         edit(WrittenBooks.book(null, "secret"), false);
-
-        assertTrue(Recorded.events(Action.BOOK_EDIT).isEmpty());
+        assertEquals(2, Recorded.events(Action.BOOK_EDIT).size(), "books off");
     }
 
     private void edit(BookMeta book, boolean signing) {

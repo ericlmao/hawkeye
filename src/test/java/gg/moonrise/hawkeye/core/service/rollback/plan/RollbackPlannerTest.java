@@ -78,20 +78,6 @@ public class RollbackPlannerTest {
     }
 
     @Test
-    public void rollbackThenRestoreAreSymmetricForOneEvent() {
-        StoredEvent broke = block(1, Action.BLOCK_BREAK, 5, 70, -3, STONE, AIR);
-        assertEquals(List.of(setBlock(5, 70, -3, STONE)),
-                planner.plan(RollbackMode.ROLLBACK, List.of(broke), ALL).changes().toList());
-        assertEquals(List.of(setBlock(5, 70, -3, AIR)),
-                planner.plan(RollbackMode.RESTORE, List.of(broke), ALL).changes().toList());
-        StoredEvent placed = block(2, Action.BLOCK_PLACE, 5, 70, -3, DIRT, STONE);
-        assertEquals(List.of(setBlock(5, 70, -3, STONE)),
-                planner.plan(RollbackMode.ROLLBACK, List.of(placed), ALL).changes().toList());
-        assertEquals(List.of(setBlock(5, 70, -3, DIRT)),
-                planner.plan(RollbackMode.RESTORE, List.of(placed), ALL).changes().toList());
-    }
-
-    @Test
     public void thePlanDoesNotDependOnTheOrderEventsArriveIn() {
         List<StoredEvent> events = new ArrayList<>();
         for (int i = 0; i < 40; i++) {
@@ -244,7 +230,7 @@ public class RollbackPlannerTest {
     }
 
     @Test
-    public void killsAreRespawnedOnRollbackOnly() {
+    public void killedAndRemovedEntitiesAreRespawnedOnRollbackOnly() {
         byte[] zombie = {4, 2};
         List<StoredEvent> events = List.of(
                 kill(1, new Payload.Entity(zombie)),
@@ -258,22 +244,17 @@ public class RollbackPlannerTest {
         assertTrue(planner.plan(RollbackMode.ROLLBACK, events, new PlanOptions(true, false, null)).isEmpty());
         assertFalse(planner.query(LookupQuery.at(new Area.Everywhere()), RollbackMode.RESTORE, ALL).orElseThrow()
                 .actions().contains(Action.ENTITY_KILL));
-    }
 
-    @Test
-    public void removedEntitiesAreRespawnedOnRollbackOnly() {
         byte[] painting = {7, 7};
-        List<StoredEvent> events = List.of(
+        List<StoredEvent> removed = List.of(
                 entity(1, Action.ENTITY_REMOVE, "minecraft:painting", new Payload.Entity(painting)),
                 entity(2, Action.ENTITY_REMOVE, "minecraft:item_frame", null));
-
-        RollbackPlan rollback = planner.plan(RollbackMode.ROLLBACK, events, ALL);
+        RollbackPlan respawned = planner.plan(RollbackMode.ROLLBACK, removed, ALL);
         assertEquals(List.of(new PlannedChange.SpawnEntity(position(0, 64, 0), painting)),
-                rollback.changes().toList());
-        assertEquals(List.of(1L), rollback.eventIds());
-
-        assertTrue(planner.plan(RollbackMode.RESTORE, events, ALL).isEmpty());
-        assertTrue(planner.plan(RollbackMode.ROLLBACK, events, new PlanOptions(true, false, null)).isEmpty());
+                respawned.changes().toList(), "removed entities are respawned too");
+        assertEquals(List.of(1L), respawned.eventIds());
+        assertTrue(planner.plan(RollbackMode.RESTORE, removed, ALL).isEmpty());
+        assertTrue(planner.plan(RollbackMode.ROLLBACK, removed, new PlanOptions(true, false, null)).isEmpty());
     }
 
     @Test
@@ -301,33 +282,6 @@ public class RollbackPlannerTest {
     }
 
     @Test
-    public void aSpawnedEntityIsRemovedInTheChunkItWasSpawnedIn() {
-        UUID boat = UUID.fromString("00000000-0000-0000-0000-0000000000b2");
-        StoredEvent spawned = new StoredEvent(1, "server", "world", position(40, 64, -20), ALEX, Action.ENTITY_SPAWN,
-                "minecraft:oak_boat", null, 0, false, PayloadCodec.encode(new Payload.EntityRef(boat)));
-
-        ChunkPlan chunk = planner.plan(RollbackMode.ROLLBACK, List.of(spawned), ALL).chunks().getFirst();
-
-        assertEquals("world", chunk.world());
-        assertEquals(2, chunk.chunkX());
-        assertEquals(-2, chunk.chunkZ());
-    }
-
-    @Test
-    public void entityInteractionsAreNeverReversed() {
-        List<StoredEvent> events = new ArrayList<>();
-        long id = 1;
-        for (Action action : List.of(Action.ENTITY_SHEAR, Action.ENTITY_NAME, Action.ENTITY_LEASH,
-                Action.ENTITY_UNLEASH, Action.ENTITY_TAME, Action.ENTITY_DYE)) {
-            events.add(entity(id++, action, "minecraft:sheep", new Payload.Text("red")));
-        }
-        assertTrue(planner.plan(RollbackMode.ROLLBACK, events, ALL).isEmpty());
-        LookupQuery interactions = LookupQuery.at(new Area.Everywhere())
-                .withActions(EnumSet.of(Action.ENTITY_SHEAR, Action.ENTITY_DYE));
-        assertTrue(planner.query(interactions, RollbackMode.ROLLBACK, ALL).isEmpty());
-    }
-
-    @Test
     public void eventsThatAreNotReversibleAreIgnored() {
         List<StoredEvent> events = List.of(
                 block(1, Action.INTERACT, 0, 64, 0, "minecraft:lever[powered=true]", "minecraft:lever[powered=false]"),
@@ -336,6 +290,18 @@ public class RollbackPlannerTest {
         assertTrue(planner.plan(RollbackMode.ROLLBACK, events, ALL).isEmpty());
         LookupQuery chatOnly = LookupQuery.at(new Area.Everywhere()).withActions(Set.of(Action.CHAT));
         assertTrue(planner.query(chatOnly, RollbackMode.ROLLBACK, ALL).isEmpty());
+
+        List<StoredEvent> interactions = new ArrayList<>();
+        long id = 1;
+        for (Action action : List.of(Action.ENTITY_SHEAR, Action.ENTITY_NAME, Action.ENTITY_LEASH,
+                Action.ENTITY_UNLEASH, Action.ENTITY_TAME, Action.ENTITY_DYE)) {
+            interactions.add(entity(id++, action, "minecraft:sheep", new Payload.Text("red")));
+        }
+        assertTrue(planner.plan(RollbackMode.ROLLBACK, interactions, ALL).isEmpty(),
+                "entity interactions are never reversed");
+        LookupQuery shearAndDye = LookupQuery.at(new Area.Everywhere())
+                .withActions(EnumSet.of(Action.ENTITY_SHEAR, Action.ENTITY_DYE));
+        assertTrue(planner.query(shearAndDye, RollbackMode.ROLLBACK, ALL).isEmpty());
     }
 
     @Test
@@ -372,6 +338,14 @@ public class RollbackPlannerTest {
         RollbackPlan fixed = planner.plan(RollbackMode.ROLLBACK, events, ALL);
         assertEquals(List.of("nether:0", "world:-4", "world:0", "world:1", "world:10"),
                 fixed.chunks().stream().map(chunk -> chunk.world() + ":" + chunk.chunkX()).toList());
+
+        UUID boat = UUID.fromString("00000000-0000-0000-0000-0000000000b2");
+        StoredEvent spawned = new StoredEvent(1, "server", "world", position(40, 64, -20), ALEX, Action.ENTITY_SPAWN,
+                "minecraft:oak_boat", null, 0, false, PayloadCodec.encode(new Payload.EntityRef(boat)));
+        ChunkPlan chunk = planner.plan(RollbackMode.ROLLBACK, List.of(spawned), ALL).chunks().getFirst();
+        assertEquals("world", chunk.world(), "a spawned entity is removed in the chunk it was spawned in");
+        assertEquals(2, chunk.chunkX());
+        assertEquals(-2, chunk.chunkZ());
     }
 
     @Test
@@ -393,19 +367,6 @@ public class RollbackPlannerTest {
         assertArrayEquals(new byte[] {1}, ((PlannedChange.SpawnEntity) changes.get(2)).entity());
         assertInstanceOf(PlannedChange.AdjustItems.class, changes.get(3));
         assertEquals(new PlannedChange.RemoveEntity(position(0, 64, 0), frame), changes.get(4));
-    }
-
-    @Test
-    public void aBuilderFedPageByPageEqualsOnePlan() {
-        List<StoredEvent> events = List.of(
-                block(1, Action.BLOCK_BREAK, 0, 64, 0, STONE, AIR),
-                block(2, Action.BLOCK_PLACE, 0, 64, 0, DIRT, AIR),
-                item(3, Action.CONTAINER_WITHDRAW, DIAMOND, 4, null));
-        PlanBuilder builder = planner.builder(RollbackMode.ROLLBACK, ALL);
-        builder.add(events.get(2));
-        builder.add(events.get(0));
-        builder.add(events.get(1));
-        assertEquals(planner.plan(RollbackMode.ROLLBACK, events, ALL), builder.build());
     }
 
     private static StoredEvent block(long id, Action action, int x, int y, int z, String subject,

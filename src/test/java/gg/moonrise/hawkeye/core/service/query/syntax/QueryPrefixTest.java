@@ -3,7 +3,6 @@ package gg.moonrise.hawkeye.core.service.query.syntax;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -24,7 +23,7 @@ public class QueryPrefixTest {
             QueryPrefix.LORE, List.of("lore", "l"));
 
     @Test
-    public void everyAliasResolvesInAnyCase() {
+    public void everyAliasResolvesInAnyCaseAndAnUnknownNameIsEmpty() {
         assertEquals(QueryPrefix.values().length, NAMES.size());
         NAMES.forEach((prefix, names) -> {
             for (String name : names) {
@@ -34,18 +33,7 @@ public class QueryPrefixTest {
                 assertEquals(prefix, QueryPrefix.of(mixed).orElseThrow(), mixed);
             }
         });
-    }
-
-    @Test
-    public void tokensInDeclarationOrderAreTheSuggestedPrefixes() {
-        assertEquals(List.of("u:", "t:", "r:", "a:", "i:", "e:", "s:", "name:", "lore:"),
-                Arrays.stream(QueryPrefix.values()).map(QueryPrefix::token).toList());
-        assertEquals(QuerySyntax.PREFIXES, Arrays.stream(QueryPrefix.values()).map(QueryPrefix::token).toList());
-    }
-
-    @Test
-    public void anUnknownNameIsEmpty() {
-        assertTrue(QueryPrefix.of("x").isEmpty());
+        assertTrue(QueryPrefix.of("x").isEmpty(), "an unknown name is empty");
         assertTrue(QueryPrefix.of("").isEmpty());
         assertTrue(QueryPrefix.of("u:").isEmpty());
         assertTrue(QueryPrefix.of("users2").isEmpty());

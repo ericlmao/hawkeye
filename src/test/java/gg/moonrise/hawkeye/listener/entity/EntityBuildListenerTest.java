@@ -51,13 +51,11 @@ public class EntityBuildListenerTest {
     }
 
     @Test
-    public void aBuiltIronGolemIsBlamedOnThePlayerWhoPlacedThePumpkin() {
+    public void aBuiltEntityIsBlamedOnThePlayerWhoPlacedItsHeadElseItsTypeAndBreaksItsPatternUnlessSwitchedOff() {
         List<Block> pattern = ironGolemPattern(10, 64, 10);
         placePumpkin(world.getBlockAt(11, 66, 10));
         IronGolem golem = world.spawn(new Location(world, 11.5, 64.05, 10.5), IronGolem.class);
-
         server.getPluginManager().callEvent(new EntityConstructEvent(golem, pattern));
-
         List<StoredEvent> broken = Recorded.events(Action.BLOCK_BREAK);
         assertEquals(5, broken.size(), broken.toString());
         assertTrue(broken.stream().allMatch(event -> event.actor().name().equals("Alex")), broken.toString());
@@ -68,35 +66,26 @@ public class EntityBuildListenerTest {
         assertEquals(new Payload.EntityRef(golem.getUniqueId()), spawned.payload().orElseThrow());
         assertEquals(Actors.of(alex), Actors.taggedCause(golem).orElseThrow());
         assertEquals("Alex", Actors.of(golem).name());
-    }
 
-    @Test
-    public void aPatternNobodyIsRememberedForIsBlamedOnTheEntityType() {
         Block skull = world.getBlockAt(21, 66, 20);
         skull.setType(Material.WITHER_SKELETON_SKULL);
         Block sand = world.getBlockAt(21, 65, 20);
         sand.setType(Material.SOUL_SAND);
         Wither wither = world.spawn(new Location(world, 21.5, 64.05, 20.5), Wither.class);
-
         server.getPluginManager().callEvent(new EntityConstructEvent(wither, List.of(skull, sand)));
-
-        assertEquals("#wither", Recorded.only(Action.ENTITY_SPAWN).actor().name());
-        assertEquals(2, Recorded.events(Action.BLOCK_BREAK).size());
+        assertEquals("#wither", Recorded.onlyAt(21, Action.ENTITY_SPAWN).actor().name());
+        assertEquals(2, Recorded.at(21, Action.BLOCK_BREAK).size());
         assertTrue(Actors.taggedCause(wither).isEmpty());
-    }
 
-    @Test
-    public void aDisabledCategoryRecordsAndTagsNothing() {
         TestPlugins.writeConfig(plugin, "logging:\n  entities: false\n");
         TestPlugins.reload();
-        List<Block> pattern = ironGolemPattern(10, 64, 10);
-        placePumpkin(world.getBlockAt(11, 66, 10));
-        IronGolem golem = world.spawn(new Location(world, 11.5, 64.05, 10.5), IronGolem.class);
-
-        server.getPluginManager().callEvent(new EntityConstructEvent(golem, pattern));
-
-        assertTrue(Recorded.events(Action.BLOCK_BREAK, Action.ENTITY_SPAWN).isEmpty());
-        assertTrue(Actors.taggedCause(golem).isEmpty());
+        List<Block> off = ironGolemPattern(40, 64, 40);
+        placePumpkin(world.getBlockAt(41, 66, 40));
+        IronGolem unrecorded = world.spawn(new Location(world, 41.5, 64.05, 40.5), IronGolem.class);
+        server.getPluginManager().callEvent(new EntityConstructEvent(unrecorded, off));
+        assertEquals(9, Recorded.events(Action.BLOCK_BREAK, Action.ENTITY_SPAWN).size(),
+                "entities off records nothing");
+        assertTrue(Actors.taggedCause(unrecorded).isEmpty());
     }
 
     /** A T of iron blocks with the pumpkin's place empty, as the 3x3 pattern the server matches. */

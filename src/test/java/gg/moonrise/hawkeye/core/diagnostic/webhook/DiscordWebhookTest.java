@@ -89,10 +89,14 @@ public class DiscordWebhookTest {
     public void aReportIsPostedAsMultipartWithItsFile() {
         DiscordWebhook webhook = webhook();
 
+        // Kinds that are switched off are not sent.
+        webhook.submit(report(ProblemKind.CRASH), settings(true, false));
+        webhook.submit(report(ProblemKind.ERROR), settings(false, true));
+        webhook.submit(report(ProblemKind.ERROR), WebhookSettings.OFF);
         webhook.submit(report(ProblemKind.CRASH), settings(true, true));
         webhook.close(Duration.ofSeconds(5));
 
-        assertEquals(1, received.size());
+        assertEquals(1, received.size(), "only the crash with crashes on");
         Received request = received.getFirst();
         assertEquals("POST", request.method());
         assertTrue(request.contentType().startsWith("multipart/form-data; boundary=hawkeye-"), request.contentType());
@@ -102,18 +106,6 @@ public class DiscordWebhookTest {
         assertTrue(request.body().contains("filename=\"Crash-2026-11-25-14-03.txt\""), request.body());
         assertTrue(request.body().contains("Hawkeye crash report, started ...\n#1 ERROR at ..."), request.body());
         assertTrue(console.of(LOGGER).isEmpty(), console.events().toString());
-    }
-
-    @Test
-    public void aKindThatIsSwitchedOffIsNotSent() {
-        DiscordWebhook webhook = webhook();
-
-        webhook.submit(report(ProblemKind.CRASH), settings(true, false));
-        webhook.submit(report(ProblemKind.ERROR), settings(false, true));
-        webhook.submit(report(ProblemKind.ERROR), WebhookSettings.OFF);
-        webhook.close(Duration.ofSeconds(5));
-
-        assertEquals(0, requests.get());
     }
 
     @Test

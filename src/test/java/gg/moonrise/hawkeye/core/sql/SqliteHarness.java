@@ -1,5 +1,7 @@
 package gg.moonrise.hawkeye.core.sql;
 
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
@@ -16,6 +18,12 @@ import org.jetbrains.annotations.NotNull;
  * A migrated SQLite shard in a temporary folder, for repository and store tests. SQLite is the only
  * engine available without a server; the MySQL and PostgreSQL dialects run the same statements in
  * the opt-in integration tests.
+ *
+ * <p>The pool is the production one ({@link DatabaseFactory#config}: WAL, busy timeout, journal size limit) with
+ * {@code synchronous=OFF}: SQLite then never waits for {@code fsync}, which only matters when the machine loses
+ * power, so locking, visibility between connections and the files on disk stay what production sees. Commits
+ * were most of the time of the store tests that write many small segments. {@code DatabaseFactoryTest} checks the
+ * production pragmas.
  */
 public final class SqliteHarness implements AutoCloseable {
 
@@ -36,8 +44,12 @@ public final class SqliteHarness implements AutoCloseable {
      * @throws SQLException when migrating fails
      */
     public static @NotNull SqliteHarness open(@NotNull Path folder) throws SQLException {
-        Database database = new DatabaseFactory(name -> Optional.empty()).open("home",
-                new StorageSettings().withSqliteFile("hawkeye.db"), folder);
+        StorageSettings settings = new StorageSettings().withSqliteFile("hawkeye.db");
+        HikariConfig config = new DatabaseFactory(name -> Optional.empty()).config("home", settings, folder);
+        config.addDataSourceProperty("synchronous", "OFF");
+        HikariDataSource dataSource = new HikariDataSource(config);
+        Database database = new Database("home", Dialect.of(settings.type()), new Tables(settings.tablePrefix()),
+                dataSource, dataSource);
         database.read(connection -> Migrations.apply(connection, database.dialect(), database.tables()));
         return new SqliteHarness(database);
     }

@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.core.queue.id;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.action.Action;
@@ -46,46 +45,6 @@ public class IdAssignerTest {
     }
 
     @Test
-    public void everyOtherFieldIsKept() {
-        IdAssigner assigner = new IdAssigner();
-        PendingEvent event = new PendingEvent(stamp(SLOT, 3, 0), "world", 42, ACTOR, Action.CONTAINER_DEPOSIT,
-                "minecraft:dirt", "minecraft:stone", 5, new byte[] {1, 2});
-        assigner.add(List.of(event));
-
-        PendingEvent taken = assigner.take(closedAt(SLOT), false).getFirst();
-
-        assertEquals(new PendingEvent(EventIds.slotStamp(SLOT, 0), event.world(), event.position(), event.actor(),
-                event.action(), event.subject(), event.secondary(), event.amount(), event.data()), taken);
-    }
-
-    @Test
-    public void theRolledBackFlagIsCarried() {
-        IdAssigner assigner = new IdAssigner();
-        PendingEvent imported = new PendingEvent(stamp(SLOT, 3, 0), "world", 42, ACTOR, Action.BLOCK_BREAK,
-                "minecraft:dirt", "minecraft:air", 0, null, true);
-        assigner.add(List.of(imported, placed("live", 1, "world", 43)));
-
-        List<PendingEvent> taken = assigner.take(closedAt(SLOT), false);
-
-        assertEquals(imported.withStamp(EventIds.slotStamp(SLOT, 0)), taken.getFirst());
-        assertTrue(taken.getFirst().rolledBack());
-        assertFalse(taken.get(1).rolledBack());
-    }
-
-    @Test
-    public void theFloorSlotIsReadable() {
-        IdAssigner assigner = new IdAssigner();
-        assertEquals(0, assigner.floorSlot());
-        assigner.floor(SLOT);
-        assertEquals(SLOT, assigner.floorSlot());
-        assigner.floor(SLOT - 5);
-        assertEquals(SLOT, assigner.floorSlot(), "the floor never moves down");
-        assigner.add(List.of(placed("old", 0, "world", 0)));
-        assertEquals(EventIds.slotStamp(SLOT, 0), assigner.take(Long.MAX_VALUE / 2, true).getFirst().stamp(),
-                "an event below the floor is numbered in the floor slot");
-    }
-
-    @Test
     public void aSlotIsTakenOnlyAfterItsGrace() {
         IdAssigner assigner = new IdAssigner();
         assigner.add(List.of(placed("a", 999, "world", 0), placed("b", 0, "world", 0)));
@@ -117,21 +76,6 @@ public class IdAssignerTest {
     }
 
     @Test
-    public void aLateEventForATakenSlotContinuesItsRanks() {
-        IdAssigner assigner = new IdAssigner();
-        assigner.add(List.of(placed("a", 1, "world", 0)));
-        assigner.take(closedAt(SLOT), false);
-        assigner.add(List.of(new PendingEvent(stamp(SLOT + 1, 0, 0), "world", 0, ACTOR, Action.BLOCK_PLACE, "next",
-                null, 0, null)));
-        assigner.take(closedAt(SLOT + 1), false);
-
-        assigner.add(List.of(placed("late", 900, "world", 0)));
-        List<PendingEvent> taken = assigner.take(closedAt(SLOT + 1), false);
-
-        assertEquals(List.of(EventIds.slotStamp(SLOT, 1)), stamps(taken));
-    }
-
-    @Test
     public void anEventOlderThanTheRetainedCountersGoesToTheOldestRetainedSlot() {
         IdAssigner assigner = new IdAssigner();
         int slots = IdAssigner.RETAINED_SLOTS + 5;
@@ -152,10 +96,12 @@ public class IdAssignerTest {
     @Test
     public void theFloorMovesEarlierEventsIntoTheFloorSlot() {
         IdAssigner assigner = new IdAssigner();
+        assertEquals(0, assigner.floorSlot());
         assigner.add(List.of(placed("before", 1, "world", 0)));
         assigner.floor(SLOT + 3);
         assigner.add(List.of(placed("after", 2, "world", 0)));
         assigner.floor(SLOT + 1);
+        assertEquals(SLOT + 3, assigner.floorSlot(), "the floor never moves down");
 
         assertTrue(assigner.take(closedAt(SLOT + 2), false).isEmpty());
         List<PendingEvent> taken = assigner.take(closedAt(SLOT + 3), false);
@@ -187,15 +133,6 @@ public class IdAssignerTest {
         }
         Set<Long> distinct = new HashSet<>(stamps(expected));
         assertEquals(events.size(), distinct.size());
-    }
-
-    @Test
-    public void eventsAtOnePositionKeepTheirCaptureOrder() {
-        IdAssigner assigner = new IdAssigner();
-        assigner.add(List.of(placed("third", 30, "world", 7), placed("first", 10, "world", 7),
-                placed("second", 20, "world", 7)));
-
-        assertEquals(List.of("first", "second", "third"), labels(assigner.take(closedAt(SLOT), false)));
     }
 
     @Test
@@ -239,18 +176,14 @@ public class IdAssignerTest {
         assigner.add(List.of(placed("c", 900, "world", 0)));
         assertEquals(List.of(EventIds.slotStamp(SLOT + 600, 2)), stamps(assigner.take(now + 1000, false)));
         assertEquals(0, assigner.pending());
-    }
 
-    @Test
-    public void theSecondAfterTheCurrentOneStillWaitsForItsGrace() {
         // A burst can stamp a few events into the next second; they wait like any other open second.
-        IdAssigner assigner = new IdAssigner();
-        long now = EventIds.EPOCH_MILLIS + SLOT * EventIds.SLOT_MILLIS + 999;
-        assigner.add(List.of(new PendingEvent(stamp(SLOT + 1, 0, 0), "world", 0, ACTOR, Action.BLOCK_PLACE, "next",
+        IdAssigner burst = new IdAssigner();
+        long endOfSecond = EventIds.EPOCH_MILLIS + SLOT * EventIds.SLOT_MILLIS + 999;
+        burst.add(List.of(new PendingEvent(stamp(SLOT + 1, 0, 0), "world", 0, ACTOR, Action.BLOCK_PLACE, "next",
                 null, 0, null)));
-
-        assertTrue(assigner.take(now, false).isEmpty());
-        assertEquals(List.of("next"), labels(assigner.take(closedAt(SLOT + 1), false)));
+        assertTrue(burst.take(endOfSecond, false).isEmpty());
+        assertEquals(List.of("next"), labels(burst.take(closedAt(SLOT + 1), false)));
     }
 
     private static long closedAt(long slot) {

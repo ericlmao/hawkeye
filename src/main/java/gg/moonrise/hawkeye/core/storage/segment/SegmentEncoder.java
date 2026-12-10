@@ -8,6 +8,7 @@ import gg.moonrise.hawkeye.util.codec.binary.ByteWriter;
 import gg.moonrise.hawkeye.util.codec.binary.Compression;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -17,7 +18,7 @@ import java.util.stream.IntStream;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Builds a format 2 segment ({@link Segments#encode}). Rows are put in stored order (unplaced by id,
+ * Builds a format 3 segment ({@link Segments#encode}). Rows are put in stored order (unplaced by id,
  * then placed by world order, position, id), the shared columns and the units' columns are written
  * raw, and every frame is compressed, on the given executor when there is one.
  */
@@ -60,6 +61,7 @@ public final class SegmentEncoder {
             }
         }
         List<Keyed> keyed = new ArrayList<>(input.size());
+        int[] inputRanks = new int[input.size()];
         int unplacedRows = 0;
         for (int index = 0; index < input.size(); index++) {
             EventRow row = input.get(index);
@@ -69,20 +71,23 @@ public final class SegmentEncoder {
                 throw new IllegalArgumentException("world " + row.world() + " of event " + row.id()
                         + " is not in the world order");
             }
+            inputRanks[index] = rankOfSorted[found];
             boolean placed = EventOrder.byPlace(row.action());
             unplacedRows += placed ? 0 : 1;
-            keyed.add(placed ? new Keyed(row, 1, rankOfSorted[found], row.position(), row.id(), index)
+            keyed.add(placed ? new Keyed(row, 1, inputRanks[index], row.position(), row.id(), index)
                     : new Keyed(row, 0, 0, 0, row.id(), index));
         }
         keyed.sort(STORED_ORDER);
         this.unplaced = unplacedRows;
         this.rows = new EventRow[keyed.size()];
-        this.inputIndexes = keyed.stream().mapToInt(Keyed::input).toArray();
+        this.inputIndexes = new int[keyed.size()];
         boolean[] present = new boolean[order.length];
         int[] worldRanks = new int[rows.length];
         for (int i = 0; i < rows.length; i++) {
-            rows[i] = keyed.get(i).row();
-            worldRanks[i] = rankOfSorted[Arrays.binarySearch(sortedWorlds, rows[i].world())];
+            Keyed entry = keyed.get(i);
+            rows[i] = entry.row();
+            inputIndexes[i] = entry.input();
+            worldRanks[i] = inputRanks[entry.input()];
             present[worldRanks[i]] = true;
         }
         int[] headerIndexOfRank = new int[order.length];
@@ -134,15 +139,27 @@ public final class SegmentEncoder {
                 throw new IllegalArgumentException("event id " + sortedIds[i] + " appears twice");
             }
         }
-        int[] nodes = distinct(Arrays.stream(ids).mapToInt(EventIds::node).toArray());
-        int[] actors = distinct(Arrays.stream(rows).mapToInt(EventRow::actor).toArray());
-        int[] actorPalette = byFrequency(Arrays.stream(rows).mapToInt(EventRow::actor).toArray());
-        int[] typePalette = byFrequency(Arrays.stream(rows)
-                .flatMapToInt(row -> Arrays.stream(new int[] {row.subject(), row.secondary()}))
-                .filter(type -> type != 0).toArray());
+        IntTable nodeCounts = new IntTable();
+        IntTable actorCounts = new IntTable();
+        IntTable typeCounts = new IntTable();
+        for (int i = 0; i < count; i++) {
+            EventRow row = rows[i];
+            nodeCounts.increment(EventIds.node(ids[i]));
+            actorCounts.increment(row.actor());
+            if (row.subject() != 0) {
+                typeCounts.increment(row.subject());
+            }
+            if (row.secondary() != 0) {
+                typeCounts.increment(row.secondary());
+            }
+        }
+        int[] nodes = sortedKeys(nodeCounts);
+        int[] actors = sortedKeys(actorCounts);
+        int[] actorPalette = byFrequency(actorCounts);
+        int[] typePalette = byFrequency(typeCounts);
 
         List<CompletableFuture<byte[]>> shared = new ArrayList<>();
-        shared.add(compress(timeColumn(ids, baseSlot)));
+        shared.add(compress(timeColumn(ids, baseSlot, lastSlot - baseSlot)));
         shared.add(nodes.length > 1 ? compress(nodeColumn(ids, nodes)) : CompletableFuture.completedFuture(new byte[0]));
         byte[] rankColumn = rankColumn(ids, baseSlot, lastSlot - baseSlot, nodes);
         shared.add(rankColumn.length > 0 ? compress(rankColumn) : CompletableFuture.completedFuture(new byte[0]));
@@ -181,44 +198,52 @@ public final class SegmentEncoder {
             positions[i] = rows[i].position();
         }
         Regions regions = Regions.of(worldIndexes, positions, 0, unplaced);
-        SegmentHeader header = SegmentHeader.of(count, unplaced, baseSlot, lastSlot - baseSlot, worlds, nodes, actors,
-                mask, chunkWorlds, chunkBases, regions, sharedLengths, infos);
+        SegmentHeader header = SegmentHeader.of(SegmentHeader.VERSION, count, unplaced, baseSlot, lastSlot - baseSlot,
+                worlds, nodes, actors, mask, chunkWorlds, chunkBases, regions, sharedLengths, infos);
         return new PackedSegment(sortedIds[0], sortedIds[count - 1], count, header.toBytes(), body.toByteArray(),
                 rolledBack(), rowUnits());
     }
 
     private void cut(int from, int to, boolean placed, @NotNull List<UnitParts> units, int @NotNull [] actors,
             int @NotNull [] actorPalette, int @NotNull [] typePalette, long @NotNull [] ids, long baseSlot) {
-        PaletteIndex actorIndex = new PaletteIndex(actorPalette);
-        PaletteIndex typeIndex = new PaletteIndex(typePalette);
+        IntTable actorIndex = indexes(actorPalette);
+        IntTable typeIndex = indexes(typePalette);
+        // Per actor palette index: the actor's index in the sorted header actor list.
+        int[] headerActor = new int[actorPalette.length];
+        for (int i = 0; i < actorPalette.length; i++) {
+            headerActor[i] = Arrays.binarySearch(actors, actorPalette[i]);
+        }
+        BitSet unitActors = new BitSet(actors.length);
         for (int start = from; start < to; start += Segments.UNIT_ROWS) {
             int end = Math.min(to, start + Segments.UNIT_ROWS);
-            units.add(unit(start, end, placed, actors, actorIndex, typeIndex, ids, baseSlot));
+            units.add(unit(start, end, placed, actorIndex, typeIndex, headerActor, unitActors, ids, baseSlot));
         }
     }
 
-    private @NotNull UnitParts unit(int start, int end, boolean placed, int @NotNull [] actors,
-            @NotNull PaletteIndex actorIndex, @NotNull PaletteIndex typeIndex, long @NotNull [] ids, long baseSlot) {
-        UnitColumns columns = new UnitColumns(end - start);
+    private @NotNull UnitParts unit(int start, int end, boolean placed, @NotNull IntTable actorIndex,
+            @NotNull IntTable typeIndex, int @NotNull [] headerActor, @NotNull BitSet unitActors,
+            long @NotNull [] ids, long baseSlot) {
+        UnitColumns columns = new UnitColumns(end - start, placed);
         long minSlot = Long.MAX_VALUE;
         long maxSlot = Long.MIN_VALUE;
         long mask = 0;
-        int[] unitActors = new int[end - start];
+        unitActors.clear();
         for (int i = start; i < end; i++) {
             EventRow row = rows[i];
-            columns.add(worldIndexes[i], row, actorIndex.index(row.actor()),
-                    row.subject() == 0 ? 0 : typeIndex.index(row.subject()) + 1,
-                    row.secondary() == 0 ? 0 : typeIndex.index(row.secondary()) + 1);
+            int actor = actorIndex.get(row.actor());
+            columns.add(worldIndexes[i], row, actor,
+                    row.subject() == 0 ? 0 : typeIndex.get(row.subject()) + 1,
+                    row.secondary() == 0 ? 0 : typeIndex.get(row.secondary()) + 1);
             long slot = EventIds.slot(ids[i]);
             minSlot = Math.min(minSlot, slot);
             maxSlot = Math.max(maxSlot, slot);
             mask |= actionBit(row.action());
-            unitActors[i - start] = Arrays.binarySearch(actors, row.actor());
+            unitActors.set(headerActor[actor]);
         }
         EventRow first = rows[start];
         SegmentUnit info = new SegmentUnit(end - start, placed, placed ? worldIndexes[start] : 0,
-                placed ? first.position() : 0, minSlot - baseSlot, maxSlot - baseSlot, 0, 0, distinct(unitActors),
-                mask);
+                placed ? first.position() : 0, minSlot - baseSlot, maxSlot - baseSlot, 0, 0,
+                unitActors.stream().toArray(), mask);
         byte[] payload = columns.payload();
         return new UnitParts(info, compress(columns.scalars()),
                 payload.length == 0 ? CompletableFuture.completedFuture(new byte[0]) : compress(payload));
@@ -234,15 +259,12 @@ public final class SegmentEncoder {
         return 1L << Math.min(code, 63);
     }
 
-    private byte @NotNull [] timeColumn(long @NotNull [] ids, long baseSlot) {
-        ByteWriter out = new ByteWriter(ids.length + 16);
-        long previous = baseSlot;
-        for (long id : ids) {
-            long slot = EventIds.slot(id);
-            out.writeZigZag(slot - previous);
-            previous = slot;
+    private static byte @NotNull [] timeColumn(long @NotNull [] ids, long baseSlot, long slotSpan) {
+        long[] slots = new long[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            slots[i] = EventIds.slot(ids[i]);
         }
-        return out.toByteArray();
+        return TimeColumn.encode(slots, baseSlot, slotSpan);
     }
 
     private static byte @NotNull [] nodeColumn(long @NotNull [] ids, int @NotNull [] nodes) {
@@ -263,8 +285,7 @@ public final class SegmentEncoder {
             long key = (EventIds.slot(id) - baseSlot) * nodes.length
                     + (nodes.length == 1 ? 0 : Arrays.binarySearch(nodes, EventIds.node(id)));
             int rank = EventIds.rank(id);
-            int difference = rank - expectation.expected(key);
-            expectation.record(key, rank);
+            int difference = rank - expectation.exchange(key, rank);
             any |= difference != 0;
             out.writeZigZag(difference);
         }
@@ -341,33 +362,42 @@ public final class SegmentEncoder {
         }
     }
 
-    /** Sorted distinct values. */
-    private static int @NotNull [] distinct(int @NotNull [] values) {
-        return Arrays.stream(values).sorted().distinct().toArray();
+    /** The counted values (non-negative), ascending. */
+    private static int @NotNull [] sortedKeys(@NotNull IntTable counts) {
+        long[] entries = counts.entries();
+        int[] keys = new int[entries.length];
+        for (int i = 0; i < entries.length; i++) {
+            keys[i] = (int) (entries[i] >>> 32);
+        }
+        Arrays.sort(keys);
+        return keys;
     }
 
-    /** Distinct values, most frequent first, ties by ascending value. */
-    private static int @NotNull [] byFrequency(int @NotNull [] values) {
-        int[] sorted = values.clone();
-        Arrays.sort(sorted);
-        long[] packed = new long[sorted.length];
-        int distinct = 0;
-        for (int i = 0; i < sorted.length; ) {
-            int j = i;
-            while (j < sorted.length && sorted[j] == sorted[i]) {
-                j++;
-            }
+    /** The counted values (non-negative), most frequent first, ties by ascending value. */
+    private static int @NotNull [] byFrequency(@NotNull IntTable counts) {
+        long[] entries = counts.entries();
+        long[] order = new long[entries.length];
+        for (int i = 0; i < entries.length; i++) {
+            int value = (int) (entries[i] >>> 32);
+            int count = (int) entries[i];
             // descending count, then ascending value: sort (-count, value) ascending
-            packed[distinct++] = ((long) (Integer.MAX_VALUE - (j - i)) << 32) | (sorted[i] & 0xFFFFFFFFL);
-            i = j;
+            order[i] = ((long) (Integer.MAX_VALUE - count) << 32) | (value & 0xFFFFFFFFL);
         }
-        long[] order = Arrays.copyOf(packed, distinct);
         Arrays.sort(order);
-        int[] palette = new int[distinct];
-        for (int i = 0; i < distinct; i++) {
+        int[] palette = new int[order.length];
+        for (int i = 0; i < order.length; i++) {
             palette[i] = (int) order[i];
         }
         return palette;
+    }
+
+    /** Each palette value's index in the palette. */
+    private static @NotNull IntTable indexes(int @NotNull [] palette) {
+        IntTable out = new IntTable();
+        for (int i = 0; i < palette.length; i++) {
+            out.put(palette[i], i);
+        }
+        return out;
     }
 
     /** A row with its stored-order sort key. */
@@ -377,30 +407,5 @@ public final class SegmentEncoder {
     /** A unit's header record (frame lengths filled in later) and its frames being compressed. */
     private record UnitParts(@NotNull SegmentUnit info, @NotNull CompletableFuture<byte[]> scalars,
             @NotNull CompletableFuture<byte[]> payload) {
-    }
-
-    /** Maps palette values to their palette index without boxing. */
-    private static final class PaletteIndex {
-
-        private final int[] sortedValues;
-        private final int[] indexes;
-
-        private PaletteIndex(int @NotNull [] palette) {
-            long[] pairs = new long[palette.length];
-            for (int i = 0; i < palette.length; i++) {
-                pairs[i] = ((long) palette[i] << 32) | i;
-            }
-            Arrays.sort(pairs);
-            sortedValues = new int[palette.length];
-            indexes = new int[palette.length];
-            for (int i = 0; i < pairs.length; i++) {
-                sortedValues[i] = (int) (pairs[i] >>> 32);
-                indexes[i] = (int) pairs[i];
-            }
-        }
-
-        private int index(int value) {
-            return indexes[Arrays.binarySearch(sortedValues, value)];
-        }
     }
 }

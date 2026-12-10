@@ -12,6 +12,7 @@ import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.index.ActorIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.SegmentIndexRepository;
+import gg.moonrise.hawkeye.core.sql.SqliteFiles;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
@@ -33,6 +34,7 @@ import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.entity.server.WorldKey;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -49,6 +51,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -70,7 +73,16 @@ public class ActorIndexTest {
     private static final ArchiveSettings SEGMENTS_OF_50 = new ArchiveSettings().withPacking(50, 60, 1);
 
     @TempDir
+    private static Path template;
+
+    @TempDir
     private Path folder;
+
+    private static final List<Actor> POOL_ACTORS = IntStream.range(0, POOL)
+            .mapToObj(i -> Actor.player(new UUID(0, i + 1), "player" + i)).toList();
+    private static final Actor RARE = Actor.player(new UUID(1, 1), "rare");
+    private static final Actor EARLY = Actor.player(new UUID(1, 2), "early");
+    private static final Actor NEWCOMER = Actor.player(new UUID(1, 3), "newcomer");
 
     private SqliteHarness harness;
     private SqliteHarness reference;
@@ -79,49 +91,57 @@ public class ActorIndexTest {
     private Archive archive;
     private SegmentIndex index;
     private CountingSegmentRepository segments;
-    private ServerNode node;
-    private ServerNode referenceNode;
-    private final List<Actor> pool = new ArrayList<>();
-    private final Actor rare = Actor.player(new UUID(1, 1), "rare");
-    private final Actor early = Actor.player(new UUID(1, 2), "early");
-    private final Actor newcomer = Actor.player(new UUID(1, 3), "newcomer");
-    private final List<PendingEvent> events = new ArrayList<>();
+
+    /** Packs the fixture once; every test starts from a copy of it. */
+    @BeforeAll
+    public static void packOnce() throws SQLException {
+        try (SqliteHarness packing = SqliteHarness.open(template.resolve("archived"));
+                SqliteHarness hotOnly = SqliteHarness.open(template.resolve("reference"))) {
+            Archive packer = Archives.create(new SegmentRepository(), 2, 4);
+            EventStore packingStore = new EventStore(new EventRepository(), resolver(), packer);
+            EventStore hotStore = new EventStore(new EventRepository(), resolver(), Archives.create());
+            ServerNode node = packing.register("survival", "survival");
+            ServerNode hotNode = hotOnly.register("survival", "survival");
+            List<PendingEvent> events = new ArrayList<>();
+            Random random = new Random(17);
+            for (int i = 0; i < EVENTS; i++) {
+                Actor actor = i == 700 || i == 3_100 ? RARE : i == 10 || i == 60 || i == 110 ? EARLY
+                        : POOL_ACTORS.get(random.nextInt(i % 3 == 0 ? 6 : POOL));
+                events.add(event(random, T0 + i * STEP, actor));
+            }
+            hotStore.write(hotOnly.shard(), hotNode, "survival", events);
+            packingStore.write(packing.shard(), node, "survival", events);
+            int packed = 0;
+            int pass;
+            while ((pass = packer.compact(packing.shard(), SEGMENTS_OF_50, END + 3 * 3_600_000L)) > 0) {
+                packed += pass;
+            }
+            assertEquals(EVENTS, packed);
+            // Hot events of a player no segment holds, and of a pool player.
+            List<PendingEvent> hot = List.of(event(random, END + 10_000, NEWCOMER),
+                    event(random, END + 20_000, NEWCOMER), event(random, END + 30_000, POOL_ACTORS.get(3)));
+            hotStore.write(hotOnly.shard(), hotNode, "survival", hot);
+            packingStore.write(packing.shard(), node, "survival", hot);
+        }
+    }
 
     @BeforeEach
-    public void setUp() throws SQLException {
+    public void setUp() throws IOException, SQLException {
+        SqliteFiles.copy(template.resolve("archived"), folder.resolve("archived"));
+        SqliteFiles.copy(template.resolve("reference"), folder.resolve("reference"));
         harness = SqliteHarness.open(folder.resolve("archived"));
         reference = SqliteHarness.open(folder.resolve("reference"));
+        referenceStore = new EventStore(new EventRepository(), resolver(), Archives.create());
+        freshReaders();
+    }
+
+    /** A new archive over the same database, with empty caches and counters: what a separate test starts with. */
+    private void freshReaders() {
         segments = new CountingSegmentRepository();
         SegmentCache cache = new SegmentCache();
         index = Archives.index(segments, cache, 2, 4);
         archive = new Archive(new EventRepository(), segments, cache, index);
         store = new EventStore(new EventRepository(), resolver(), archive);
-        referenceStore = new EventStore(new EventRepository(), resolver(), Archives.create());
-        node = harness.register("survival", "survival");
-        referenceNode = reference.register("survival", "survival");
-        for (int i = 0; i < POOL; i++) {
-            pool.add(Actor.player(new UUID(0, i + 1), "player" + i));
-        }
-        Random random = new Random(17);
-        for (int i = 0; i < EVENTS; i++) {
-            Actor actor = i == 700 || i == 3_100 ? rare : i == 10 || i == 60 || i == 110 ? early
-                    : pool.get(random.nextInt(i % 3 == 0 ? 6 : POOL));
-            events.add(event(random, T0 + i * STEP, actor));
-        }
-        referenceStore.write(reference.shard(), referenceNode, "survival", events);
-        store.write(harness.shard(), node, "survival", events);
-        int packed = 0;
-        int pass;
-        while ((pass = archive.compact(harness.shard(), SEGMENTS_OF_50, END + 3 * 3_600_000L)) > 0) {
-            packed += pass;
-        }
-        assertEquals(EVENTS, packed);
-        // Hot events of a player no segment holds, and of a pool player.
-        List<PendingEvent> hot = List.of(event(random, END + 10_000, newcomer), event(random, END + 20_000, newcomer),
-                event(random, END + 30_000, pool.get(3)));
-        referenceStore.write(reference.shard(), referenceNode, "survival", hot);
-        store.write(harness.shard(), node, "survival", hot);
-        segments.takeBodyReads();
     }
 
     @AfterEach
@@ -131,7 +151,15 @@ public class ActorIndexTest {
     }
 
     @Test
-    public void aPlayerInTwoOfManySegmentsReadsOnlyThose() throws SQLException {
+    public void aFewPlayersReadOnlyTheSegmentsHoldingThem() throws SQLException {
+        aRarePlayerReadsOnlyItsTwoSegments();
+        aPlayerWithoutARowReadsNoSegment();
+        aPlayerAndAnAreaReadNoMoreThanEitherAlone();
+        excludedPlayersAndLongListsTakeTheKeysetPath();
+    }
+
+    /** A rare player in two of 80 segments: only those two are read. */
+    private void aRarePlayerReadsOnlyItsTwoSegments() throws SQLException {
         assertEquals(80, archive.totals(harness.shard()).segments());
         LookupQuery query = byActors(Set.of("rare"));
         List<Long> expected = pages(referenceStore, reference, query, true);
@@ -143,31 +171,9 @@ public class ActorIndexTest {
         assertEquals(2, plan(query).orElseThrow().count());
     }
 
-    @Test
-    public void thePageOfAPlayerInEverySegmentWalksTheIndexOnceAndReadsTheNewestSegments() throws SQLException {
-        LookupQuery query = byActors(Set.of("player3"));
-        assertTrue(SegmentRepository.scattered(plan(query).orElseThrow()), "the plan names more segments than are sought");
-        List<Long> expected = referenceStore.find(reference.shard(), query, ALL, 0, 5, true).stream()
-                .map(StoredEvent::id).toList();
-        segments.takeWalks();
-        segments.takeBodyReads();
-
-        assertEquals(expected, store.find(harness.shard(), query, ALL, 0, 5, true).stream().map(StoredEvent::id).toList());
-        assertEquals(List.of(Archive.FIRST_WALK), segments.takeWalks(), "one statement names enough segments");
-        assertTrue(new HashSet<>(segments.takeBodyReads()).size() <= 3, "only the newest segments are read");
-
-        List<Long> all = pages(referenceStore, reference, query, true);
-        assertEquals(all, pages(store, harness, query, true));
-        assertEquals(all.reversed(), pages(store, harness, query, false));
-        assertEquals(all.size(), store.count(harness.shard(), query, ALL));
-        segments.takeWalks();
-        store.count(harness.shard(), query, ALL);
-        assertEquals(List.of(Archive.FIRST_WALK, 4 * Archive.FIRST_WALK), segments.takeWalks(),
-                "a count walks every candidate, four times as many a statement");
-    }
-
-    @Test
-    public void aPlayerWithoutARowReadsNoSegment() throws SQLException {
+    /** A player without an actor row: only hot events, no segment read. */
+    private void aPlayerWithoutARowReadsNoSegment() throws SQLException {
+        freshReaders();
         LookupQuery query = byActors(Set.of("newcomer"));
         List<Long> expected = pages(referenceStore, reference, query, true);
         assertEquals(2, expected.size(), "only hot events");
@@ -177,8 +183,9 @@ public class ActorIndexTest {
         assertEquals(Optional.of(new IdRuns()), plan(query));
     }
 
-    @Test
-    public void aPlayerAndAnAreaReadNoMoreThanEitherAlone() throws SQLException {
+    /** A player and an area read no more segments than either alone. */
+    private void aPlayerAndAnAreaReadNoMoreThanEitherAlone() throws SQLException {
+        freshReaders();
         Area.Box box = new Area.Box("world", -10, 60, -10, 10, 70, 10);
         LookupQuery actor = byActors(Set.of("player4"));
         LookupQuery area = LookupQuery.at(box);
@@ -206,8 +213,9 @@ public class ActorIndexTest {
         assertTrue(bothReads <= Math.min(actorReads, areaReads), bothReads + " " + actorReads + " " + areaReads);
     }
 
-    @Test
-    public void excludedPlayersAndLongListsUseTheKeysetPathAndStayCorrect() throws SQLException {
+    /** Excluded players and long lists take the keyset path and stay correct. */
+    private void excludedPlayersAndLongListsTakeTheKeysetPath() throws SQLException {
+        freshReaders();
         Set<String> sixtyFive = IntStream.range(0, 64).mapToObj(i -> "player" + i).collect(Collectors.toSet());
         Set<String> sixtyFour = new HashSet<>(sixtyFive);
         sixtyFive.add("rare");
@@ -225,6 +233,29 @@ public class ActorIndexTest {
             assertEquals(expected.reversed(), pages(store, harness, query, false));
             assertEquals(expected.size(), store.count(harness.shard(), query, ALL));
         }
+    }
+
+    @Test
+    public void thePageOfAPlayerInEverySegmentWalksTheIndexOnceAndReadsTheNewestSegments() throws SQLException {
+        LookupQuery query = byActors(Set.of("player3"));
+        assertTrue(SegmentRepository.scattered(plan(query).orElseThrow()), "the plan names more segments than are sought");
+        List<Long> expected = referenceStore.find(reference.shard(), query, ALL, 0, 5, true).stream()
+                .map(StoredEvent::id).toList();
+        segments.takeWalks();
+        segments.takeBodyReads();
+
+        assertEquals(expected, store.find(harness.shard(), query, ALL, 0, 5, true).stream().map(StoredEvent::id).toList());
+        assertEquals(List.of(Archive.FIRST_WALK), segments.takeWalks(), "one statement names enough segments");
+        assertTrue(new HashSet<>(segments.takeBodyReads()).size() <= 3, "only the newest segments are read");
+
+        List<Long> all = pages(referenceStore, reference, query, true);
+        assertEquals(all, pages(store, harness, query, true));
+        assertEquals(all.reversed(), pages(store, harness, query, false));
+        assertEquals(all.size(), store.count(harness.shard(), query, ALL));
+        segments.takeWalks();
+        store.count(harness.shard(), query, ALL);
+        assertEquals(List.of(Archive.FIRST_WALK, 4 * Archive.FIRST_WALK), segments.takeWalks(),
+                "a count walks every candidate, four times as many a statement");
     }
 
     @Test

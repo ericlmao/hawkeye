@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -143,6 +144,19 @@ public final class NbtReader {
     private @NotNull String readString() {
         int length = readUnsignedShort();
         require(length);
+        int end = position + length;
+        for (int at = position; at < end; at++) {
+            if (bytes[at] < 0) {
+                return readModifiedUtf8(length);
+            }
+        }
+        // Bytes 0 to 127 are one character each in modified UTF-8, as in Latin-1: most keys and ids.
+        String value = new String(bytes, position, length, StandardCharsets.ISO_8859_1);
+        position = end;
+        return value;
+    }
+
+    private @NotNull String readModifiedUtf8(int length) {
         try {
             // Modified UTF-8, exactly what DataOutput#writeUTF writes back.
             String value = new DataInputStream(new ByteArrayInputStream(bytes, position - 2, length + 2)).readUTF();

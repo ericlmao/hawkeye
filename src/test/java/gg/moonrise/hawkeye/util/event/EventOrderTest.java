@@ -17,10 +17,7 @@ public class EventOrderTest {
                     || action.family() == ActionFamily.SNAPSHOT;
             assertEquals(!aboutAPlayer, EventOrder.byPlace(action.code()), action.name());
         }
-    }
-
-    @Test
-    public void theRuleCoversCodesNoActionUsesYet() {
+        // The rule also covers the codes no action uses yet: 40-59 are ordered by time.
         assertTrue(EventOrder.byPlace(0));
         assertTrue(EventOrder.byPlace(39));
         assertFalse(EventOrder.byPlace(40));
