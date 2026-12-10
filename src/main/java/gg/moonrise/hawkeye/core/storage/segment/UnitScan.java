@@ -169,9 +169,11 @@ public final class UnitScan {
             }
         }
         int[] worlds = world == Integer.MAX_VALUE ? null : worldIndexes();
-        for (int i = 0; i < positionsDecoded; i++) {
-            if (worlds != null && beyond(worlds[i], positions[i], world, position)) {
-                return i;
+        if (worlds != null) {
+            for (int i = 0; i < positionsDecoded; i++) {
+                if (beyond(worlds[i], positions[i], world, position)) {
+                    return i;
+                }
             }
         }
         while (positionsDecoded < limit) {
