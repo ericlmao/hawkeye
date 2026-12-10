@@ -7,9 +7,8 @@ import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.library.Architectures.LayeredArchitecture;
+import gg.moonrise.hawkeye.support.PluginClasses;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -30,9 +29,8 @@ public class ArchitectureTest {
     private static final Set<String> BACKEND_HANDLES = Set.of(
             ROOT + ".core.storage.shard.Shard", ROOT + ".core.storage.shard.StorageState");
 
-    private static final JavaClasses CLASSES = new ClassFileImporter()
-            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-            .importPackages(ROOT);
+    /** The main and newerApi classes (what the jar ships), not the tests. */
+    private static final JavaClasses CLASSES = PluginClasses.imported();
 
     @Test
     public void layersOnlyUseTheLayersBelowThem() {

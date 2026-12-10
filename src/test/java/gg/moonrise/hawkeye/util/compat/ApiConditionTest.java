@@ -6,9 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tngtech.archunit.core.domain.JavaClass;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
-import com.tngtech.archunit.core.importer.ImportOption;
-import gg.moonrise.hawkeye.HawkeyePlugin;
+import gg.moonrise.hawkeye.support.PluginClasses;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.moss.paper.MossPaper;
 import java.io.File;
@@ -66,8 +64,7 @@ public class ApiConditionTest {
     public void everyFallbackStandsInForAGatedComponentAndIsOffOnTheNewestServer() throws IOException {
         Set<Set<String>> gates = newerApiClasses().stream()
                 .map(type -> Set.of(type.getAnnotation(ConditionalOnApi.class).value())).collect(Collectors.toSet());
-        List<JavaClass> fallbacks = new ClassFileImporter().withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-                .importPackages(HawkeyePlugin.class.getPackageName()).stream()
+        List<JavaClass> fallbacks = PluginClasses.imported().stream()
                 .filter(type -> type.isAnnotatedWith(ConditionalOnMissingApi.class)).toList();
         assertFalse(fallbacks.isEmpty(), "main has fallbacks");
         for (JavaClass fallback : fallbacks) {
