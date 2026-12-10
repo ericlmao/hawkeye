@@ -6,8 +6,6 @@ import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import gg.moonrise.hawkeye.util.nbt.NbtGzip;
 import gg.moonrise.hawkeye.util.nbt.NbtTag;
 import gg.moonrise.hawkeye.util.text.SearchText;
-import java.io.ByteArrayInputStream;
-import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -146,9 +144,7 @@ public final class ItemTexts {
         /** An item compound: its own texts, then those of the items inside it. */
         private void item(@NotNull List<ItemText> out, int depth) {
             checkDepth(depth);
-            List<String> names = new ArrayList<>(1);
-            List<String> lore = new ArrayList<>(0);
-            List<ItemText> inside = new ArrayList<>(0);
+            Parts parts = new Parts();
             while (true) {
                 int type = unsignedByte();
                 if (type == NbtTag.END) {
@@ -158,19 +154,21 @@ public final class ItemTexts {
                 int key = position;
                 skip(keyLength);
                 if (type == NbtTag.COMPOUND && is(key, keyLength, COMPONENTS)) {
-                    components(names, lore, inside, depth);
+                    components(parts, depth);
                 } else {
                     skipPayload(type, depth);
                 }
             }
-            if (!names.isEmpty() || !lore.isEmpty()) {
-                out.add(new ItemText(names, lore));
+            if (parts.names != null || parts.lore != null) {
+                out.add(new ItemText(parts.names == null ? List.of() : parts.names,
+                        parts.lore == null ? List.of() : parts.lore));
             }
-            out.addAll(inside);
+            if (parts.inside != null) {
+                out.addAll(parts.inside);
+            }
         }
 
-        private void components(@NotNull List<String> names, @NotNull List<String> lore,
-                @NotNull List<ItemText> inside, int depth) {
+        private void components(@NotNull Parts parts, int depth) {
             while (true) {
                 int type = unsignedByte();
                 if (type == NbtTag.END) {
@@ -180,19 +178,25 @@ public final class ItemTexts {
                 int key = position;
                 skip(keyLength);
                 if (is(key, keyLength, CUSTOM_NAME) || is(key, keyLength, ITEM_NAME)) {
-                    addText(names, type, depth);
+                    String name = normalizedText(type, depth);
+                    if (!name.isEmpty()) {
+                        parts.names().add(name);
+                    }
                 } else if (type == NbtTag.LIST && is(key, keyLength, LORE)) {
                     int elementType = unsignedByte();
                     int count = count();
                     for (int i = 0; i < count; i++) {
-                        addText(lore, elementType, depth + 1);
+                        String line = normalizedText(elementType, depth + 1);
+                        if (!line.isEmpty()) {
+                            parts.lore().add(line);
+                        }
                     }
                 } else if (type == NbtTag.LIST && is(key, keyLength, CONTAINER)) {
                     int elementType = unsignedByte();
                     int count = count();
                     for (int i = 0; i < count; i++) {
                         if (elementType == NbtTag.COMPOUND) {
-                            slot(inside, depth + 1);
+                            slot(parts.inside(), depth + 1);
                         } else {
                             skipPayload(elementType, depth + 1);
                         }
@@ -202,7 +206,7 @@ public final class ItemTexts {
                     int count = count();
                     for (int i = 0; i < count; i++) {
                         if (elementType == NbtTag.COMPOUND) {
-                            item(inside, depth + 1);
+                            item(parts.inside(), depth + 1);
                         } else {
                             skipPayload(elementType, depth + 1);
                         }
@@ -232,18 +236,14 @@ public final class ItemTexts {
             }
         }
 
-        private void addText(@NotNull List<String> into, int type, int depth) {
-            String normalized;
+        /** The normalized plain text of a text component; empty when it has none. */
+        private @NotNull String normalizedText(int type, int depth) {
             if (type == NbtTag.STRING) {
-                normalized = texts.normalizedString(string());
-            } else {
-                StringBuilder plain = new StringBuilder();
-                text(type, plain, depth);
-                normalized = SearchText.normalize(plain.toString()).strip();
+                return texts.normalizedString(string());
             }
-            if (!normalized.isEmpty()) {
-                into.add(normalized);
-            }
+            StringBuilder plain = new StringBuilder();
+            text(type, plain, depth);
+            return SearchText.normalize(plain.toString()).strip();
         }
 
         /** Appends the plain text of a text component of some tag type. */
@@ -356,17 +356,40 @@ public final class ItemTexts {
             return new String(bytes, start, length, StandardCharsets.ISO_8859_1);
         }
 
-        /** Modified UTF-8, exactly what {@code DataOutput#writeUTF} wrote. */
+        /**
+         * Modified UTF-8, exactly what {@code DataOutput#writeUTF} wrote, decoded in place by the rules of
+         * {@code DataInputStream#readUTF} (which refuses the same input).
+         */
         private @NotNull String modifiedUtf8(int start, int length) {
-            byte[] framed = new byte[length + 2];
-            framed[0] = (byte) (length >>> 8);
-            framed[1] = (byte) length;
-            System.arraycopy(bytes, start, framed, 2, length);
-            try {
-                return new DataInputStream(new ByteArrayInputStream(framed)).readUTF();
-            } catch (IOException e) {
-                throw new CodecException("invalid NBT string", e);
+            char[] chars = new char[length];
+            int count = 0;
+            int at = start;
+            int end = start + length;
+            while (at < end) {
+                int c = bytes[at] & 0xFF;
+                switch (c >> 4) {
+                    case 0, 1, 2, 3, 4, 5, 6, 7 -> {
+                        chars[count++] = (char) c;
+                        at++;
+                    }
+                    case 12, 13 -> {
+                        if (at + 2 > end || (bytes[at + 1] & 0xC0) != 0x80) {
+                            throw new CodecException("invalid NBT string");
+                        }
+                        chars[count++] = (char) ((c & 0x1F) << 6 | bytes[at + 1] & 0x3F);
+                        at += 2;
+                    }
+                    case 14 -> {
+                        if (at + 3 > end || (bytes[at + 1] & 0xC0) != 0x80 || (bytes[at + 2] & 0xC0) != 0x80) {
+                            throw new CodecException("invalid NBT string");
+                        }
+                        chars[count++] = (char) ((c & 0x0F) << 12 | (bytes[at + 1] & 0x3F) << 6 | bytes[at + 2] & 0x3F);
+                        at += 3;
+                    }
+                    default -> throw new CodecException("invalid NBT string");
+                }
             }
+            return new String(chars, 0, count);
         }
 
         private int count() {
@@ -411,6 +434,35 @@ public final class ItemTexts {
             if (depth > MAX_DEPTH) {
                 throw new CodecException("NBT nested deeper than " + MAX_DEPTH);
             }
+        }
+    }
+
+    /** What one item compound holds while it is read; each list is made when its first entry arrives. */
+    private static final class Parts {
+
+        private List<String> names;
+        private List<String> lore;
+        private List<ItemText> inside;
+
+        private @NotNull List<String> names() {
+            if (names == null) {
+                names = new ArrayList<>(1);
+            }
+            return names;
+        }
+
+        private @NotNull List<String> lore() {
+            if (lore == null) {
+                lore = new ArrayList<>(2);
+            }
+            return lore;
+        }
+
+        private @NotNull List<ItemText> inside() {
+            if (inside == null) {
+                inside = new ArrayList<>(2);
+            }
+            return inside;
         }
     }
 

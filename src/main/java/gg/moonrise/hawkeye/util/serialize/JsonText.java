@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.util.serialize;
 
 import java.util.Optional;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The plain text of a text component in its JSON form (names and lore of items from before Minecraft 1.21.5),
@@ -15,6 +16,10 @@ public final class JsonText {
 
     /** Arrays and objects are followed this deep; deeper input is refused. */
     public static final int MAX_DEPTH = 64;
+
+    private static final int OTHER = 0;
+    private static final int TEXT = 1;
+    private static final int EXTRA = 2;
 
     private final String json;
     private int position;
@@ -92,22 +97,20 @@ public final class JsonText {
             if (peek() != '"') {
                 throw new IllegalArgumentException("expected a key");
             }
-            StringBuilder key = new StringBuilder();
-            string(key);
+            int name = key();
             skipWhitespace();
             if (next() != ':') {
                 throw new IllegalArgumentException("expected :");
             }
             skipWhitespace();
-            String name = key.toString();
-            if (name.equals("text") && peek() != '{' && peek() != '[') {
+            if (name == TEXT && peek() != '{' && peek() != '[') {
                 text = new StringBuilder();
                 if (peek() == '"') {
                     string(text);
                 } else {
                     literal(text);
                 }
-            } else if (name.equals("extra") && peek() == '[') {
+            } else if (name == EXTRA && peek() == '[') {
                 extra = new StringBuilder();
                 component(extra, depth + 1);
             } else {
@@ -136,7 +139,7 @@ public final class JsonText {
         }
         char c = peek();
         switch (c) {
-            case '"' -> string(new StringBuilder());
+            case '"' -> string(null);
             case '[', '{' -> {
                 char close = c == '[' ? ']' : '}';
                 position++;
@@ -151,7 +154,7 @@ public final class JsonText {
                         if (peek() != '"') {
                             throw new IllegalArgumentException("expected a key");
                         }
-                        string(new StringBuilder());
+                        string(null);
                         skipWhitespace();
                         if (next() != ':') {
                             throw new IllegalArgumentException("expected :");
@@ -169,22 +172,72 @@ public final class JsonText {
                     }
                 }
             }
-            default -> literal(new StringBuilder());
+            default -> literal(null);
         }
     }
 
-    /** {@code true}, {@code false}, {@code null} or a number; appended as written (null as nothing). */
-    private void literal(@NotNull StringBuilder into) {
+    /**
+     * Reads an object key: {@link #TEXT}, {@link #EXTRA} or {@link #OTHER}. A key without escapes is compared in
+     * place; one with escapes is read like any string first.
+     */
+    private int key() {
+        int start = position + 1;
+        string(null);
+        int end = position - 1;
+        for (int i = start; i < end; i++) {
+            if (json.charAt(i) == '\\') {
+                position = start - 1;
+                StringBuilder key = new StringBuilder();
+                string(key);
+                return named(key, 0, key.length());
+            }
+        }
+        return named(json, start, end - start);
+    }
+
+    private static int named(@NotNull CharSequence text, int start, int length) {
+        if (length == 4 && regionEquals(text, start, "text")) {
+            return TEXT;
+        }
+        if (length == 5 && regionEquals(text, start, "extra")) {
+            return EXTRA;
+        }
+        return OTHER;
+    }
+
+    private static boolean regionEquals(@NotNull CharSequence text, int start, @NotNull String expected) {
+        for (int i = 0; i < expected.length(); i++) {
+            if (text.charAt(start + i) != expected.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * {@code true}, {@code false}, {@code null} or a number; appended as written (null as nothing), or only
+     * checked when {@code into} is {@code null}.
+     */
+    private void literal(@Nullable StringBuilder into) {
         int start = position;
         while (position < json.length() && "+-.0123456789eEtrufalsn".indexOf(json.charAt(position)) >= 0) {
             position++;
         }
-        String word = json.substring(start, position);
-        if (word.equals("null")) {
+        int length = position - start;
+        if (length == 4 && json.startsWith("null", start)) {
             return;
         }
-        if (word.equals("true") || word.equals("false") || isNumber(word)) {
-            into.append(word);
+        if (length == 4 && json.startsWith("true", start) || length == 5 && json.startsWith("false", start)) {
+            if (into != null) {
+                into.append(json, start, position);
+            }
+            return;
+        }
+        String word = json.substring(start, position);
+        if (isNumber(word)) {
+            if (into != null) {
+                into.append(word);
+            }
             return;
         }
         throw new IllegalArgumentException("not a JSON value");
@@ -203,7 +256,8 @@ public final class JsonText {
         return first == '-' || first >= '0' && first <= '9';
     }
 
-    private void string(@NotNull StringBuilder into) {
+    /** A string: appends its text, or only checks it when {@code into} is {@code null}. */
+    private void string(@Nullable StringBuilder into) {
         if (next() != '"') {
             throw new IllegalArgumentException("expected a string");
         }
@@ -216,25 +270,31 @@ public final class JsonText {
                 throw new IllegalArgumentException("control character in a string");
             }
             if (c != '\\') {
-                into.append(c);
+                if (into != null) {
+                    into.append(c);
+                }
                 continue;
             }
             char escaped = next();
-            switch (escaped) {
-                case '"', '\\', '/' -> into.append(escaped);
-                case 'b' -> into.append('\b');
-                case 'f' -> into.append('\f');
-                case 'n' -> into.append('\n');
-                case 'r' -> into.append('\r');
-                case 't' -> into.append('\t');
+            char decoded = switch (escaped) {
+                case '"', '\\', '/' -> escaped;
+                case 'b' -> '\b';
+                case 'f' -> '\f';
+                case 'n' -> '\n';
+                case 'r' -> '\r';
+                case 't' -> '\t';
                 case 'u' -> {
                     if (position + 4 > json.length()) {
                         throw new IllegalArgumentException("short escape");
                     }
-                    into.append((char) Integer.parseInt(json, position, position + 4, 16));
+                    char unicode = (char) Integer.parseInt(json, position, position + 4, 16);
                     position += 4;
+                    yield unicode;
                 }
                 default -> throw new IllegalArgumentException("bad escape");
+            };
+            if (into != null) {
+                into.append(decoded);
             }
         }
     }
