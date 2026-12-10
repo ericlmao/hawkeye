@@ -449,6 +449,12 @@ update them in the same change when you learn something durable or an entry stop
   writes failing with `SQLITE_BUSY` 2-8 a run -> 0, the purge 84 -> 86 s. The SHA-256 of every archive and index
   row after each pass is the same before and after. `ArchiveWriteLockTest` probes the write lock (busy timeout 0)
   from another connection at every segment read of a purge and a catch-up.
+- SQLite pool size: `DatabaseFactory.SQLITE_MAX_POOL` (8) caps `storage.pool-size` (default 6), which gives the
+  writer, the four `Hawkeye-Query` threads and `Hawkeye-Maintenance` a connection each; WAL readers do not block
+  each other or the writer. The cap was 4, so four query tasks (two lookups: page and count each) held every
+  connection and the writer waited in HikariCP although SQLite's write lock was free. `ArchiveLockBenchmark`'s
+  `lookups` pass (four exact counts side by side for 8 s, `HAWKEYE_BENCH_LOCKS_PASSES=lookups`), three alternating
+  runs per side at load 5-16, medians: the writer's longest write 3,990 -> 247 ms, writes done 10 -> 223.
 
 ## Item searches (verified 2026-12-08)
 

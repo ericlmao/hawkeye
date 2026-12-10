@@ -72,6 +72,9 @@ second release in a quarter).
 
 ### Changed
 
+- SQLite pools now get `storage.pool-size` connections up to 8 (6 by default) instead of at most 4. With 4, two
+  players opening a lookup (page and count side by side) took every connection and the event writer waited for one
+  for seconds; measured with four counts running, its longest wait fell from about 4 s to 0.25 s.
 - `/hawkeye status` shows a stalled archive: on SQLite the database file's size and how much of it is free pages,
   the age of the oldest event still waiting to be archived and when this server's last archiving run succeeded,
   and, when runs fail, how many failed in a row with the last error. New `messages.yml` keys under `status`

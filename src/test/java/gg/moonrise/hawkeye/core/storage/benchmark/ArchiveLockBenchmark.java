@@ -20,6 +20,9 @@ import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
@@ -60,11 +63,12 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  * waiting on SQLite's write lock. A template database of {@link #SEGMENTS} segments of {@link #SEGMENT} synthetic
  * events over three worlds is built once in the folder and copied for every pass. Two passes, each while another
  * thread writes {@link #WRITE_EVENTS} hot events every {@link #WRITE_GAP_MILLIS} ms and times every write:
- * catching up the whole segment index from empty, and purging one world from every segment (each is rewritten).
+ * catching up the whole segment index from empty, purging one world from every segment (each is rewritten), and
+ * four exact counts running side by side (how many pooled connections the writer has left).
  * Per pass it reports the work's wall time, the writer's longest and 99th percentile write (medians of
  * {@link #REPEATS}) and its writes that failed with {@code SQLITE_BUSY}, plus a SHA-256 of the archive and index tables afterwards (equal before and after a change
  * that must not change what is stored). Appends one line starting with {@code archiveLocks} to
- * {@code report.txt} in the folder.
+ * {@code report.txt} in the folder. {@code HAWKEYE_BENCH_LOCKS_PASSES} picks passes ({@code catchup,purge,lookups}).
  */
 @EnabledIfEnvironmentVariable(named = "HAWKEYE_BENCH_LOCKS", matches = ".+")
 public class ArchiveLockBenchmark {
@@ -77,6 +81,8 @@ public class ArchiveLockBenchmark {
     private static final long SEED = 12_10;
     private static final long START = EventIds.EPOCH_MILLIS + Duration.ofDays(600).toMillis();
     private static final String PURGED_WORLD = "world_nether";
+    private static final int LOOKUP_THREADS = 4;
+    private static final long LOOKUP_MILLIS = 8_000;
 
     @Test
     public void writerWaitsDuringCatchUpAndPurge() throws Exception {
@@ -85,29 +91,65 @@ public class ArchiveLockBenchmark {
         long lastMillis = template(template);
         List<Pass> catchUps = new ArrayList<>();
         List<Pass> purges = new ArrayList<>();
+        List<Pass> lookups = new ArrayList<>();
+        String chosen = System.getenv().getOrDefault("HAWKEYE_BENCH_LOCKS_PASSES", "catchup,purge,lookups");
         for (int i = 0; i < REPEATS; i++) {
-            catchUps.add(pass(folder, template, "catchup", setup -> {
-                setup.database().transaction(connection -> {
-                    new SegmentIndexRepository().reset(connection, setup.database().sql());
-                    return null;
-                });
-                return () -> setup.index().catchUp(setup.harness().shard(), Integer.MAX_VALUE);
-            }));
-            purges.add(pass(folder, template, "purge", setup -> {
-                Set<Integer> nether = setup.store().worlds(setup.harness().shard(), List.of()).entrySet().stream()
-                        .filter(entry -> entry.getValue().name().equals(PURGED_WORLD)).map(Map.Entry::getKey)
-                        .collect(Collectors.toSet());
-                return () -> {
-                    while (setup.store().purgeBatch(setup.harness().shard(), lastMillis + 1, nether, 10_000) > 0) {
-                        // one batch after another, like PurgeService
-                    }
-                };
-            }));
+            if (chosen.contains("lookups")) {
+                lookups.add(pass(folder, template, "lookups", setup -> () -> lookups(setup)));
+            }
+            if (chosen.contains("catchup")) {
+                catchUps.add(pass(folder, template, "catchup", setup -> {
+                    setup.database().transaction(connection -> {
+                        new SegmentIndexRepository().reset(connection, setup.database().sql());
+                        return null;
+                    });
+                    return () -> setup.index().catchUp(setup.harness().shard(), Integer.MAX_VALUE);
+                }));
+            }
+            if (chosen.contains("purge")) {
+                purges.add(pass(folder, template, "purge", setup -> {
+                    Set<Integer> nether = setup.store().worlds(setup.harness().shard(), List.of()).entrySet()
+                            .stream().filter(entry -> entry.getValue().name().equals(PURGED_WORLD))
+                            .map(Map.Entry::getKey).collect(Collectors.toSet());
+                    return () -> {
+                        while (setup.store().purgeBatch(setup.harness().shard(), lastMillis + 1, nether, 10_000)
+                                > 0) {
+                            // one batch after another, like PurgeService
+                        }
+                    };
+                }));
+            }
         }
         String line = "archiveLocks segments=" + SEGMENTS + " segmentEvents=" + SEGMENT + " " + summary("catchUp",
-                catchUps) + " " + summary("purge", purges);
+                catchUps) + " " + summary("purge", purges) + " " + summary("lookups", lookups);
         Files.writeString(folder.resolve("report.txt"), line + System.lineSeparator(), StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    }
+
+    /**
+     * {@link #LOOKUP_THREADS} exact counts side by side for {@link #LOOKUP_MILLIS}, as the query pool runs them
+     * (two players opening a lookup: page and count each): every count holds a pooled connection for its scan.
+     */
+    private static void lookups(@NotNull Setup setup) throws Exception {
+        LookupQuery breaks = LookupQuery.at(new Area.Everywhere()).withActions(Set.of(Action.BLOCK_BREAK));
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LOOKUP_MILLIS);
+        ExecutorService pool = Executors.newFixedThreadPool(LOOKUP_THREADS);
+        try {
+            List<Future<?>> counts = new ArrayList<>();
+            for (int i = 0; i < LOOKUP_THREADS; i++) {
+                counts.add(pool.submit(() -> {
+                    while (System.nanoTime() < end) {
+                        setup.store().count(setup.harness().shard(), breaks, new ShardScope.All());
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> count : counts) {
+                count.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     /** Builds the template once; returns the time of its newest event. */
@@ -245,6 +287,9 @@ public class ArchiveLockBenchmark {
     }
 
     private static @NotNull String summary(@NotNull String name, @NotNull List<Pass> passes) {
+        if (passes.isEmpty()) {
+            return name + "=skipped";
+        }
         return name + "Seconds=" + fmt(median(passes.stream().map(Pass::seconds).toList())) + " " + name
                 + "WriterMaxMs=" + fmt(median(passes.stream().map(Pass::maxMs).toList())) + " " + name
                 + "WriterP99Ms=" + fmt(median(passes.stream().map(Pass::p99Ms).toList())) + " " + name
