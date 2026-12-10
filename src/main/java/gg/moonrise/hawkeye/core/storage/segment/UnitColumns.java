@@ -20,7 +20,8 @@ import org.jetbrains.annotations.NotNull;
  *   <li>The rest of a row, either as five columns (actor palette index, action code, subject, secondary,
  *       amount) or, with {@link #TUPLE_TABLE}, as a table of the distinct (actor, action, subject, secondary,
  *       amount kind) tuples, most frequent first (five columns of one value per tuple; the amount kind is 0 for
- *       amount 0, 1 for amount 1, 2 for any other), then per row its tuple's index, then the amounts of the rows
+ *       amount 0, 1 for amount 1, 2 for any other), then per row its tuple's index (one byte with up to 256
+ *       tuples, else two byte planes, low bytes first: read without decoding a varint), then the amounts of the rows
  *       of kind 2, each minus 2.</li>
  *   <li>Data length (0 for none, else length + 1).</li>
  * </ul>
@@ -216,9 +217,9 @@ public final class UnitColumns {
             int[] rowTuples) {
 
         /**
-         * The table, or empty when the rows repeat too little: at least eight rows a tuple on average. With more
-         * tuples most rows' indexes take two bytes, which zstd still shrinks but which decode slower than the
-         * plain columns.
+         * The table, or empty when the rows repeat too little: at least eight rows a tuple on average. A larger
+         * table saves little over the plain columns, and every read of the unit that needs one of its values
+         * decodes the whole table first.
          */
         static @NotNull Optional<Tuples> of(int rows, int @NotNull [] actors, int @NotNull [] actions, int @NotNull [] subjects,
                 int @NotNull [] secondaries, int @NotNull [] amounts) {
@@ -292,11 +293,17 @@ public final class UnitColumns {
                 }
                 out.writeBytes(column);
             }
-            ByteWriter ids = new ByteWriter(rows + 8);
+            // Tuple indexes in byte planes: one byte each up to 256 tuples, else a low and a high plane.
+            int width = size <= 256 ? 1 : 2;
+            byte[] ids = new byte[rows * width];
             ByteWriter others = new ByteWriter(16);
             for (int i = 0; i < rows; i++) {
-                ids.writeVarLong(rowTuples[i]);
-                if (amountKind[rowTuples[i]] == OTHER_AMOUNT) {
+                int tuple = rowTuples[i];
+                ids[i] = (byte) tuple;
+                if (width == 2) {
+                    ids[rows + i] = (byte) (tuple >>> 8);
+                }
+                if (amountKind[tuple] == OTHER_AMOUNT) {
                     others.writeVarLong(amounts[i] - 2L);
                 }
             }

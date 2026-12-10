@@ -193,8 +193,8 @@ rewrite of one writes format 3.
   one block thousands of times; a run-length column follows), and within a chunk of a placed unit the local
   and y are written as increases, since rows are sorted by position; and the rest of a row (actor, action,
   subject, secondary, amount) is either five columns or an index into a table of the unit's distinct
-  (actor, action, subject, secondary, amount 0 / 1 / other) tuples, most frequent first, with the other
-  amounts apart; the table is used when the unit averages at least eight rows a tuple. The data length column
+  (actor, action, subject, secondary, amount 0 / 1 / other) tuples, most frequent first (each row's tuple
+  index in one or two byte planes, read without a varint), with the other amounts apart; the table is used when the unit averages at least eight rows a tuple. The data length column
   ends the frame, and the payload frame holds the rows' payloads in row order.
   Format 2 has only the time deltas and eleven columns per unit (one value a row each). Grouping payloads by
   (action, subject) was measured and left out: 3% fewer payload bytes on replayed history (0.75% of the

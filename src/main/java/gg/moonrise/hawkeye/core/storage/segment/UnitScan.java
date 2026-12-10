@@ -533,7 +533,22 @@ public final class UnitScan {
     /** Format 3 with a tuple table: per row its tuple's index. */
     private int @NotNull [] tupleIds() {
         if (tupleIds == null) {
-            tupleIds = ints(tupleColumn, tupleCount(), "tuple");
+            int count = tupleCount();
+            int width = count <= 256 ? 1 : 2;
+            if (columnLengths[tupleColumn] != rows * width) {
+                throw new CodecException("the tuple column of unit " + unit + " is not " + rows + " indexes");
+            }
+            int at = columnOffsets[tupleColumn];
+            int[] out = new int[rows];
+            for (int i = 0; i < rows; i++) {
+                int tuple = width == 1 ? scalars[at + i] & 0xFF
+                        : scalars[at + i] & 0xFF | (scalars[at + rows + i] & 0xFF) << 8;
+                if (tuple >= count) {
+                    throw new CodecException("tuple value " + tuple + " out of range in unit " + unit);
+                }
+                out[i] = tuple;
+            }
+            tupleIds = out;
         }
         return tupleIds;
     }
