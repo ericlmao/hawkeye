@@ -3,9 +3,11 @@ package gg.moonrise.hawkeye.core.repository.event;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.serialize.ItemTexts;
-import gg.moonrise.hawkeye.util.serialize.PayloadTexts;
+import gg.moonrise.hawkeye.util.serialize.ItemText;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -28,6 +30,7 @@ public final class ItemRule {
     private final ItemSearch search;
     private final ItemTexts reader = new ItemTexts();
     private final Map<Key, Boolean> answers = new HashMap<>();
+    private final Key probe = new Key();
     private long tested;
     private long parsed;
 
@@ -50,26 +53,50 @@ public final class ItemRule {
         if (search.isEmpty()) {
             return true;
         }
-        if (data == null || !PayloadCodec.holdsItems(data)) {
+        return data != null && test(data, 0, data.length);
+    }
+
+    /**
+     * Whether a payload held in a slice of an array (a unit's payload frame) holds an item the search accepts.
+     * The slice is read in place; only a payload remembered for the first time is copied.
+     *
+     * @param bytes  the array
+     * @param offset where the payload starts
+     * @param length its length
+     * @return {@code true} when it does (always for an empty search)
+     */
+    public boolean test(byte @NotNull [] bytes, int offset, int length) {
+        if (search.isEmpty()) {
+            return true;
+        }
+        if (!PayloadCodec.holdsItems(bytes, offset, length)) {
             return false;
         }
         tested++;
-        if (data.length > REMEMBERED_BYTES) {
+        if (length > REMEMBERED_BYTES) {
             parsed++;
-            return search.matches(PayloadTexts.of(data, reader));
+            return search.matches(texts(bytes, offset, length));
         }
-        Key key = new Key(data);
-        Boolean known = answers.get(key);
+        probe.point(bytes, offset, length);
+        Boolean known = answers.get(probe);
         if (known != null) {
             return known;
         }
         parsed++;
-        boolean answer = search.matches(PayloadTexts.of(data, reader));
+        boolean answer = search.matches(texts(bytes, offset, length));
         if (answers.size() >= REMEMBERED) {
             answers.clear();
         }
-        answers.put(key, answer);
+        answers.put(probe.copy(), answer);
         return answer;
+    }
+
+    /** The texts of a payload's items ({@code PayloadTexts.of} over a slice). */
+    private @NotNull List<ItemText> texts(byte @NotNull [] bytes, int offset, int length) {
+        List<ItemText> out = new ArrayList<>(1);
+        PayloadCodec.forEachItem(bytes, offset, length, (array, from, size) -> out.addAll(reader.read(array, from,
+                size)));
+        return out;
     }
 
     /**
@@ -90,20 +117,46 @@ public final class ItemRule {
         return parsed;
     }
 
-    /** A payload compared by its bytes. */
+    /**
+     * A payload compared by its bytes, as a slice of an array. The map's keys own a copy; the probe points into
+     * the array being read and is copied only when its answer is remembered.
+     */
     private static final class Key {
 
-        private final byte[] bytes;
-        private final int hash;
+        private byte[] bytes;
+        private int offset;
+        private int length;
+        private int hash;
 
-        private Key(byte @NotNull [] bytes) {
+        private Key() {
+            this.bytes = new byte[0];
+        }
+
+        private Key(byte @NotNull [] bytes, int hash) {
             this.bytes = bytes;
-            this.hash = Arrays.hashCode(bytes);
+            this.length = bytes.length;
+            this.hash = hash;
+        }
+
+        private void point(byte @NotNull [] array, int from, int size) {
+            bytes = array;
+            offset = from;
+            length = size;
+            int h = 1;
+            for (int i = from; i < from + size; i++) {
+                h = 31 * h + array[i];
+            }
+            hash = h;
+        }
+
+        private @NotNull Key copy() {
+            return new Key(Arrays.copyOfRange(bytes, offset, offset + length), hash);
         }
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof Key key && hash == key.hash && Arrays.equals(bytes, key.bytes);
+            return other instanceof Key key && hash == key.hash && Arrays.equals(bytes, offset, offset + length,
+                    key.bytes, key.offset, key.offset + key.length);
         }
 
         @Override

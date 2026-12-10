@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.storage.segment;
 
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
+import gg.moonrise.hawkeye.core.repository.event.ItemRule;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.codec.binary.ByteReader;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
@@ -198,6 +199,17 @@ public final class UnitScan {
         return positionsDecoded;
     }
 
+    /**
+     * One row's position, decoding positions only up to it: a placed unit matched up to an area's last key
+     * ({@link #positionsUpTo}) keeps the rows after it undecoded.
+     */
+    private long position(int row) {
+        if (row >= positionsDecoded) {
+            decodePositions(row + 1, Integer.MAX_VALUE, Long.MAX_VALUE);
+        }
+        return positions[row];
+    }
+
     private static boolean beyond(int rowWorld, long rowPosition, int world, long position) {
         return rowWorld > world || rowWorld == world && rowPosition > position;
     }
@@ -250,7 +262,7 @@ public final class UnitScan {
      */
     public @NotNull EventRow row(int row, long id, int flags, @NotNull Palettes palettes) {
         int world = header.worldIds()[worldIndexes()[row]];
-        long position = positions()[row];
+        long position = position(row);
         int actor = palettes.actors()[index(actorIndexes()[row], palettes.actors().length, "actor")];
         int subject = type(subjects()[row], palettes);
         if (secondaries == null) {
@@ -289,6 +301,25 @@ public final class UnitScan {
             return null;
         }
         return Arrays.copyOfRange(payload(), dataStarts[row], dataStarts[row + 1]);
+    }
+
+    /**
+     * Whether one row's payload passes an item search, read in place (no copy). Decompresses the unit's
+     * payload frame the first time a payload is asked for.
+     *
+     * @param row   the row in the unit
+     * @param items the item search
+     * @return the rule's answer; a row without a payload is tested as {@code null}
+     * @throws CodecException when the frame is corrupt
+     */
+    public boolean dataPasses(int row, @NotNull ItemRule items) {
+        if (dataStarts == null) {
+            readDataStarts();
+        }
+        if (!hasData[row]) {
+            return items.test(null);
+        }
+        return items.test(payload(), dataStarts[row], dataStarts[row + 1] - dataStarts[row]);
     }
 
     private byte @NotNull [] payload() {

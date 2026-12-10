@@ -3,9 +3,12 @@ package gg.moonrise.hawkeye.core.storage.segment;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The rules of an {@link EventFilter} that a unit's own columns decide (world, area, actors, actions,
@@ -22,8 +25,17 @@ public final class ColumnRules {
     private final boolean[] actorWanted;
     private final boolean[] typeWanted;
     private final boolean actions;
+    /** Per action code: whether the filter lists it; {@code null} when the codes are too large for a table. */
+    private final boolean[] actionWanted;
     private final int lastWorld;
     private final long lastPosition;
+    /** The position ranges, by header world index (-1 for a world the segment does not hold). */
+    private final int[] rangeWorlds;
+    private final long[] rangeFrom;
+    private final long[] rangeTo;
+    private final int[] rangeMinLocalX;
+    private final int[] rangeMaxLocalX;
+    private final boolean bounded;
 
     /**
      * Prepares the rules.
@@ -51,17 +63,31 @@ public final class ColumnRules {
         this.actorWanted = filter.filtersActors() ? actorRule(filter, palettes.orElseThrow().actors()) : null;
         this.typeWanted = filter.filtersTypes() ? typeRule(filter, palettes.orElseThrow().types()) : null;
         this.actions = !filter.actions().isEmpty();
+        this.actionWanted = actions ? actionRule(filter) : null;
         int maxWorld = -1;
         long maxPosition = Long.MIN_VALUE;
-        for (EventFilter.WorldRange range : filter.positions()) {
+        List<EventFilter.WorldRange> ranges = filter.positions();
+        rangeWorlds = new int[ranges.size()];
+        rangeFrom = new long[ranges.size()];
+        rangeTo = new long[ranges.size()];
+        rangeMinLocalX = new int[ranges.size()];
+        rangeMaxLocalX = new int[ranges.size()];
+        for (int r = 0; r < ranges.size(); r++) {
+            EventFilter.WorldRange range = ranges.get(r);
             int index = indexOf(worlds, range.world());
             if (index > maxWorld || index == maxWorld && range.to() > maxPosition) {
                 maxWorld = index;
                 maxPosition = range.to();
             }
+            rangeWorlds[r] = index;
+            rangeFrom[r] = range.from();
+            rangeTo[r] = range.to();
+            rangeMinLocalX[r] = range.minLocalX();
+            rangeMaxLocalX[r] = range.maxLocalX();
         }
         this.lastWorld = maxWorld;
         this.lastPosition = maxPosition;
+        this.bounded = filter.bounds().active();
     }
 
     /**
@@ -101,9 +127,9 @@ public final class ColumnRules {
         int size = 0;
         for (int i = 0; i < rows; i++) {
             if (worldWanted != null && !worldWanted[worldIndexes[i]]
-                    || positions != null && !filter.inPositions(worlds[worldIndexes[i]], positions[i])
+                    || positions != null && !inPositions(worldIndexes[i], positions[i])
                     || actorIndexes != null && !wanted(actorWanted, actorIndexes[i], "actor")
-                    || actionCodes != null && !filter.matchesAction(actionCodes[i])
+                    || actionCodes != null && !matchesAction(actionCodes[i])
                     || subjects != null && !wanted(typeWanted, subjects[i], "type")
                     || withData != null && !withData[i]) {
                 continue;
@@ -120,6 +146,55 @@ public final class ColumnRules {
             out[size++] = i;
         }
         return size == out.length ? out : Arrays.copyOf(out, size);
+    }
+
+    /**
+     * {@link EventFilter#inPositions} on primitive arrays, the world given as its header index (the header's
+     * world ids are distinct, so the index stands for the id).
+     */
+    private boolean inPositions(int worldIndex, long position) {
+        int localX = (int) ((position >>> 16) & 15);
+        boolean inside = false;
+        for (int r = 0; r < rangeWorlds.length; r++) {
+            if (rangeWorlds[r] == worldIndex && position >= rangeFrom[r] && position <= rangeTo[r]
+                    && localX >= rangeMinLocalX[r] && localX <= rangeMaxLocalX[r]) {
+                inside = true;
+                break;
+            }
+        }
+        if (!inside || !bounded) {
+            return inside;
+        }
+        EventFilter.Bounds bounds = filter.bounds();
+        int y = BlockPositions.y(position);
+        int z = BlockPositions.z(position);
+        return y >= bounds.minY() && y <= bounds.maxY() && z >= bounds.minZ() && z <= bounds.maxZ();
+    }
+
+    /** {@link EventFilter#matchesAction} without boxing the code. */
+    private boolean matchesAction(int code) {
+        if (actionWanted == null) {
+            return filter.matchesAction(code);
+        }
+        return code >= 0 && code < actionWanted.length && actionWanted[code];
+    }
+
+    /** Per action code up to the largest listed: whether it is listed; {@code null} above 1,024. */
+    private static boolean @Nullable [] actionRule(@NotNull EventFilter filter) {
+        int max = -1;
+        for (int code : filter.actions()) {
+            max = Math.max(max, code);
+        }
+        if (max >= 1_024) {
+            return null;
+        }
+        boolean[] wanted = new boolean[max + 1];
+        for (int code : filter.actions()) {
+            if (code >= 0) {
+                wanted[code] = true;
+            }
+        }
+        return wanted;
     }
 
     /** The positions array; for a placed unit only the rows up to the area's last key are filled. */

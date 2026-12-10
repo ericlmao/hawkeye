@@ -19,6 +19,7 @@ import gg.moonrise.hawkeye.core.storage.index.TextGrams;
 import gg.moonrise.hawkeye.core.storage.index.TextRow;
 import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
 import gg.moonrise.hawkeye.core.storage.index.place.SegmentPlaces;
+import gg.moonrise.hawkeye.core.storage.segment.BestIds;
 import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
 import gg.moonrise.hawkeye.core.storage.segment.ColumnRules;
 import gg.moonrise.hawkeye.core.storage.segment.PackedSegment;
@@ -48,7 +49,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -311,7 +311,8 @@ public final class Archive {
     /**
      * Archived events matching a filter, in reading order beyond a cursor. Reads segments in order and
      * stops once no further segment can hold one of the {@code limit} best events, counting the hot
-     * events already found.
+     * events already found; within a segment it builds only the rows that can still be among them
+     * ({@link SegmentMatch#rows(SharedColumns, LongPredicate, ItemRule, BestIds)}).
      *
      * @param connection  a connection
      * @param shard       the shard
@@ -320,15 +321,40 @@ public final class Archive {
      * @param limit       the most events wanted in total
      * @param newestFirst the order
      * @param hot         the hot-tier events already found for the same page
-     * @return the archived events (possibly more than needed; the caller merges and trims)
+     * @return the archived events that can be among the {@code limit} best together with the hot ones (possibly
+     *         more than needed; the caller merges and trims)
      * @throws SQLException when reading fails
      */
     public @NotNull List<EventRow> find(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull EventFilter filter, long cursor, int limit, boolean newestFirst, @NotNull List<EventRow> hot)
             throws SQLException {
-        Comparator<Long> worstFirst = newestFirst ? Comparator.naturalOrder() : Comparator.reverseOrder();
-        PriorityQueue<Long> best = new PriorityQueue<>(worstFirst);
-        hot.forEach(row -> keep(best, row.id(), limit));
+        if (limit <= 0) {
+            return List.of();
+        }
+        BestIds best = new BestIds(limit, newestFirst);
+        hot.forEach(row -> best.offer(row.id()));
+        return read(connection, shard, filter, cursor, newestFirst, best);
+    }
+
+    /**
+     * Every archived event matching a filter, each candidate segment read once (oldest segments first; the
+     * caller orders the rows): what a rollback plans from, where a page loop would read the same segments again
+     * for every page.
+     *
+     * @param connection a connection
+     * @param shard      the shard
+     * @param filter     the filter
+     * @return the archived events, in no particular order
+     * @throws SQLException when reading fails
+     */
+    public @NotNull List<EventRow> findAll(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter) throws SQLException {
+        return read(connection, shard, filter, 0, false, null);
+    }
+
+    /** Reads candidate segments in order: all of them, or with {@code best} until none can improve the page. */
+    private @NotNull List<EventRow> read(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter, long cursor, boolean newestFirst, @Nullable BestIds best) throws SQLException {
         List<EventRow> found = new ArrayList<>();
         ItemRule items = filter.filtersItems() ? filter.itemRule() : null;
         ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
@@ -339,19 +365,18 @@ public final class Archive {
                 return found;
             }
             for (SegmentRow segment : page) {
-                if (best.size() >= limit && cannotImprove(segment, best.peek(), newestFirst)) {
+                if (best != null && best.full() && cannotImprove(segment, best.worst(), newestFirst)) {
                     return found;
                 }
-                SegmentMatch match = match(connection, shard, segment, filter, plan.units(segment.id()));
+                SegmentHeader header = header(shard, segment);
+                SegmentMatch match = match(connection, shard, segment, header, filter,
+                        units(header, filter, plan.units(segment.id())));
                 if (match.count() == 0) {
                     continue;
                 }
-                SegmentHeader header = header(shard, segment);
                 SharedColumns shared = shared(connection, shard, segment, header);
-                for (EventRow row : match.rows(shared, idRule(segment, header, filter, cursor, newestFirst), items)) {
-                    found.add(row);
-                    keep(best, row.id(), limit);
-                }
+                LongPredicate idRule = idRule(segment, header, filter, cursor, newestFirst);
+                found.addAll(best == null ? match.rows(shared, idRule, items) : match.rows(shared, idRule, items, best));
             }
         }
     }
@@ -396,15 +421,16 @@ public final class Archive {
                 return EventCount.of(count);
             }
             for (SegmentRow segment : page) {
-                long units = plan.units(segment.id());
-                if (units(header(shard, segment), filter, units).length == 0) {
+                SegmentHeader header = header(shard, segment);
+                int[] units = units(header, filter, plan.units(segment.id()));
+                if (units.length == 0) {
                     continue;
                 }
                 if (read >= maxSegments) {
                     return EventCount.atLeast(count);
                 }
                 read++;
-                count += count(connection, shard, segment, filter, items, units);
+                count += count(connection, shard, segment, header, filter, items, units);
             }
         }
     }
@@ -652,9 +678,8 @@ public final class Archive {
      * it is not cached), in one statement; computes no ids and builds no rows.
      */
     private @NotNull SegmentMatch match(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull SegmentRow segment, @NotNull EventFilter filter, long unitMask) throws SQLException {
-        SegmentHeader header = header(shard, segment);
-        int[] units = units(header, filter, unitMask);
+            @NotNull SegmentRow segment, @NotNull SegmentHeader header, @NotNull EventFilter filter,
+            int @NotNull [] units) throws SQLException {
         if (units.length == 0) {
             return Segments.match(header, filter, Optional.empty(), units, List.of(), segment.rolledBack());
         }
@@ -686,11 +711,17 @@ public final class Archive {
      */
     private long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
             @NotNull EventFilter filter, @NotNull ItemRule items, long unitMask) throws SQLException {
-        SegmentMatch match = match(connection, shard, segment, filter, unitMask);
+        SegmentHeader header = header(shard, segment);
+        return count(connection, shard, segment, header, filter, items, units(header, filter, unitMask));
+    }
+
+    private long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
+            @NotNull SegmentHeader header, @NotNull EventFilter filter, @NotNull ItemRule items, int @NotNull [] units)
+            throws SQLException {
+        SegmentMatch match = match(connection, shard, segment, header, filter, units);
         if (match.count() == 0) {
             return 0;
         }
-        SegmentHeader header = header(shard, segment);
         if (idsAllPass(segment, header, filter, 0, false)) {
             return filter.filtersItems() ? match.count(items) : match.count();
         }
@@ -757,7 +788,13 @@ public final class Archive {
         if (unitMask == TextRow.EVERY_UNIT) {
             return units;
         }
-        return Arrays.stream(units).filter(unit -> TextGrams.names(unitMask, unit)).toArray();
+        int size = 0;
+        for (int unit : units) {
+            if (TextGrams.names(unitMask, unit)) {
+                units[size++] = unit;
+            }
+        }
+        return size == units.length ? units : Arrays.copyOf(units, size);
     }
 
     /** The places, actors and item text trigrams of a new segment's rows, for the segment index. */
@@ -936,17 +973,7 @@ public final class Archive {
         return index < sorted.length && sorted[index] <= to;
     }
 
-    private static void keep(@NotNull PriorityQueue<Long> best, long id, int limit) {
-        best.add(id);
-        if (best.size() > limit) {
-            best.poll();
-        }
-    }
-
-    private static boolean cannotImprove(@NotNull SegmentRow segment, @Nullable Long worstKept, boolean newestFirst) {
-        if (worstKept == null) {
-            return false;
-        }
+    private static boolean cannotImprove(@NotNull SegmentRow segment, long worstKept, boolean newestFirst) {
         return newestFirst ? segment.lastId() < worstKept : segment.firstId() > worstKept;
     }
 

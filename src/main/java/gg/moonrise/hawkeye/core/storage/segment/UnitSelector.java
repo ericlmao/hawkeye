@@ -75,12 +75,28 @@ public final class UnitSelector {
                 || !slotsMayMatch(header.baseSlot(), header.baseSlot() + header.slotSpan())) {
             return false;
         }
-        if (!filter.nodes().isEmpty() && Arrays.stream(header.nodeIds()).noneMatch(filter.nodes()::contains)) {
+        if (!filter.nodes().isEmpty() && !anyIn(header.nodeIds(), filter.nodes())) {
             return false;
         }
-        Set<Integer> areaWorlds = filter.positions().isEmpty() ? filter.worlds()
-                : Set.copyOf(filter.positions().stream().map(WorldRange::world).toList());
-        return areaWorlds.isEmpty() || Arrays.stream(header.worldIds()).anyMatch(areaWorlds::contains);
+        if (filter.positions().isEmpty()) {
+            return filter.worlds().isEmpty() || anyIn(header.worldIds(), filter.worlds());
+        }
+        int[] worlds = header.worldIds();
+        for (WorldRange range : filter.positions()) {
+            if (indexOf(worlds, range.world()) >= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean anyIn(int @NotNull [] values, @NotNull Set<Integer> wanted) {
+        for (int value : values) {
+            if (wanted.contains(value)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean slotsMayMatch(long minSlot, long maxSlot) {
