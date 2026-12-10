@@ -29,17 +29,13 @@ public class LegacySignTextTest {
     }
 
     @Test
-    public void aSideWithoutTextHasNoLines() {
-        assertEquals(List.of(), LegacySignText.side(List.of("", "", "", "")));
-        assertEquals(List.of(), LegacySignText.side(List.of("§c", "", "§l", "")));
-    }
-
-    @Test
     public void linesOneToFourAreTheFrontAndFiveToEightTheBack() {
         SignSides sides = LegacySignText.sides(List.of("a", "", "", "", "", "", "", "h"));
         assertEquals(List.of("a", "", "", ""), sides.front().stream().map(LegacySignTextTest::plain).toList());
         assertEquals(List.of("", "", "", "h"), sides.back().stream().map(LegacySignTextTest::plain).toList());
         assertEquals(SignSides.EMPTY, LegacySignText.sides(List.of("", "", "", "", "", "", "", "")));
+        assertEquals(List.of(), LegacySignText.side(List.of("", "", "", "")), "a side without text has no lines");
+        assertEquals(List.of(), LegacySignText.side(List.of("§c", "", "§l", "")));
     }
 
     private static String plain(String json) {

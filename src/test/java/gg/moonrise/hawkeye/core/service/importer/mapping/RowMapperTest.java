@@ -109,6 +109,8 @@ public class RowMapperTest {
         assertEquals(Action.INTERACT, used.action());
         assertEquals("minecraft:oak_stairs[facing=east]#", used.subject());
         assertEquals(used.subject(), used.secondary());
+        assertEquals(SkipReason.NO_EQUIVALENT, skipped(block(STONE, new int[0], 4, 0)), "other actions");
+        assertEquals(SkipReason.NO_EQUIVALENT, skipped(block(STONE, new int[0], 12, 0)));
     }
 
     @Test
@@ -164,12 +166,6 @@ public class RowMapperTest {
     }
 
     @Test
-    public void otherBlockActionsHaveNoEquivalent() {
-        assertEquals(SkipReason.NO_EQUIVALENT, skipped(block(STONE, new int[0], 4, 0)));
-        assertEquals(SkipReason.NO_EQUIVALENT, skipped(block(STONE, new int[0], 12, 0)));
-    }
-
-    @Test
     public void containerRowsMoveItemsWithTheirComponents() {
         PendingEvent taken = event(container(SourceTable.CONTAINER, SWORD, 0, ITEM, 0));
         assertEquals(Action.CONTAINER_WITHDRAW, taken.action());
@@ -218,13 +214,10 @@ public class RowMapperTest {
 
         PendingEvent placed = event(sign(1, List.of("hi", "", "", "", "", "", "", ""), 0, T + 3));
         assertEquals(SignSides.EMPTY, ((Payload.Sign) payload(placed)).before(), "the snapshot was taken once");
-    }
 
-    @Test
-    public void aSignWhoseBlockWasNeverSeenIsAnOakSign() {
-        PendingEvent edit = event(new SourceRow.Sign(1, T, USER, WORLD, 99, 70, 99, 2, 0,
+        PendingEvent unseen = event(new SourceRow.Sign(1, T, USER, WORLD, 99, 70, 99, 2, 0,
                 List.of("a", "", "", "", "", "", "", ""), 0));
-        assertEquals("minecraft:oak_sign#", edit.subject());
+        assertEquals("minecraft:oak_sign#", unseen.subject(), "a sign whose block was never seen is an oak sign");
     }
 
     @Test
