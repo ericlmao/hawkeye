@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Test;
 public class NbtReaderTest {
 
     @Test
-    public void roundTripsEveryTagType() {
+    public void roundTripsEveryTagTypeTheRootNameAndTheKeyOrder() {
         NbtRoot root = new NbtRoot("", compound(
                 "byte", new NbtByte((byte) -3),
                 "short", new NbtShort((short) 31000),
@@ -54,15 +54,12 @@ public class NbtReaderTest {
         NbtRoot read = NbtRoot.read(written);
         assertEquals(root, read);
         assertArrayEquals(written, read.write());
-    }
 
-    @Test
-    public void keepsInsertionOrderAndTheRootName() {
-        NbtRoot root = new NbtRoot("named", compound("z", new NbtByte((byte) 1), "a", new NbtByte((byte) 2),
+        NbtRoot named = new NbtRoot("named", compound("z", new NbtByte((byte) 1), "a", new NbtByte((byte) 2),
                 "m", new NbtByte((byte) 3)));
-        NbtRoot read = NbtRoot.read(root.write());
-        assertEquals("named", read.name());
-        assertEquals(List.of("z", "a", "m"), List.copyOf(read.compound().values().keySet()));
+        NbtRoot readNamed = NbtRoot.read(named.write());
+        assertEquals("named", readNamed.name());
+        assertEquals(List.of("z", "a", "m"), List.copyOf(readNamed.compound().values().keySet()), "insertion order");
     }
 
     @Test
@@ -122,6 +119,8 @@ public class NbtReaderTest {
         // Invalid modified UTF-8.
         assertThrows(CodecException.class, () -> NbtRoot.read(new byte[] {10, 0, 0, 8, 0, 1, 's', 0, 1, (byte) 0xC0,
                 0}));
+        // Nor can such a list be built: it would write corrupt NBT.
+        assertThrows(IllegalArgumentException.class, () -> NbtList.of(NbtTag.INT, new NbtByte((byte) 1)));
     }
 
     @Test
@@ -134,11 +133,6 @@ public class NbtReaderTest {
         assertEquals(new NbtRoot("", (NbtCompound) nested), NbtRoot.read(atLimit));
         byte[] tooDeep = new NbtRoot("", compound("c", nested)).write();
         assertThrows(CodecException.class, () -> NbtRoot.read(tooDeep));
-    }
-
-    @Test
-    public void listsRejectElementsOfAnotherType() {
-        assertThrows(IllegalArgumentException.class, () -> NbtList.of(NbtTag.INT, new NbtByte((byte) 1)));
     }
 
     public static NbtCompound compound(Object... entries) {

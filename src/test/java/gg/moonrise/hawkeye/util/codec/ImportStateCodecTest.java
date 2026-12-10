@@ -21,24 +21,17 @@ public class ImportStateCodecTest {
             1_767_225_600_000L, 1_767_225_700_000L);
 
     @Test
-    public void roundTripsEveryField() {
+    public void roundTripsEveryFieldAsReadableLines() {
         String text = ImportStateCodec.encode(STATE);
         assertEquals(STATE, ImportStateCodec.decode(text, 7, 1_767_225_700_000L));
-    }
-
-    @Test
-    public void aFreshStateRoundTrips() {
-        ImportState fresh = ImportState.fresh("creative-coreprotect", "time", 42);
-        assertEquals(fresh, ImportStateCodec.decode(ImportStateCodec.encode(fresh), 1, 42));
-    }
-
-    @Test
-    public void theTextIsReadableLines() {
-        String text = ImportStateCodec.encode(STATE);
+        // The stored text is the import_state format: these keys are read back by every later version.
         assertTrue(text.startsWith("v=1\n"), text);
         assertTrue(text.contains("\ncursor.block=1767225600:812\n"), text);
         assertTrue(text.contains("\nskipped.no_equivalent=3\n"), text);
         assertTrue(text.contains("\ncomplete=true\n"), text);
+
+        ImportState fresh = ImportState.fresh("creative-coreprotect", "time", 42);
+        assertEquals(fresh, ImportStateCodec.decode(ImportStateCodec.encode(fresh), 1, 42));
     }
 
     @Test

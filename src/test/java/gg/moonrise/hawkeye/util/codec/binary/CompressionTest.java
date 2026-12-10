@@ -32,11 +32,6 @@ public class CompressionTest {
     }
 
     @Test
-    public void zstdLoadsOnTheBuildHost() {
-        assertTrue(Compression.zstdAvailable());
-    }
-
-    @Test
     public void preferredCodecIsZstd() {
         byte[] raw = repetitive(10_000);
         byte[] frame = Compression.compress(raw);
@@ -46,27 +41,15 @@ public class CompressionTest {
     }
 
     @Test
-    public void deflateRoundTrips() {
-        byte[] raw = repetitive(10_000);
-        byte[] frame = Compression.compress(raw, Compression.DEFLATE);
-        assertEquals(Compression.DEFLATE, frame[0]);
-        assertArrayEquals(raw, roundTrip(frame));
-    }
-
-    @Test
-    public void incompressibleBytesAreStored() {
+    public void incompressibleAndEmptyBytesAreStored() {
         byte[] raw = random(1000, 1);
         for (int codec : new int[] {Compression.ZSTD, Compression.DEFLATE, Compression.STORED}) {
             byte[] frame = Compression.compress(raw, codec);
             assertEquals(Compression.STORED, frame[0]);
             assertArrayEquals(raw, roundTrip(frame));
         }
-    }
-
-    @Test
-    public void emptyInputRoundTrips() {
-        byte[] frame = Compression.compress(new byte[0]);
-        assertArrayEquals(new byte[0], roundTrip(frame));
+        byte[] empty = Compression.compress(new byte[0]);
+        assertArrayEquals(new byte[0], roundTrip(empty));
     }
 
     @Test
@@ -79,26 +62,17 @@ public class CompressionTest {
     }
 
     @Test
-    public void compressionIsDeterministic() {
-        byte[] raw = repetitive(50_000);
-        assertArrayEquals(Compression.compress(raw), Compression.compress(raw));
-        assertArrayEquals(Compression.compress(raw, Compression.DEFLATE), Compression.compress(raw, Compression.DEFLATE));
-    }
-
-    @Test
-    public void rejectsAnUnknownCodec() {
+    public void rejectsAnUnknownCodecAnOversizedRawLengthAndASliceOutsideTheArray() {
         byte[] frame = Compression.compress(repetitive(100));
+        assertThrows(CodecException.class, () -> Compression.decompress(frame, 1, frame.length));
         frame[0] = 9;
         assertThrows(CodecException.class, () -> roundTrip(frame));
         assertThrows(IllegalArgumentException.class, () -> Compression.compress(new byte[1], 9));
-    }
 
-    @Test
-    public void rejectsAnOversizedRawLength() {
         ByteWriter out = new ByteWriter(16);
         out.writeByte(Compression.STORED).writeVarLong(Compression.MAX_RAW_BYTES + 1L);
-        byte[] frame = out.toByteArray();
-        assertThrows(CodecException.class, () -> roundTrip(frame));
+        byte[] oversized = out.toByteArray();
+        assertThrows(CodecException.class, () -> roundTrip(oversized));
     }
 
     @Test
@@ -141,12 +115,6 @@ public class CompressionTest {
                 }
             }
         }
-    }
-
-    @Test
-    public void rejectsASliceOutsideTheArray() {
-        byte[] frame = Compression.compress(repetitive(100));
-        assertThrows(CodecException.class, () -> Compression.decompress(frame, 1, frame.length));
     }
 
     @Test

@@ -10,20 +10,12 @@ public class TextCutsTest {
     private static final String PAIR = "😀";
 
     @Test
-    public void aShortTextIsKept() {
+    public void aCutKeepsShortTextAndNeverSplitsASurrogatePair() {
         assertEquals("abc", TextCuts.head("abc", 3));
         assertEquals("abc", TextCuts.head("abc", 10));
         assertEquals("", TextCuts.head("", 0));
-    }
-
-    @Test
-    public void aLongTextIsCutToTheLength() {
         assertEquals("ab", TextCuts.head("abcdef", 2));
         assertEquals("", TextCuts.head("abc", 0));
-    }
-
-    @Test
-    public void aCutNeverSplitsASurrogatePair() {
         assertEquals("ab", TextCuts.head("ab" + PAIR + "c", 3));
         assertEquals("ab" + PAIR, TextCuts.head("ab" + PAIR + "c", 4));
         assertEquals("", TextCuts.head(PAIR, 1));

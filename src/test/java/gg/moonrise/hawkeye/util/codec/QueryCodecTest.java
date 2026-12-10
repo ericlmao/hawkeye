@@ -36,12 +36,8 @@ public class QueryCodecTest {
             assertEquals(query.excludedTypes(), decoded.excludedTypes());
             assertEquals(RollbackState.ACTIVE, decoded.rollbackState());
         }
-    }
-
-    @Test
-    public void roundTripsAnOpenWindowAndEmptyFilters() {
-        LookupQuery query = LookupQuery.at(new Area.Everywhere());
-        assertEquals(query, QueryCodec.decode(QueryCodec.encode(query)));
+        LookupQuery open = LookupQuery.at(new Area.Everywhere());
+        assertEquals(open, QueryCodec.decode(QueryCodec.encode(open)), "an open window and empty filters");
     }
 
     @Test
