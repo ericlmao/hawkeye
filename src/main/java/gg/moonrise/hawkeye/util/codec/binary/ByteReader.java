@@ -165,7 +165,11 @@ public final class ByteReader {
      * @return the text
      */
     public @NotNull String readString() {
-        return new String(readBytes(), StandardCharsets.UTF_8);
+        int length = readVarInt();
+        require(length);
+        String text = new String(bytes, offset, length, StandardCharsets.UTF_8);
+        offset += length;
+        return text;
     }
 
     /**
