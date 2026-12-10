@@ -108,6 +108,23 @@ public final class SqliteFiles {
     }
 
     /**
+     * Copies a closed database ({@code hawkeye.db} and any write-ahead log beside it) into a new folder,
+     * so tests that change a costly fixture each start from the same copy of it.
+     *
+     * @param from the folder holding {@code hawkeye.db}, closed
+     * @param to   the folder to create
+     * @throws IOException when copying fails
+     */
+    public static void copy(@NotNull Path from, @NotNull Path to) throws IOException {
+        Files.createDirectories(to);
+        for (String name : new String[] {"hawkeye.db", "hawkeye.db-wal", "hawkeye.db-shm"}) {
+            if (Files.exists(from.resolve(name))) {
+                Files.copy(from.resolve(name), to.resolve(name));
+            }
+        }
+    }
+
+    /**
      * The size of the main database file on disk.
      *
      * @param folder the folder holding {@code hawkeye.db}

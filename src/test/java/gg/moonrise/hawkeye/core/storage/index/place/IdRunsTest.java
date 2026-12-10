@@ -55,6 +55,14 @@ public class IdRunsTest {
         other.addAll(runs);
         assertEquals("[1, 3..6, 9..10, 20..22, 1000000]", other.toString());
         assertTrue(other.contains(10) && !other.contains(8));
+
+        // stands alone as bytes, without trailing bytes
+        IdRuns alone = IdRuns.of(2, 3, 4, 70, 5_000);
+        assertEquals(alone, IdRuns.fromBytes(alone.toBytes()));
+        assertEquals(new IdRuns(), IdRuns.fromBytes(new IdRuns().toBytes()));
+        assertEquals(2, alone.min());
+        byte[] longer = Arrays.copyOf(alone.toBytes(), alone.toBytes().length + 1);
+        assertThrows(CodecException.class, () -> IdRuns.fromBytes(longer));
     }
 
     @Test
@@ -97,15 +105,5 @@ public class IdRunsTest {
             a.intersect(b).forEach(actual::add);
             assertEquals(expected, actual);
         }
-    }
-
-    @Test
-    public void standsAloneAsBytes() {
-        IdRuns runs = IdRuns.of(2, 3, 4, 70, 5_000);
-        assertEquals(runs, IdRuns.fromBytes(runs.toBytes()));
-        assertEquals(new IdRuns(), IdRuns.fromBytes(new IdRuns().toBytes()));
-        assertEquals(2, runs.min());
-        byte[] longer = Arrays.copyOf(runs.toBytes(), runs.toBytes().length + 1);
-        assertThrows(CodecException.class, () -> IdRuns.fromBytes(longer));
     }
 }

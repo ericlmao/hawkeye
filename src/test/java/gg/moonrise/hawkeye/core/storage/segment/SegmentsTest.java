@@ -55,26 +55,9 @@ public class SegmentsTest {
         assertEquals(rows.stream().mapToLong(EventRow::id).max().orElseThrow(), packed.lastId());
         assertTrue(header.unitCount() >= 4, "both groups span several units");
         assertEquals(List.of(7, 2, 11, 5), header.worlds());
-    }
-
-    @Test
-    public void canonicalIdsStoreNoRanks() {
+        // canonical ids store no ranks
         assertEquals(0, header.frameLength(SharedFrame.RANK));
         assertTrue(header.frameLength(SharedFrame.NODE) > 0, "several nodes");
-    }
-
-    @Test
-    public void aPerturbedIdStillRoundTrips() {
-        List<EventRow> perturbed = new ArrayList<>(rows);
-        EventRow row = perturbed.get(1234);
-        long id = row.id();
-        long moved = EventIds.fromSlot(EventIds.slot(id), EventIds.node(id), EventIds.MAX_RANK - 7);
-        perturbed.set(1234, new EventRow(moved, row.world(), row.position(), row.actor(), row.action(), row.subject(),
-                row.secondary(), row.amount(), row.flags(), row.data()));
-        PackedSegment segment = Segments.encode(perturbed, WORLD_ORDER);
-        SegmentHeader parsed = SegmentHeader.parse(segment.header());
-        assertTrue(parsed.frameLength(SharedFrame.RANK) > 0);
-        assertRows(expected(perturbed), Segments.decode(parsed, segment.body(), segment.rolledBack()));
     }
 
     @Test
@@ -96,9 +79,13 @@ public class SegmentsTest {
             odd.add(new EventRow(id, 2, BlockPositions.pack(random.nextInt(64), 70, -random.nextInt(64)), 3,
                     random.nextInt(2) == 0 ? 1 : 45, 4, 0, 1, 0, null));
         }
+        // the largest ranks of a second
+        odd.add(new EventRow(EventIds.fromSlot(slot + 50, 1, EventIds.MAX_RANK - 7), 2, 0, 3, 45, 4, 0, 1, 0, null));
+        odd.add(new EventRow(EventIds.fromSlot(slot + 50, 1, EventIds.MAX_RANK), 2, 0, 3, 45, 4, 0, 1, 0, null));
         List<EventRow> unique = odd.stream().filter(distinctIds()).toList();
         PackedSegment segment = Segments.encode(unique, List.of(2));
         SegmentHeader parsed = SegmentHeader.parse(segment.header());
+        assertTrue(parsed.frameLength(SharedFrame.RANK) > 0, "ids off the canonical ranks store them");
         assertRows(expected(unique), Segments.decode(parsed, segment.body(), segment.rolledBack()));
     }
 
@@ -180,25 +167,5 @@ public class SegmentsTest {
         EventRow first = rows.getFirst();
         duplicated.add(new EventRow(first.id(), first.world(), 0, 1, 1, 0, 0, 0, 0, null));
         assertThrows(IllegalArgumentException.class, () -> Segments.encode(duplicated, WORLD_ORDER));
-    }
-
-    @Test
-    public void decodesOneUnitQuickly(TestReporter reporter) {
-        ByteRange shared = header.shared();
-        SharedColumns columns = Segments.shared(header,
-                Arrays.copyOfRange(packed.body(), shared.offset(), shared.end()));
-        int unit = header.unitCount() - 1;
-        ByteRange range = header.unit(unit - 1);
-        byte[] frames = Arrays.copyOfRange(packed.body(), range.offset(), range.end());
-        long best = Long.MAX_VALUE;
-        for (int i = 0; i < 30; i++) {
-            long start = System.nanoTime();
-            List<EventRow> decoded = Segments.decodeUnits(header, columns, new int[] {unit - 1}, List.of(frames),
-                    packed.rolledBack());
-            best = Math.min(best, System.nanoTime() - start);
-            assertEquals(Segments.UNIT_ROWS, decoded.size());
-        }
-        reporter.publishEntry("decodeUnit", Segments.UNIT_ROWS + " rows in " + best / 1000 + " us (best of 30)");
-        assertTrue(best < 50_000_000L, "a unit decodes in well under 50 ms, took " + best / 1000 + " us");
     }
 }

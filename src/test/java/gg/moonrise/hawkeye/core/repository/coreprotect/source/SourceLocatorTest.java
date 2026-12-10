@@ -29,15 +29,7 @@ public class SourceLocatorTest {
     }
 
     @Test
-    public void noArgumentReadsTheDefaultFolder() throws IOException {
-        touch(coreProtect.resolve("database.db"));
-        assertEquals(found(SourceSettings.ofFile(SourceType.SQLITE, coreProtect.resolve("database.db"))),
-                locator.locate(null, coreProtect, server));
-        assertEquals(locator.locate(null, coreProtect, server), locator.locate("  ", coreProtect, server));
-    }
-
-    @Test
-    public void aFolderWithoutAConfigIsProbedForSqliteThenDuckDb() throws IOException {
+    public void aFolderWithoutAConfigIsProbedForSqliteThenDuckDbTheDefaultOneToo() throws IOException {
         Path folder = Files.createDirectories(server.resolve("backup"));
         assertEquals(new SourceLocation.Missing(folder.toString()), locator.locate("backup", coreProtect, server));
         touch(folder.resolve("database.duckdb"));
@@ -46,6 +38,12 @@ public class SourceLocatorTest {
         touch(folder.resolve("database.db"));
         assertEquals(found(SourceSettings.ofFile(SourceType.SQLITE, folder.resolve("database.db"))),
                 locator.locate("backup", coreProtect, server), "SQLite first");
+
+        // no argument (or a blank one) reads the default folder
+        touch(coreProtect.resolve("database.db"));
+        assertEquals(found(SourceSettings.ofFile(SourceType.SQLITE, coreProtect.resolve("database.db"))),
+                locator.locate(null, coreProtect, server));
+        assertEquals(locator.locate(null, coreProtect, server), locator.locate("  ", coreProtect, server));
     }
 
     @Test
@@ -73,15 +71,7 @@ public class SourceLocatorTest {
     }
 
     @Test
-    public void aDuckDbConfigUsesItsFile() throws IOException {
-        config(coreProtect, "database-type: duckdb\ntable-prefix: ignored_\n");
-        touch(coreProtect.resolve("database.duckdb"));
-        assertEquals(found(SourceSettings.ofFile(SourceType.DUCKDB, coreProtect.resolve("database.duckdb"))),
-                locator.locate(null, coreProtect, server), "file engines always use co_");
-    }
-
-    @Test
-    public void aMysqlConfigGivesItsServer() throws IOException {
+    public void serverAndDuckDbConfigsGiveTheirSource() throws IOException {
         config(coreProtect, """
                 database-type: MySQL
                 table-prefix: cp_
@@ -94,10 +84,14 @@ public class SourceLocatorTest {
                 """);
         assertEquals(found(SourceSettings.ofServer(SourceType.MYSQL, "db.internal", 3307, "minecraft", "craft",
                 "s3cret", "cp_", true)), locator.locate(null, coreProtect, server));
-    }
 
-    @Test
-    public void aClickHouseConfigGivesItsServerWithDefaults() throws IOException {
+        // a DuckDB config uses its file
+        config(coreProtect, "database-type: duckdb\ntable-prefix: ignored_\n");
+        touch(coreProtect.resolve("database.duckdb"));
+        assertEquals(found(SourceSettings.ofFile(SourceType.DUCKDB, coreProtect.resolve("database.duckdb"))),
+                locator.locate(null, coreProtect, server), "file engines always use co_");
+
+        // a ClickHouse config gives its server with defaults
         config(coreProtect, "database-type: clickhouse\nclickhouse-host: ch\nclickhouse-tls: true\n");
         assertEquals(found(SourceSettings.ofServer(SourceType.CLICKHOUSE, "ch", 8123, "default", "default", "", "co_",
                 true)), locator.locate(null, coreProtect, server));
@@ -133,7 +127,7 @@ public class SourceLocatorTest {
     }
 
     @Test
-    public void hostsAndDatabasesThatCouldAddUrlParametersAreInvalid() throws IOException {
+    public void onlyHostsAndDatabasesThatCannotAddUrlParametersAreValid() throws IOException {
         for (String host : new String[] {"db.internal?allowLoadLocalInfile=true", "db/other", "user@db", "db host",
                 "db,other", "[::1]x", "db#frag"}) {
             config(coreProtect, "database-type: mysql\nmysql-host: '" + host + "'\n");
@@ -145,10 +139,8 @@ public class SourceLocatorTest {
                     + "'\n");
             assertTrue(reason().contains("database"), database + ": " + reason());
         }
-    }
 
-    @Test
-    public void hostNamesAndIpLiteralsAreAccepted() throws IOException {
+        // host names and IP literals are accepted
         for (String host : new String[] {"db.internal", "mysql-1", "10.0.0.2", "::1", "[fe80::1]", "DB.Example.COM"}) {
             config(coreProtect, "database-type: mysql\nmysql-host: '" + host + "'\nmysql-database: mc_db-1$\n");
             assertEquals(found(SourceSettings.ofServer(SourceType.MYSQL, host, 3306, "mc_db-1$", "root", "", "co_",

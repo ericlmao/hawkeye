@@ -92,6 +92,9 @@ public class SpaceReclaimerTest {
     @Test
     public void anIncrementalDatabaseReleasesDownToTheReserveAndNotBelow() throws Exception {
         open(false);
+        // the reserve grows with the segment size above its minimum
+        assertEquals(64 * MIB, reclaimer.reserve(new ArchiveSettings()));
+        assertEquals(1_048_576L * 256, reclaimer.reserve(new ArchiveSettings().withPacking(1_048_576, 60, 24)));
         long reserve = 2 * MIB;
         reclaimer.tune(limits(reserve, 100, SpaceReclaimer.DEFAULT_LIMITS.maxLive()), path -> Long.MAX_VALUE);
         SqliteFiles.bloat(harness.database(), 6_000, 2_000);
@@ -113,61 +116,39 @@ public class SpaceReclaimerTest {
     }
 
     @Test
-    public void theReserveGrowsWithTheSegmentSize() throws SQLException {
-        open(false);
-        assertEquals(64 * MIB, reclaimer.reserve(new ArchiveSettings()));
-        assertEquals(1_048_576L * 256, reclaimer.reserve(new ArchiveSettings().withPacking(1_048_576, 60, 24)));
-    }
-
-    @Test
-    public void tooMuchLiveDataWaitsAndChangesNothing() throws Exception {
+    public void theGuardsWaitOrDoNothingAndChangeNothing() throws Exception {
         open(true);
-        reclaimer.tune(limits(MIB, 0, 1), path -> Long.MAX_VALUE);
         SqliteFiles.bloat(harness.database(), 3_000, 2_000);
         long fileBefore = SqliteFiles.fileBytes(folder);
 
+        // too much live data
+        reclaimer.tune(limits(MIB, 0, 1), path -> Long.MAX_VALUE);
         Reclaim.Waiting waiting = assertInstanceOf(Reclaim.Waiting.class, reclaimer.reclaim(harness.database(), SETTINGS));
-
         assertTrue(waiting.why().contains("live data"), waiting.why());
         assertEquals(0, SqliteFiles.pragma(folder, "auto_vacuum"));
         assertEquals(fileBefore, SqliteFiles.fileBytes(folder));
-    }
 
-    @Test
-    public void tooLittleDiskSpaceWaitsAndChangesNothing() throws Exception {
-        open(true);
+        // too little disk space
         reclaimer.tune(SpaceReclaimer.DEFAULT_LIMITS, path -> 10 * MIB);
-        SqliteFiles.bloat(harness.database(), 3_000, 2_000);
-        long fileBefore = SqliteFiles.fileBytes(folder);
-
-        Reclaim.Waiting waiting = assertInstanceOf(Reclaim.Waiting.class, reclaimer.reclaim(harness.database(), SETTINGS));
-
+        waiting = assertInstanceOf(Reclaim.Waiting.class, reclaimer.reclaim(harness.database(), SETTINGS));
         assertTrue(waiting.why().contains("disk"), waiting.why());
         assertEquals(0, SqliteFiles.pragma(folder, "auto_vacuum"));
         assertEquals(fileBefore, SqliteFiles.fileBytes(folder));
-    }
 
-    @Test
-    public void aCompactionThatIsNotWorthItIsNotRun() throws Exception {
-        open(true);
-        // Nothing cheap: only 1 GiB of free pages (a quarter of the file) would be worth it.
+        // not worth it: nothing cheap, and only 1 GiB of free pages (a quarter of the file) would be
         reclaimer.tune(new SpaceReclaimer.Limits(MIB, 0, 8_192, Duration.ofSeconds(10), 1L << 30, 0, 4L << 30,
                 Duration.ofSeconds(30), Duration.ofHours(6)), path -> Long.MAX_VALUE);
-        SqliteFiles.bloat(harness.database(), 3_000, 2_000);
-
         assertInstanceOf(Reclaim.Nothing.class, reclaimer.reclaim(harness.database(), SETTINGS));
         assertEquals(0, SqliteFiles.pragma(folder, "auto_vacuum"));
-    }
 
-    @Test
-    public void turnedOffOrStoppedDoesNothing() throws Exception {
-        open(true);
-        SqliteFiles.bloat(harness.database(), 3_000, 2_000);
-
+        // turned off, then stopped
+        reclaimer.tune(SpaceReclaimer.DEFAULT_LIMITS, path -> Long.MAX_VALUE);
         assertInstanceOf(Reclaim.Nothing.class, reclaimer.reclaim(harness.database(), SETTINGS.withReclaimSpace(false)));
         reclaimer.stop();
         assertInstanceOf(Reclaim.Nothing.class, reclaimer.reclaim(harness.database(), SETTINGS));
         assertEquals(0, SqliteFiles.pragma(folder, "auto_vacuum"));
+        assertEquals(fileBefore, SqliteFiles.fileBytes(folder));
+
     }
 
     @Test

@@ -96,10 +96,7 @@ public class ArchiveTest {
     public void setUp() throws SQLException {
         harness = SqliteHarness.open(folder.resolve("archived"));
         reference = SqliteHarness.open(folder.resolve("reference"));
-        segments = new CountingSegmentRepository();
-        archive = Archives.create(segments, BUSY, EXACT);
-        store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
-                new ActorRepository()), archive);
+        freshReaders();
         referenceStore = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
                 new ActorRepository()), Archives.create());
         node = harness.register("survival", "survival");
@@ -111,6 +108,14 @@ public class ArchiveTest {
         for (int i = 0; i < EVENTS; i++) {
             events.add(event(random, T0 + i * STEP));
         }
+    }
+
+    /** A new archive over the same database, with empty caches and counters: what a separate test starts with. */
+    private void freshReaders() {
+        segments = new CountingSegmentRepository();
+        archive = Archives.create(segments, BUSY, EXACT);
+        store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), archive);
     }
 
     @AfterEach
@@ -139,6 +144,21 @@ public class ArchiveTest {
         List<String> all = describe(referenceStore.find(reference.shard(), queries.getFirst(), ALL, 0, 10_000, true));
         assertEquals(all, describe(store.find(harness.shard(), queries.getFirst(), ALL, 0, 10_000, true)),
                 "every column of every event survives packing");
+
+        // A block never touched in a busy chunk reads no segment body.
+        freshReaders();
+        long untouched = BlockPositions.pack(0, 0, 0);
+        assertTrue(busy(worldId("world"), untouched), "the chunk at the origin is in every segment");
+        segments.takeBodyReads();
+
+        assertEquals(List.of(), store.find(harness.shard(), LookupQuery.at(new Area.Block("world", 0, 0, 0)), ALL, 0,
+                10, true));
+        assertEquals(0, store.count(harness.shard(), LookupQuery.at(new Area.Block("world", 0, 0, 0)), ALL));
+        assertEquals(List.of(), segments.takeBodyReads(), "no segment body is read");
+
+        LookupQuery touched = queries().get(1);
+        assertEquals(pages(referenceStore, reference, touched, true), pages(store, harness, touched, true));
+        assertTrue(!segments.takeBodyReads().isEmpty(), "a block with history reads the segments holding it");
     }
 
     @Test
@@ -336,27 +356,11 @@ public class ArchiveTest {
     }
 
     @Test
-    public void aBlockNeverTouchedInABusyChunkReadsNoSegmentBody() throws SQLException {
-        archiveInTwoWaves();
-        long untouched = BlockPositions.pack(0, 0, 0);
-        assertTrue(busy(worldId("world"), untouched), "the chunk at the origin is in every segment");
-        segments.takeBodyReads();
-
-        assertEquals(List.of(), store.find(harness.shard(), LookupQuery.at(new Area.Block("world", 0, 0, 0)), ALL, 0,
-                10, true));
-        assertEquals(0, store.count(harness.shard(), LookupQuery.at(new Area.Block("world", 0, 0, 0)), ALL));
-        assertEquals(List.of(), segments.takeBodyReads(), "no segment body is read");
-
-        LookupQuery touched = queries().get(1);
-        assertEquals(pages(referenceStore, reference, touched, true), pages(store, harness, touched, true));
-        assertTrue(!segments.takeBodyReads().isEmpty(), "a block with history reads the segments holding it");
-    }
-
-    @Test
-    public void aBlockTouchedOnceInABusyChunkReadsOneSegmentAndChatIsFoundWhereItWasSaid() throws SQLException {
+    public void blocksTouchedOnceOrTwiceInABusyChunkReadOnlyTheirSegments() throws SQLException {
         long chatAt = BlockPositions.pack(3, 64, 4);
         long onceAt = BlockPositions.pack(5, 71, 6);
-        archiveInSegmentsOf50(41, Map.of(1_700, chatAt, 2_100, onceAt), Set.of());
+        long twiceAt = BlockPositions.pack(-7, 66, 12);
+        archiveInSegmentsOf50(41, Map.of(1_700, chatAt, 2_100, onceAt, 600, twiceAt, 3_300, twiceAt), Set.of());
         assertTrue(archive.totals(harness.shard()).segments() > 64, "more than four buckets of segments");
         assertTrue(busy(worldId("world"), onceAt) && busy(worldId("world"), chatAt));
         segments.takeBodyReads();
@@ -373,20 +377,17 @@ public class ArchiveTest {
         assertEquals(Action.CHAT, said.getFirst().action());
         assertEquals(pages(referenceStore, reference, chat, true), List.of(said.getFirst().id()));
         assertLookupsMatchReference("segments of 50 events");
-    }
 
-    @Test
-    public void aBlockTouchedInTwoDistantSegmentsOfABusyChunkReadsExactlyThoseTwo() throws SQLException {
-        long twiceAt = BlockPositions.pack(-7, 66, 12);
-        archiveInSegmentsOf50(43, Map.of(600, twiceAt, 3_300, twiceAt), Set.of());
+        // A block touched in two distant segments of a busy chunk reads exactly those two.
+        freshReaders();
         assertTrue(busy(worldId("world"), twiceAt));
         segments.takeBodyReads();
 
         LookupQuery twice = LookupQuery.at(new Area.Block("world", -7, 66, 12));
-        List<Long> expected = pages(referenceStore, reference, twice, true);
-        assertEquals(2, expected.size());
-        assertEquals(expected, pages(store, harness, twice, true));
-        assertEquals(expected.reversed(), pages(store, harness, twice, false));
+        List<Long> expectedTwice = pages(referenceStore, reference, twice, true);
+        assertEquals(2, expectedTwice.size());
+        assertEquals(expectedTwice, pages(store, harness, twice, true));
+        assertEquals(expectedTwice.reversed(), pages(store, harness, twice, false));
         assertEquals(2, store.count(harness.shard(), twice, ALL));
         List<Long> read = new HashSet<>(segments.takeBodyReads()).stream().sorted().toList();
         assertEquals(2, read.size(), "only the two segments holding it are read: " + read);
