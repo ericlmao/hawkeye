@@ -24,6 +24,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.config.Configuration;
+import org.apache.logging.log4j.core.config.Configurator;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -132,13 +133,21 @@ public class Log4jCaptureTest {
         Logger other = LoggerFactory.getLogger("com.example.OtherPlugin");
         other.error("Their failure", new IllegalStateException("theirs"));
         other.error("Their failure", new IllegalStateException("theirs"));
-        LoggerFactory.getLogger(WRITER).info("Wrote 5 event(s)");
+        // The test root level is WARN: raise Hawkeye's logger so its INFO line reaches the filter.
+        Level before = LogManager.getLogger(WRITER).getLevel();
+        Configurator.setLevel(WRITER, Level.INFO);
+        try {
+            LoggerFactory.getLogger(WRITER).info("Wrote 5 event(s)");
+        } finally {
+            Configurator.setLevel(WRITER, before);
+        }
 
         List<LogEvent> lines = console.of("com.example.OtherPlugin");
         assertEquals(2, lines.size());
         assertNotNull(lines.getFirst().getThrown(), "their stack trace is kept");
-        assertTrue(console.of(WRITER).isEmpty(), "INFO is below the test root level, and no error was filed");
-        assertFalse(Files.exists(folder.resolve("errors")));
+        assertEquals(List.of("Wrote 5 event(s)"), console.of(WRITER).stream()
+                .map(event -> event.getMessage().getFormattedMessage()).toList(), "Hawkeye's INFO passes as it is");
+        assertFalse(Files.exists(folder.resolve("errors")), "and no error was filed");
     }
 
     @Test

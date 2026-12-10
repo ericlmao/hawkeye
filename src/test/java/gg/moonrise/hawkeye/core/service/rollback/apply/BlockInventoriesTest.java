@@ -55,6 +55,10 @@ public class BlockInventoriesTest {
         Block jukebox = block(2, Material.JUKEBOX);
         BlockInventories.fill(jukebox, List.of(slot(0, Material.MUSIC_DISC_PIGSTEP)));
         assertEquals(Material.MUSIC_DISC_PIGSTEP, ((Jukebox) jukebox.getState()).getRecord().getType());
+
+        Block stone = block(3, Material.STONE);
+        BlockInventories.fill(stone, List.of(slot(0, Material.BOOK)));
+        assertEquals(Material.STONE, stone.getType(), "a block without items is left alone");
     }
 
     private Block block(int x, Material material) {

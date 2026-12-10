@@ -55,6 +55,10 @@ public class ChunkApplierTest {
                 });
         assertTrue(missing.isDone(), "chunks of a missing world are skipped at once");
         assertEquals(new ChunkApplier.Result(0, 0, 0, 2), missing.get());
+        CompletableFuture<ChunkApplier.Result> empty = applier.apply(plan(), 10, 2, (done, total) -> {
+        });
+        assertTrue(empty.isDone(), "an empty plan is done at once");
+        assertEquals(new ChunkApplier.Result(0, 0, 0, 0), empty.get());
 
         RollbackPlan plan = plan(new ChunkPlan("world", 0, 0, List.of(stone(1), stone(2), stone(3))));
 

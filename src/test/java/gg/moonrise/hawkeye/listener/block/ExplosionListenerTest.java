@@ -81,6 +81,13 @@ public class ExplosionListenerTest {
         server.getPluginManager().callEvent(new EntityExplodeEvent(creeper, away, blocks(22, Material.OAK_DOOR), 1,
                 ExplosionResult.TRIGGER_BLOCK));
         assertEquals(3, Recorded.events(Action.BLOCK_BREAK).size(), "keep and trigger explosions record nothing");
+
+        // A block explosion whose exploding block left no state: only what it destroyed, blamed on the explosion.
+        Block gone = world.getBlockAt(30, 64, 0);
+        server.getPluginManager().callEvent(new BlockExplodeEvent(gone, gone.getState(),
+                blocks(31, Material.COBBLESTONE), 1, ExplosionResult.DESTROY));
+        assertTrue(Recorded.at(30, Action.BLOCK_BREAK).isEmpty(), "no break of an air block");
+        assertEquals("#explosion", Recorded.onlyAt(31, Action.BLOCK_BREAK).actor().name());
     }
 
     @Test

@@ -72,5 +72,13 @@ public class BlockContentsTest {
         assertEquals(List.of(empty, json, empty, empty), sign.before().front());
         assertEquals(List.of(), sign.before().back());
         assertEquals(SignSides.EMPTY, sign.after());
+
+        Block backOnly = world.getBlockAt(1, 64, 0);
+        backOnly.setType(Material.OAK_SIGN);
+        ((Sign) backOnly.getState()).getSide(Side.BACK).line(0, Component.text("Hello"));
+        Payload.Sign back = (Payload.Sign) BlockContents.of(backOnly).orElseThrow(() ->
+                new AssertionError("a sign with text on its back only has contents"));
+        assertEquals(List.of(), back.before().front());
+        assertEquals(4, back.before().back().size());
     }
 }

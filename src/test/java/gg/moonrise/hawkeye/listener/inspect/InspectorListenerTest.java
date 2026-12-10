@@ -71,8 +71,10 @@ public class InspectorListenerTest {
         placeAndBreak(6, 64, 5);
         PlayerInteractEvent click = click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block);
         assertTrue(cancelled(click));
+        click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block);
         List<String> reply = AwaitReplies.reply(server, alex);
         assertEquals(3, reply.size(), reply.toString());
+        assertEquals(List.of(), AwaitReplies.quiet(server, alex), "a repeated click runs one lookup");
         assertEquals("----- Hawkeye 5 64 5 -----", reply.getFirst());
         assertTrue(reply.get(1).contains("#fire broke stone"), reply.get(1));
         assertTrue(reply.get(2).contains("Alex placed stone"), reply.get(2));
