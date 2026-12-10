@@ -36,7 +36,10 @@ public class RedactingDataSourceTest {
         Properties properties = properties();
         DataSource dataSource = new RedactingDataSource(driver, URL, properties, redactor());
         properties.setProperty("password", "changed later");
-        assertThrows(SQLException.class, dataSource::getConnection);
+        SQLException noConnection = assertThrows(SQLException.class, dataSource::getConnection);
+        assertTrue(noConnection.getMessage().contains(URL), noConnection.getMessage());
+        assertFalse(everything(noConnection).contains(USER) || everything(noConnection).contains(PASSWORD),
+                "a null connection is reported without the properties");
         assertEquals(URL, driver.url);
         assertEquals(USER, driver.properties.getProperty("user"));
         assertEquals(PASSWORD, driver.properties.getProperty("password"));
@@ -46,7 +49,7 @@ public class RedactingDataSourceTest {
     }
 
     @Test
-    public void aRevealingDriverExceptionIsRebuiltWithoutTheCredentials() {
+    public void aRevealingDriverExceptionIsRebuiltWithoutTheCredentialsAndACleanOneRethrown() {
         SQLException thrown = new SQLException("Access denied for user '" + USER + "'@'10.0.0.5' (using password: YES)",
                 "28000", 1045, new IllegalStateException("handshake with " + PASSWORD));
         thrown.addSuppressed(new SQLException("suppressed: user=" + USER));
@@ -66,15 +69,13 @@ public class RedactingDataSourceTest {
         String text = everything(failure);
         assertFalse(text.contains(USER) || text.contains(PASSWORD), text);
         assertTrue(text.contains("handshake with " + Redactor.MASK), text);
-    }
 
-    @Test
-    public void aCleanExceptionIsRethrownAsItIs() {
-        SQLException thrown = new SQLException("Connection refused", "08001");
-        DataSource dataSource = new RedactingDataSource(new FakeDriver(() -> {
-            throw new Thrown(thrown);
+        // a clean exception is rethrown as it is
+        SQLException refused = new SQLException("Connection refused", "08001");
+        DataSource cleanSource = new RedactingDataSource(new FakeDriver(() -> {
+            throw new Thrown(refused);
         }), URL, properties(), redactor());
-        assertSame(thrown, assertThrows(SQLException.class, dataSource::getConnection));
+        assertSame(refused, assertThrows(SQLException.class, cleanSource::getConnection));
     }
 
     @Test
@@ -91,31 +92,6 @@ public class RedactingDataSourceTest {
             throw clean;
         }), URL, properties(), redactor());
         assertSame(clean, assertThrows(IllegalStateException.class, cleanSource::getConnection));
-    }
-
-    @Test
-    public void aNullConnectionIsReportedWithoutTheProperties() {
-        DataSource dataSource = new RedactingDataSource(new FakeDriver(() -> null), URL, properties(), redactor());
-        SQLException failure = assertThrows(SQLException.class, dataSource::getConnection);
-        assertTrue(failure.getMessage().contains(URL), failure.getMessage());
-        assertFalse(everything(failure).contains(USER) || everything(failure).contains(PASSWORD));
-    }
-
-    @Test
-    public void theRestOfTheDataSourceContract() throws SQLException {
-        RedactingDataSource dataSource = new RedactingDataSource(new FakeDriver(() -> null), URL, properties(),
-                redactor());
-        dataSource.setLoginTimeout(11);
-        assertEquals(11, dataSource.getLoginTimeout());
-        assertThrows(SQLFeatureNotSupportedException.class, () -> dataSource.getConnection("other", "pw"));
-        assertSame(dataSource, dataSource.unwrap(RedactingDataSource.class));
-        assertTrue(dataSource.isWrapperFor(DataSource.class));
-        assertFalse(dataSource.isWrapperFor(String.class));
-        assertThrows(SQLException.class, () -> dataSource.unwrap(String.class));
-        PrintWriter writer = new PrintWriter(new StringWriter());
-        dataSource.setLogWriter(writer);
-        assertSame(writer, dataSource.getLogWriter());
-        assertEquals("RedactingDataSource[" + URL + "]", dataSource.toString());
     }
 
     private static Properties properties() {

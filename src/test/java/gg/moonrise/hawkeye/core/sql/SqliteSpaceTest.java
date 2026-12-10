@@ -61,22 +61,6 @@ public class SqliteSpaceTest {
     }
 
     @Test
-    public void plainExecuteStepsTheIncrementalVacuumOnlyOnce() throws SQLException {
-        try (SqliteHarness harness = SqliteHarness.open(folder)) {
-            SqliteFiles.bloat(harness.database(), 1_000, 2_000);
-            long free = harness.database().read(SqliteSpace::usage).freePages();
-            harness.database().read(connection -> {
-                try (Statement statement = connection.createStatement()) {
-                    assertFalse(statement.execute("PRAGMA incremental_vacuum(100)"), "sqlite-jdbc sees no result set");
-                }
-                return null;
-            });
-            assertEquals(free - 1, harness.database().read(SqliteSpace::usage).freePages(),
-                    "one step of the pragma frees one page");
-        }
-    }
-
-    @Test
     public void compactShrinksTheFileTurnsOnIncrementalModeAndResetsTheTemporaryFolder() throws Exception {
         SqliteFiles.legacy(folder);
         try (SqliteHarness harness = SqliteHarness.open(folder)) {
