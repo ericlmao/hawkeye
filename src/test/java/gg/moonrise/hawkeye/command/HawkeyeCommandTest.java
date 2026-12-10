@@ -85,7 +85,20 @@ public class HawkeyeCommandTest {
     }
 
     @Test
-    public void commandsYmlAddsRootAndSubcommandAliases() {
+    public void subcommandAliasesAreLiteralsOfTheirOwnAndCommandsYmlAddsRootAndSubcommandAliases() {
+        // Brigadier drops aliases of non-root literals, so each subcommand alias is a literal of its own.
+        CommandNode<CommandSourceStack> root = commands.commandTree().getNamedNode(Permissions.ROOT);
+        Set<String> names = new HashSet<>();
+        for (CommandNode<CommandSourceStack> child : root.children()) {
+            String name = child.component().name();
+            names.add(name);
+            // Cloud adds a literal's own name back as an alias when several commands share it.
+            assertTrue(child.component().alternativeAliases().stream().allMatch(name::equals),
+                    name + " " + child.component().alternativeAliases());
+        }
+        assertTrue(names.containsAll(Set.of("inspect", "i", "lookup", "l", "rollback", "rb", "restore", "rs")),
+                names.toString());
+
         TestPlugins.writeFile(plugin, "commands.yml",
                 "root-aliases: [he, co]\nsubcommand-aliases:\n  help: [h, commands]\n");
         TestPlugins.reload();
@@ -101,25 +114,18 @@ public class HawkeyeCommandTest {
     }
 
     @Test
-    public void subcommandAliasesAreLiteralsOfTheirOwnSoBrigadierRegistersThem() {
-        CommandNode<CommandSourceStack> root = commands.commandTree().getNamedNode(Permissions.ROOT);
-        Set<String> names = new HashSet<>();
-        for (CommandNode<CommandSourceStack> child : root.children()) {
-            String name = child.component().name();
-            names.add(name);
-            // Cloud adds a literal's own name back as an alias when several commands share it.
-            assertTrue(child.component().alternativeAliases().stream().allMatch(name::equals),
-                    name + " " + child.component().alternativeAliases());
-        }
-        assertTrue(names.containsAll(Set.of("inspect", "i", "lookup", "l", "rollback", "rb", "restore", "rs")),
-                names.toString());
-    }
-
-    @Test
-    public void reloadReportsBothOutcomesAndNamesTheFileThatFailed() throws IOException {
+    public void reloadReportsBothOutcomesNamesRestartOnlySectionsAndTheFileThatFailed() throws IOException {
         String valid = Files.readString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE));
         commands.run(console, "hawkeye reload");
         assertEquals(List.of("Hawkeye configuration reloaded."), TestPlugins.drain(console));
+
+        TestPlugins.writeConfig(plugin, "server:\n  name: other\n");
+        TestPlugins.writeFile(plugin, "commands.yml", "root-aliases: [co]\n");
+        commands.run(console, "hawkeye reload");
+        List<String> restart = TestPlugins.drain(console);
+        assertEquals(2, restart.size(), restart.toString());
+        assertTrue(restart.get(1).contains("server"), restart.get(1));
+        assertTrue(restart.get(1).contains("commands.yml"), restart.get(1));
 
         TestPlugins.writeConfig(plugin, "server:\n  name: 'Not Valid!'\n");
         commands.run(console, "hawkeye reload");
@@ -134,17 +140,6 @@ public class HawkeyeCommandTest {
         List<String> alias = TestPlugins.drain(console);
         assertEquals(1, alias.size(), alias.toString());
         assertTrue(alias.getFirst().contains("commands.yml: root-aliases: 'core protect'"), alias.getFirst());
-    }
-
-    @Test
-    public void reloadNamesRestartOnlySectionsAndChangedAliases() {
-        TestPlugins.writeConfig(plugin, "server:\n  name: other\n");
-        TestPlugins.writeFile(plugin, "commands.yml", "root-aliases: [co]\n");
-        commands.run(console, "hawkeye reload");
-        List<String> replies = TestPlugins.drain(console);
-        assertEquals(2, replies.size(), replies.toString());
-        assertTrue(replies.get(1).contains("server"), replies.get(1));
-        assertTrue(replies.get(1).contains("commands.yml"), replies.get(1));
     }
 
     @Test

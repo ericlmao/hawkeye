@@ -146,63 +146,7 @@ public class EventLinesTest {
     }
 
     @Test
-    public void aDroppedBookShowsItsTitleAndOpensWhenClicked() {
-        byte[] bytes = ItemDetailsTest.item("minecraft:written_book", ItemDetailsTest.compound(
-                "minecraft:written_book_content", ItemDetailsTest.compound(
-                        "pages", ItemDetailsTest.list(NbtTag.STRING, ItemDetailsTest.str("Day one"),
-                                ItemDetailsTest.str("Day two")),
-                        "title", ItemDetailsTest.compound("raw", ItemDetailsTest.str("Diary")),
-                        "author", ItemDetailsTest.str("Alex"))));
-        Component text = lines.action(event(Action.ITEM_DROP, "minecraft:written_book", 1, new Payload.Item(bytes)));
-        assertEquals("dropped 1x written_book", plain(text));
-        assertEquals(List.of("minecraft:written_book\nDiary by Alex, 2 pages\nClick to read"), hovers(text));
-        assertEquals(List.of("/read 1"), commands(text));
-        Book book = opened.getFirst();
-        assertEquals("Diary", plain(book.title()));
-        assertEquals("Alex", plain(book.author()));
-        assertEquals(List.of("Day one", "Day two"), book.pages().stream().map(EventLinesTest::plain).toList());
-    }
-
-    @Test
-    public void aBookAndQuillInAVirtualContainerOpensToo() {
-        byte[] bytes = ItemDetailsTest.item("minecraft:writable_book", ItemDetailsTest.compound(
-                "minecraft:writable_book_content", ItemDetailsTest.compound("pages", ItemDetailsTest.list(
-                        NbtTag.COMPOUND, ItemDetailsTest.compound("raw", ItemDetailsTest.str("todo"))))));
-        Component text = lines.action(event(Action.VIRTUAL_DEPOSIT, "minecraft:writable_book", 1,
-                new Payload.VirtualItem("ender_chest", bytes)));
-        assertEquals("added 1x writable_book to ender_chest", plain(text));
-        assertEquals(List.of("minecraft:writable_book\nBook and quill, 1 pages\nClick to read"), hovers(text));
-        assertEquals(List.of("todo"), opened.getFirst().pages().stream().map(EventLinesTest::plain).toList());
-        assertEquals("", plain(opened.getFirst().title()));
-    }
-
-    @Test
-    public void aBookWithoutPagesIsNotClickable() {
-        byte[] bytes = ItemDetailsTest.item("minecraft:writable_book", ItemDetailsTest.compound(
-                "minecraft:writable_book_content", ItemDetailsTest.compound()));
-        Component text = lines.action(event(Action.ITEM_PICKUP, "minecraft:writable_book", 1,
-                new Payload.Item(bytes)));
-        assertEquals(List.of("minecraft:writable_book\nBook and quill, 0 pages"), hovers(text));
-        assertTrue(commands(text).isEmpty());
-        assertTrue(opened.isEmpty());
-    }
-
-    @Test
-    public void aNamedEnchantedSwordShowsItsNameAndEnchantments() {
-        byte[] bytes = ItemDetailsTest.item("minecraft:diamond_sword", ItemDetailsTest.compound(
-                "minecraft:custom_name", ItemDetailsTest.compound("text", ItemDetailsTest.str("Excalibur")),
-                "minecraft:enchantments", ItemDetailsTest.compound(
-                        "minecraft:sharpness", new NbtTag.NbtInt(5),
-                        "minecraft:unbreaking", new NbtTag.NbtInt(3))));
-        Component text = lines.action(event(Action.CONTAINER_DEPOSIT, "minecraft:diamond_sword", 1,
-                new Payload.Item(bytes)));
-        assertEquals("added 1x diamond_sword", plain(text));
-        assertEquals(List.of("minecraft:diamond_sword\nName: Excalibur\nsharpness 5\nunbreaking 3"), hovers(text));
-        assertTrue(commands(text).isEmpty());
-    }
-
-    @Test
-    public void aPlainItemKeepsTheIdHover() {
+    public void anItemShowsItsIdNameAndEnchantmentsAndOnlyABookWithPagesOpensWhenClicked() {
         assertEquals(List.of("minecraft:diamond"), hovers(lines.action(event(Action.ITEM_DROP, "minecraft:diamond",
                 3, null))));
         assertEquals(List.of("minecraft:diamond"), hovers(lines.action(event(Action.VIRTUAL_DEPOSIT,
@@ -212,6 +156,50 @@ public class EventLinesTest {
         assertEquals(List.of("minecraft:stone"), hovers(lines.action(event(Action.ITEM_DROP, "minecraft:stone", 1,
                 new Payload.Item(new byte[] {(byte) 0xac, (byte) 0xed, 0, 5})))));
         assertTrue(opened.isEmpty());
+
+        byte[] swordBytes = ItemDetailsTest.item("minecraft:diamond_sword", ItemDetailsTest.compound(
+                "minecraft:custom_name", ItemDetailsTest.compound("text", ItemDetailsTest.str("Excalibur")),
+                "minecraft:enchantments", ItemDetailsTest.compound(
+                        "minecraft:sharpness", new NbtTag.NbtInt(5),
+                        "minecraft:unbreaking", new NbtTag.NbtInt(3))));
+        Component sword = lines.action(event(Action.CONTAINER_DEPOSIT, "minecraft:diamond_sword", 1,
+                new Payload.Item(swordBytes)));
+        assertEquals("added 1x diamond_sword", plain(sword));
+        assertEquals(List.of("minecraft:diamond_sword\nName: Excalibur\nsharpness 5\nunbreaking 3"), hovers(sword));
+        assertTrue(commands(sword).isEmpty());
+
+        byte[] emptyBytes = ItemDetailsTest.item("minecraft:writable_book", ItemDetailsTest.compound(
+                "minecraft:writable_book_content", ItemDetailsTest.compound()));
+        Component empty = lines.action(event(Action.ITEM_PICKUP, "minecraft:writable_book", 1,
+                new Payload.Item(emptyBytes)));
+        assertEquals(List.of("minecraft:writable_book\nBook and quill, 0 pages"), hovers(empty));
+        assertTrue(commands(empty).isEmpty());
+        assertTrue(opened.isEmpty());
+
+        byte[] bytes = ItemDetailsTest.item("minecraft:written_book", ItemDetailsTest.compound(
+                "minecraft:written_book_content", ItemDetailsTest.compound(
+                        "pages", ItemDetailsTest.list(NbtTag.STRING, ItemDetailsTest.str("Day one"),
+                                ItemDetailsTest.str("Day two")),
+                        "title", ItemDetailsTest.compound("raw", ItemDetailsTest.str("Diary")),
+                        "author", ItemDetailsTest.str("Alex"))));
+        Component diary = lines.action(event(Action.ITEM_DROP, "minecraft:written_book", 1, new Payload.Item(bytes)));
+        assertEquals("dropped 1x written_book", plain(diary));
+        assertEquals(List.of("minecraft:written_book\nDiary by Alex, 2 pages\nClick to read"), hovers(diary));
+        assertEquals(List.of("/read 1"), commands(diary));
+        Book book = opened.getFirst();
+        assertEquals("Diary", plain(book.title()));
+        assertEquals("Alex", plain(book.author()));
+        assertEquals(List.of("Day one", "Day two"), book.pages().stream().map(EventLinesTest::plain).toList());
+
+        byte[] quillBytes = ItemDetailsTest.item("minecraft:writable_book", ItemDetailsTest.compound(
+                "minecraft:writable_book_content", ItemDetailsTest.compound("pages", ItemDetailsTest.list(
+                        NbtTag.COMPOUND, ItemDetailsTest.compound("raw", ItemDetailsTest.str("todo"))))));
+        Component quill = lines.action(event(Action.VIRTUAL_DEPOSIT, "minecraft:writable_book", 1,
+                new Payload.VirtualItem("ender_chest", quillBytes)));
+        assertEquals("added 1x writable_book to ender_chest", plain(quill));
+        assertEquals(List.of("minecraft:writable_book\nBook and quill, 1 pages\nClick to read"), hovers(quill));
+        assertEquals(List.of("todo"), opened.get(1).pages().stream().map(EventLinesTest::plain).toList());
+        assertEquals("", plain(opened.get(1).title()));
     }
 
     @Test
@@ -224,7 +212,7 @@ public class EventLinesTest {
     }
 
     @Test
-    public void aSnapshotShowsItsItemCountWithTheItemsInItsHover() {
+    public void aSnapshotShowsItsItemCountWithTheItemsInItsHoverOrThatItIsEmpty() {
         Payload.Snapshot snapshot = new Payload.Snapshot("ender_pearl to world_nether 10 64 -5", List.of(
                 new Payload.Slot(36, ItemSummaryTest.item("minecraft:diamond_helmet", 1)),
                 new Payload.Slot(0, ItemSummaryTest.item("minecraft:stone", 64)),
@@ -234,10 +222,7 @@ public class EventLinesTest {
         assertEquals("inventory at teleport (ender_pearl to world_nether 10 64 -5): 70 items [4 stacks]",
                 plain(text));
         assertEquals(List.of("64x stone\n1x diamond_helmet\n3x torch"), hovers(text));
-    }
 
-    @Test
-    public void aSnapshotWithoutItemsSaysSoInItsHover() {
         Component join = lines.action(event(Action.SNAPSHOT_JOIN, "", 0, new Payload.Snapshot("", List.of())));
         assertEquals("inventory at join: 0 items [0 stacks]", plain(join));
         assertEquals(List.of("empty"), hovers(join));
@@ -250,32 +235,23 @@ public class EventLinesTest {
     }
 
     @Test
-    public void aLineShowsAgeActorActionAndLocation() {
+    public void aLineShowsAgeActorActionAndALocationThatTeleportsLocallyAndIsStruckThroughWhenRolledBack() {
         StoredEvent event = event(Action.BLOCK_BREAK, "minecraft:stone", 0, null);
         Component line = lines.line(event);
         assertEquals("3h12m Alex broke stone (10/64/-3/world)", plain(line));
         assertTrue(hovers(line).contains("2026-11-16T08:48:00"), hovers(line).toString());
-    }
 
-    @Test
-    public void aLocalLocationTeleportsWhenClicked() {
         Component location = lines.location(event(Action.BLOCK_BREAK, "minecraft:stone", 0, null));
         assertEquals("(10/64/-3/world)", plain(location));
         assertEquals(List.of("/hawkeye tp world 10 64 -3"), commands(location));
-    }
 
-    @Test
-    public void aRemoteLocationNamesTheServerAndIsNotClickable() {
         StoredEvent remote = new StoredEvent(EventIds.compose(NOW.toEpochMilli(), 2, 0), "creative", "world",
                 BlockPositions.pack(1, 2, 3), ALEX, Action.BLOCK_PLACE, "minecraft:dirt", "minecraft:air", 0, false,
                 null);
-        Component location = lines.location(remote);
-        assertEquals("(1/2/3/world@creative)", plain(location));
-        assertTrue(commands(location).isEmpty());
-    }
+        Component elsewhere = lines.location(remote);
+        assertEquals("(1/2/3/world@creative)", plain(elsewhere));
+        assertTrue(commands(elsewhere).isEmpty());
 
-    @Test
-    public void aRolledBackLineIsStruckThrough() {
         StoredEvent rolledBack = new StoredEvent(EventIds.compose(NOW.toEpochMilli(), 1, 0), "survival", "world",
                 BlockPositions.pack(0, 64, 0), ALEX, Action.BLOCK_BREAK, "minecraft:stone", "minecraft:air", 0, true,
                 null);
