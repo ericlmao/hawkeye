@@ -4,6 +4,9 @@ import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.serialize.ItemTexts;
 import gg.moonrise.hawkeye.util.serialize.ItemText;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -123,6 +126,9 @@ public final class ItemRule {
      */
     private static final class Key {
 
+        private static final VarHandle LONGS = MethodHandles.byteArrayViewVarHandle(long[].class,
+                ByteOrder.LITTLE_ENDIAN);
+
         private byte[] bytes;
         private int offset;
         private int length;
@@ -138,15 +144,21 @@ public final class ItemRule {
             this.hash = hash;
         }
 
+        /** Points the key at a slice and hashes it eight bytes a step (payloads are up to 8 KB). */
         private void point(byte @NotNull [] array, int from, int size) {
             bytes = array;
             offset = from;
             length = size;
-            int h = 1;
-            for (int i = from; i < from + size; i++) {
-                h = 31 * h + array[i];
+            long h = size;
+            int at = from;
+            int end = from + size;
+            for (; at <= end - Long.BYTES; at += Long.BYTES) {
+                h = h * 0x9E3779B97F4A7C15L + (long) LONGS.get(array, at);
             }
-            hash = h;
+            for (; at < end; at++) {
+                h = h * 31 + array[at];
+            }
+            hash = (int) (h ^ (h >>> 32));
         }
 
         private @NotNull Key copy() {
