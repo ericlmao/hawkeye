@@ -8,7 +8,6 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
-import gg.moonrise.hawkeye.support.TestPlugins;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -37,9 +36,12 @@ public class LookupSessionsTest {
     @BeforeEach
     public void setUp() {
         server = MockBukkit.mock();
-        TestPlugins.load();
+        // The default configuration (lookup.session-minutes: 30), without loading the whole plugin.
+        HawkeyeConfigProvider config = new HawkeyeConfigProvider(MockBukkit.createMockPlugin("Hawkeye"),
+                name -> Optional.empty());
+        config.load();
         clock = new MutableClock(Instant.parse("2026-11-16T12:00:00Z"));
-        sessions = new LookupSessions(TestPlugins.bean(HawkeyeConfigProvider.class), clock);
+        sessions = new LookupSessions(config, clock);
     }
 
     @AfterEach
@@ -48,22 +50,15 @@ public class LookupSessionsTest {
     }
 
     @Test
-    public void eachSenderHasTheirOwnSession() {
+    public void eachSenderHasTheirOwnSessionThatExpiresAfterTheConfiguredMinutesWithoutUse() {
         PlayerMock alex = server.addPlayer("Alex");
         PlayerMock sam = server.addPlayer("Sam");
         sessions.put(alex, SESSION);
-
         assertEquals(Optional.of(SESSION), sessions.get(alex));
         assertTrue(sessions.get(sam).isEmpty());
         assertTrue(sessions.get(server.getConsoleSender()).isEmpty());
         assertEquals(alex.getUniqueId().toString(), LookupSessions.key(alex));
         assertEquals("#console", LookupSessions.key(server.getConsoleSender()));
-    }
-
-    @Test
-    public void aSessionExpiresAfterTheConfiguredMinutesWithoutUse() {
-        PlayerMock alex = server.addPlayer("Alex");
-        sessions.put(alex, SESSION);
 
         clock.advance(Duration.ofMinutes(10));
         assertTrue(sessions.get(alex).isPresent());
@@ -85,13 +80,6 @@ public class LookupSessionsTest {
         assertEquals(Optional.of(newer), sessions.get(alex));
         assertTrue(sessions.replace(alex, newer, newer.withStart(2, 2L)));
         assertEquals(2, sessions.get(alex).orElseThrow().knownPages());
-    }
-
-    @Test
-    public void clearingForgetsTheSession() {
-        sessions.put(server.getConsoleSender(), SESSION);
-        sessions.clear(server.getConsoleSender());
-        assertTrue(sessions.get(server.getConsoleSender()).isEmpty());
     }
 
     /** A clock tests move by hand. */

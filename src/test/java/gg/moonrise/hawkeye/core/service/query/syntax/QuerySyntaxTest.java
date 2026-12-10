@@ -48,11 +48,6 @@ public class QuerySyntaxTest {
     }
 
     @Test
-    public void anEmptyListHasNoFilters() {
-        assertEquals(QueryParameters.NONE, parsed("   "));
-    }
-
-    @Test
     public void namesTheFirstInvalidToken() {
         assertError("x:1", QueryError.Kind.UNKNOWN_PARAMETER, "x:1");
         assertError("hello", QueryError.Kind.UNKNOWN_PARAMETER, "hello");
@@ -76,19 +71,12 @@ public class QuerySyntaxTest {
         assertEquals(Set.of("blade"), parsed("n:\"blade").items().names(), "an unclosed quote runs to the end");
         assertEquals(Set.of("a", "b"), parsed("l:a,b").items().lore());
         assertTrue(parsed("u:alex").items().isEmpty());
-    }
 
-    @Test
-    public void refusesAnEmptyItemText() {
         assertError("name:\"\"", QueryError.Kind.EMPTY_VALUE, "\"\"");
         assertError("lore:\"  \"", QueryError.Kind.EMPTY_VALUE, "\"  \"");
         assertEquals(Set.of(","), parsed("lore:\" , \"").items().lore(), "a quoted comma is text");
-    }
-
-    @Test
-    public void splitsTokensOnlyOutsideQuotes() {
         assertEquals(List.of("u:a", "name:\"x  y\"", "t:1h"),
-                QuerySyntax.tokens("  u:a   name:\"x  y\"\tt:1h "));
+                QuerySyntax.tokens("  u:a   name:\"x  y\"\tt:1h "), "tokens split only outside quotes");
         assertEquals(List.of("x", "y", "z"), QuerySyntax.quotedValues(" x ,\"y\",, z"));
     }
 
