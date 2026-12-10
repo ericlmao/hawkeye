@@ -1,9 +1,15 @@
 package gg.moonrise.hawkeye.ui.lookup;
 
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.moss.paper.MossPaper;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Predicate;
 import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandSender;
@@ -14,10 +20,18 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 /**
  * Waits for replies that arrive asynchronously: lookups run on the query pool and reply through a
  * scheduled task on the sender's thread, so the test ticks the mocked scheduler until they arrive.
+ * {@link #settled} checks that nothing arrives without a fixed wait: it ticks and waits for the query pool until
+ * a whole round starts no work and delivers nothing.
  */
 public final class AwaitReplies {
 
     private static final long TIMEOUT_SECONDS = 20;
+
+    /** Ticks per {@link #settled} round: a game second, longer than any reply's scheduling delay. */
+    private static final int SETTLE_TICKS = 20;
+
+    /** How often {@link #settled} looks at the query pool while it works. */
+    private static final long POLL_NANOS = TimeUnit.MICROSECONDS.toNanos(200);
 
     private AwaitReplies() {
     }
@@ -101,6 +115,61 @@ public final class AwaitReplies {
             pause();
         }
         return received;
+    }
+
+    /**
+     * Ticks and waits until the plugin is quiet, and returns whatever arrived (for checks that nothing does).
+     * Each round runs {@value #SETTLE_TICKS} ticks, then waits until the plugin's query pool (lookups, error
+     * report counts, rollbacks, purges) has finished every task it was given; it stops after the first round in
+     * which the pool ran no task and the sender received nothing. A reply that work on the query pool schedules
+     * on the sender's thread is therefore always seen, however slow the machine, and a quiet plugin returns after
+     * a round or two instead of a fixed wait.
+     *
+     * @param server the mocked server
+     * @param sender the sender
+     * @return the plain text of each message
+     */
+    public static @NotNull List<String> settled(@NotNull ServerMock server, @NotNull CommandSender sender) {
+        Optional<ThreadPoolExecutor> pool = queryPool();
+        List<String> received = new ArrayList<>();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        while (true) {
+            // A task given before this call may finish during the round and schedule a reply for a later tick, so
+            // a round is quiet only when the pool ran nothing at all, not merely when it was given nothing new.
+            long ranBefore = pool.map(ThreadPoolExecutor::getCompletedTaskCount).orElse(0L);
+            server.getScheduler().performTicks(SETTLE_TICKS);
+            pool.ifPresent(executor -> awaitIdle(executor, deadline));
+            List<String> arrived = TestPlugins.drain(sender);
+            received.addAll(arrived);
+            if (arrived.isEmpty() && pool.map(ThreadPoolExecutor::getCompletedTaskCount).orElse(0L) == ranBefore) {
+                return received;
+            }
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("still busy after " + TIMEOUT_SECONDS + " s; received " + received);
+            }
+        }
+    }
+
+    /** The running plugin's query pool, when a plugin is loaded. */
+    private static @NotNull Optional<ThreadPoolExecutor> queryPool() {
+        if (MossPaper.CONTEXT == null || !MossPaper.CONTEXT.isActive()) {
+            return Optional.empty();
+        }
+        ExecutorService query = TestPlugins.bean(HawkeyeExecutors.class).query();
+        if (!(query instanceof ThreadPoolExecutor pool)) {
+            throw new IllegalStateException("the query pool is no longer a ThreadPoolExecutor: " + query);
+        }
+        return Optional.of(pool);
+    }
+
+    /** Waits until every task the pool was given has completed. */
+    private static void awaitIdle(@NotNull ThreadPoolExecutor pool, long deadline) {
+        while (pool.getCompletedTaskCount() < pool.getTaskCount()) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("the query pool is still busy after " + TIMEOUT_SECONDS + " s");
+            }
+            LockSupport.parkNanos(POLL_NANOS);
+        }
     }
 
     private static void pause() {
