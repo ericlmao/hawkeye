@@ -425,6 +425,16 @@ update them in the same change when you learn something durable or an entry stop
 - `Archive.purge` still re-encodes a straddling or partly purged segment inside its transaction, so on SQLite
   it holds the write lock for one re-encode of up to `archive.segment-events` rows per rewritten segment.
 
+## Concurrency facts (verified 2026-12-10)
+
+- The writer's two sleeps are different waits on `EventQueue`: `awaitWork` (ends at a full batch, a wake or the
+  flush interval) and `pause` (ends at a wake or the delay only). A pause must never end on a full batch: the
+  queue is not drained while the database is unreachable, so it stays full and the old code (back-off through
+  `awaitWork`) spun. `WriterOutageBenchmark` (opt-in, `HAWKEYE_BENCH_WRITER=<report file>`), three alternating runs
+  per side at load 6-11, medians: not ready 909 -> 0.5 ms writer CPU per second; inserts failing 927 -> 0.8 ms
+  CPU per second and 14,233 -> 0.5 attempts per second; `offer` while not ready 258 -> 62 ns (contended lock).
+  `EventWriterOutageTest` guards both.
+
 ## Item searches (verified 2026-12-08)
 
 - `name:`/`lore:` cost is reading item payloads, not SQL: on this host (6 cores, load 4-8) a payload costs about

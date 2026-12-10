@@ -1,0 +1,167 @@
+package gg.moonrise.hawkeye.core.queue.event;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.queue.spool.EventSpool;
+import gg.moonrise.hawkeye.core.queue.spool.SpoolReplay;
+import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
+import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
+import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.sql.Database;
+import gg.moonrise.hawkeye.core.sql.DatabaseFactory;
+import gg.moonrise.hawkeye.core.storage.event.EventStore;
+import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
+import gg.moonrise.hawkeye.core.storage.shard.StorageState;
+import gg.moonrise.hawkeye.core.time.EventClock;
+import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
+import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+
+/**
+ * The writer while the database cannot take events: it must sleep, not spin on a queue holding a full batch
+ * it cannot drain (it did, at one core, and retried a failing batch without any back-off).
+ */
+public class EventWriterOutageTest {
+
+    private static final String TRIGGER = "writer_outage_fail";
+
+    private TestHawkeyePlugin plugin;
+
+    @BeforeEach
+    public void setUp() {
+        MockBukkit.mock();
+        plugin = TestPlugins.load();
+    }
+
+    @AfterEach
+    public void tearDown() {
+        MockBukkit.unmock();
+    }
+
+    @Test
+    public void aWriterWaitingForTheDatabaseSleepsWithAFullBatchQueuedAndStillAnswersFlushes() throws Exception {
+        TestPlugins.awaitStorage();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        // Never enabled, so never ready: a database that is still connecting.
+        StorageManager connecting = new StorageManager(plugin, config, TestPlugins.bean(DatabaseFactory.class),
+                TestPlugins.bean(DictionaryRepository.class), TestPlugins.bean(ActorRepository.class),
+                TestPlugins.bean(ServerRepository.class), TestPlugins.bean(HawkeyeExecutors.class),
+                TestPlugins.bean(Clock.class));
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, connecting, config);
+        Thread thread = started(writer);
+        try {
+            fillABatch(queue, config);
+            long cpu = cpuMillis(thread, 1_000);
+            assertTrue(cpu < 200, "the writer used " + cpu + " ms of CPU in 1 s waiting for the database");
+
+            long start = System.nanoTime();
+            writer.flush().get(5, TimeUnit.SECONDS);
+            long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(waited < 2_000, "a flush waited " + waited + " ms for a writer with nothing it can write");
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    @Test
+    public void aFailingBatchIsRetriedWithBackOffWhileAFullBatchIsQueued() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        Database database = ready.home().database();
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        Thread thread = started(writer);
+        execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
+                + " BEGIN SELECT RAISE(ABORT, 'writer outage test'); END");
+        try {
+            queue.offer(placed(0));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (writer.stats().failures() == 0 && System.nanoTime() < deadline) {
+                writer.flush().get(20, TimeUnit.SECONDS);
+            }
+            assertTrue(writer.stats().failures() > 0, writer.stats().toString());
+            // The failed batch stays at the head, so the queue is not drained and holds a full batch from now on.
+            fillABatch(queue, config);
+            long before = writer.stats().failures();
+            long cpu = cpuMillis(thread, 1_500);
+            long attempts = writer.stats().failures() - before;
+            // Back-off after the first failure: 0.5 s, 1 s, 2 s, ...
+            assertTrue(attempts <= 3, attempts + " attempts in 1.5 s: " + writer.stats());
+            assertTrue(cpu < 300, "the writer used " + cpu + " ms of CPU in 1.5 s of back-off");
+        } finally {
+            execute(database, "DROP TRIGGER IF EXISTS " + TRIGGER);
+            writer.onDisable();
+        }
+    }
+
+    private static @NotNull EventWriter writer(@NotNull EventQueue queue, @NotNull StorageManager storage,
+            @NotNull HawkeyeConfigProvider config) {
+        return new EventWriter(queue, storage, TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
+                TestPlugins.bean(SpoolReplay.class), TestPlugins.bean(EventClock.class), config);
+    }
+
+    /** Enables a writer and returns its thread. */
+    private static @NotNull Thread started(@NotNull EventWriter writer) {
+        Set<Thread> before = writerThreads();
+        writer.onEnable();
+        Set<Thread> after = writerThreads();
+        after.removeAll(before);
+        assertEquals(1, after.size(), "one new writer thread: " + after);
+        return after.iterator().next();
+    }
+
+    private static @NotNull Set<Thread> writerThreads() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.getName().startsWith("Hawkeye-Writer")).collect(Collectors.toSet());
+    }
+
+    /** The CPU time a thread uses while the caller sleeps. */
+    private static long cpuMillis(@NotNull Thread thread, long sleepMillis) throws InterruptedException {
+        ThreadMXBean threads = ManagementFactory.getThreadMXBean();
+        long start = threads.getThreadCpuTime(thread.threadId());
+        Thread.sleep(sleepMillis);
+        return TimeUnit.NANOSECONDS.toMillis(threads.getThreadCpuTime(thread.threadId()) - start);
+    }
+
+    private static void fillABatch(@NotNull EventQueue queue, @NotNull HawkeyeConfigProvider config) {
+        int batch = config.get().writer().batchSize();
+        for (int i = 0; i < batch; i++) {
+            queue.offer(placed(i));
+        }
+    }
+
+    private static @NotNull PendingEvent placed(int x) {
+        return new PendingEvent(TestPlugins.bean(EventClock.class).next(), "world", BlockPositions.pack(x, 64, 0),
+                Actors.NATURE, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0, null);
+    }
+
+    private static void execute(@NotNull Database database, @NotNull String statementSql) throws SQLException {
+        database.transaction(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(statementSql);
+            }
+            return null;
+        });
+    }
+}

@@ -85,6 +85,9 @@ second release in a quarter).
 
 ### Fixed
 
+- The writer no longer spins at a full core while the database is not ready, and really backs off between retries
+  during a database outage: once a full batch was queued it retried a failing batch about 14,000 times a second
+  instead of waiting 0.25 s to 30 s.
 - Right-clicking with a block in hand while inspecting now shows the history of the spot the block would fill;
   it used to do nothing.
 - On SQLite, archiving failed with `SQLITE_BUSY_SNAPSHOT ... database is locked` (or `SQLITE_BUSY`) whenever
