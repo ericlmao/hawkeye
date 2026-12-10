@@ -52,7 +52,7 @@ public class EntityRollbackTest {
     }
 
     @Test
-    public void aRollbackRemovesASpawnedMobAndARestoreLeavesItAlone() {
+    public void aRollbackRemovesASpawnedMobAndTakesAnItemOutOfItsFrame() {
         Zombie zombie = world.spawn(new Location(world, 4.5, 64, 4.5), Zombie.class);
         recorder.entitySpawn(Actors.of(alex), zombie);
         TestPlugins.flush();
@@ -63,20 +63,18 @@ public class EntityRollbackTest {
         assertEquals(1, rollback.events());
         assertEquals(1, rollback.entities());
         assertInstanceOf(RollbackOutcome.NothingToDo.class, outcome(RollbackMode.RESTORE));
-    }
 
-    @Test
-    public void aRollbackTakesAnItemOutOfTheFrameItWasPutInto() {
+        // A rollback takes an item out of the frame it was put into, and a restore puts it back.
         ItemFrame frame = world.spawn(new Location(world, 6.5, 64.5, 6.97), ItemFrame.class);
         frame.setItem(new ItemStack(Material.DIAMOND), false);
         recorder.container(Action.CONTAINER_DEPOSIT, Actors.of(alex), frame.getLocation(),
                 new ItemStack(Material.DIAMOND), 1);
         TestPlugins.flush();
 
-        RollbackOutcome.Applied rollback = run(RollbackMode.ROLLBACK);
+        RollbackOutcome.Applied frameRollback = run(RollbackMode.ROLLBACK);
 
         assertTrue(frame.getItem().isEmpty());
-        assertEquals(1, rollback.items());
+        assertEquals(1, frameRollback.items());
         RollbackOutcome.Applied restore = run(RollbackMode.RESTORE);
         assertEquals(Material.DIAMOND, frame.getItem().getType());
         assertEquals(1, restore.items());

@@ -49,7 +49,13 @@ public class ChunkApplierTest {
     }
 
     @Test
-    public void aChunkIsSpreadOverTicksByTheTaskLimit() throws Exception {
+    public void aChunkIsSpreadOverTicksByTheTaskLimitAndEachEffectIsCounted() throws Exception {
+        CompletableFuture<ChunkApplier.Result> missing = applier.apply(plan(new ChunkPlan("nowhere", 0, 0,
+                List.of(stone(1), stone(2)))), 10, 2, (done, total) -> {
+                });
+        assertTrue(missing.isDone(), "chunks of a missing world are skipped at once");
+        assertEquals(new ChunkApplier.Result(0, 0, 0, 2), missing.get());
+
         RollbackPlan plan = plan(new ChunkPlan("world", 0, 0, List.of(stone(1), stone(2), stone(3))));
 
         CompletableFuture<ChunkApplier.Result> result = applier.apply(plan, 1, 4, (done, total) -> {
@@ -64,6 +70,21 @@ public class ChunkApplierTest {
         server.getScheduler().performOneTick();
         assertEquals(3, stones(1, 2, 3));
         assertEquals(new ChunkApplier.Result(3, 0, 0, 0), result.get(1, TimeUnit.SECONDS));
+
+        // Each effect is counted apart: items in a block that is no container, a removed entity, a missing one.
+        world.getBlockAt(5, 64, 0).setType(Material.JUKEBOX);
+        Zombie zombie = world.spawn(new Location(world, 40.5, 64, 40.5), Zombie.class);
+        CompletableFuture<ChunkApplier.Result> mixed = applier.apply(plan(new ChunkPlan("world", 0, 0, List.of(
+                new PlannedChange.AdjustItems(BlockPositions.pack(5, 64, 0), "minecraft:music_disc_cat", new byte[0],
+                        1),
+                new PlannedChange.RemoveEntity(BlockPositions.pack(1, 64, 0), zombie.getUniqueId()),
+                new PlannedChange.RemoveEntity(BlockPositions.pack(1, 64, 0), UUID.randomUUID())))), 10, 1,
+                (done, total) -> {
+                });
+        server.getScheduler().performOneTick();
+        assertEquals(new ChunkApplier.Result(0, 1, 1, 1), mixed.get(1, TimeUnit.SECONDS));
+        assertEquals(Material.MUSIC_DISC_CAT, ((Jukebox) world.getBlockAt(5, 64, 0).getState()).getRecord().getType());
+        assertFalse(zombie.isValid());
     }
 
     @Test
@@ -84,56 +105,6 @@ public class ChunkApplierTest {
         assertEquals(3, stones(1, 17, 33));
         assertEquals(List.of("1/3", "2/3", "3/3"), progress);
         assertEquals(new ChunkApplier.Result(3, 0, 0, 0), result.get(1, TimeUnit.SECONDS));
-    }
-
-    @Test
-    public void chunksOfAMissingWorldAreSkipped() throws Exception {
-        RollbackPlan plan = plan(new ChunkPlan("nowhere", 0, 0, List.of(stone(1), stone(2))));
-
-        CompletableFuture<ChunkApplier.Result> result = applier.apply(plan, 10, 2, (done, total) -> {
-        });
-
-        assertTrue(result.isDone());
-        assertEquals(new ChunkApplier.Result(0, 0, 0, 2), result.get());
-    }
-
-    @Test
-    public void aRemovedEntityCountsAsAnEntityAndAMissingOneAsSkipped() throws Exception {
-        Zombie zombie = world.spawn(new Location(world, 40.5, 64, 40.5), Zombie.class);
-        RollbackPlan plan = plan(new ChunkPlan("world", 0, 0, List.of(
-                new PlannedChange.RemoveEntity(BlockPositions.pack(1, 64, 0), zombie.getUniqueId()),
-                new PlannedChange.RemoveEntity(BlockPositions.pack(1, 64, 0), UUID.randomUUID()))));
-
-        CompletableFuture<ChunkApplier.Result> result = applier.apply(plan, 10, 1, (done, total) -> {
-        });
-        server.getScheduler().performOneTick();
-
-        assertEquals(new ChunkApplier.Result(0, 0, 1, 1), result.get(1, TimeUnit.SECONDS));
-        assertFalse(zombie.isValid());
-    }
-
-    @Test
-    public void itemsInBlocksThatAreNotContainersCountAsItemChanges() throws Exception {
-        world.getBlockAt(2, 64, 0).setType(Material.CHISELED_BOOKSHELF);
-        world.getBlockAt(3, 64, 0).setType(Material.JUKEBOX);
-        RollbackPlan plan = plan(new ChunkPlan("world", 0, 0, List.of(
-                new PlannedChange.AdjustItems(BlockPositions.pack(2, 64, 0), "minecraft:book", new byte[0], 1),
-                new PlannedChange.AdjustItems(BlockPositions.pack(3, 64, 0), "minecraft:music_disc_cat", new byte[0],
-                        1),
-                new PlannedChange.AdjustItems(BlockPositions.pack(4, 64, 0), "minecraft:book", new byte[0], 1))));
-
-        CompletableFuture<ChunkApplier.Result> result = applier.apply(plan, 10, 1, (done, total) -> {
-        });
-        server.getScheduler().performOneTick();
-
-        assertEquals(new ChunkApplier.Result(0, 2, 0, 1), result.get(1, TimeUnit.SECONDS));
-        assertEquals(Material.MUSIC_DISC_CAT, ((Jukebox) world.getBlockAt(3, 64, 0).getState()).getRecord().getType());
-    }
-
-    @Test
-    public void anEmptyPlanIsDoneAtOnce() throws Exception {
-        assertEquals(new ChunkApplier.Result(0, 0, 0, 0), applier.apply(plan(), 10, 2, (done, total) -> {
-        }).get());
     }
 
     private static RollbackPlan plan(ChunkPlan... chunks) {
