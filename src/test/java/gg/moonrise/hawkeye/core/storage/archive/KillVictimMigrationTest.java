@@ -128,23 +128,12 @@ public class KillVictimMigrationTest {
         assertEquals(segments, archive.totals(harness.shard()).segments(), "each segment replaced by one");
         assertEquals(67, archive.totals(harness.shard()).events() + hotCount(), "no event lost or added");
         assertEquals(new KillVictimMigration.Step(true, 0), migration().run(harness.shard(), Long.MAX_VALUE));
-    }
 
-    @Test
-    public void theKillerStillFindsTheirKillsThroughTheIndexAfterwards() throws SQLException {
-        for (int i = 0; i < 10; i++) {
-            death(i, T0 + i * 10_000L);
-        }
-        while (archive.compact(harness.shard(), SEGMENTS_OF_30, T0 + 86_400_000L) > 0) {
-            // Pack everything settled.
-        }
-        migration().run(harness.shard(), Long.MAX_VALUE);
-
-        // Half the kills are the player's (odd x), half lava's.
+        // The killer still finds their kills (odd x) through the index of the rewritten segments.
         LookupQuery byKiller = new LookupQuery(KILLS.servers(), KILLS.area(), KILLS.time(), Set.of(KILLER.name()),
                 Set.of(), Set.of(Action.ENTITY_KILL), Set.of(), Set.of(), KILLS.rollbackState());
         List<StoredEvent> found = store.find(harness.shard(), byKiller, ALL, 0, 100, true);
-        assertEquals(5, found.size());
+        assertEquals(11, found.size());
         assertTrue(found.stream().allMatch(kill -> kill.payload().orElseThrow() instanceof Payload.EntityInfo));
     }
 

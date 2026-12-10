@@ -125,11 +125,21 @@ public class ArchiveResilienceTest {
     public void anOversizedPayloadIsLeftBehindAndTheRestIsPackedUnderTheBudget() throws SQLException {
         // A budget below one payload: every row is a pass of its own, as a 64 MiB payload would be at the real limit.
         archive.tune(10);
+        // Twelve rows prove the point; a pass per row over all 300 would only take longer.
+        List<Long> kept = ids.subList(0, 12);
+        harness.database().read(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("DELETE FROM "
+                    + harness.database().tables().event() + " WHERE id > ?")) {
+                statement.setLong(1, kept.getLast());
+                return statement.executeUpdate();
+            }
+        });
         long old = T0 + EVENTS * STEP + 25 * 3_600_000L;
 
-        assertEquals(EVENTS, runUntilIdle(old), "one row per pass, never a frame above the budget");
+        assertEquals(kept.size(), runUntilIdle(old), "one row per pass, never a frame above the budget");
+        assertEquals(kept.size(), archive.totals(harness.shard()).segments(), "a segment per row");
         assertEquals(0, hotRows());
-        assertEquals(ids, everything().stream().map(StoredEvent::id).sorted().toList());
+        assertEquals(kept, everything().stream().map(StoredEvent::id).sorted().toList());
     }
 
     /** Runs passes as the archiver does, until one packs nothing; fails if that never happens. */

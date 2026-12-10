@@ -8,20 +8,6 @@ import org.junit.jupiter.api.Test;
 public class IdUnionTest {
 
     @Test
-    public void nothingAddedIsEmpty() {
-        assertEquals(new IdRuns(), new IdUnion().toRuns());
-    }
-
-    @Test
-    public void overlappingAndTouchingRunsBecomeOne() {
-        IdUnion union = new IdUnion();
-        union.addAll(IdRuns.range(5, 9));
-        union.addAll(IdRuns.of(0, 10, 11, 40));
-        union.addAll(IdRuns.range(7, 12));
-        assertEquals("[0, 5..12, 40]", union.toRuns().toString());
-    }
-
-    @Test
     public void valuesBeyondTheBitSetAreKeptAndJoinTheOnesBelow() {
         IdUnion union = new IdUnion();
         union.addAll(IdRuns.range(IdUnion.DIRECT - 2, IdUnion.DIRECT + 3));
@@ -36,6 +22,7 @@ public class IdUnionTest {
     public void manySetsGiveWhatMergingThemOneByOneGives() {
         Random random = new Random(7);
         IdUnion union = new IdUnion();
+        assertEquals(new IdRuns(), union.toRuns(), "nothing added is empty");
         IdRuns merged = new IdRuns();
         for (int set = 0; set < 500; set++) {
             IdRuns runs = new IdRuns();

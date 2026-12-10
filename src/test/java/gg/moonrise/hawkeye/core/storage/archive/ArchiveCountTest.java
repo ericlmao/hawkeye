@@ -66,9 +66,7 @@ public class ArchiveCountTest {
     @BeforeEach
     public void setUp() throws SQLException {
         harness = SqliteHarness.open(folder.resolve("archived"));
-        segments = new CountingSegmentRepository();
-        store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
-                new ActorRepository()), Archives.create(segments, PlaceIndex.BUSY_SEGMENTS));
+        freshReaders();
         node = harness.register("survival", "survival");
         Actor actor = Actor.player(new UUID(0, 1), "player");
         List<PendingEvent> events = new ArrayList<>();
@@ -85,7 +83,13 @@ public class ArchiveCountTest {
             // Pack everything.
         }
         assertEquals(SEGMENTS, archive.totals(harness.shard()).segments());
-        segments.takeBodyReads();
+    }
+
+    /** A new store over the same database, with empty caches and counters: what a separate test starts with. */
+    private void freshReaders() {
+        segments = new CountingSegmentRepository();
+        store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), Archives.create(segments, PlaceIndex.BUSY_SEGMENTS));
     }
 
     @AfterEach
@@ -94,18 +98,16 @@ public class ArchiveCountTest {
     }
 
     @Test
-    public void aCountWithinTheBudgetIsExactAndEqualsTheUnboundedOne() throws SQLException {
+    public void aCountIsExactWithinTheBudgetAndALowerBoundBeyondIt() throws SQLException {
         long unbounded = store.count(harness.shard(), EVERYWHERE, ALL);
         assertEquals(EVENTS, unbounded);
         segments.takeBodyReads();
 
         assertEquals(EventCount.of(unbounded), store.count(harness.shard(), EVERYWHERE, ALL, SEGMENTS));
         assertEquals(EventCount.of(unbounded), store.count(harness.shard(), EVERYWHERE, ALL, 64));
-        assertEquals(EventCount.of(3), store.count(harness.shard(), LONE, ALL, 3));
-    }
 
-    @Test
-    public void beyondTheBudgetTheNewestSegmentsGiveALowerBound() throws SQLException {
+        // beyond the budget the newest segments give a lower bound
+        freshReaders();
         EventCount count = store.count(harness.shard(), EVERYWHERE, ALL, 5);
 
         assertFalse(count.exact());
@@ -114,10 +116,9 @@ public class ArchiveCountTest {
         assertEquals(5, read.size(), "no more segment bodies than the budget: " + read);
         Set<Long> newest = new HashSet<>(newestSegments(5));
         assertEquals(newest, read, "the newest segments are the ones counted");
-    }
 
-    @Test
-    public void segmentsWhoseHeadersRuleThemOutCostNoBudget() throws SQLException {
+        // segments whose headers rule them out cost no budget
+        freshReaders();
         assertEquals(EventCount.of(3), store.count(harness.shard(), LONE, ALL, 3));
         assertEquals(3, new HashSet<>(segments.takeBodyReads()).size());
 
