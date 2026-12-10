@@ -266,10 +266,14 @@ public class Example {
 ```
 
 # Unit Testing
-All new and modified code must be accompanied by unit tests that cover the expected
-behavior, using the project's test framework (JUnit 5 by default). Tests must be
-isolated, repeatable, and make meaningful assertions. Run the affected tests before
-calling the work done.
+New and modified behaviour must be covered by tests that would fail on a plausible bug,
+using the project's test framework (JUnit 5 by default). Tests must be isolated,
+repeatable, and make meaningful assertions. Run the affected tests before calling the
+work done. Test the behaviour, not each method: a test that repeats a branch another test
+already asserts, restates a constant or default, checks accessors or pure delegation, or
+only proves a library or a mock works adds run time and no signal. Extend an existing
+scenario (a row in a table, a step on an existing fixture) before adding a new test. In a
+repository with `docs/testing.md`, that policy and its `test-review` skill are binding.
 
 For Paper/Bukkit plugins, use MockBukkit rather than a real server; a real server makes
 tests flaky and slow. Use the MockBukkit artifact and package the project already depends
@@ -303,34 +307,57 @@ public class ExampleTest {
 }
 ```
 
-Good MockBukkit example:
+Bad (a wiring check every other plugin test already proves, and a server boot per test):
 ```java
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
+@BeforeEach
+public void setUp() {
+    server = MockBukkit.mock();
+    plugin = MockBukkit.load(ExamplePlugin.class);
+}
+
+@Test
+public void testPluginEnable() {
+    assertTrue(plugin.isEnabled());
+}
+```
+
+Good MockBukkit example (one boot for the class, each case a step with its own block,
+asserting what the plugin did):
+```java
+import java.util.List;
+
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-public class ExamplePluginTest {
-    private ServerMock server;
-    private ExamplePlugin plugin;
+public class BlockLogListenerTest {
+    private static ServerMock server;
+    private static ExamplePlugin plugin;
 
-    @BeforeEach
-    public void setUp() {
+    @BeforeAll
+    public static void setUp() {
         server = MockBukkit.mock();
         plugin = MockBukkit.load(ExamplePlugin.class);
     }
 
-    @AfterEach
-    public void tearDown() {
+    @AfterAll
+    public static void tearDown() {
         MockBukkit.unmock();
     }
 
     @Test
-    public void testPluginEnable() {
-        assertTrue(plugin.isEnabled());
+    public void breakingAndPlacingAreLoggedWithTheirActor() {
+        PlayerMock alex = server.addPlayer("alex");
+        alex.simulateBlockBreak(server.getWorld("world").getBlockAt(0, 64, 0));
+        alex.simulateBlockPlace(Material.STONE, new Location(server.getWorld("world"), 1, 64, 0));
+        assertEquals(List.of("break alex 0,64,0", "place alex 1,64,0"), plugin.log().lines());
     }
 }
 ```

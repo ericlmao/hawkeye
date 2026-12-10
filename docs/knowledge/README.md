@@ -9,6 +9,9 @@ update them in the same change when you learn something durable or an entry stop
 - `AGENTS.md` holds the rules; this file holds the facts behind them.
 - The build files are the executable authority: `gradle/libs.versions.toml` for versions,
   `settings.gradle.kts` for repositories, `build.gradle.kts` for packaging and the jar check.
+- `docs/testing.md` is the test policy (what earns a test, what was purged in December 2026, and how to prove a
+  removal loses no signal); the `test-review` skill is its procedure and `scripts/tests/` holds the coverage,
+  mutation and timing tools.
 - `src/main/resources/paper-plugin.yml` is hand-written; `PaperPluginYmlTest` and `verifyPluginJar`
   keep it in step with the classes.
 
