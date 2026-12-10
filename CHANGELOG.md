@@ -85,6 +85,9 @@ second release in a quarter).
 
 ### Fixed
 
+- With `network.bus: REDIS` and Redis unreachable, every reconnect attempt (one each 30 s) left two Lettuce threads
+  running for good; a failed attempt now shuts its client down. Connecting also moved off the maintenance thread,
+  so a Redis host that drops packets no longer delays heartbeats and job polls by the connect timeout.
 - The writer no longer spins at a full core while the database is not ready, and really backs off between retries
   during a database outage: once a full batch was queued it retried a failing batch about 14,000 times a second
   instead of waiting 0.25 s to 30 s.

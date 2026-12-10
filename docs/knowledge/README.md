@@ -434,6 +434,10 @@ update them in the same change when you learn something durable or an entry stop
   per side at load 6-11, medians: not ready 909 -> 0.5 ms writer CPU per second; inserts failing 927 -> 0.8 ms
   CPU per second and 14,233 -> 0.5 attempts per second; `offer` while not ready 258 -> 62 ns (contended lock).
   `EventWriterOutageTest` guards both.
+- Lettuce 7.9: every `RedisClient.create` owns its Netty threads (`lettuce-nioEventLoop-*`, `lettuce-timer-*`);
+  a client whose `connectPubSub` threw keeps them until `shutdown()`. `shutdown()` is already `shutdown(0, 2,
+  SECONDS)` (no quiet period, at most 2 s), so the bus's close needs no shorter bound. `SyncBusReconnectTest`
+  connects to port 1 and counts those threads (2 left per failed attempt before the fix, 0 after).
 
 ## Item searches (verified 2026-12-08)
 
