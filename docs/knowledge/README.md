@@ -451,6 +451,38 @@ update them in the same change when you learn something durable or an entry stop
   - writing (`writeArchived`, 3 pack threads) ran at about 5,000 events a second: zstd level 19 over about 50 MB
     of raw item NBT per segment, not the trigrams (the catch-up above decodes and indexes a segment in 0.85 s).
 
+## Single-thread read and write paths (verified 2026-12-10)
+
+- Opt-in benchmarks that compare two builds (results are tab-separated median lines; digest lines must match
+  between builds): `SegmentCodecBenchmark` (`HAWKEYE_BENCH_SEGMENT=<dir>`, in memory: numbering, encoding 262,144
+  synthetic events with frames stored and with zstd, decoding, matching), `ArchiveReadBenchmark`
+  (`HAWKEYE_BENCH_ARCHIVE=<dir>`, 8 archived segments plus 100,000 hot rows on SQLite, built once and kept,
+  `HAWKEYE_BENCH_REUSE=1` measures it again; digests of every segment, flag, index and hot table),
+  `RollbackPlanBenchmark` (same folder, run after it) and `ItemSearchBenchmark` (`HAWKEYE_BENCH_ITEM_DB=<folder of
+  a kept ItemTextBenchmark hawkeye.db>`; opening writes the WAL, so use a copy). Compare builds with a `git
+  worktree` of the old commit holding only these classes (`RollbackPlanBenchmark`'s copy pages `find` as the old
+  `RollbackService.plan` did, since `EventStore.findAll` is new).
+- Measured 2026-12-10 against the commit before the change (3104049), alternating builds, medians of three
+  runs a side, host load 4-16 (other agents' builds; single runs moved up to 2x): encoding 262,144 events with
+  frames stored 1,593 -> 1,104 ms (on three nodes, with the rank column, 1,668 -> 993), with zstd 9.7 -> 6.8 s;
+  decoding a segment's shared frames (all ids) 12.6 -> 5.7 ms; numbering 262,144 events (`IdAssigner`) 243 ->
+  187 ms. Byte-identical: the same digests for both builds' segments (stored, zstd, three nodes), numbered stamps
+  and the whole archive-read database (segments, index tables, hot rows).
+- Building only the rows a page can use (`BestIds`): an oldest-first page of 1,000 over every event 414 -> 44 ms,
+  over block breaks 125 -> 43 ms; before, every match of each segment read was built (payload copied) and
+  sorted to keep the page. Small lookups (a block with 32 events, 10-40 ms, mostly SQL and JDBC) did not move
+  beyond the noise. Planning a rollback of two hours of a synthetic server (111,658 events)
+  2,967 -> 1,098 ms, of a player's 3,358 events 210 -> 109 ms (the old loop read the same segments once per
+  5,000 events).
+- Item searches on the 10 million event `ItemTextBenchmark` database cost payload parsing (zstd and NBT
+  walking), not copies: exact counts (25-38 s each at load 10-13) came out 0.75-1.01x of before, medians of three
+  runs whose single runs varied up to 2x, so no claim beyond the noise. A payload cache keyed by a slice must not
+  hash byte by byte: `Arrays.hashCode` of a copy is a vectorized intrinsic, and the scalar loop made the hot-table
+  count 1.3-1.5x slower; `ItemRule` hashes eight bytes a step. Testing a page's candidates best id first (to stop
+  early) jumps between units and away from the cached answers of repeated payloads: a page that tests every
+  candidate took 55 s in one run against 31 s before; in stored order, skipping rows that cannot make the page, it
+  is 27 s (median of three, before 28 s).
+
 ## SQLite space (verified 2026-12-06, sqlite-jdbc 3.54.1.0)
 
 - SQLite never gives freed pages back with `auto_vacuum=NONE` (the default of a file created without it): a
