@@ -57,6 +57,9 @@ public final class EventStore {
     /** Hot rows read per statement while an item search is applied to them. */
     public static final int HOT_SCAN = 1_000;
 
+    /** Hot rows read per statement by {@link #findAll}. */
+    public static final int HOT_PAGE = 5_000;
+
     private final @NotNull EventRepository eventRepository;
     private final @NotNull QueryResolver queryResolver;
     private final @NotNull Archive archive;
@@ -186,6 +189,41 @@ public final class EventStore {
             Comparator<EventRow> order = Comparator.comparingLong(EventRow::id);
             rows.sort(newestFirst ? order.reversed() : order);
             return stored(connection, shard, rows.size() > limit ? rows.subList(0, limit) : rows);
+        });
+    }
+
+    /**
+     * Every event matching a query, oldest first, reading each archive segment once (a rollback plans from
+     * them). The same events as paging {@link #find} oldest first to the end, which reads the candidate segments
+     * again for every page.
+     *
+     * @param shard the shard
+     * @param query the query
+     * @param scope which of the shard's worlds
+     * @return the events, oldest first
+     * @throws SQLException when reading fails
+     */
+    public @NotNull List<StoredEvent> findAll(@NotNull Shard shard, @NotNull LookupQuery query,
+            @NotNull ShardScope scope) throws SQLException {
+        return shard.database().read(connection -> {
+            Optional<EventFilter> filter = queryResolver.resolve(connection, shard, query, scope);
+            if (filter.isEmpty()) {
+                return List.of();
+            }
+            Sql sql = shard.database().sql();
+            List<EventRow> rows = new ArrayList<>();
+            long at = 0;
+            while (true) {
+                List<EventRow> page = hot(connection, sql, filter.get(), at, HOT_PAGE, false);
+                rows.addAll(page);
+                if (page.size() < HOT_PAGE) {
+                    break;
+                }
+                at = page.getLast().id();
+            }
+            rows.addAll(archive.findAll(connection, shard, filter.get()));
+            rows.sort(Comparator.comparingLong(EventRow::id));
+            return stored(connection, shard, rows);
         });
     }
 
@@ -327,26 +365,30 @@ public final class EventStore {
         }
     }
 
-    /** The hot events matching a filter, the item search applied to every row with a payload. */
+    /**
+     * The hot events matching a filter, the item search applied to every row with a payload: pages of
+     * {@link #HOT_SCAN} ids and payloads, no rows built.
+     */
     private long hotCount(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter)
             throws SQLException {
         if (!filter.filtersItems()) {
             return eventRepository.count(connection, sql, filter);
         }
         ItemRule rule = filter.itemRule();
-        long count = 0;
+        long[] count = new long[1];
+        long[] last = new long[1];
         long at = 0;
         while (true) {
-            List<EventRow> page = eventRepository.find(connection, sql, filter, at, HOT_SCAN, true);
-            for (EventRow row : page) {
-                if (rule.test(row.data())) {
-                    count++;
+            int read = eventRepository.scanData(connection, sql, filter, at, HOT_SCAN, true, (id, data) -> {
+                last[0] = id;
+                if (rule.test(data)) {
+                    count[0]++;
                 }
+            });
+            if (read < HOT_SCAN) {
+                return count[0];
             }
-            if (page.size() < HOT_SCAN) {
-                return count;
-            }
-            at = page.getLast().id();
+            at = last[0];
         }
     }
 
