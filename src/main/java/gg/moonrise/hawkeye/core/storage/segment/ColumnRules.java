@@ -116,9 +116,13 @@ public final class ColumnRules {
         }
         int[] worldIndexes = worldWanted != null || filter.hasArea() ? scan.worldIndexes() : null;
         long[] positions = filter.hasArea() ? positionsOf(scan) : null;
-        int[] actorIndexes = actorWanted != null ? scan.actorIndexes() : null;
-        int[] actionCodes = actions ? scan.actions() : null;
-        int[] subjects = typeWanted != null ? scan.subjects() : null;
+        boolean tupleRules = actorWanted != null || actions || typeWanted != null;
+        // A unit with a tuple table answers the actor, action and type rules once per tuple.
+        boolean[] tupleWanted = tupleRules && scan.hasTupleTable() ? tupleRule(scan) : null;
+        int[] tuples = tupleWanted != null ? scan.rowTuples() : null;
+        int[] actorIndexes = actorWanted != null && tuples == null ? scan.actorIndexes() : null;
+        int[] actionCodes = actions && tuples == null ? scan.actions() : null;
+        int[] subjects = typeWanted != null && tuples == null ? scan.subjects() : null;
         boolean[] withData = filter.filtersItems() ? scan.hasData() : null;
         boolean flags = filter.rollbackState() != RollbackState.ANY;
         int start = scan.start();
@@ -128,6 +132,7 @@ public final class ColumnRules {
         for (int i = 0; i < rows; i++) {
             if (worldWanted != null && !worldWanted[worldIndexes[i]]
                     || positions != null && !inPositions(worldIndexes[i], positions[i])
+                    || tuples != null && !tupleWanted[tuples[i]]
                     || actorIndexes != null && !wanted(actorWanted, actorIndexes[i], "actor")
                     || actionCodes != null && !matchesAction(actionCodes[i])
                     || subjects != null && !wanted(typeWanted, subjects[i], "type")
@@ -146,6 +151,21 @@ public final class ColumnRules {
             out[size++] = i;
         }
         return size == out.length ? out : Arrays.copyOf(out, size);
+    }
+
+    /** Per tuple of a unit with a tuple table: whether it passes the actor, action and type rules. */
+    private boolean @NotNull [] tupleRule(@NotNull UnitScan scan) {
+        int[] tupleActors = actorWanted != null ? scan.tupleValues(0) : null;
+        int[] tupleActions = actions ? scan.tupleValues(1) : null;
+        int[] tupleSubjects = typeWanted != null ? scan.tupleValues(2) : null;
+        int count = scan.tupleCount();
+        boolean[] out = new boolean[count];
+        for (int t = 0; t < count; t++) {
+            out[t] = (tupleActors == null || wanted(actorWanted, tupleActors[t], "actor"))
+                    && (tupleActions == null || matchesAction(tupleActions[t]))
+                    && (tupleSubjects == null || wanted(typeWanted, tupleSubjects[t], "type"));
+        }
+        return out;
     }
 
     /**

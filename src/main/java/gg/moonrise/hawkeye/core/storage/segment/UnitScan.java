@@ -474,6 +474,35 @@ public final class UnitScan {
         return out;
     }
 
+    /**
+     * Whether the unit stores the rest of its rows as a tuple table ({@link UnitColumns#TUPLE_TABLE}).
+     *
+     * @return {@code true} for a format 3 unit with a table
+     */
+    boolean hasTupleTable() {
+        return tupleColumn >= 0;
+    }
+
+    /**
+     * Per tuple one of its values ({@link #hasTupleTable} units only): 0 actor palette index, 1 action, 2 subject.
+     *
+     * @param value which value
+     * @return the values (a new array)
+     */
+    int @NotNull [] tupleValues(int value) {
+        int bound = value == 0 ? header.actorIds().length : Integer.MAX_VALUE;
+        return tableColumn(actorColumn + value, bound, value == 0 ? "actor" : value == 1 ? "action" : "subject");
+    }
+
+    /**
+     * Per row its tuple ({@link #hasTupleTable} units only).
+     *
+     * @return the tuple indexes (the array itself: do not modify)
+     */
+    int @NotNull [] rowTuples() {
+        return tupleIds();
+    }
+
     /** Format 3 with a tuple table: per row its tuple's index. */
     private int @NotNull [] tupleIds() {
         if (tupleIds == null) {
@@ -482,8 +511,12 @@ public final class UnitScan {
         return tupleIds;
     }
 
-    /** The tuple count: the amount kind column holds one byte a tuple. */
-    private int tupleCount() {
+    /**
+     * The tuple count ({@link #hasTupleTable} units only): the amount kind column holds one byte a tuple.
+     *
+     * @return the count
+     */
+    int tupleCount() {
         return columnLengths[actorColumn + 4];
     }
 

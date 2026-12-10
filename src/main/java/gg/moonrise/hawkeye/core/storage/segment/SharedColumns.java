@@ -94,8 +94,8 @@ public final class SharedColumns {
     }
 
     /**
-     * Every row's id from the time, node and rank columns in one pass: the slot from the time column (format 2:
-     * zig-zag deltas read here; format 3: {@link TimeColumn}), the node from its index (node 0 when the column is
+     * Every row's id from the time, node and rank columns in one pass: the slot from the time column (zig-zag
+     * deltas, or in format 3 offsets in byte planes: {@link TimeColumn}), the node from its index (node 0 when the column is
      * empty), the rank from the expected rank plus the stored difference (none when the column is empty).
      */
     private static long @NotNull [] readIds(@NotNull SegmentHeader header, byte @NotNull [] time,
@@ -106,53 +106,34 @@ public final class SharedColumns {
         long last = base + header.slotSpan();
         int events = header.events();
         long span = header.slotSpan();
-        // Format 2: zig-zag steps; format 3: steps with the steps back in byte planes, or offsets in byte planes.
-        TimeColumn.Layout layout = header.version() == SegmentHeader.FORMAT_2 ? null
-                : TimeColumn.layout(time, events, span);
-        boolean offsets = layout != null && layout.mode() == TimeColumn.OFFSETS;
-        ByteReader times = layout == null ? new ByteReader(time)
-                : new ByteReader(time, layout.stepsStart(), layout.stepsEnd() - layout.stepsStart());
-        int planes = layout == null ? 0 : layout.planes();
-        int planeCount = layout == null ? 0 : layout.planeCount();
-        int width = layout == null ? 0 : layout.width();
-        int back = TimeColumn.BACK;
-        int planeAt = 0;
+        // Format 2 and format 3's deltas: zig-zag deltas; format 3's offsets: byte planes (TimeColumn).
+        boolean format2 = header.version() == SegmentHeader.FORMAT_2;
+        int mode = format2 ? TimeColumn.DELTAS : time.length == 0 ? -1 : time[0];
+        if (mode != TimeColumn.DELTAS && mode != TimeColumn.OFFSETS) {
+            throw new CodecException("unknown time column mode " + mode);
+        }
+        boolean offsets = mode == TimeColumn.OFFSETS;
+        int width = offsets ? TimeColumn.offsetWidth(time, events, span) : 0;
+        ByteReader times = offsets ? new ByteReader(time, 0, 0) : format2 ? new ByteReader(time)
+                : new ByteReader(time, 1, time.length - 1);
         ByteReader nodeIndexes = node.length > 0 ? new ByteReader(node) : null;
         ByteReader ranks = rank.length > 0 ? new ByteReader(rank) : null;
         RankExpectation expectation = new RankExpectation(header.slotSpan(), nodeCount, events);
         long[] ids = new long[events];
         long slot = base;
         for (int i = 0; i < events; i++) {
-            if (layout == null) {
-                long delta = times.readZigZag();
-                if (delta > last - slot || delta < base - slot) {
-                    throw new CodecException("slot outside the segment's slot range");
-                }
-                slot += delta;
-            } else if (offsets) {
-                long offset = TimeColumn.offset(time, planes, planeCount, i, width);
+            if (offsets) {
+                long offset = TimeColumn.offset(time, events, i, width);
                 if (offset > span) {
                     throw new CodecException("slot outside the segment's slot range");
                 }
                 slot = base + offset;
             } else {
-                long step = times.readVarLong();
-                if (step == back) {
-                    if (planeAt == planeCount) {
-                        throw new CodecException("more steps back than the time column holds");
-                    }
-                    long offset = TimeColumn.offset(time, planes, planeCount, planeAt++, width);
-                    if (offset > span || base + offset >= slot) {
-                        throw new CodecException("a step back that does not go back");
-                    }
-                    slot = base + offset;
-                } else {
-                    long forward = step < back ? step : step - 1;
-                    if (forward > last - slot) {
-                        throw new CodecException("slot outside the segment's slot range");
-                    }
-                    slot += forward;
+                long delta = times.readZigZag();
+                if (delta > last - slot || delta < base - slot) {
+                    throw new CodecException("slot outside the segment's slot range");
                 }
+                slot += delta;
             }
             int nodeIndex = 0;
             if (nodeIndexes != null) {
@@ -170,9 +151,6 @@ public final class SharedColumns {
             ids[i] = EventIds.fromSlot(slot, nodes[nodeIndex], (int) value);
         }
         finish(times, "time");
-        if (planeAt != (offsets ? 0 : planeCount)) {
-            throw new CodecException("unread steps back in the time column");
-        }
         if (nodeIndexes != null) {
             finish(nodeIndexes, "node");
         }

@@ -183,9 +183,9 @@ rewrite of one writes format 3.
 - **Body.** Frames (`util.codec.binary.Compression`: stored, zstd level 19, or deflate level 9 when zstd's
   native library does not load; a zstd frame leaves out its optional content-size field, since the frame
   header states the raw length and every reader decompresses into a buffer of that length). First the shared
-  frames: the time column (`TimeColumn`: per row its slot, either as steps from the previous row's slot with
-  the steps back kept apart, or, when fewer than a fifth of the rows repeat the slot before them, as offsets
-  from the base slot in byte planes), the node index (with several nodes), the rank difference from the
+  frames: the time column (`TimeColumn`: per row its slot, as the zig-zag delta from the previous row's slot,
+  or, when fewer than a fifth of the rows repeat the slot before them, as offsets from the base slot in byte
+  planes, which zstd compresses better than deltas as random as the slots themselves), the node index (with several nodes), the rank difference from the
   expected rank (omitted when all are 0, the normal case for ids the writer issued), and the actor and type
   palettes. Then per unit a scalar frame and a payload frame (`UnitColumns`). The scalar frame starts with a
   mode byte with two choices, each made per unit when it pays: the place columns (world, chunk x/z deltas,
@@ -196,7 +196,7 @@ rewrite of one writes format 3.
   (actor, action, subject, secondary, amount 0 / 1 / other) tuples, most frequent first, with the other
   amounts apart; the table is used when the unit averages at least eight rows a tuple. The data length column
   ends the frame, and the payload frame holds the rows' payloads in row order.
-  Format 2 has the plain time deltas and eleven columns per unit (one value a row each). Grouping payloads by
+  Format 2 has only the time deltas and eleven columns per unit (one value a row each). Grouping payloads by
   (action, subject) was measured and left out: 3% fewer payload bytes on replayed history (0.75% of the
   archive), none on item-heavy history, and building rows in stored order then reads the payload frame out of
   order (1.3-1.5x slower in `SegmentCodecBenchmark`).
