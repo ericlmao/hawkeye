@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.util.codec.binary;
 
 import com.github.luben.zstd.Zstd;
+import com.github.luben.zstd.ZstdCompressCtx;
 import com.github.luben.zstd.util.Native;
 import java.io.ByteArrayOutputStream;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -16,6 +17,9 @@ import org.jetbrains.annotations.NotNull;
  * as they are when compressing does not make them smaller. A reader accepts all three codecs. When zstd
  * fails on a frame (a native allocation failure at level 19 in a memory-limited container) the frame is
  * compressed with zstd level 3, else deflate, else stored: a frame is always written and always readable.
+ * A zstd frame leaves out its optional content-size field, which repeats the raw length the frame header
+ * already states; every reader (this build's and earlier ones) decompresses into a buffer of that stated
+ * length, so frames with and without the field read the same.
  */
 @Slf4j
 public final class Compression {
@@ -39,7 +43,7 @@ public final class Compression {
     private static final AtomicBoolean WARNED = new AtomicBoolean();
 
     /** The zstd call; a test seam that can make an attempt fail without touching the native library. */
-    static volatile ZstdCall zstd = Zstd::compress;
+    static volatile ZstdCall zstd = Compression::zstdWithoutContentSize;
 
     private Compression() {
     }
@@ -135,6 +139,13 @@ public final class Compression {
         if (WARNED.compareAndSet(false, true)) {
             log.warn("zstd failed to compress a frame at level {} ({}); frames that fail use a lower level, deflate or "
                     + "no compression instead (they stay readable). Reported once per start", level, failure.toString());
+        }
+    }
+
+    /** A zstd frame without the content-size field (the frame header states the raw length already). */
+    private static byte @NotNull [] zstdWithoutContentSize(byte @NotNull [] raw, int level) {
+        try (ZstdCompressCtx context = new ZstdCompressCtx()) {
+            return context.setLevel(level).setContentSize(false).compress(raw);
         }
     }
 

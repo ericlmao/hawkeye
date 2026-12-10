@@ -39,7 +39,7 @@ update them in the same change when you learn something durable or an entry stop
   types are the worst case; the codec stores replayed real history in about 1.2 bytes per event. Since 2026-12-08 the test
   subtracts each side's empty schema (every table and index holds pages before its first row, so schema version
   8's `text_segment` alone added 0.14 bytes per event to the whole-file figure): hot 71.7, archived 4.7,
-  CoreProtect 79.9.
+  CoreProtect 79.9. With archive format 3 (2026-12-10): archived 4.4.
 - Full-scale footprint (`StorageBenchmark`, opt-in: `HAWKEYE_BENCH_EVENTS`, `HAWKEYE_BENCH_DIR` on disk,
   optional `HAWKEYE_BENCH_DAYS`; set `SQLITE_TMPDIR` off `/tmp`). It numbers ids through `IdAssigner`
   and archives with the default settings once a simulated minute. The 100M-event figures measured with
@@ -88,6 +88,12 @@ update them in the same change when you learn something durable or an entry stop
   version-4 ones): an older build then fails on its first index statement instead of misreading rows,
   and the migration needs no "empty and reset" step. The archiver's catch-up indexes a migrated
   archive again; lookups stay correct meanwhile.
+- Deferred to the next index schema revision (2026-12-10 compression audit, not done with archive format 3 because
+  an index row format change needs new table names and a catch-up): splitting `PlaceChunk` and `PlaceRegion`
+  bodies into one stream per field (keys, flags, exact firsts, gaps, lengths, older runs) before zstd 9 measured
+  -18% of `block_segment` bodies on the 10 million item-event database (7.3 MB of 40.1), -3.3% on the replay
+  database's, and `region_segment` -7.3%, with 1.2-1.7x faster compression. Coarser splits (4 streams) were worse
+  on the replay database (+2%).
 - `PlaceChunk.EXACT_SEGMENTS` (64) trades bytes for read precision: per busy-chunk position, the newest
   64 segment ids are exact and older ones are buckets of 16. Measured on the full replay database's
   27,082,679 busy-chunk positions (126,965,244 position-segment pairs; study with zstd 9, later
@@ -552,6 +558,54 @@ update them in the same change when you learn something durable or an entry stop
   early) jumps between units and away from the cached answers of repeated payloads: a page that tests every
   candidate took 55 s in one run against 31 s before; in stored order, skipping rows that cannot make the page, it
   is 27 s (median of three, before 28 s).
+
+## Archive format 3 (verified 2026-12-10)
+
+- `SegmentRepackBenchmark` (opt-in: `HAWKEYE_BENCH_REPACK=<hawkeye.db>`, opened read-only;
+  `HAWKEYE_BENCH_REPACK_SEGMENTS`, 10 by default; `HAWKEYE_BENCH_REPACK_OUT=<folder>`) decodes a stratified
+  sample of a kept database's segments, encodes their rows again with the running build and prints the bytes of
+  every part and the encode, decode and match times. It compiles against the format 2 build too, so two builds
+  compare on the same rows. Re-encoding keeps the stored payload bytes (a deflated text row stays deflated).
+- Measured against commit eb3967c (format 2), 20 of the replay database's 5,337 segments (5,242,880 events) and
+  4 of the 10 million item-event database's 38 (1,048,576 events), bytes exact, times the median of three
+  alternating runs a side at load 3-7:
+
+  | | replay format 2 | replay format 3 | item format 2 | item format 3 |
+  |---|---:|---:|---:|---:|
+  | header | 82,470 | 29,934 | 1,444,879 | 129,709 |
+  | time frame | 1,604,611 | 1,604,606 | 2,548,896 | 2,137,714 |
+  | unit scalars | 2,949,346 | 2,375,191 | 5,288,929 | 4,767,972 |
+  | unit payloads | 1,576,044 | 1,575,602 | 6,525,728 | 6,525,536 |
+  | total (B/event) | 6,230,401 (1.188) | 5,603,189 (1.069) | 15,811,399 (15.08) | 13,563,885 (12.94) |
+  | encode, one thread | 52.2 s | 43.1 s | 257 s | 283 s |
+  | decode every row | 2,372 ms | 2,233 ms | 2,365 ms | 2,179 ms |
+  | shared frames | 96 ms | 96 ms | 54 ms | 39 ms |
+  | match: busy block / chunks around it | 24 / 59 ms | 14 / 33 ms | 8.0 / 7.8 ms | 7.7 / 7.1 ms |
+  | match: actor / action / both | 144 / 136 / 152 ms | 104 / 101 / 90 ms | 56 / 58 / 65 ms | 44 / 44 / 36 ms |
+
+  The item encode is zstd 19 over about 50 MB of payloads a segment (the same bytes in both formats); its run
+  medians moved between 0.93x and 1.10x of format 2 over five sets of runs, so no claim either way.
+  `StorageFootprintTest` (60,000 random block events): archived 4.7 -> 4.4 bytes per event, hot unchanged.
+- Where the bytes went: a busy block's rows repeat their place (77-86% of placed replay rows repeat the row
+  before), so places are stored once per run; units averaging at least eight rows a tuple store (actor, action,
+  subject, secondary, amount 0/1/other) once in a table; scattered rows' times are byte-plane offsets (deltas of
+  random slots compress worse); the header is one zstd 9 frame (item-heavy headers were 9% of that archive).
+- Tried and left out (measured on the same samples): grouping a unit's payloads by (action, subject) saved 3% of
+  replay payload bytes and none on items, and made building rows in stored order 1.3-1.5x slower
+  (`SegmentCodecBenchmark`: the payload frame is read out of order); keeping the time column's steps back apart
+  saved 0.5% of replay time bytes and decoded slower than plain zig-zag deltas; a tuple table for units with up
+  to one tuple per two rows wrote two-byte varint indexes that made matching slower than format 2 (the indexes
+  are now one or two byte planes and the table needs eight rows a tuple). zstd frames without the content size
+  decode at the same speed as with it (0.5 ms for a 280 KB time frame either way) and save 3 bytes a frame.
+- `SegmentCodecBenchmark` (synthetic, 262,144 events, most units without runs or a table) at the same commits:
+  encoding with zstd 4.60 -> 4.46 s, decoding every row 300 -> 293 ms, matching within the noise, except "match
+  and count: busiest block" (a chat position: one unplaced and one placed unit), 2.4 -> 3.5 ms in every set of
+  runs, which a same-JVM comparison of the two formats on those units does not reproduce (1.4-1.7 ms both).
+- `ArchiveReadBenchmark` (8 segments and 100,000 hot rows on SQLite, a database written by each build): every
+  lookup, page and count within the run-to-run noise (0.82-1.18x, single runs up to 2x apart); counts of
+  everything 0.93x, block breaks 0.96-1.01x, name searches 0.99-1.03x.
+- Rolled-back flags as runs: a rollback of 50,000 neighbouring rows is a few bytes instead of 50,000
+  (`FlagOrdinalsTest`).
 
 ## SQLite space (verified 2026-12-06, sqlite-jdbc 3.54.1.0)
 

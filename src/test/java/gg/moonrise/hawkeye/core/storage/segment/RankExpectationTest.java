@@ -20,9 +20,8 @@ public class RankExpectationTest {
             long key = i * 7_919L * 1_000_003L;
             assertEquals(i % 17 + 1, expectation.exchange(key, i % 17), "key " + i);
         }
-        // Key 0 (i = 0) is replaced in place.
-        expectation.exchange(0, 40);
-        assertEquals(41, expectation.exchange(0, 0));
+        assertEquals(1, expectation.exchange(0, 40));
+        assertEquals(41, expectation.exchange(0, 41));
         assertEquals(0, expectation.exchange(1, 0), "a key never recorded");
     }
 }

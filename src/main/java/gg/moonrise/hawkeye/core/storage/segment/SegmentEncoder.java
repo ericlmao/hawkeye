@@ -18,7 +18,7 @@ import java.util.stream.IntStream;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Builds a format 2 segment ({@link Segments#encode}). Rows are put in stored order (unplaced by id,
+ * Builds a format 3 segment ({@link Segments#encode}). Rows are put in stored order (unplaced by id,
  * then placed by world order, position, id), the shared columns and the units' columns are written
  * raw, and every frame is compressed, on the given executor when there is one.
  */
@@ -159,7 +159,7 @@ public final class SegmentEncoder {
         int[] typePalette = byFrequency(typeCounts);
 
         List<CompletableFuture<byte[]>> shared = new ArrayList<>();
-        shared.add(compress(timeColumn(ids, baseSlot)));
+        shared.add(compress(timeColumn(ids, baseSlot, lastSlot - baseSlot)));
         shared.add(nodes.length > 1 ? compress(nodeColumn(ids, nodes)) : CompletableFuture.completedFuture(new byte[0]));
         byte[] rankColumn = rankColumn(ids, baseSlot, lastSlot - baseSlot, nodes);
         shared.add(rankColumn.length > 0 ? compress(rankColumn) : CompletableFuture.completedFuture(new byte[0]));
@@ -198,8 +198,8 @@ public final class SegmentEncoder {
             positions[i] = rows[i].position();
         }
         Regions regions = Regions.of(worldIndexes, positions, 0, unplaced);
-        SegmentHeader header = SegmentHeader.of(count, unplaced, baseSlot, lastSlot - baseSlot, worlds, nodes, actors,
-                mask, chunkWorlds, chunkBases, regions, sharedLengths, infos);
+        SegmentHeader header = SegmentHeader.of(SegmentHeader.VERSION, count, unplaced, baseSlot, lastSlot - baseSlot,
+                worlds, nodes, actors, mask, chunkWorlds, chunkBases, regions, sharedLengths, infos);
         return new PackedSegment(sortedIds[0], sortedIds[count - 1], count, header.toBytes(), body.toByteArray(),
                 rolledBack(), rowUnits());
     }
@@ -223,7 +223,7 @@ public final class SegmentEncoder {
     private @NotNull UnitParts unit(int start, int end, boolean placed, @NotNull IntTable actorIndex,
             @NotNull IntTable typeIndex, int @NotNull [] headerActor, @NotNull BitSet unitActors,
             long @NotNull [] ids, long baseSlot) {
-        UnitColumns columns = new UnitColumns(end - start);
+        UnitColumns columns = new UnitColumns(end - start, placed);
         long minSlot = Long.MAX_VALUE;
         long maxSlot = Long.MIN_VALUE;
         long mask = 0;
@@ -259,15 +259,12 @@ public final class SegmentEncoder {
         return 1L << Math.min(code, 63);
     }
 
-    private byte @NotNull [] timeColumn(long @NotNull [] ids, long baseSlot) {
-        ByteWriter out = new ByteWriter(ids.length + 16);
-        long previous = baseSlot;
-        for (long id : ids) {
-            long slot = EventIds.slot(id);
-            out.writeZigZag(slot - previous);
-            previous = slot;
+    private static byte @NotNull [] timeColumn(long @NotNull [] ids, long baseSlot, long slotSpan) {
+        long[] slots = new long[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            slots[i] = EventIds.slot(ids[i]);
         }
-        return out.toByteArray();
+        return TimeColumn.encode(slots, baseSlot, slotSpan);
     }
 
     private static byte @NotNull [] nodeColumn(long @NotNull [] ids, int @NotNull [] nodes) {

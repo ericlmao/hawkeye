@@ -166,7 +166,7 @@ public class SegmentCorruptionTest {
         for (SharedFrame frame : SharedFrame.values()) {
             shared[frame.ordinal()] = header.frameLength(frame);
         }
-        return SegmentHeader.of(header.events(), header.unplaced(), header.baseSlot(), header.slotSpan(),
+        return SegmentHeader.of(header.version(), header.events(), header.unplaced(), header.baseSlot(), header.slotSpan(),
                 header.worldIds(), header.nodeIds(), header.actorIds(), header.actionMask(), header.chunkWorlds(),
                 header.chunkBases(), regions, shared, units);
     }
@@ -180,12 +180,14 @@ public class SegmentCorruptionTest {
         SegmentUnit info = header.unitInfo(unit);
         ByteRange range = header.unit(unit);
         ByteReader scalars = new ByteReader(Compression.decompress(packed.body(), range.offset(), info.scalarLength()));
-        byte[][] split = new byte[UnitColumns.COLUMNS][];
-        for (int i = 0; i < split.length; i++) {
-            split[i] = scalars.readRaw(scalars.readVarInt());
+        int mode = scalars.readByte();
+        List<byte[]> split = new ArrayList<>();
+        while (scalars.hasRemaining()) {
+            split.add(scalars.readRaw(scalars.readVarInt()));
         }
         ByteWriter joined = new ByteWriter(range.length() * 4);
-        for (byte[] column : columns.apply(split)) {
+        joined.writeByte(mode);
+        for (byte[] column : columns.apply(split.toArray(byte[][]::new))) {
             joined.writeVarLong(column.length).writeRaw(column);
         }
         byte[] scalarFrame = Compression.compress(joined.toByteArray(), Compression.STORED);

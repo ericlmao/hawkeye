@@ -12,7 +12,8 @@ import java.util.concurrent.Executor;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Archive format 2: up to about a million events of any worlds and servers in one segment, stored
+ * The archive format (3; segments of format 2, written by earlier builds, are read as well: the header's version
+ * byte says which): up to about a million events of any worlds and servers in one segment, stored
  * column by column in stored order (unplaced rows by id, then placed rows by world order, position
  * and id) and cut into units of {@link #UNIT_ROWS} rows, so a lookup about one place decodes one or two
  * units. Ranks are not stored when they follow the writer's numbering. {@link SegmentHeader} describes

@@ -66,6 +66,16 @@ public final class ByteWriter {
     }
 
     /**
+     * How many bytes {@link #writeVarLong} writes for a value.
+     *
+     * @param value a non-negative value
+     * @return the byte count, 1 to 10
+     */
+    public static int varLongSize(long value) {
+        return value == 0 ? 1 : (64 - Long.numberOfLeadingZeros(value) + 6) / 7;
+    }
+
+    /**
      * Writes a signed value with zig-zag encoding, so small negative numbers stay short.
      *
      * @param value any value

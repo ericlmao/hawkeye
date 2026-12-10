@@ -175,7 +175,7 @@ public class MigrationsTest {
             }
             return null;
         });
-        assertEquals(new MigrationResult.Migrated(7, 8), migrate());
+        assertEquals(new MigrationResult.Migrated(7, Schema.CURRENT), migrate());
         database.read(connection -> {
             try (Statement statement = connection.createStatement()) {
                 assertEquals(1, count(statement, "SELECT indexed_from FROM " + t.segmentIndex() + " WHERE id = 1"),
