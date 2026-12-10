@@ -46,7 +46,11 @@ public class SignListenerTest {
     }
 
     @Test
-    public void anEditKeepsTheSidesBeforeAndAfter() {
+    public void anEditKeepsTheSidesBeforeAndAfterAndClosingTheEditorWithoutAChangeRecordsNothing() {
+        List<Component> blank = List.of(Component.empty(), Component.empty(), Component.empty(), Component.empty());
+        server.getPluginManager().callEvent(new SignChangeEvent(block, player, blank, Side.FRONT));
+        assertTrue(Recorded.events(Action.SIGN_EDIT).isEmpty());
+
         ((Sign) block.getState()).getSide(Side.BACK).line(0, Component.text("back"));
         List<Component> lines = List.of(Component.text("new"), Component.empty(), Component.empty(),
                 Component.empty());
@@ -60,14 +64,6 @@ public class SignListenerTest {
         assertEquals(4, sign.after().front().size());
         assertEquals(sign.before().back(), sign.after().back());
         assertEquals(json(Component.text("back")), sign.after().back().getFirst());
-    }
-
-    @Test
-    public void closingTheEditorWithoutAChangeRecordsNothing() {
-        List<Component> blank = List.of(Component.empty(), Component.empty(), Component.empty(), Component.empty());
-        server.getPluginManager().callEvent(new SignChangeEvent(block, player, blank, Side.FRONT));
-
-        assertTrue(Recorded.events(Action.SIGN_EDIT).isEmpty());
     }
 
     private static String json(Component line) {

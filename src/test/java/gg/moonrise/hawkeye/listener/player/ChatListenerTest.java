@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.listener.player;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
@@ -54,103 +53,72 @@ public class ChatListenerTest {
     }
 
     @Test
-    public void chatIsRecordedFromThePlayersThreadWhereTheyStand() {
+    public void chatIsRecordedFromThePlayersThreadWhereTheyStandUnlessSwitchedOff() {
         player.chat("hello there");
         server.getScheduler().waitAsyncEventsFinished();
         server.getScheduler().performOneTick();
-
         StoredEvent event = Recorded.only(Action.CHAT);
         assertEquals("Alex", event.actor().name());
         assertEquals(new Payload.Text("hello there"), event.payload().orElseThrow());
         assertEquals(7, event.x());
         assertEquals(80, event.y());
-    }
 
-    @Test
-    public void disabledChatSchedulesNothing() {
         TestPlugins.writeConfig(plugin, "logging:\n  chat: false\n");
         TestPlugins.reload();
-        player.chat("hello there");
+        player.chat("hello again");
         server.getScheduler().waitAsyncEventsFinished();
         server.getScheduler().performOneTick();
-
-        assertTrue(Recorded.events(Action.CHAT).isEmpty());
+        assertEquals(1, Recorded.events(Action.CHAT).size(), "chat off");
     }
 
     @Test
-    public void aCommandIsRecordedAsTypedAndARedactedOneByLabel() {
+    public void playerSignConsoleAndRconCommandsAreRecordedAsTypedOrRedactedByTheirSenderPerSwitch() {
         command("/home set base");
         command("/login hunter2");
-
-        assertEquals(new Payload.Text("/home set base"), Recorded.events(Action.COMMAND).get(0).payload()
-                .orElseThrow());
-        assertEquals(new Payload.Text("/login"), Recorded.events(Action.COMMAND).get(1).payload().orElseThrow());
-    }
-
-    @Test
-    public void aSignCommandIsRecordedOnceAndMarkedAndRedactedLikeAnyCommand() {
         Block block = world.getBlockAt(7, 81, -6);
         block.setType(Material.OAK_SIGN);
         Sign sign = (Sign) block.getState();
         signCommand(sign, "/give Alex diamond 64");
         signCommand(sign, "login hunter2");
+        assertEquals(List.of(new Payload.Text("/home set base"), new Payload.Text("/login"),
+                new Payload.Text("[sign] /give Alex diamond 64"), new Payload.Text("[sign] /login")), texts("Alex"),
+                "as typed, redacted by label, a sign's marked and recorded once");
 
-        assertEquals(List.of(new Payload.Text("[sign] /give Alex diamond 64"), new Payload.Text("[sign] /login")),
-                texts(Recorded.events(Action.COMMAND)));
-        assertEquals("Alex", Recorded.events(Action.COMMAND).getFirst().actor().name());
-    }
-
-    @Test
-    public void aConsoleCommandIsRecordedByTheConsoleAtTheFirstWorldsSpawn() {
         consoleCommand(server.getConsoleSender(), "op Steve");
         consoleCommand(server.getConsoleSender(), "l hunter2");
-
-        List<StoredEvent> events = Recorded.events(Action.COMMAND);
-        assertEquals(List.of(new Payload.Text("/op Steve"), new Payload.Text("/l")), texts(events));
-        StoredEvent event = events.getFirst();
-        assertEquals("#console", event.actor().name());
-        Location spawn = world.getSpawnLocation();
-        assertEquals(spawn.getBlockX(), event.x());
-        assertEquals(spawn.getBlockY(), event.y());
-        assertEquals(spawn.getBlockZ(), event.z());
-    }
-
-    @Test
-    public void onlyTheConsoleIsRecordedForServerCommands() {
         consoleCommand(player, "say from a command block");
+        assertEquals(List.of(new Payload.Text("/op Steve"), new Payload.Text("/l")), texts("#console"));
+        StoredEvent console = byActor("#console").getFirst();
+        Location spawn = world.getSpawnLocation();
+        assertEquals(spawn.getBlockX(), console.x());
+        assertEquals(spawn.getBlockY(), console.y());
+        assertEquals(spawn.getBlockZ(), console.z());
+        assertEquals(6, Recorded.events(Action.COMMAND).size(), "only the console for server commands");
 
-        assertTrue(Recorded.events(Action.COMMAND).isEmpty());
-    }
-
-    @Test
-    public void aRemoteConsoleCommandIsRecordedByRconAndRedacted() {
         remoteCommand(rcon(), "op Steve");
         remoteCommand(rcon(), "l hunter2");
-
-        List<StoredEvent> events = Recorded.events(Action.COMMAND);
-        assertEquals(List.of(new Payload.Text("/op Steve"), new Payload.Text("/l")), texts(events));
-        StoredEvent event = events.getFirst();
-        assertEquals("#rcon", event.actor().name());
-        assertEquals(world.getSpawnLocation().getBlockX(), event.x());
-        assertEquals(world.getSpawnLocation().getBlockZ(), event.z());
-    }
-
-    @Test
-    public void onlyTheRemoteConsoleIsRecordedForRemoteCommands() {
         remoteCommand(player, "op Steve");
+        assertEquals(List.of(new Payload.Text("/op Steve"), new Payload.Text("/l")), texts("#rcon"));
+        StoredEvent remote = byActor("#rcon").getFirst();
+        assertEquals(spawn.getBlockX(), remote.x());
+        assertEquals(spawn.getBlockZ(), remote.z());
+        assertEquals(8, Recorded.events(Action.COMMAND).size(), "only the remote console for remote commands");
 
-        assertTrue(Recorded.events(Action.COMMAND).isEmpty());
-    }
-
-    @Test
-    public void consoleCommandsHaveTheirOwnSwitch() {
         TestPlugins.writeConfig(plugin, "logging:\n  console-commands: false\n");
         TestPlugins.reload();
         consoleCommand(server.getConsoleSender(), "op Steve");
         remoteCommand(rcon(), "op Steve");
         command("/spawn");
+        assertEquals(9, Recorded.events(Action.COMMAND).size(), "console commands have their own switch");
+        assertEquals(new Payload.Text("/spawn"), texts("Alex").getLast());
+    }
 
-        assertEquals(List.of(new Payload.Text("/spawn")), texts(Recorded.events(Action.COMMAND)));
+    private List<StoredEvent> byActor(String name) {
+        return Recorded.events(Action.COMMAND).stream().filter(event -> event.actor().name().equals(name)).toList();
+    }
+
+    private List<Payload> texts(String actor) {
+        return byActor(actor).stream().map(event -> event.payload().orElseThrow()).toList();
     }
 
     private void command(String line) {
@@ -182,9 +150,5 @@ public class ChatListenerTest {
                     case "toString" -> "Rcon";
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
-    }
-
-    private static List<Payload> texts(List<StoredEvent> events) {
-        return events.stream().map(event -> event.payload().orElseThrow()).toList();
     }
 }

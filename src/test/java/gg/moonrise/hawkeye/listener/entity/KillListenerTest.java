@@ -46,58 +46,37 @@ public class KillListenerTest {
     }
 
     @Test
-    public void aMobKilledByAPlayerIsRecordedAtTheMob() {
+    @SuppressWarnings("deprecation")
+    public void aKillIsRecordedAtTheVictimByTheKillerWithThePlayersOrANamedMobsInfoUnlessSwitchedOff() {
         Zombie zombie = world.spawn(new Location(world, 5, 64, 5), Zombie.class);
         zombie.setKiller(player);
         server.getPluginManager().callEvent(new EntityDeathEvent(zombie, source(), new ArrayList<>()));
+        StoredEvent killed = Recorded.onlyAt(5, Action.ENTITY_KILL);
+        assertEquals("Alex", killed.actor().name());
+        assertEquals("minecraft:zombie", killed.subject());
+        assertTrue(killed.payload().isEmpty(), "an unnamed mob without a snapshot keeps nothing");
 
-        StoredEvent event = Recorded.only(Action.ENTITY_KILL);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:zombie", event.subject());
-        assertEquals(5, event.x());
-    }
-
-    @Test
-    @SuppressWarnings("deprecation")
-    public void aPlayerDeathArrivesThroughTheSameHandler() {
+        player.setLocation(new Location(world, 30, 64, 0));
         server.getPluginManager().callEvent(new PlayerDeathEvent(player, source(), new ArrayList<>(), 0,
                 Component.empty(), true));
-
-        StoredEvent event = Recorded.only(Action.ENTITY_KILL);
-        assertEquals("#fall", event.actor().name());
-        assertEquals("minecraft:player", event.subject());
+        StoredEvent died = Recorded.onlyAt(30, Action.ENTITY_KILL);
+        assertEquals("#fall", died.actor().name(), "a player death arrives through the same handler");
+        assertEquals("minecraft:player", died.subject());
         assertEquals(new Payload.EntityInfo(player.getUniqueId(), "Alex", player.getMaxHealth()),
-                event.payload().orElseThrow());
-    }
+                died.payload().orElseThrow());
 
-    @Test
-    @SuppressWarnings("deprecation")
-    public void aNamedMobWithoutASnapshotKeepsItsName() {
-        Zombie zombie = world.spawn(new Location(world, 5, 64, 5), Zombie.class);
-        zombie.customName(Component.text("Bob"));
-        server.getPluginManager().callEvent(new EntityDeathEvent(zombie, source(), new ArrayList<>()));
-
+        Zombie bob = world.spawn(new Location(world, 15, 64, 5), Zombie.class);
+        bob.customName(Component.text("Bob"));
+        server.getPluginManager().callEvent(new EntityDeathEvent(bob, source(), new ArrayList<>()));
         // MockBukkit cannot serialize entities, so the kill has no snapshot and keeps the name instead.
-        assertEquals(new Payload.EntityInfo(zombie.getUniqueId(), "Bob", zombie.getMaxHealth()),
-                Recorded.only(Action.ENTITY_KILL).payload().orElseThrow());
-    }
+        assertEquals(new Payload.EntityInfo(bob.getUniqueId(), "Bob", bob.getMaxHealth()),
+                Recorded.onlyAt(15, Action.ENTITY_KILL).payload().orElseThrow());
 
-    @Test
-    public void anUnnamedMobWithoutASnapshotKeepsNothing() {
-        Zombie zombie = world.spawn(new Location(world, 5, 64, 5), Zombie.class);
-        server.getPluginManager().callEvent(new EntityDeathEvent(zombie, source(), new ArrayList<>()));
-
-        assertTrue(Recorded.only(Action.ENTITY_KILL).payload().isEmpty());
-    }
-
-    @Test
-    public void aDisabledCategoryRecordsNothing() {
         TestPlugins.writeConfig(plugin, "logging:\n  kills: false\n");
         TestPlugins.reload();
-        Zombie zombie = world.spawn(new Location(world, 0, 64, 0), Zombie.class);
-        server.getPluginManager().callEvent(new EntityDeathEvent(zombie, source(), new ArrayList<>()));
-
-        assertTrue(Recorded.events(Action.ENTITY_KILL).isEmpty());
+        Zombie unrecorded = world.spawn(new Location(world, 45, 64, 0), Zombie.class);
+        server.getPluginManager().callEvent(new EntityDeathEvent(unrecorded, source(), new ArrayList<>()));
+        assertTrue(Recorded.at(45, Action.ENTITY_KILL).isEmpty(), "kills off");
     }
 
     private static DamageSource source() {

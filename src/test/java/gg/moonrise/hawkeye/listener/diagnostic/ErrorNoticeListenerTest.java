@@ -46,56 +46,34 @@ public class ErrorNoticeListenerTest {
     }
 
     @Test
-    public void anOpIsToldHowManyFilesWait() throws Exception {
+    public void anOpIsToldWhichKindsOfFilesWaitUnlessNothingWaitsTheyMayNotReadThemOrTheNoticeIsOff()
+            throws Exception {
+        PlayerMock early = join("Early", true);
+        assertTrue(AwaitReplies.quiet(server, early).stream().noneMatch(this::isNotice), "nothing waits");
+
+        LoggerFactory.getLogger(EventWriter.class).warn("Could not write {} event(s)", 5);
+        flush();
+        PlayerMock warned = join("Warned", true);
+        assertEquals(List.of("Hawkeye » 1 error report(s) " + NOTICE),
+                AwaitReplies.until(server, warned, lines -> lines.stream().anyMatch(this::isNotice)),
+                "only the kinds that wait are named");
+        TestPlugins.bean(ErrorReportService.class).markReviewed().get(5, TimeUnit.SECONDS);
+
         LoggerFactory.getLogger(EventWriter.class).error("The writer loop failed", new SQLException("locked"));
         LoggerFactory.getLogger(HawkeyeExecutors.class).error(LogMarkers.CRASH, "Uncaught exception on {}",
                 "Hawkeye-Query-1", new IllegalStateException("boom"));
         flush();
-
         PlayerMock op = join("Admin", true);
-
         List<String> received = AwaitReplies.until(server, op, lines -> lines.stream().anyMatch(this::isNotice));
         assertEquals(List.of("Hawkeye » 1 crash report(s) and 1 error report(s) " + NOTICE), received);
-    }
 
-    @Test
-    public void onlyTheKindsThatWaitAreNamed() throws Exception {
-        LoggerFactory.getLogger(EventWriter.class).warn("Could not write {} event(s)", 5);
-        flush();
+        PlayerMock builder = join("Builder", false);
+        assertTrue(AwaitReplies.quiet(server, builder).stream().noneMatch(this::isNotice), "without the permission");
 
-        PlayerMock op = join("Admin", true);
-
-        List<String> received = AwaitReplies.until(server, op, lines -> lines.stream().anyMatch(this::isNotice));
-        assertEquals(List.of("Hawkeye » 1 error report(s) " + NOTICE), received);
-    }
-
-    @Test
-    public void aPlayerWithoutThePermissionIsNotTold() throws Exception {
-        LoggerFactory.getLogger(EventWriter.class).error("The writer loop failed", new SQLException("locked"));
-        flush();
-
-        PlayerMock player = join("Builder", false);
-
-        assertTrue(AwaitReplies.during(server, player, 1500).stream().noneMatch(this::isNotice));
-    }
-
-    @Test
-    public void nothingIsToldWhenNothingWaits() {
-        PlayerMock op = join("Admin", true);
-
-        assertTrue(AwaitReplies.during(server, op, 1500).stream().noneMatch(this::isNotice));
-    }
-
-    @Test
-    public void theNoticeCanBeSwitchedOff() throws Exception {
-        LoggerFactory.getLogger(EventWriter.class).error("The writer loop failed", new SQLException("locked"));
-        flush();
         TestPlugins.writeConfig(plugin, "error-reports:\n  join-notice: false\n");
         TestPlugins.reload();
-
-        PlayerMock op = join("Admin", true);
-
-        assertTrue(AwaitReplies.during(server, op, 1500).stream().noneMatch(this::isNotice));
+        PlayerMock late = join("Late", true);
+        assertTrue(AwaitReplies.quiet(server, late).stream().noneMatch(this::isNotice), "the notice switched off");
     }
 
     private boolean isNotice(@NotNull String line) {

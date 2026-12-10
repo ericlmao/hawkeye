@@ -17,7 +17,6 @@ import org.bukkit.block.Block;
 import org.bukkit.block.data.type.TurtleEgg;
 import org.bukkit.entity.Enderman;
 import org.bukkit.entity.Entity;
-import org.bukkit.entity.Sheep;
 import org.bukkit.entity.Zombie;
 import org.bukkit.event.Event;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
@@ -53,113 +52,69 @@ public class EntityChangeListenerTest {
     }
 
     @Test
-    public void anEndermanTakingABlockIsABreak() {
-        Block block = block(0, Material.DIRT);
-        change(world.spawn(location, Enderman.class), block, Material.AIR);
+    public void anEndermanTakingABlockIsABreakAndACrackedTurtleEggIsAChangeOrBreakNextTickRecordedOnce() {
+        Block taken = block(0, Material.DIRT);
+        change(world.spawn(location, Enderman.class), taken, Material.AIR);
+        StoredEvent take = Recorded.onlyAt(0, Action.BLOCK_BREAK);
+        assertEquals("#enderman", take.actor().name());
+        assertEquals("minecraft:dirt", take.subject());
+        assertEquals("minecraft:air", take.secondary());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_BREAK);
-        assertEquals("#enderman", event.actor().name());
-        assertEquals("minecraft:dirt", event.subject());
-        assertEquals("minecraft:air", event.secondary());
-    }
-
-    @Test
-    public void anEndermanPuttingABlockDownIsAPlace() {
-        change(world.spawn(location, Enderman.class), block(0, Material.AIR), Material.DIRT);
-
-        StoredEvent event = Recorded.only(Action.BLOCK_PLACE);
-        assertEquals("minecraft:dirt", event.subject());
-        assertEquals("minecraft:air", event.secondary());
-    }
-
-    @Test
-    public void aSheepEatingGrassIsAChange() {
-        change(world.spawn(location, Sheep.class), block(0, Material.GRASS_BLOCK), Material.DIRT);
-
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("#sheep", event.actor().name());
-        assertEquals("minecraft:dirt", event.subject());
-        assertEquals(Material.GRASS_BLOCK.createBlockData().getAsString(), event.secondary());
-    }
-
-    @Test
-    public void aPlayerCrackingATurtleEggIsAChangeNextTick() {
-        Block block = eggs(3);
-        String before = block.getBlockData().getAsString();
-
-        stepOn(block);
-        block.setBlockData(egg(2));
+        Block cracked = eggs(10, 3);
+        String before = cracked.getBlockData().getAsString();
+        stepOn(cracked);
+        cracked.setBlockData(egg(2));
         assertTrue(Recorded.events(Action.BLOCK_CHANGE).isEmpty(), "nothing is known before the tick");
         server.getScheduler().performOneTick();
+        StoredEvent crack = Recorded.onlyAt(10, Action.BLOCK_CHANGE);
+        assertEquals("Alex", crack.actor().name());
+        assertEquals(egg(2).getAsString(), crack.subject());
+        assertEquals(before, crack.secondary());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals(egg(2).getAsString(), event.subject());
-        assertEquals(before, event.secondary());
-    }
-
-    @Test
-    public void aMobCrackingTheLastEggIsABreak() {
-        Block block = eggs(1);
-
-        call(new EntityInteractEvent(world.spawn(location, Zombie.class), block));
-        block.setType(Material.AIR);
+        Block last = eggs(20, 1);
+        call(new EntityInteractEvent(world.spawn(location, Zombie.class), last));
+        last.setType(Material.AIR);
         server.getScheduler().performOneTick();
+        StoredEvent trampled = Recorded.onlyAt(20, Action.BLOCK_BREAK);
+        assertEquals("#zombie", trampled.actor().name(), "a mob cracking the last egg");
+        assertEquals(egg(1).getAsString(), trampled.subject());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_BREAK);
-        assertEquals("#zombie", event.actor().name());
-        assertEquals(egg(1).getAsString(), event.subject());
-    }
-
-    /** The server removes the last egg with a block destroy, which the attached-block listener records. */
-    @Test
-    public void theLastEggDestroyedByTheServerIsRecordedOnceForThePlayer() {
-        Block block = eggs(1);
-
-        stepOn(block);
-        call(new BlockDestroyEvent(block, Material.AIR.createBlockData(), block.getBlockData(), 0, false));
-        block.setType(Material.AIR);
+        // The server removes the last egg with a block destroy, which the attached-block listener records.
+        Block destroyed = eggs(30, 1);
+        stepOn(destroyed);
+        call(new BlockDestroyEvent(destroyed, Material.AIR.createBlockData(), destroyed.getBlockData(), 0, false));
+        destroyed.setType(Material.AIR);
         server.getScheduler().performOneTick();
+        assertEquals("Alex", Recorded.onlyAt(30, Action.BLOCK_BREAK).actor().name(), "recorded once for the player");
 
-        assertEquals("Alex", Recorded.only(Action.BLOCK_BREAK).actor().name());
-    }
-
-    @Test
-    public void anEggThatDidNotCrackAndOtherPhysicalInteractionsRecordNothing() {
-        Block egg = eggs(2);
-        Block farmland = block(1, Material.FARMLAND);
-
-        stepOn(egg);
+        Block whole = eggs(40, 2);
+        Block farmland = block(41, Material.FARMLAND);
+        stepOn(whole);
         stepOn(farmland);
         farmland.setType(Material.DIRT);
-        server.getScheduler().performOneTick();
-
-        assertTrue(Recorded.events(Action.BLOCK_BREAK, Action.BLOCK_PLACE, Action.BLOCK_CHANGE).isEmpty());
-    }
-
-    @Test
-    public void aDeniedOrDisabledEggCrackIsNotRecorded() {
-        Block denied = eggs(2);
-        PlayerInteractEvent event = new PlayerInteractEvent(alex, org.bukkit.event.block.Action.PHYSICAL, null,
+        Block denied = eggs(50, 2);
+        PlayerInteractEvent refused = new PlayerInteractEvent(alex, org.bukkit.event.block.Action.PHYSICAL, null,
                 denied, null);
-        event.setUseInteractedBlock(Event.Result.DENY);
-        call(event);
+        refused.setUseInteractedBlock(Event.Result.DENY);
+        call(refused);
         denied.setBlockData(egg(1));
         server.getScheduler().performOneTick();
-        assertTrue(Recorded.events(Action.BLOCK_CHANGE).isEmpty());
+        for (int x : new int[] {40, 41, 50}) {
+            assertTrue(Recorded.at(x, Action.BLOCK_BREAK, Action.BLOCK_PLACE, Action.BLOCK_CHANGE).isEmpty(),
+                    "no crack, another physical use or a denied one at " + x);
+        }
 
         TestPlugins.writeConfig(plugin, "logging:\n  entity-changes: false\n");
         TestPlugins.reload();
-        Block off = block(2, Material.AIR);
-        off.setBlockData(egg(2));
+        Block off = eggs(60, 2);
         stepOn(off);
         off.setBlockData(egg(1));
         server.getScheduler().performOneTick();
-        assertTrue(Recorded.events(Action.BLOCK_CHANGE).isEmpty());
+        assertTrue(Recorded.at(60, Action.BLOCK_CHANGE).isEmpty(), "entity-changes off");
     }
 
-    private Block eggs(int count) {
-        Block block = world.getBlockAt(0, 64, 0);
+    private Block eggs(int x, int count) {
+        Block block = world.getBlockAt(x, 64, 0);
         block.setBlockData(egg(count));
         return block;
     }

@@ -52,17 +52,27 @@ public class TntListenerTest {
     }
 
     @Test
-    public void tntLitByAPlayerIsABreakByThatPlayer() {
-        Block tnt = tnt(0);
-        prime(tnt, TNTPrimeEvent.PrimeCause.PLAYER, player);
+    public void primedTntIsABreakByItsIgniterElseTheTntAndADispenserPrimingNothingBreaksNothing() {
+        prime(tnt(0), TNTPrimeEvent.PrimeCause.PLAYER, player);
+        StoredEvent lit = Recorded.onlyAt(0, Action.BLOCK_BREAK);
+        assertEquals("Alex", lit.actor().name());
+        assertTrue(lit.subject().startsWith("minecraft:tnt"), lit.subject());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_BREAK);
-        assertEquals("Alex", event.actor().name());
-        assertTrue(event.subject().startsWith("minecraft:tnt"), event.subject());
+        Block unplaced = tnt(10);
+        prime(unplaced, TNTPrimeEvent.PrimeCause.FIRE, null);
+        unplaced.setType(Material.AIR);
+        TNTPrimed primed = spawnPrimed(unplaced);
+        assertEquals("#tnt", Recorded.onlyAt(10, Action.BLOCK_BREAK).actor().name());
+        assertTrue(Actors.taggedCause(primed).isEmpty());
+
+        Block front = world.getBlockAt(20, 64, 0);
+        front.setType(Material.SHORT_GRASS);
+        prime(front, TNTPrimeEvent.PrimeCause.DISPENSER, null);
+        assertTrue(Recorded.at(20, Action.BLOCK_BREAK).isEmpty());
     }
 
     @Test
-    public void tntLitByRedstoneCountsForItsPlacerAndSoDoesItsExplosion() {
+    public void tntLitByRedstoneOrATaggedExplosionCountsForThePlayerBehindItOnce() {
         Block tnt = world.getBlockAt(0, 64, 0);
         BlockState replaced = tnt.getState();
         tnt.setType(Material.TNT);
@@ -72,55 +82,27 @@ public class TntListenerTest {
         tnt.setType(Material.AIR);
         TNTPrimed primed = spawnPrimed(tnt);
         assertEquals("Alex", Actors.taggedCause(primed).orElseThrow().name());
-
         Block stone = world.getBlockAt(3, 64, 0);
         stone.setType(Material.STONE);
         server.getPluginManager().callEvent(new EntityExplodeEvent(primed, primed.getLocation(),
                 new ArrayList<>(List.of(stone)), 1, ExplosionResult.DESTROY));
+        assertTrue(Recorded.onlyAt(0, Action.BLOCK_BREAK).subject().startsWith("minecraft:tnt"));
+        assertEquals("Alex", Recorded.onlyAt(0, Action.BLOCK_BREAK).actor().name());
+        assertEquals("Alex", Recorded.onlyAt(3, Action.BLOCK_BREAK).actor().name(), "and so does its explosion");
 
-        List<StoredEvent> breaks = Recorded.events(Action.BLOCK_BREAK);
-        assertEquals(2, breaks.size());
-        assertTrue(breaks.get(0).subject().startsWith("minecraft:tnt"), breaks.get(0).subject());
-        assertTrue(breaks.stream().allMatch(event -> event.actor().name().equals("Alex")), breaks.toString());
-    }
-
-    @Test
-    public void tntNobodyPlacedIsTheTntAndItsEntityIsNotTagged() {
-        Block tnt = tnt(0);
-        prime(tnt, TNTPrimeEvent.PrimeCause.FIRE, null);
-        tnt.setType(Material.AIR);
-        TNTPrimed primed = spawnPrimed(tnt);
-
-        assertEquals("#tnt", Recorded.only(Action.BLOCK_BREAK).actor().name());
-        assertTrue(Actors.taggedCause(primed).isEmpty());
-    }
-
-    @Test
-    public void tntSetOffByATaggedExplosionCountsForTheSamePlayerAndIsNotRecordedTwice() {
-        Block first = tnt(0);
-        Block second = tnt(4);
-        TNTPrimed lit = world.spawn(new Location(world, 0.5, 64, 0.5), TNTPrimed.class);
-        Actors.tag(lit, Actors.of(player));
-        server.getPluginManager().callEvent(new EntityExplodeEvent(lit, lit.getLocation(),
+        Block first = tnt(20);
+        Block second = tnt(24);
+        TNTPrimed taggedTnt = world.spawn(new Location(world, 20.5, 64, 0.5), TNTPrimed.class);
+        Actors.tag(taggedTnt, Actors.of(player));
+        server.getPluginManager().callEvent(new EntityExplodeEvent(taggedTnt, taggedTnt.getLocation(),
                 new ArrayList<>(List.of(second)), 1, ExplosionResult.DESTROY));
-        prime(second, TNTPrimeEvent.PrimeCause.EXPLOSION, lit);
+        prime(second, TNTPrimeEvent.PrimeCause.EXPLOSION, taggedTnt);
         second.setType(Material.AIR);
         TNTPrimed chained = spawnPrimed(second);
-
-        StoredEvent event = Recorded.only(Action.BLOCK_BREAK);
-        assertEquals("Alex", event.actor().name());
-        assertEquals(4, event.x());
+        assertEquals("Alex", Recorded.onlyAt(24, Action.BLOCK_BREAK).actor().name(), "recorded once");
+        assertTrue(Recorded.at(20, Action.BLOCK_BREAK).isEmpty());
         assertEquals("Alex", Actors.taggedCause(chained).orElseThrow().name());
         assertEquals(Material.TNT, first.getType(), "the first block was never touched");
-    }
-
-    @Test
-    public void aDispenserPrimingInFrontOfItBreaksNothing() {
-        Block front = world.getBlockAt(0, 64, 0);
-        front.setType(Material.SHORT_GRASS);
-        prime(front, TNTPrimeEvent.PrimeCause.DISPENSER, null);
-
-        assertTrue(Recorded.events(Action.BLOCK_BREAK).isEmpty());
     }
 
     private void prime(Block block, TNTPrimeEvent.PrimeCause cause, Entity igniter) {

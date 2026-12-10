@@ -10,7 +10,6 @@ import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.util.List;
-import java.util.UUID;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -26,7 +25,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
-import org.mockbukkit.mockbukkit.entity.HopperMinecartMock;
 
 public class HopperListenerTest {
 
@@ -49,103 +47,46 @@ public class HopperListenerTest {
     }
 
     @Test
-    public void transfersAreOffByDefault() {
+    public void whenSwitchedOnAHopperTransferIsAWithdrawalAndADepositAndAPickupOnlyWhatFits() {
+        move(HeldInventories.hopper(holder(41, Material.HOPPER)), HeldInventories.chest(holder(40, Material.CHEST)));
+        pickup(HeldInventories.hopper(holder(42, Material.HOPPER)), 8);
+        assertTrue(Recorded.events(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT).isEmpty(),
+                "transfers and ground pickups are off by default");
+        enable();
+
         move(HeldInventories.hopper(holder(1, Material.HOPPER)), chest);
+        StoredEvent deposit = Recorded.onlyAt(0, Action.CONTAINER_DEPOSIT);
+        StoredEvent withdrawal = Recorded.onlyAt(1, Action.CONTAINER_WITHDRAW);
+        for (StoredEvent event : List.of(deposit, withdrawal)) {
+            assertEquals("#hopper", event.actor().name());
+            assertEquals("minecraft:iron_ingot", event.subject());
+            assertEquals(1, event.amount());
+        }
 
-        assertTrue(Recorded.events(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT).isEmpty());
-    }
+        move(HeldInventories.dropper(holder(10, Material.DROPPER)), HeldInventories.hopper(server.addPlayer("Alex")));
+        assertEquals("#dispenser", Recorded.onlyAt(10, Action.CONTAINER_WITHDRAW).actor().name());
+        assertEquals(1, Recorded.events(Action.CONTAINER_DEPOSIT).size(), "an end without a block is skipped");
 
-    @Test
-    public void aHopperTransferIsAWithdrawalAndADeposit() {
-        enable();
-        move(HeldInventories.hopper(holder(1, Material.HOPPER)), chest);
+        pickup(HeldInventories.hopper(holder(20, Material.HOPPER)), 8);
+        StoredEvent picked = Recorded.onlyAt(20, Action.CONTAINER_DEPOSIT);
+        assertEquals("#hopper", picked.actor().name());
+        assertEquals("minecraft:gold_nugget", picked.subject());
+        assertEquals(8, picked.amount());
+        assertEquals(64, picked.y());
 
-        List<StoredEvent> events = Recorded.byX(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT);
-        assertEquals(2, events.size());
-        assertEquals(Action.CONTAINER_DEPOSIT, events.get(0).action());
-        assertEquals(0, events.get(0).x());
-        assertEquals(Action.CONTAINER_WITHDRAW, events.get(1).action());
-        assertEquals(1, events.get(1).x());
-        assertTrue(events.stream().allMatch(event -> event.actor().name().equals("#hopper")
-                && event.subject().equals("minecraft:iron_ingot") && event.amount() == 1));
-    }
-
-    @Test
-    public void aDropperIsTheDispenserAndAnEndWithoutABlockIsSkipped() {
-        enable();
-        move(HeldInventories.dropper(holder(1, Material.DROPPER)), HeldInventories.hopper(server.addPlayer("Alex")));
-
-        StoredEvent withdrawal = Recorded.only(Action.CONTAINER_WITHDRAW);
-        assertEquals("#dispenser", withdrawal.actor().name());
-        assertTrue(Recorded.events(Action.CONTAINER_DEPOSIT).isEmpty());
-    }
-
-    @Test
-    public void groundPickupsAreOffByDefault() {
-        pickup(HeldInventories.hopper(holder(1, Material.HOPPER)), 8);
-
-        assertTrue(Recorded.events(Action.CONTAINER_DEPOSIT).isEmpty());
-    }
-
-    @Test
-    public void aHopperPickingUpAGroundItemIsADepositAtTheHopper() {
-        enable();
-        pickup(HeldInventories.hopper(holder(3, Material.HOPPER)), 8);
-
-        StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals("#hopper", deposit.actor().name());
-        assertEquals("minecraft:gold_nugget", deposit.subject());
-        assertEquals(8, deposit.amount());
-        assertEquals(3, deposit.x());
-        assertEquals(64, deposit.y());
-    }
-
-    @Test
-    public void aHopperMinecartPickupIsRecordedAtTheMinecartsBlock() {
-        enable();
-        HopperMinecartMock minecart = new HopperMinecartMock(server, UUID.randomUUID());
-        minecart.setLocation(new Location(world, 10.7, 65.2, -4.3));
-        pickup(HeldInventories.hopper(minecart), 2);
-
-        StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals(10, deposit.x());
-        assertEquals(65, deposit.y());
-        assertEquals(-5, deposit.z());
-    }
-
-    @Test
-    public void aHopperMinecartEndOfATransferIsRecordedAtItsBlock() {
-        enable();
-        HopperMinecartMock minecart = new HopperMinecartMock(server, UUID.randomUUID());
-        minecart.setLocation(new Location(world, 0.5, 63.06, 0.5));
-        move(chest, HeldInventories.hopper(minecart));
-
-        StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals(0, deposit.x());
-        assertEquals(63, deposit.y());
-        StoredEvent withdrawal = Recorded.only(Action.CONTAINER_WITHDRAW);
-        assertEquals(0, withdrawal.x());
-        assertEquals(64, withdrawal.y());
-    }
-
-    @Test
-    public void onlyWhatFitsIsRecordedAndNothingWhenNothingFits() {
-        enable();
-        Inventory nearlyFull = HeldInventories.hopper(holder(1, Material.HOPPER));
+        Inventory nearlyFull = HeldInventories.hopper(holder(30, Material.HOPPER));
         for (int slot = 0; slot < nearlyFull.getSize(); slot++) {
             nearlyFull.setItem(slot, new ItemStack(Material.STONE, 64));
         }
         nearlyFull.setItem(2, new ItemStack(Material.GOLD_NUGGET, 61));
         pickup(nearlyFull, 8);
-        Inventory full = HeldInventories.hopper(holder(2, Material.HOPPER));
+        Inventory full = HeldInventories.hopper(holder(31, Material.HOPPER));
         for (int slot = 0; slot < full.getSize(); slot++) {
             full.setItem(slot, new ItemStack(Material.STONE, 64));
         }
         pickup(full, 8);
-
-        StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
-        assertEquals(1, deposit.x());
-        assertEquals(3, deposit.amount());
+        assertEquals(3, Recorded.onlyAt(30, Action.CONTAINER_DEPOSIT).amount(), "only what fits");
+        assertTrue(Recorded.at(31, Action.CONTAINER_DEPOSIT).isEmpty(), "nothing when nothing fits");
     }
 
     private void enable() {

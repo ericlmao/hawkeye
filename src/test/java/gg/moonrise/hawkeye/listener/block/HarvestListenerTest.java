@@ -46,7 +46,7 @@ public class HarvestListenerTest {
     }
 
     @Test
-    public void pickedSweetBerriesAreAChangeByThePlayerNextTick() {
+    public void harvestingShearingAndPottingAreAChangeByThePlayerNextTickButCaveVinesAndNoChangeAreNot() {
         Block bush = world.getBlockAt(0, 64, 0);
         bush.setBlockData(berries(3));
         server.getPluginManager().callEvent(new PlayerHarvestBlockEvent(player, bush, EquipmentSlot.HAND,
@@ -54,60 +54,49 @@ public class HarvestListenerTest {
         assertTrue(Recorded.events(Action.BLOCK_CHANGE).isEmpty(), "nothing is known before the tick");
         bush.setBlockData(berries(1));
         server.getScheduler().performOneTick();
-
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
+        StoredEvent event = Recorded.onlyAt(0, Action.BLOCK_CHANGE);
         assertEquals("Alex", event.actor().name());
         assertEquals(berries(1).getAsString(), event.subject());
         assertEquals(berries(3).getAsString(), event.secondary());
-    }
 
-    @Test
-    public void caveVinesAndAnUnchangedBlockAreNotRecorded() {
-        Block vines = world.getBlockAt(0, 64, 0);
+        Block vines = world.getBlockAt(10, 64, 0);
         vines.setType(Material.CAVE_VINES);
         server.getPluginManager().callEvent(new PlayerHarvestBlockEvent(player, vines, EquipmentSlot.HAND, List.of()));
         vines.setType(Material.CAVE_VINES_PLANT);
-        Block bush = world.getBlockAt(1, 64, 0);
-        bush.setBlockData(berries(1));
-        server.getPluginManager().callEvent(new PlayerHarvestBlockEvent(player, bush, EquipmentSlot.HAND, List.of()));
+        Block unchanged = world.getBlockAt(11, 64, 0);
+        unchanged.setBlockData(berries(1));
+        server.getPluginManager().callEvent(new PlayerHarvestBlockEvent(player, unchanged, EquipmentSlot.HAND,
+                List.of()));
         server.getScheduler().performOneTick();
+        assertTrue(Recorded.at(10, Action.BLOCK_CHANGE).isEmpty(), "cave vines are the entity listener's");
+        assertTrue(Recorded.at(11, Action.BLOCK_CHANGE).isEmpty(), "nothing changed");
 
-        assertTrue(Recorded.events(Action.BLOCK_CHANGE).isEmpty());
-    }
-
-    @Test
-    public void aShearedPumpkinIsAChange() {
-        Block pumpkin = world.getBlockAt(0, 64, 0);
+        Block pumpkin = world.getBlockAt(20, 64, 0);
         pumpkin.setType(Material.PUMPKIN);
         server.getPluginManager().callEvent(new PlayerShearBlockEvent(player, pumpkin, new ItemStack(Material.SHEARS),
                 EquipmentSlot.HAND, List.of(new ItemStack(Material.PUMPKIN_SEEDS, 4))));
         pumpkin.setType(Material.CARVED_PUMPKIN);
         server.getScheduler().performOneTick();
+        StoredEvent sheared = Recorded.onlyAt(20, Action.BLOCK_CHANGE);
+        assertEquals("Alex", sheared.actor().name());
+        assertEquals("minecraft:pumpkin", sheared.secondary());
+        assertTrue(sheared.subject().startsWith("minecraft:carved_pumpkin"), sheared.subject());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:pumpkin", event.secondary());
-        assertTrue(event.subject().startsWith("minecraft:carved_pumpkin"), event.subject());
-    }
-
-    @Test
-    public void aFlowerPotFollowsTheBlockPlaceSwitch() {
-        Block pot = world.getBlockAt(0, 64, 0);
+        Block pot = world.getBlockAt(30, 64, 0);
         pot.setType(Material.FLOWER_POT);
         pot(pot, true);
         pot.setType(Material.POTTED_POPPY);
         server.getScheduler().performOneTick();
-
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("minecraft:potted_poppy", event.subject());
-        assertEquals("minecraft:flower_pot", event.secondary());
+        StoredEvent potted = Recorded.onlyAt(30, Action.BLOCK_CHANGE);
+        assertEquals("minecraft:potted_poppy", potted.subject());
+        assertEquals("minecraft:flower_pot", potted.secondary());
 
         TestPlugins.writeConfig(plugin, "logging:\n  block-place: false\n");
         TestPlugins.reload();
         pot(pot, false);
         pot.setType(Material.FLOWER_POT);
         server.getScheduler().performOneTick();
-        assertEquals(1, Recorded.events(Action.BLOCK_CHANGE).size());
+        assertEquals(1, Recorded.at(30, Action.BLOCK_CHANGE).size(), "a flower pot follows the block-place switch");
     }
 
     private void pot(Block pot, boolean placing) {

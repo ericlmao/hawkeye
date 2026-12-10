@@ -43,51 +43,40 @@ public class BucketListenerTest {
     }
 
     @Test
-    public void emptyingABucketPlacesItsFluid() {
-        Block block = world.getBlockAt(0, 64, 0);
-        empty(block, Material.LAVA_BUCKET);
+    public void emptyingPlacesItsFluidOrWaterlogsAndFillingRemovesItButCauldronsAreLeftToTheirOwnEvent() {
+        empty(world.getBlockAt(0, 64, 0), Material.LAVA_BUCKET);
+        StoredEvent lava = Recorded.onlyAt(0, Action.BLOCK_PLACE);
+        assertEquals("Alex", lava.actor().name());
+        assertEquals(Material.LAVA.createBlockData().getAsString(), lava.subject());
+        assertEquals("minecraft:air", lava.secondary());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_PLACE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals(Material.LAVA.createBlockData().getAsString(), event.subject());
-        assertEquals("minecraft:air", event.secondary());
-    }
-
-    @Test
-    public void emptyingWaterIntoAWaterloggableBlockIsAChange() {
-        Block block = world.getBlockAt(0, 64, 0);
+        Block slabBlock = world.getBlockAt(10, 64, 0);
         Slab slab = (Slab) Material.OAK_SLAB.createBlockData();
-        block.setBlockData(slab);
-        empty(block, Material.WATER_BUCKET);
+        slabBlock.setBlockData(slab);
+        empty(slabBlock, Material.WATER_BUCKET);
+        StoredEvent waterlogged = Recorded.only(Action.BLOCK_CHANGE);
+        assertEquals(slab.getAsString(), waterlogged.secondary());
+        assertTrue(waterlogged.subject().contains("waterlogged=true"), waterlogged.subject());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals(slab.getAsString(), event.secondary());
-        assertTrue(event.subject().contains("waterlogged=true"), event.subject());
-    }
+        Block water = world.getBlockAt(20, 64, 0);
+        water.setType(Material.WATER);
+        String state = water.getBlockData().getAsString();
+        fill(water);
+        StoredEvent filled = Recorded.only(Action.BLOCK_BREAK);
+        assertEquals(state, filled.subject());
+        assertEquals("minecraft:air", filled.secondary());
 
-    @Test
-    public void fillingABucketRemovesTheFluid() {
-        Block block = world.getBlockAt(0, 64, 0);
-        block.setType(Material.WATER);
-        String water = block.getBlockData().getAsString();
-        server.getPluginManager().callEvent(new PlayerBucketFillEvent(player, block, block, BlockFace.UP,
-                Material.BUCKET, new ItemStack(Material.BUCKET), EquipmentSlot.HAND));
-
-        StoredEvent event = Recorded.only(Action.BLOCK_BREAK);
-        assertEquals(water, event.subject());
-        assertEquals("minecraft:air", event.secondary());
-    }
-
-    @Test
-    public void cauldronsAreLeftToTheirOwnEvent() {
-        Block cauldron = world.getBlockAt(0, 64, 0);
+        Block cauldron = world.getBlockAt(30, 64, 0);
         cauldron.setType(Material.CAULDRON);
         empty(cauldron, Material.WATER_BUCKET);
         cauldron.setType(Material.WATER_CAULDRON);
-        server.getPluginManager().callEvent(new PlayerBucketFillEvent(player, cauldron, cauldron, BlockFace.UP,
-                Material.BUCKET, new ItemStack(Material.BUCKET), EquipmentSlot.HAND));
+        fill(cauldron);
+        assertTrue(Recorded.at(30, Action.BLOCK_PLACE, Action.BLOCK_BREAK, Action.BLOCK_CHANGE).isEmpty());
+    }
 
-        assertTrue(Recorded.events(Action.BLOCK_PLACE, Action.BLOCK_BREAK, Action.BLOCK_CHANGE).isEmpty());
+    private void fill(Block block) {
+        server.getPluginManager().callEvent(new PlayerBucketFillEvent(player, block, block, BlockFace.UP,
+                Material.BUCKET, new ItemStack(Material.BUCKET), EquipmentSlot.HAND));
     }
 
     private void empty(Block block, Material bucket) {

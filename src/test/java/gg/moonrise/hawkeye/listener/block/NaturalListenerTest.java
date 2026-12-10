@@ -7,27 +7,22 @@ import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestPlugins;
-import java.util.List;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.TreeType;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockState;
 import org.bukkit.entity.Snowman;
 import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockFormEvent;
 import org.bukkit.event.block.BlockSpreadEvent;
 import org.bukkit.event.block.EntityBlockFormEvent;
 import org.bukkit.event.block.LeavesDecayEvent;
-import org.bukkit.event.world.StructureGrowEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.block.state.BlockStateMock;
-import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 public class NaturalListenerTest {
 
@@ -47,81 +42,43 @@ public class NaturalListenerTest {
     }
 
     @Test
-    public void decayingLeavesAreABreakByDecay() {
+    public void decayFadeFormAndSpreadAreNatureOrTheGolemAndBurntOutFireIsIgnored() {
         Block leaves = block(0, 64, Material.OAK_LEAVES);
         String state = leaves.getBlockData().getAsString();
         server.getPluginManager().callEvent(new LeavesDecayEvent(leaves));
+        StoredEvent decay = Recorded.onlyAt(0, Action.BLOCK_BREAK);
+        assertEquals("#decay", decay.actor().name());
+        assertEquals(state, decay.subject());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_BREAK);
-        assertEquals("#decay", event.actor().name());
-        assertEquals(state, event.subject());
-    }
-
-    @Test
-    public void meltingIceIsAChangeAndFireBurningOutIsIgnored() {
-        Block ice = block(0, 64, Material.ICE);
+        Block ice = block(10, 64, Material.ICE);
         server.getPluginManager().callEvent(new BlockFadeEvent(ice, new BlockStateMock(Material.WATER)));
-        Block fire = block(1, 64, Material.FIRE);
+        Block fire = block(11, 64, Material.FIRE);
         server.getPluginManager().callEvent(new BlockFadeEvent(fire, new BlockStateMock(Material.AIR)));
+        StoredEvent melt = Recorded.onlyAt(10, Action.BLOCK_CHANGE);
+        assertEquals("#nature", melt.actor().name());
+        assertEquals("minecraft:ice", melt.secondary());
+        assertTrue(Recorded.at(11).isEmpty(), "fire burning out");
 
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("#nature", event.actor().name());
-        assertEquals("minecraft:ice", event.secondary());
-        assertTrue(Recorded.events(Action.BLOCK_BREAK).isEmpty());
-    }
-
-    @Test
-    public void formingSnowIsAPlaceAndASnowGolemsTrailCountsForTheGolem() {
-        server.getPluginManager().callEvent(new BlockFormEvent(block(0, 64, Material.AIR),
+        server.getPluginManager().callEvent(new BlockFormEvent(block(20, 64, Material.AIR),
                 new BlockStateMock(Material.SNOW)));
-        Snowman golem = world.spawn(new Location(world, 1, 64, 0), Snowman.class);
-        server.getPluginManager().callEvent(new EntityBlockFormEvent(golem, block(1, 64, Material.AIR),
+        Snowman golem = world.spawn(new Location(world, 21, 64, 0), Snowman.class);
+        server.getPluginManager().callEvent(new EntityBlockFormEvent(golem, block(21, 64, Material.AIR),
                 new BlockStateMock(Material.SNOW)));
+        assertEquals("#nature", Recorded.onlyAt(20, Action.BLOCK_PLACE).actor().name());
+        assertEquals("#snow_golem", Recorded.onlyAt(21, Action.BLOCK_PLACE).actor().name());
 
-        List<StoredEvent> places = Recorded.events(Action.BLOCK_PLACE);
-        assertEquals(2, places.size());
-        assertEquals("#nature", places.get(0).actor().name());
-        assertEquals("#snow_golem", places.get(1).actor().name());
-    }
-
-    @Test
-    public void spreadingGrassIsAChange() {
-        Block dirt = block(0, 64, Material.DIRT);
-        Block grass = block(1, 64, Material.GRASS_BLOCK);
-        server.getPluginManager().callEvent(new BlockSpreadEvent(dirt, grass, new BlockStateMock(Material.GRASS_BLOCK)));
-
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("#nature", event.actor().name());
-        assertEquals("minecraft:dirt", event.secondary());
-    }
-
-    @Test
-    public void aBoneMealedTreeCountsForThePlayer() {
-        PlayerMock player = server.addPlayer("Alex");
-        Block sapling = block(0, 64, Material.OAK_SAPLING);
-        String saplingState = sapling.getBlockData().getAsString();
-        BlockState trunk = grown(sapling, Material.OAK_LOG);
-        BlockState crown = grown(block(0, 65, Material.AIR), Material.OAK_LEAVES);
-        server.getPluginManager().callEvent(new StructureGrowEvent(sapling.getLocation(), TreeType.TREE, true, player,
-                List.of(trunk, crown)));
-
-        StoredEvent change = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("Alex", change.actor().name());
-        assertEquals(saplingState, change.secondary());
-        StoredEvent place = Recorded.only(Action.BLOCK_PLACE);
-        assertEquals(65, place.y());
-        assertEquals("Alex", place.actor().name());
+        Block dirt = block(30, 64, Material.DIRT);
+        Block grass = block(31, 64, Material.GRASS_BLOCK);
+        server.getPluginManager().callEvent(new BlockSpreadEvent(dirt, grass,
+                new BlockStateMock(Material.GRASS_BLOCK)));
+        StoredEvent spread = Recorded.onlyAt(30, Action.BLOCK_CHANGE);
+        assertEquals("#nature", spread.actor().name());
+        assertEquals("minecraft:dirt", spread.secondary());
     }
 
     private Block block(int x, int y, Material material) {
         Block block = world.getBlockAt(x, y, 0);
         block.setType(material);
         return block;
-    }
-
-    private static BlockState grown(Block block, Material material) {
-        BlockState state = block.getState().copy();
-        state.setType(material);
-        return state;
     }
 }

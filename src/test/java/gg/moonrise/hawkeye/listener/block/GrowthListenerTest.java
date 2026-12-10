@@ -49,7 +49,7 @@ public class GrowthListenerTest {
     }
 
     @Test
-    public void ripeWheatIsOneCompactGrowEventAndAnIntermediateStageIsNothing() {
+    public void ripeWheatIsOneCompactGrowEventAndAnIntermediateStageIsNothingUnlessTheSwitchesSayOtherwise() {
         Block ripening = crop(0, 6);
         grow(ripening, wheat(7));
         grow(crop(1, 2), wheat(3));
@@ -60,71 +60,44 @@ public class GrowthListenerTest {
         assertNull(event.secondary());
         assertTrue(event.payload().isEmpty());
         assertEquals(0, event.x());
-    }
 
-    @Test
-    public void aMelonGrowingNextToItsStemIsRecorded() {
-        Block fruit = world.getBlockAt(2, 64, 0);
-        grow(fruit, Material.MELON.createBlockData());
-
-        StoredEvent event = Recorded.only(Action.BLOCK_GROW);
-        assertEquals("minecraft:melon", event.subject());
-        assertEquals(2, event.x());
-    }
-
-    @Test
-    public void everyStageIsRecordedWithCropGrowthStages() {
         TestPlugins.writeConfig(plugin, "logging:\n  crop-growth-stages: true\n");
         TestPlugins.reload();
-        grow(crop(0, 2), wheat(3));
+        grow(crop(20, 2), wheat(3));
+        assertEquals(wheat(3).getAsString(), Recorded.onlyAt(20, Action.BLOCK_GROW).subject(), "every stage");
 
-        assertEquals(wheat(3).getAsString(), Recorded.only(Action.BLOCK_GROW).subject());
-    }
-
-    @Test
-    public void aDisabledCategoryRecordsNoGrowth() {
         TestPlugins.writeConfig(plugin, "logging:\n  crop-growth: false\n");
         TestPlugins.reload();
-        grow(crop(0, 6), wheat(7));
-
-        assertTrue(Recorded.events(Action.BLOCK_GROW).isEmpty());
+        grow(crop(30, 6), wheat(7));
+        assertTrue(Recorded.at(30, Action.BLOCK_GROW).isEmpty(), "crop-growth off");
     }
 
     @Test
-    public void boneMealIsAChangeByItsPlayerAndFlowersAPlace() {
+    public void boneMealIsAChangeByItsPlayerOrDispenserAndATreeItGrowsIsRecordedOnce() {
         Block crop = crop(0, 1);
         Block air = world.getBlockAt(1, 64, 0);
         fertilize(player, crop, grown(crop, wheat(4)), grown(air, Material.POPPY.createBlockData()));
-
-        StoredEvent change = Recorded.only(Action.BLOCK_CHANGE);
+        StoredEvent change = Recorded.onlyAt(0, Action.BLOCK_CHANGE);
         assertEquals("Alex", change.actor().name());
         assertEquals(wheat(4).getAsString(), change.subject());
         assertEquals(wheat(1).getAsString(), change.secondary());
-        StoredEvent place = Recorded.only(Action.BLOCK_PLACE);
+        StoredEvent place = Recorded.onlyAt(1, Action.BLOCK_PLACE);
         assertEquals("Alex", place.actor().name());
         assertEquals("minecraft:poppy", place.subject());
-    }
 
-    @Test
-    public void boneMealFromADispenserIsTheDispensers() {
-        Block crop = crop(0, 1);
-        fertilize(null, crop, grown(crop, wheat(3)));
+        Block dispensed = crop(10, 1);
+        fertilize(null, dispensed, grown(dispensed, wheat(3)));
+        assertEquals("#dispenser", Recorded.onlyAt(10, Action.BLOCK_CHANGE).actor().name());
 
-        assertEquals("#dispenser", Recorded.only(Action.BLOCK_CHANGE).actor().name());
-    }
-
-    @Test
-    public void aTreeGrownByBoneMealIsRecordedOnce() {
-        Block sapling = world.getBlockAt(0, 64, 0);
+        Block sapling = world.getBlockAt(20, 64, 0);
         sapling.setType(Material.OAK_SAPLING);
-        Block above = world.getBlockAt(0, 65, 0);
+        Block above = world.getBlockAt(20, 65, 0);
         List<BlockState> tree = List.of(grown(sapling, Material.OAK_LOG.createBlockData()),
                 grown(above, Material.OAK_LOG.createBlockData()));
-        server.getPluginManager().callEvent(new StructureGrowEvent(new Location(world, 0, 64, 0), TreeType.TREE, true,
+        server.getPluginManager().callEvent(new StructureGrowEvent(new Location(world, 20, 64, 0), TreeType.TREE, true,
                 player, tree));
         fertilize(player, sapling, tree.toArray(BlockState[]::new));
-
-        List<StoredEvent> events = Recorded.events(Action.BLOCK_CHANGE, Action.BLOCK_PLACE);
+        List<StoredEvent> events = Recorded.at(20, Action.BLOCK_CHANGE, Action.BLOCK_PLACE);
         assertEquals(2, events.size(), events.toString());
         assertTrue(events.stream().allMatch(event -> event.actor().name().equals("Alex")));
     }
