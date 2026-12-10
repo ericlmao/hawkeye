@@ -47,6 +47,13 @@ public class CoreProtectSourceTest {
         try (CoreProtectSource source = open(file)) {
             assertEquals("rowid", source.order());
             ReaderScenario.verify(source, expected);
+            assertEquals(Set.copyOf(List.of(SourceTable.values())), source.tables());
+        }
+        // A file engine always reads co_ tables, whatever prefix the settings carry.
+        SourceSettings prefixed = new SourceSettings(SourceType.SQLITE, file, "", 0, "", "", "", "other_", false);
+        try (CoreProtectSource source = CoreProtectSource.open(prefixed, new JDBC())) {
+            assertEquals("co_", source.settings().prefix());
+            assertEquals(9, source.tables().size());
         }
     }
 
@@ -59,6 +66,8 @@ public class CoreProtectSourceTest {
             int stone = db.material("minecraft:stone");
             db.block(1_767_225_600, alex, at(world, 1, 2, 3), stone, 0, "1,2", 1, 1);
             db.sign(1_767_225_601, alex, at(world, 1, 2, 3), 1, 1, List.of("a", "b", "c", "d", "e", "f", "g", "h"), 1);
+            // a spawn (action 13) without the entity_spawn table
+            db.block(1_767_225_602, alex, at(world, 0, 0, 0), stone, 7, null, 13, 0);
         }
         try (CoreProtectSource source = open(file)) {
             assertEquals(EnumSet.of(SourceTable.BLOCK, SourceTable.SIGN, SourceTable.CONTAINER, SourceTable.ITEM,
@@ -73,6 +82,9 @@ public class CoreProtectSourceTest {
             assertEquals(Map.of(), source.names().blockData());
             assertFalse(source.migrating(), "no database_lock table");
             assertTrue(source.fingerprint().startsWith("location-"), "no version row");
+            SourceRow.Block spawn = (SourceRow.Block) source.read(SourceTable.BLOCK, SourceCursor.START, 10).get(1);
+            assertEquals(7, spawn.data());
+            assertNull(spawn.entity(), "a spawn without an entity_spawn row has no uuid");
         }
     }
 
@@ -88,6 +100,9 @@ public class CoreProtectSourceTest {
             db.chat(1_767_225_700, 1, at(world, 0, 0, 0), "after the gap");
             db.skipRowIds("chat", 3);
             db.chat(1_767_225_701, 1, at(world, 0, 0, 0), "last");
+            // a back-dated row keeps its rowid order
+            db.sign(1_767_225_600, 1, at(world, 0, 0, 0), 1, 0, List.of(), 0);
+            db.sign(1_767_225_595, 1, at(world, 0, 0, 0), 0, 0, List.of(), 0);
         }
         try (CoreProtectSource source = open(file)) {
             assertEquals(List.of(1L, 2L, 3L), rowIds(source.read(SourceTable.CHAT, SourceCursor.START, 3)));
@@ -102,44 +117,13 @@ public class CoreProtectSourceTest {
             assertEquals(0L, source.remaining(SourceTable.CHAT, new SourceCursor(0, 60_000_000)), "never negative");
             assertEquals(List.of(), source.read(SourceTable.SESSION, SourceCursor.START, 3), "an empty table");
             assertEquals(0L, source.remaining(SourceTable.SESSION, SourceCursor.START));
-        }
-    }
-
-    @Test
-    public void rowidOrderIsKeptForBackDatedRows() throws SQLException {
-        Path file = folder.resolve("database.db");
-        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
-            db.sign(1_767_225_600, 1, at(1, 0, 0, 0), 1, 0, List.of(), 0);
-            db.sign(1_767_225_595, 1, at(1, 0, 0, 0), 0, 0, List.of(), 0);
-        }
-        try (CoreProtectSource source = open(file)) {
             assertEquals(List.of(1_767_225_600L, 1_767_225_595L), source.read(SourceTable.SIGN, SourceCursor.START, 10)
-                    .stream().map(SourceRow::time).toList());
+                    .stream().map(SourceRow::time).toList(), "rowid order, not time order");
         }
     }
 
     @Test
-    public void aCursorIsKeptWhileItsRowIdStillMeansTheSameRow() throws SQLException {
-        Path file = folder.resolve("database.db");
-        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
-            for (int i = 0; i < 5; i++) {
-                db.chat(T + i, 1, at(1, 0, 0, 0), "a" + i);
-                db.block(T + i, 1, at(1, i, 0, 0), 1, 0, null, 1, 0);
-            }
-            db.execute("DELETE FROM {prefix}block WHERE rowid <= 4");
-        }
-        try (CoreProtectSource source = open(file)) {
-            assertEquals(SourceCursor.START, source.anchor(SourceTable.CHAT, SourceCursor.START));
-            SourceCursor third = new SourceCursor(T + 2, 3);
-            assertEquals(third, source.anchor(SourceTable.CHAT, third), "the row is there with the same time");
-            SourceCursor purged = new SourceCursor(T + 3, 4);
-            assertEquals(purged, source.anchor(SourceTable.BLOCK, purged),
-                    "a purge keeps block's row ids: a deleted cursor row is simply passed");
-        }
-    }
-
-    @Test
-    public void aRenumberedTableIsReanchoredByTime() throws SQLException {
+    public void aRenumberedTableIsReanchoredByTimeAndAnUntouchedOneKeepsItsCursor() throws SQLException {
         Path file = folder.resolve("database.db");
         try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
             for (int i = 0; i < 10; i++) {
@@ -151,6 +135,12 @@ public class CoreProtectSourceTest {
             renumber(db, "command", T + 6);
             db.execute("INSERT INTO {prefix}command (time, user, wid, x, y, z, message) VALUES (" + (T + 20)
                     + ", 1, 1, 0, 0, 0, '/later')");
+            // Tables a purge did not renumber: signs untouched, blocks with their first rows deleted.
+            for (int i = 0; i < 5; i++) {
+                db.sign(T + i, 1, at(1, 0, 0, 0), 1, 0, List.of(), 0);
+                db.block(T + i, 1, at(1, i, 0, 0), 1, 0, null, 1, 0);
+            }
+            db.execute("DELETE FROM {prefix}block WHERE rowid <= 4");
         }
         try (CoreProtectSource source = open(file)) {
             assertEquals(new SourceCursor(T + 9, 4), source.anchor(SourceTable.CHAT, new SourceCursor(T + 9, 10)),
@@ -163,6 +153,14 @@ public class CoreProtectSourceTest {
                     new SourceCursor(T + 9, 5)), "rowid 5 holds a newer row");
             assertEquals(List.of(T + 20), source.read(SourceTable.COMMAND, new SourceCursor(T + 9, 4), 10).stream()
                     .map(SourceRow::time).toList());
+
+            // A cursor is kept while its row id still means the same row.
+            assertEquals(SourceCursor.START, source.anchor(SourceTable.SIGN, SourceCursor.START));
+            SourceCursor third = new SourceCursor(T + 2, 3);
+            assertEquals(third, source.anchor(SourceTable.SIGN, third), "the row is there with the same time");
+            SourceCursor purged = new SourceCursor(T + 3, 4);
+            assertEquals(purged, source.anchor(SourceTable.BLOCK, purged),
+                    "a purge keeps block's row ids: a deleted cursor row is simply passed");
         }
     }
 
@@ -184,19 +182,6 @@ public class CoreProtectSourceTest {
     }
 
     @Test
-    public void aSpawnWithoutAnEntitySpawnRowHasNoUuid() throws SQLException {
-        Path file = folder.resolve("database.db");
-        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.LEGACY)) {
-            db.block(1_767_225_600, 1, at(1, 0, 0, 0), 1, 7, null, 13, 0);
-        }
-        try (CoreProtectSource source = open(file)) {
-            SourceRow.Block spawn = (SourceRow.Block) source.read(SourceTable.BLOCK, SourceCursor.START, 1).getFirst();
-            assertEquals(7, spawn.data());
-            assertNull(spawn.entity());
-        }
-    }
-
-    @Test
     public void theFingerprintWithoutAVersionRowIsStablePerLocation() throws SQLException {
         Path first = folder.resolve("a.db");
         Path second = folder.resolve("b.db");
@@ -214,21 +199,6 @@ public class CoreProtectSourceTest {
         Path missing = folder.resolve("missing.db");
         assertThrows(SQLException.class, () -> open(missing).close());
         assertFalse(Files.exists(missing), "opened read-only");
-    }
-
-    @Test
-    public void theSourceIsReadOnly() throws SQLException {
-        Path file = folder.resolve("database.db");
-        CoreProtectFixture.sqlite(file, Layout.CURRENT).close();
-        try (CoreProtectSource source = open(file)) {
-            assertEquals(Set.copyOf(List.of(SourceTable.values())), source.tables());
-        }
-        // A file engine always reads co_ tables, whatever prefix the settings carry.
-        SourceSettings prefixed = new SourceSettings(SourceType.SQLITE, file, "", 0, "", "", "", "other_", false);
-        try (CoreProtectSource source = CoreProtectSource.open(prefixed, new JDBC())) {
-            assertEquals("co_", source.settings().prefix());
-            assertEquals(9, source.tables().size());
-        }
     }
 
     @Test

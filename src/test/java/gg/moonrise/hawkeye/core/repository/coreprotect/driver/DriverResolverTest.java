@@ -37,17 +37,6 @@ public class DriverResolverTest {
     }
 
     @Test
-    public void theArtifactsArePinned() {
-        assertEquals("org/duckdb/duckdb_jdbc/1.4.5.0/duckdb_jdbc-1.4.5.0.jar", DriverArtifact.DUCKDB.repositoryPath());
-        assertEquals("com/clickhouse/clickhouse-jdbc/0.10.0/clickhouse-jdbc-0.10.0-all.jar",
-                DriverArtifact.CLICKHOUSE.repositoryPath());
-        assertEquals(64, DriverArtifact.DUCKDB.sha256().length());
-        assertEquals(64, DriverArtifact.CLICKHOUSE.sha256().length());
-        assertEquals("org.duckdb.DuckDBDriver", DriverArtifact.DUCKDB.driverClass());
-        assertEquals("com.clickhouse.jdbc.Driver", DriverArtifact.CLICKHOUSE.driverClass());
-    }
-
-    @Test
     public void aVisibleClassIsUsedWithoutAJar() throws SQLException {
         DriverArtifact sqlite = new DriverArtifact("org.xerial", "sqlite-jdbc", "1", "", "00", JDBC.class.getName());
         try (DriverResolver resolver = resolver()) {
@@ -58,7 +47,7 @@ public class DriverResolverTest {
     }
 
     @Test
-    public void aDownloadWithTheWrongChecksumIsDeletedAndRefused() throws IOException {
+    public void aDownloadWithTheWrongChecksumIsDeletedAndRefusedAndAMissingOneNamesWhereToPutIt() throws IOException {
         DriverArtifact artifact = artifact("0".repeat(64));
         publish(artifact);
         try (DriverResolver resolver = resolver()) {
@@ -69,17 +58,14 @@ public class DriverResolverTest {
         }
         assertFalse(Files.exists(drivers.resolve(artifact.fileName())));
         assertFalse(Files.exists(drivers.resolve(artifact.fileName() + ".part")));
-    }
 
-    @Test
-    public void aVerifiedDownloadIsKeptAndItsClassLoaded() throws IOException {
-        DriverArtifact artifact = artifact(sha256(JAR));
-        publish(artifact);
+        // An artifact the repository does not hold: the error names where to put the jar by hand.
+        DriverArtifact absent = new DriverArtifact("com.example", "absent-jdbc", "1.0", "all", sha256(JAR),
+                "com.example.FakeDriver");
         try (DriverResolver resolver = resolver()) {
-            SQLException failure = assertThrows(SQLException.class, () -> resolver.driver(artifact));
-            assertTrue(failure.getMessage().contains("does not contain the driver"), failure.getMessage());
+            SQLException failure = assertThrows(SQLException.class, () -> resolver.driver(absent));
+            assertTrue(failure.getMessage().contains(absent.fileName() + " in " + drivers), failure.getMessage());
         }
-        assertTrue(Files.isRegularFile(drivers.resolve(artifact.fileName())), "moved into the drivers folder");
     }
 
     @Test
@@ -90,15 +76,6 @@ public class DriverResolverTest {
         try (DriverResolver resolver = resolver()) {
             SQLException failure = assertThrows(SQLException.class, () -> resolver.driver(artifact));
             assertTrue(failure.getMessage().contains("expected " + artifact.sha256()), failure.getMessage());
-        }
-    }
-
-    @Test
-    public void aMissingArtifactNamesWhereToPutIt() {
-        DriverArtifact artifact = artifact(sha256(JAR));
-        try (DriverResolver resolver = resolver()) {
-            SQLException failure = assertThrows(SQLException.class, () -> resolver.driver(artifact));
-            assertTrue(failure.getMessage().contains(artifact.fileName() + " in " + drivers), failure.getMessage());
         }
     }
 

@@ -43,49 +43,31 @@ public class LeaseRepositoryTest {
     }
 
     @Test
-    public void theFirstServerTakesAFreeLease() throws SQLException {
+    public void aLeaseIsTakenRenewedExpiredAndReleasedByItsHolderOnly() throws SQLException {
+        // the first server takes a free lease; another cannot take it while it is held
         assertTrue(leases.tryAcquire(database, PURGE, "survival", 1_000, 100));
         assertEquals(Optional.of("survival"), holder(1_050));
-    }
-
-    @Test
-    public void anotherServerCannotTakeAHeldLease() throws SQLException {
-        assertTrue(leases.tryAcquire(database, PURGE, "survival", 1_000, 100));
         assertFalse(leases.tryAcquire(database, PURGE, "creative", 1_050, 100));
         assertEquals(Optional.of("survival"), holder(1_050));
-    }
+        assertTrue(leases.tryAcquire(database, "other", "creative", 1_000, 100), "leases of other names are apart");
 
-    @Test
-    public void theHolderRenewsItsLease() throws SQLException {
-        assertTrue(leases.tryAcquire(database, PURGE, "survival", 1_000, 100));
+        // the holder renews
         assertTrue(leases.tryAcquire(database, PURGE, "survival", 1_080, 100));
         assertFalse(leases.tryAcquire(database, PURGE, "creative", 1_150, 100), "renewed until 1180");
         assertEquals(Optional.of("survival"), holder(1_179));
-    }
 
-    @Test
-    public void anExpiredLeaseIsTakenOver() throws SQLException {
-        assertTrue(leases.tryAcquire(database, PURGE, "survival", 1_000, 100));
-        assertEquals(Optional.empty(), holder(1_100));
-        assertTrue(leases.tryAcquire(database, PURGE, "creative", 1_100, 100));
-        assertEquals(Optional.of("creative"), holder(1_150));
-        assertFalse(leases.tryAcquire(database, PURGE, "survival", 1_150, 100));
-    }
+        // an expired lease is taken over
+        assertEquals(Optional.empty(), holder(1_180));
+        assertTrue(leases.tryAcquire(database, PURGE, "creative", 1_180, 100));
+        assertEquals(Optional.of("creative"), holder(1_230));
+        assertFalse(leases.tryAcquire(database, PURGE, "survival", 1_230, 100));
 
-    @Test
-    public void onlyTheHolderReleasesALease() throws SQLException {
-        assertTrue(leases.tryAcquire(database, PURGE, "survival", 1_000, 100));
-        assertFalse(leases.release(database, PURGE, "creative"));
-        assertEquals(Optional.of("survival"), holder(1_010));
-        assertTrue(leases.release(database, PURGE, "survival"));
-        assertEquals(Optional.empty(), holder(1_010));
-        assertTrue(leases.tryAcquire(database, PURGE, "creative", 1_020, 100));
-    }
-
-    @Test
-    public void leasesWithDifferentNamesAreIndependent() throws SQLException {
-        assertTrue(leases.tryAcquire(database, PURGE, "survival", 1_000, 100));
-        assertTrue(leases.tryAcquire(database, "other", "creative", 1_000, 100));
+        // only the holder releases it
+        assertFalse(leases.release(database, PURGE, "survival"));
+        assertEquals(Optional.of("creative"), holder(1_240));
+        assertTrue(leases.release(database, PURGE, "creative"));
+        assertEquals(Optional.empty(), holder(1_240));
+        assertTrue(leases.tryAcquire(database, PURGE, "survival", 1_250, 100));
     }
 
     @Test
