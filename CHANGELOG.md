@@ -85,6 +85,10 @@ second release in a quarter).
 
 ### Fixed
 
+- Purges and the segment index catch-up no longer keep the database's write lock while they read, decode and
+  re-encode segments. On SQLite a world purge held it for 15 s and more per batch, so events failed to write with
+  `SQLITE_BUSY` and lookups waited for the writer; now the writer waits at most about half a second during a purge
+  and 1.5 s during a catch-up (64 segments of 65,536 events).
 - With `network.bus: REDIS` and Redis unreachable, every reconnect attempt (one each 30 s) left two Lettuce threads
   running for good; a failed attempt now shuts its client down. Connecting also moved off the maintenance thread,
   so a Redis host that drops packets no longer delays heartbeats and job polls by the connect timeout.

@@ -241,7 +241,10 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   for a flag.
 - **Purging.** A segment entirely older than the bound is deleted with its flags. A segment that
   straddles it, or that holds purged worlds next to others, is decoded with its flags, re-encoded
-  without the purged rows as a new segment and the old one deleted. At most 8 segments per batch.
+  without the purged rows as a new segment and the old one deleted. At most 8 segments per batch. A
+  rewrite reads and encodes without a lock and is swapped in like `Archive.replace` (a short transaction
+  that checks the flags first and reads the segment again when a rollback changed them); the whole
+  segments of the batch are deleted and the index trimmed in one short transaction at its end.
 - **Space on SQLite.** SQLite keeps the pages that deletes free (packed hot rows, purges) inside the file. A
   new database starts with `auto_vacuum=INCREMENTAL` (`core.sql.SqliteSpace.initialize`, before the first
   migration), and the write-ahead log is cut back to 64 MiB at checkpoints (`journal_size_limit`). At the end of
@@ -361,7 +364,7 @@ rows).
   trigrams would mean decoding it): readers ignore ids that no longer exist, and trimming drops them.
 - **Writing.** Storing a new segment (`Archive.store` for compaction and bulk imports, `Archive.purge`'s
   rewrite) updates the index in the transaction that inserts the segment; compaction and imports encode
-  the segment before that transaction begins, a purge rewrite still encodes inside it. Every writer first locks the `segment_index` row (`FOR UPDATE`
+  the segment before that transaction begins, and so does a purge rewrite. Every writer first locks the `segment_index` row (`FOR UPDATE`
   on MySQL and PostgreSQL), so two writers never rewrite a row from the same old version. The region
   rows of the segment's chunks get its id, and so do the actor rows of every actor it holds (the
   distinct actors of the packed rows; the header's actor list when catching up: the same set); a chunk that now crosses `BUSY_SEGMENTS` gets a
@@ -384,7 +387,9 @@ rows).
   more than the largest existing segment id. After its packing passes the archiver spends up to
   `Archiver.CATCH_UP_TIME` (20 s) per run, under its lease, indexing the newest missing segments in
   transactions of `CATCH_UP_BATCH` (64; positions only are decoded) and lowering `indexed_from` in the
-  same transaction (`Archive.catchUpIndex`). Emptying the index tables and resetting `indexed_from`
+  same transaction (`Archive.catchUpIndex`). Each batch is read and decoded on a connection of its own
+  first; its transaction only checks that `indexed_from` and the batch's segment ids are unchanged (else
+  the batch is read again) and writes the rows. Emptying the index tables and resetting `indexed_from`
   (`SegmentIndexRepository.reset`) rebuilds the index the same way; the rows equal the ones packing
   wrote.
 - **Reading.** `SegmentIndex.plan` combines two optional plans. The place plan: a filter with an area

@@ -98,6 +98,9 @@ public final class Archive {
     /** Compresses frames on the calling thread: no burst of cores on a game server. */
     public static final Executor CALLING_THREAD = Runnable::run;
 
+    /** Times a purge reads a segment again because a rollback changed its flags before its rewrite was stored. */
+    private static final int REWRITE_ATTEMPTS = 3;
+
     /**
      * How many times one {@link #compact} call reads and encodes again after the hot rows it read changed
      * before it could store them (a rollback flag, a purge); then it packs nothing and the next run tries.
@@ -466,19 +469,21 @@ public final class Archive {
     /**
      * Deletes archived events older than an id. A segment entirely older is deleted; a segment that
      * straddles the bound, or holds purged worlds next to others, is rewritten without the purged rows
-     * (its flags kept) and the old one deleted.
+     * (its flags kept) and the old one deleted. Like {@link #replace}, a rewrite reads and encodes without a
+     * lock and swaps in a short transaction of its own (read again when a rollback changed its flags
+     * meanwhile); the whole segments are deleted and the index trimmed in one short transaction at the end.
      *
-     * @param connection a connection inside a transaction
-     * @param shard      the shard
-     * @param belowId    the exclusive id bound
-     * @param worlds     world ids to purge, or empty for every world
-     * @param segments   the most segments to delete or rewrite in this call
+     * @param shard    the shard
+     * @param belowId  the exclusive id bound
+     * @param worlds   world ids to purge, or empty for every world
+     * @param segments the most segments to delete or rewrite in this call
      * @return the number of archived events deleted; 0 when nothing older is left
      * @throws SQLException when reading or writing fails
      */
-    public int purge(@NotNull Connection connection, @NotNull Shard shard, long belowId,
-            @NotNull Collection<Integer> worlds, int segments) throws SQLException {
-        Sql sql = shard.database().sql();
+    public int purge(@NotNull Shard shard, long belowId, @NotNull Collection<Integer> worlds, int segments)
+            throws SQLException {
+        Database database = shard.database();
+        Sql sql = database.sql();
         Set<Integer> purgedWorlds = Set.copyOf(worlds);
         EventFilter purged = new EventFilter(0, belowId - 1, purgedWorlds, List.of(), EventFilter.Bounds.NONE,
                 Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
@@ -489,7 +494,9 @@ public final class Archive {
         List<Long> whole = new ArrayList<>();
         SegmentRow after = null;
         while (touched < segments) {
-            List<SegmentRow> page = segmentRepository.olderThan(connection, sql, belowId, after, SEGMENT_PAGE);
+            SegmentRow from = after;
+            List<SegmentRow> page = database.read(connection -> segmentRepository.olderThan(connection, sql, belowId,
+                    from, SEGMENT_PAGE));
             for (SegmentRow segment : page) {
                 if (touched >= segments) {
                     break;
@@ -507,10 +514,11 @@ public final class Archive {
                     touched++;
                     continue;
                 }
-                if (!purgedWorlds.isEmpty() && count(connection, shard, segment, purged, purged.itemRule(), TextRow.EVERY_UNIT) == 0) {
+                if (!purgedWorlds.isEmpty() && database.read(connection -> count(connection, shard, segment, purged,
+                        purged.itemRule(), TextRow.EVERY_UNIT)) == 0) {
                     continue;
                 }
-                int removed = rewrite(connection, shard, segment, header, drop);
+                int removed = rewrite(shard, segment.id(), header, drop);
                 if (removed > 0) {
                     deleted += removed;
                     touched++;
@@ -520,10 +528,12 @@ public final class Archive {
                 break;
             }
         }
-        segmentRepository.delete(connection, sql, whole);
-        whole.forEach(id -> cache.forget(shard.database(), id));
         if (deleted > 0) {
-            segmentIndex.trim(connection, shard);
+            database.transaction(connection -> {
+                segmentRepository.delete(connection, sql, whole);
+                return segmentIndex.trim(connection, shard);
+            });
+            whole.forEach(id -> cache.forget(database, id));
         }
         return deleted;
     }
@@ -552,31 +562,33 @@ public final class Archive {
     }
 
     /**
-     * Rewrites a segment without some rows: decodes everything with its flags, encodes what is kept as a
-     * new segment (flags included) and deletes the old one.
+     * Rewrites a segment without some rows: decodes everything with its current flags, encodes what is kept
+     * as a new segment (flags included) and swaps it in through {@link #replace}, reading it again (up to
+     * {@link #REWRITE_ATTEMPTS} times) when a rollback changed its flags before the swap.
      *
-     * @return the number of rows dropped (0 leaves the segment as it is)
+     * @return the number of rows dropped (0 leaves the segment as it is, or it is gone)
      */
-    private int rewrite(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull SegmentHeader header, @NotNull Predicate<EventRow> drop) throws SQLException {
-        Sql sql = shard.database().sql();
-        Optional<int[]> flags = segmentRepository.flagsForUpdate(connection, sql, segment.id());
-        if (flags.isEmpty()) {
-            return 0;
+    private int rewrite(@NotNull Shard shard, long segmentId, @NotNull SegmentHeader header,
+            @NotNull Predicate<EventRow> drop) throws SQLException {
+        Database database = shard.database();
+        int[] units = IntStream.range(0, header.unitCount()).toArray();
+        for (int attempt = 0; attempt < REWRITE_ATTEMPTS; attempt++) {
+            Optional<SegmentRow> segment = database.read(connection -> segmentRepository.rows(connection,
+                    database.sql(), List.of(segmentId)).stream().findFirst());
+            if (segment.isEmpty()) {
+                return 0;
+            }
+            List<EventRow> rows = database.read(connection -> decode(connection, shard, segment.get(), header, units));
+            List<EventRow> kept = rows.stream().filter(drop.negate()).toList();
+            int removed = rows.size() - kept.size();
+            if (removed == 0) {
+                return 0;
+            }
+            if (replace(shard, segment.get(), kept)) {
+                return removed;
+            }
         }
-        SegmentRow locked = new SegmentRow(segment.id(), segment.firstId(), segment.lastId(), segment.events(),
-                segment.header(), flags.get());
-        List<EventRow> rows = decode(connection, shard, locked, header,
-                IntStream.range(0, header.unitCount()).toArray());
-        List<EventRow> kept = rows.stream().filter(drop.negate()).toList();
-        int removed = rows.size() - kept.size();
-        if (removed == 0) {
-            return 0;
-        }
-        PackedSegment packed = kept.isEmpty() ? null : Segments.encode(kept, worldOrder(header), CALLING_THREAD);
-        swap(connection, shard, segment, header, packed, kept,
-                packed == null ? SegmentTexts.NONE : TextGrams.of(kept, packed.rowUnits()));
-        return removed;
+        return 0;
     }
 
     /**
@@ -607,15 +619,15 @@ public final class Archive {
      *
      * @param shard   the shard
      * @param segment the segment, as listed
-     * @param rows    its rows, changed
+     * @param rows    its rows, changed (empty deletes it)
      * @return whether the segment was replaced
      * @throws SQLException when writing fails
      */
     public boolean replace(@NotNull Shard shard, @NotNull SegmentRow segment, @NotNull List<EventRow> rows)
             throws SQLException {
         SegmentHeader header = header(shard, segment);
-        PackedSegment packed = Segments.encode(rows, worldOrder(header), CALLING_THREAD);
-        SegmentTexts texts = TextGrams.of(rows, packed.rowUnits());
+        PackedSegment packed = rows.isEmpty() ? null : Segments.encode(rows, worldOrder(header), CALLING_THREAD);
+        SegmentTexts texts = packed == null ? SegmentTexts.NONE : TextGrams.of(rows, packed.rowUnits());
         Sql sql = shard.database().sql();
         return shard.database().transaction(connection -> {
             Optional<int[]> flags = segmentRepository.flagsForUpdate(connection, sql, segment.id());
