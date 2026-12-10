@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Chest;
@@ -35,6 +36,25 @@ public final class BlockContents {
      */
     public static @NotNull Optional<Payload> of(@NotNull Block block) {
         return of(block.getState(false));
+    }
+
+    /**
+     * Whether blocks of a material can hold contents at all: their state is a sign or an inventory holder.
+     * Answered from a detached default state ({@code BlockData#createBlockState}), whose type depends only on
+     * the material, the same way the server picks the type of a placed block's state.
+     *
+     * @param material a block material
+     * @return {@code false} only when no block of the material holds items or sign text; {@code true} when
+     *         unsure
+     */
+    public static boolean canHoldContents(@NotNull Material material) {
+        try {
+            BlockState state = material.createBlockData().createBlockState();
+            return state instanceof Sign || state instanceof BlockInventoryHolder;
+        } catch (RuntimeException e) {
+            // Read every block of it, as if it might hold something.
+            return true;
+        }
     }
 
     /**
