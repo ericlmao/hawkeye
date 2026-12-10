@@ -1,3 +1,5 @@
+import com.sun.management.OperatingSystemMXBean
+import java.lang.management.ManagementFactory
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.zip.ZipFile
@@ -136,21 +138,36 @@ tasks {
     }
     test {
         useJUnitPlatform()
+        // Test classes run in parallel worker JVMs (MockBukkit and Moss's context are static, so one JVM runs one
+        // class at a time). A worker peaks at about 1.1 GiB resident with the default 512 MiB heap, mostly class
+        // metadata and native SQLite and zstd memory: half the cores, at most 4 workers and at most one per
+        // 1.5 GiB of memory beyond 3 GiB for Gradle itself (docs/knowledge "Build facts"). Every worker pays the
+        // cold MockBukkit and Spring start (about 15 s of CPU) once, so forkEvery stays 0. HAWKEYE_TEST_FORKS=1
+        // runs everything in one JVM, as the opt-in benchmarks want.
+        maxParallelForks = providers.environmentVariable("HAWKEYE_TEST_FORKS").orNull?.toInt() ?: testForks()
         // The opt-in storage benchmarks hold whole segments of events in memory: HAWKEYE_TEST_HEAP=3g.
-        providers.environmentVariable("HAWKEYE_TEST_HEAP").orNull?.let { heap -> maxHeapSize = heap }
+        maxHeapSize = providers.environmentVariable("HAWKEYE_TEST_HEAP").orNull ?: "512m"
         // MockBukkit builds a Bukkit LibraryLoader on every registerEvents call, and its Maven resolver asks
         // InetAddress.getLocalHost(). On macOS a host name missing from /etc/hosts makes each lookup wait 5 s
         // for mDNS, so the test JVM resolves names from this file only (docs/knowledge "Environment facts").
-        val hosts = layout.projectDirectory.file("src/test/hosts")
-        inputs.file(hosts).withPropertyName("hosts").withPathSensitivity(PathSensitivity.NONE)
-        systemProperty("jdk.net.hosts.file", hosts.asFile.absolutePath)
+        // Paths reach the tests through argument providers that declare them as inputs by content, so the
+        // checkout's location is not part of the build cache key.
+        jvmArgumentProviders.add(SystemPropertyFile("jdk.net.hosts.file",
+            layout.projectDirectory.file("src/test/hosts")))
+        // @TempDir folders (SQLite files, MockBukkit's data folders) go under build/tmp/test rather than the system
+        // temporary folder, which is often memory (tmpfs) and then hides what fsync costs on a disk.
+        jvmArgumentProviders.add(TemporaryFolder(temporaryDir))
         // HawkeyePluginLoaderTest compares the loader's coordinates with the catalog.
         val runtimeLibraries = listOf(libs.hikari, libs.sqlite, libs.mariadb, libs.postgresql, libs.caffeine,
             libs.lettuce, libs.zstd).joinToString(",") { library -> library.get().toString() }
         inputs.property("hawkeyeRuntimeLibraries", runtimeLibraries)
         systemProperty("hawkeye.runtime.libraries", runtimeLibraries)
         // ApiConditionTest checks that every newerApi class is gated.
-        systemProperty("hawkeye.newerApi.classes", newerApi.output.classesDirs.asPath)
+        jvmArgumentProviders.add(SystemPropertyClasses("hawkeye.newerApi.classes", newerApi.output.classesDirs))
+        // ArchitectureTest and ApiConditionTest import the classes the jar ships from these directories
+        // (support.PluginClasses) instead of searching the whole test class path.
+        jvmArgumentProviders.add(SystemPropertyClasses("hawkeye.plugin.classes",
+            sourceSets.main.get().output.classesDirs + newerApi.output.classesDirs))
     }
     // The shipped jar: build/libs/<pluginName>-<version>.jar (Hawkeye-26.4.jar, Hawkeye-26.4.B12.jar) with our
     // classes and the relocated engine only.
@@ -169,6 +186,34 @@ tasks {
         exclude("gg/moonrise/engine/paper/command/PaperCommandRegistry.class")
         relocate("gg.moonrise.engine", "$basePackage.libs.engine")
     }
+}
+
+/** Test workers for this machine: half the cores, at most 4, and at most one per 1.5 GiB beyond 3 GiB. */
+fun testForks(): Int {
+    val memory = (ManagementFactory.getOperatingSystemMXBean() as OperatingSystemMXBean).totalMemorySize
+    val byMemory = ((memory - (3L shl 30)) / (3L shl 29)).toInt()
+    return minOf(Runtime.getRuntime().availableProcessors() / 2, 4, byMemory).coerceAtLeast(1)
+}
+
+/** `-D<name>=<absolute path>` for a test JVM, with the file an input by content only (relocatable). */
+class SystemPropertyFile(
+    @get:Input val name: String,
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val file: RegularFile,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("-D$name=${file.asFile.absolutePath}")
+}
+
+/** `-D<name>=<class directories>` for a test JVM, with the classes an input by content only (relocatable). */
+class SystemPropertyClasses(
+    @get:Input val name: String,
+    @get:Classpath val classes: FileCollection,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("-D$name=${classes.asPath}")
+}
+
+/** `-Djava.io.tmpdir=<folder>` for a test JVM; where temporary files go does not change the results. */
+class TemporaryFolder(@get:Internal val folder: File) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("-Djava.io.tmpdir=${folder.absolutePath}")
 }
 
 val verifyPluginJar = tasks.register("verifyPluginJar") {
