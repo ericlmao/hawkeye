@@ -49,25 +49,17 @@ public class HawkeyeApiServiceTest {
     }
 
     @Test
-    public void isRegisteredAndReady() {
+    public void whatAPluginLogsCanBeLookedUp() throws Exception {
         assertNotNull(api);
         assertTrue(api.ready());
-    }
-
-    @Test
-    public void parsesParametersAroundAnOrigin() {
         World world = server.addSimpleWorld("world");
-        HawkeyeApi.QueryParse.Parsed parsed = assertInstanceOf(HawkeyeApi.QueryParse.Parsed.class,
+        HawkeyeApi.QueryParse.Parsed around = assertInstanceOf(HawkeyeApi.QueryParse.Parsed.class,
                 api.parse("u:alex t:1h r:5", new Location(world, 10, 64, 10)));
-        assertInstanceOf(Area.Box.class, parsed.query().area());
+        assertInstanceOf(Area.Box.class, around.query().area());
         HawkeyeApi.QueryParse.Invalid invalid = assertInstanceOf(HawkeyeApi.QueryParse.Invalid.class,
                 api.parse("t:yesterday", null));
         assertTrue(invalid.problem().contains("yesterday"), invalid.problem());
-    }
 
-    @Test
-    public void whatAPluginLogsCanBeLookedUp() throws Exception {
-        World world = server.addSimpleWorld("world");
         api.logMessage(Action.COMMAND, Actor.source("myplugin"), new Location(world, 1, 70, 1), "/warp spawn");
         HawkeyeApi.QueryParse.Parsed parsed = assertInstanceOf(HawkeyeApi.QueryParse.Parsed.class,
                 api.parse("u:#myplugin", null));
@@ -78,7 +70,7 @@ public class HawkeyeApiServiceTest {
     }
 
     @Test
-    public void aLoggedRemovalKeepsTheContainersItems() throws Exception {
+    public void aLoggedRemovalKeepsTheContainersItemsAndAWaterloggedBlockLeavesWater() throws Exception {
         World world = server.addSimpleWorld("world");
         Block block = world.getBlockAt(2, 64, 2);
         block.setType(Material.CHEST);
@@ -88,30 +80,26 @@ public class HawkeyeApiServiceTest {
         block.setType(Material.AIR);
         api.logRemoval(Actor.source("myplugin"), snapshot);
 
-        StoredEvent event = removal();
-        Payload.Inventory inventory = assertInstanceOf(Payload.Inventory.class, event.payload().orElseThrow());
+        StoredEvent chest = removal("myplugin");
+        Payload.Inventory inventory = assertInstanceOf(Payload.Inventory.class, chest.payload().orElseThrow());
         assertEquals(1, inventory.slots().size());
         assertEquals(4, inventory.slots().getFirst().index());
-    }
 
-    @Test
-    public void aLoggedRemovalOfAWaterloggedBlockLeavesWater() throws Exception {
-        World world = server.addSimpleWorld("world");
-        Block block = world.getBlockAt(2, 64, 2);
+        Block other = world.getBlockAt(6, 64, 6);
         Stairs stairs = (Stairs) Material.OAK_STAIRS.createBlockData();
         stairs.setWaterlogged(true);
-        BlockState state = block.getState();
+        BlockState state = other.getState();
         state.setBlockData(stairs);
-        api.logRemoval(Actor.source("myplugin"), state);
+        api.logRemoval(Actor.source("otherplugin"), state);
 
-        StoredEvent event = removal();
-        assertEquals(stairs.getAsString(), event.subject());
-        assertEquals(BlockChanges.WATER, event.secondary());
+        StoredEvent waterlogged = removal("otherplugin");
+        assertEquals(stairs.getAsString(), waterlogged.subject());
+        assertEquals(BlockChanges.WATER, waterlogged.secondary());
     }
 
-    private @NotNull StoredEvent removal() throws Exception {
+    private @NotNull StoredEvent removal(@NotNull String source) throws Exception {
         HawkeyeApi.QueryParse.Parsed parsed = assertInstanceOf(HawkeyeApi.QueryParse.Parsed.class,
-                api.parse("u:#myplugin a:-block", null));
+                api.parse("u:#" + source + " a:-block", null));
         List<StoredEvent> events = api.lookup(parsed.query(), 0, 10).get(20, TimeUnit.SECONDS);
         assertEquals(1, events.size());
         assertEquals(Action.BLOCK_BREAK, events.getFirst().action());

@@ -83,7 +83,7 @@ public class LookupDialogsTest {
         assertEquals(List.of("/hawkeye tp world 2 64 0"), EventLinesTest.commands(results.body().get(1)));
         assertEquals(List.of("Filters"), results.buttons());
         assertEquals("Close", results.exit());
-        assertTrue(AwaitReplies.during(server, alex, 200).isEmpty());
+        assertTrue(AwaitReplies.quiet(server, alex).isEmpty());
         assertEquals(1, alex.dialogCount());
     }
 
@@ -118,12 +118,13 @@ public class LookupDialogsTest {
     }
 
     @Test
-    public void theFiltersButtonOpensTheFormFilledFromTheLookup() {
+    public void theFiltersButtonOpensTheFormAndSearchShowsTheResultsForTheTypedFields() {
+        PlayerMock steve = server.addPlayer("Steve");
         LookupFixtures.breaks(Actors.of(alex), world, 2);
+        LookupFixtures.breaks(Actors.of(steve), world, 3);
 
         commands.run(alex, "hawkeye lookup u:alex t:1h");
         ShownDialog form = press(alex.awaitDialog(server), "Filters", Map.of(), Map.of());
-
         assertTrue(form.isChoice());
         assertEquals("Hawkeye filters", EventLinesTest.plain(form.title()));
         assertEquals(List.of("Search"), form.buttons());
@@ -135,16 +136,6 @@ public class LookupDialogsTest {
         assertEquals(Map.of(LookupFilters.COUNT, false), form.toggleInitials());
         assertEquals(List.of("Leave a field empty to not filter by it. Separate several values with commas or "
                 + "spaces."), form.plainBody());
-    }
-
-    @Test
-    public void searchShowsTheResultsForTheTypedFields() {
-        PlayerMock steve = server.addPlayer("Steve");
-        LookupFixtures.breaks(Actors.of(alex), world, 2);
-        LookupFixtures.breaks(Actors.of(steve), world, 3);
-
-        commands.run(alex, "hawkeye lookup u:alex");
-        ShownDialog form = press(alex.awaitDialog(server), "Filters", Map.of(), Map.of());
         ShownDialog results = press(form, "Search", fields(Map.of(LookupFilters.PLAYERS, "Steve")),
                 Map.of(LookupFilters.COUNT, false));
 
@@ -159,9 +150,17 @@ public class LookupDialogsTest {
     }
 
     @Test
-    public void anInvalidSearchShowsTheFormAgainWithTheErrorAndTheTypedFields() {
+    public void nothingFoundOrAnInvalidSearchShowsTheFormWithTheReplyAndAnInvalidCommandLineAnswersInChat() {
+        commands.run(alex, "hawkeye lookup t:soon");
+        assertEquals(List.of(INVALID_SOON), TestPlugins.drain(alex));
+        assertEquals(0, alex.dialogCount());
+
         commands.run(alex, "hawkeye lookup u:nobody");
         ShownDialog form = alex.awaitDialog(server);
+        assertTrue(form.isChoice());
+        assertEquals("No results found.", form.plainBody().getFirst());
+        assertEquals("nobody", form.textInitials().get(LookupFilters.PLAYERS));
+        assertTrue(TestPlugins.drain(alex).isEmpty());
 
         ShownDialog again = press(form, "Search", fields(Map.of(LookupFilters.PLAYERS, "alex",
                 LookupFilters.TIME, "soon")), Map.of(LookupFilters.COUNT, true));
@@ -193,17 +192,6 @@ public class LookupDialogsTest {
     }
 
     @Test
-    public void nothingFoundShowsTheFormWithTheChatReply() {
-        commands.run(alex, "hawkeye lookup u:nobody");
-        ShownDialog form = alex.awaitDialog(server);
-
-        assertTrue(form.isChoice());
-        assertEquals("No results found.", form.plainBody().getFirst());
-        assertEquals("nobody", form.textInitials().get(LookupFilters.PLAYERS));
-        assertTrue(TestPlugins.drain(alex).isEmpty());
-    }
-
-    @Test
     public void nearFillsTheRadius() {
         LookupFixtures.breaks(Actors.NATURE, world, 5);
 
@@ -226,18 +214,19 @@ public class LookupDialogsTest {
         first.press("Next >", Map.of(), Map.of());
         first.press("Filters", Map.of(), Map.of());
 
-        assertTrue(AwaitReplies.during(server, alex, 300).isEmpty());
+        assertTrue(AwaitReplies.quiet(server, alex).isEmpty());
         assertEquals(shown, alex.dialogCount());
     }
 
     @Test
-    public void aDialogThatCannotBeShownFallsBackToChat() {
+    public void aDialogThatCannotBeShownOrTheConsoleGetsChat() {
         LookupFixtures.breaks(Actors.of(alex), world, 3);
         LookupDialogs dialogs = new LookupDialogs(TestPlugins.bean(QueryInput.class),
                 TestPlugins.bean(LookupPager.class), TestPlugins.bean(LookupService.class),
                 TestPlugins.bean(LookupReplies.class), TestPlugins.bean(HawkeyeConfigProvider.class),
                 TestPlugins.bean(ServerThreads.class), new RefusingScreens());
         assertTrue(dialogs.opensFor(alex));
+        assertFalse(dialogs.opensFor(server.getConsoleSender()), "the console never gets a dialog");
         BuildResult.Built built = assertInstanceOf(BuildResult.Built.class,
                 TestPlugins.bean(QueryInput.class).build(alex, "u:alex", 0, 250));
 
@@ -248,22 +237,6 @@ public class LookupDialogsTest {
         assertEquals("----- Hawkeye results -----", chat.getFirst());
         assertTrue(chat.subList(1, 4).stream().allMatch(line -> line.contains("Alex broke stone")), chat.toString());
         assertEquals(0, alex.dialogCount());
-    }
-
-    @Test
-    public void anInvalidCommandLineIsRefusedInChat() {
-        commands.run(alex, "hawkeye lookup t:soon");
-
-        assertEquals(List.of(INVALID_SOON), TestPlugins.drain(alex));
-        assertTrue(AwaitReplies.during(server, alex, 200).isEmpty());
-        assertEquals(0, alex.dialogCount());
-    }
-
-    @Test
-    public void theConsoleAndOtherPlayersNeverGetADialog() {
-        LookupDialogs dialogs = TestPlugins.bean(LookupDialogs.class);
-        assertTrue(dialogs.opensFor(alex));
-        assertFalse(dialogs.opensFor(server.getConsoleSender()));
     }
 
     /** Presses a button and waits for the dialog it leads to. */

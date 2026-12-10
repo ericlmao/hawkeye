@@ -36,7 +36,7 @@ public class LookupLinesTest {
             messages.getActions(), "survival", NOW, ZoneOffset.UTC, EventLines.CALLBACK_BOOKS));
 
     @Test
-    public void aMiddlePageHasHeaderLinesAndBothPageLinks() {
+    public void aPageHasHeaderLinesPageLinksAndWarnings() {
         List<Component> page = lines.page(new PageView(EVERYWHERE, 2, 2, exact(6), events(2), true, List.of()));
 
         assertEquals(4, page.size());
@@ -45,46 +45,34 @@ public class LookupLinesTest {
         Component footer = page.getLast();
         assertEquals("Page 2/3 [< prev] [next >]", EventLinesTest.plain(footer));
         assertEquals(List.of("/hawkeye page 1", "/hawkeye page 3"), EventLinesTest.commands(footer));
-    }
 
-    @Test
-    public void aSinglePageHasNoFooter() {
-        List<Component> page = lines.page(new PageView(EVERYWHERE, 1, 8, exact(2), events(2), false, List.of()));
-        assertEquals(3, page.size());
-    }
-
-    @Test
-    public void theFirstPageLinksOnlyForward() {
-        List<Component> page = lines.page(new PageView(EVERYWHERE, 1, 2, new LookupTotal.Unknown(), events(2),
+        List<Component> firstPage = lines.page(new PageView(EVERYWHERE, 1, 2, new LookupTotal.Unknown(), events(2),
                 true, List.of()));
-        Component footer = page.getLast();
-        assertEquals("Page 1/? [next >]", EventLinesTest.plain(footer).replaceAll(" +", " ").trim());
-        assertEquals(List.of("/hawkeye page 2"), EventLinesTest.commands(footer));
+        Component forward = firstPage.getLast();
+        assertEquals("Page 1/? [next >]", EventLinesTest.plain(forward).replaceAll(" +", " ").trim());
+        assertEquals(List.of("/hawkeye page 2"), EventLinesTest.commands(forward));
+
+        List<Component> warned = lines.page(new PageView(EVERYWHERE, 1, 8, exact(1), events(1), false,
+                List.of(new LookupWarning("east", "connection refused"))));
+        assertEquals("Shard east could not be read: connection refused", EventLinesTest.plain(warned.getLast()));
     }
 
     @Test
-    public void aPageAboutOneBlockHasTheInspectorHeader() {
+    public void aPageAboutOneBlockHasTheInspectorHeaderAndASinglePageNoFooter() {
         List<Component> page = lines.page(new PageView(BLOCK, 1, 8, exact(1), events(1), false, List.of()));
         assertEquals("----- Hawkeye 4 70 -9 -----", EventLinesTest.plain(page.getFirst()));
+
+        List<Component> single = lines.page(new PageView(EVERYWHERE, 1, 8, exact(2), events(2), false, List.of()));
+        assertEquals(3, single.size());
     }
 
     @Test
-    public void emptyPagesSayNothingWasFound() {
+    public void aPageWithoutEventsSaysWhy() {
         assertEquals(List.of("No results found."), plain(lines.page(new PageView(EVERYWHERE, 1, 8, exact(0), List.of(),
                 false, List.of()))));
         assertEquals(List.of("No history for this block."), plain(lines.page(new PageView(BLOCK, 1, 8, exact(0), List.of(),
                 false, List.of()))));
-    }
 
-    @Test
-    public void unreadableShardsFollowThePage() {
-        List<Component> page = lines.page(new PageView(EVERYWHERE, 1, 8, exact(1), events(1), false,
-                List.of(new LookupWarning("east", "connection refused"))));
-        assertEquals("Shard east could not be read: connection refused", EventLinesTest.plain(page.getLast()));
-    }
-
-    @Test
-    public void everyOtherOutcomeHasItsMessage() {
         assertEquals(List.of("You have no recent lookup to page through."),
                 plain(lines.page(new PageResult.NoSession())));
         assertEquals(List.of("There are only 3 page(s)."), plain(lines.page(new PageResult.OutOfRange(3))));
@@ -97,12 +85,21 @@ public class LookupLinesTest {
     }
 
     @Test
-    public void aCountShowsTheTotalAndWarnings() {
+    public void aCountShowsTheTotalAndWarningsAndTheLowerBoundIsConfigurable() throws Exception {
         assertEquals(List.of("Matching events: 42", "Shard east could not be read: down"),
                 plain(lines.count(new LookupOutcome.Count(42, true, List.of(new LookupWarning("east", "down"))))));
         assertEquals(List.of("The lookup took too long; narrow it with t:, r: or u:."),
                 plain(lines.count(new LookupOutcome.TimedOut())));
         assertEquals(List.of("Matching events: 42+"), plain(lines.count(new LookupOutcome.Count(42, false, List.of()))));
+
+        MessagesConfig changed = new MessagesConfig();
+        Field atLeast = LookupMessages.class.getDeclaredField("atLeast");
+        atLeast.setAccessible(true);
+        atLeast.set(changed.getLookup(), "<value> or more");
+        LookupLines custom = new LookupLines(changed, new EventLines(changed.getLookup(), changed.getActions(),
+                "survival", NOW, ZoneOffset.UTC, EventLines.CALLBACK_BOOKS));
+        assertEquals(List.of("Matching events: 16 or more"), plain(custom.count(new LookupOutcome.Count(16, false,
+                List.of()))));
     }
 
     @Test
@@ -119,18 +116,6 @@ public class LookupLinesTest {
                 true, List.of()));
         assertEquals("----- Hawkeye 4 70 -9 -----", EventLinesTest.plain(inspected.getFirst()));
         assertEquals("Page 1/16+ [next >]", EventLinesTest.plain(inspected.getLast()).replaceAll(" +", " ").trim());
-    }
-
-    @Test
-    public void theLowerBoundMessageIsConfigurable() throws Exception {
-        MessagesConfig changed = new MessagesConfig();
-        Field atLeast = LookupMessages.class.getDeclaredField("atLeast");
-        atLeast.setAccessible(true);
-        atLeast.set(changed.getLookup(), "<value> or more");
-        LookupLines custom = new LookupLines(changed, new EventLines(changed.getLookup(), changed.getActions(),
-                "survival", NOW, ZoneOffset.UTC, EventLines.CALLBACK_BOOKS));
-        assertEquals(List.of("Matching events: 16 or more"), plain(custom.count(new LookupOutcome.Count(16, false,
-                List.of()))));
     }
 
     /** Lines whose results header is {@code header}. */

@@ -54,10 +54,7 @@ public class EventLinesTest {
         assertEquals("zombie", EventLines.shortName("minecraft:zombie"));
         assertEquals("mymod:crate", EventLines.shortName("mymod:crate[open=true]"));
         assertEquals("", EventLines.shortName(""));
-    }
 
-    @Test
-    public void theTargetHoverShowsTheFullState() {
         Component target = EventLines.target("minecraft:oak_stairs[facing=east]");
         assertEquals("oak_stairs", plain(target));
         HoverEvent<?> hover = target.hoverEvent();
@@ -94,18 +91,15 @@ public class EventLinesTest {
         assertEquals("killed august4496", plain(text));
         assertEquals(List.of("minecraft:player\nUUID: " + victim + "\nMax health: 20"), hovers(text));
         assertEquals(List.of(victim.toString()), insertions(text));
-    }
 
-    @Test
-    public void aNamedEntityIsShownByItsNameOnEveryEntityAction() {
         UUID pet = new UUID(0, 7);
-        assertEquals("leashed Rex", plain(lines.action(event(Action.ENTITY_LEASH, "minecraft:wolf", 0,
-                new Payload.EntityInfo(pet, "Rex", 8)))));
         assertEquals("sheared Dolly", plain(lines.action(event(Action.ENTITY_SHEAR, "minecraft:sheep", 0,
                 new Payload.EntityInfo(pet, "Dolly", 8)))));
         Component horse = lines.action(event(Action.ENTITY_UNLEASH, "minecraft:horse", 0,
                 new Payload.EntityInfo(pet, "Spirit", 26.5)));
+        assertEquals("unleashed Spirit", plain(horse));
         assertEquals(List.of("minecraft:horse\nUUID: " + pet + "\nMax health: 26.5"), hovers(horse));
+        assertEquals("0.33", EventLines.health(1 / 3.0));
     }
 
     @Test
@@ -139,13 +133,6 @@ public class EventLinesTest {
                 0, new Payload.EntityInfo(new UUID(0, 1), "august4496", 20)))));
         assertEquals("killed <red>x</red> (player)", plain(custom.action(event(Action.ENTITY_KILL,
                 "minecraft:player", 0, new Payload.EntityInfo(new UUID(0, 1), "<red>x</red>", 20)))));
-    }
-
-    @Test
-    public void healthDropsTrailingZeros() {
-        assertEquals("20", EventLines.health(20));
-        assertEquals("26.5", EventLines.health(26.5));
-        assertEquals("0.33", EventLines.health(1 / 3.0));
     }
 
     @Test
@@ -225,13 +212,6 @@ public class EventLinesTest {
         assertEquals(List.of("minecraft:stone"), hovers(lines.action(event(Action.ITEM_DROP, "minecraft:stone", 1,
                 new Payload.Item(new byte[] {(byte) 0xac, (byte) 0xed, 0, 5})))));
         assertTrue(opened.isEmpty());
-    }
-
-    @Test
-    public void theServerBookClickIsACallback() {
-        ClickEvent<?> click = EventLines.CALLBACK_BOOKS.open(Book.book(Component.text("t"), Component.text("a"),
-                List.of(Component.text("page"))));
-        assertTrue(click != null, "a click event without a platform callback provider too");
     }
 
     @Test

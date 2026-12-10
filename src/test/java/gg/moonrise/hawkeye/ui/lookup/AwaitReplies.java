@@ -1,8 +1,10 @@
 package gg.moonrise.hawkeye.ui.lookup;
 
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import net.kyori.adventure.text.Component;
@@ -85,20 +87,31 @@ public final class AwaitReplies {
     }
 
     /**
-     * Ticks for a while and returns whatever arrived (for checks that nothing does).
+     * Ticks until Hawkeye's query pool stayed idle across two ticks, and returns whatever arrived meanwhile (for
+     * checks that nothing does). Lookups, counts and the error-file count run on that pool and reply through a
+     * task on the sender's thread, so once the pool and the ticks are quiet nothing more can arrive.
      *
      * @param server the mocked server
      * @param sender the sender
-     * @param millis how long to wait
      * @return the plain text of each message
      */
-    public static @NotNull List<String> during(@NotNull ServerMock server, @NotNull CommandSender sender, long millis) {
+    public static @NotNull List<String> quiet(@NotNull ServerMock server, @NotNull CommandSender sender) {
+        ThreadPoolExecutor pool = (ThreadPoolExecutor) TestPlugins.bean(HawkeyeExecutors.class).query();
         List<String> received = new ArrayList<>();
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
-        while (System.nanoTime() < deadline) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        int idleTicks = 0;
+        while (idleTicks < 2) {
+            // A task completes after its callbacks ran, so an idle pool has scheduled every reply it will make.
+            boolean idle = pool.getTaskCount() == pool.getCompletedTaskCount();
             server.getScheduler().performOneTick();
             received.addAll(TestPlugins.drain(sender));
-            pause();
+            idleTicks = idle ? idleTicks + 1 : 0;
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("the query pool did not settle within " + TIMEOUT_SECONDS + " s");
+            }
+            if (!idle) {
+                pause();
+            }
         }
         return received;
     }
