@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.entity.query.Area;
@@ -71,6 +72,8 @@ public class LookupServiceTest {
 
         assertInstanceOf(LookupOutcome.NotReady.class, lookups.page(EVERYWHERE, 0, 8).get(5, TimeUnit.SECONDS));
         assertInstanceOf(LookupOutcome.NotReady.class, lookups.count(EVERYWHERE).get(5, TimeUnit.SECONDS));
+        // The writer, woken by a flush while there is no database, answers it at once instead of holding it.
+        TestPlugins.bean(EventWriter.class).flush().get(5, TimeUnit.SECONDS);
     }
 
     @Test

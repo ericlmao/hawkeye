@@ -59,12 +59,12 @@ public class DriverResolverTest {
         assertFalse(Files.exists(drivers.resolve(artifact.fileName())));
         assertFalse(Files.exists(drivers.resolve(artifact.fileName() + ".part")));
 
-        // An artifact the repository does not hold: the error names where to put the jar by hand.
-        DriverArtifact absent = new DriverArtifact("com.example", "absent-jdbc", "1.0", "all", sha256(JAR),
+        // An artifact (without a classifier) the repository does not hold: the error names the jar to put by hand.
+        DriverArtifact absent = new DriverArtifact("com.example", "absent-jdbc", "1.0", "", sha256(JAR),
                 "com.example.FakeDriver");
         try (DriverResolver resolver = resolver()) {
             SQLException failure = assertThrows(SQLException.class, () -> resolver.driver(absent));
-            assertTrue(failure.getMessage().contains(absent.fileName() + " in " + drivers), failure.getMessage());
+            assertTrue(failure.getMessage().contains("absent-jdbc-1.0.jar in " + drivers), failure.getMessage());
         }
     }
 

@@ -29,6 +29,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import org.jetbrains.annotations.NotNull;
@@ -59,6 +60,17 @@ public class FakeServerTest {
             }
         }
         assertTrue(differing > first.size() / 2, "another seed gives another stream: " + differing);
+
+        // Every fake player is the same in every run, and no two share a name or UUID (past 256 a number is added).
+        Set<String> names = new HashSet<>();
+        Set<UUID> uuids = new HashSet<>();
+        for (int i = 0; i < FakeServer.MAX_PLAYERS; i++) {
+            Actor player = FakeServer.player(i);
+            assertTrue(player.name().matches("[A-Za-z0-9]{1,16}"), player.name());
+            assertTrue(names.add(player.name()), "name used twice: " + player.name());
+            assertTrue(uuids.add(player.uuid().orElseThrow()), player.name());
+            assertEquals(player, FakeServer.player(i));
+        }
     }
 
     @Test

@@ -93,11 +93,15 @@ public class EventLinesTest {
         assertEquals(List.of(victim.toString()), insertions(text));
 
         UUID pet = new UUID(0, 7);
+        assertEquals("leashed Rex", plain(lines.action(event(Action.ENTITY_LEASH, "minecraft:wolf", 0,
+                new Payload.EntityInfo(pet, "Rex", 8)))));
         assertEquals("sheared Dolly", plain(lines.action(event(Action.ENTITY_SHEAR, "minecraft:sheep", 0,
                 new Payload.EntityInfo(pet, "Dolly", 8)))));
         Component horse = lines.action(event(Action.ENTITY_UNLEASH, "minecraft:horse", 0,
                 new Payload.EntityInfo(pet, "Spirit", 26.5)));
         assertEquals("unleashed Spirit", plain(horse));
+        assertEquals("named wolf Rex", plain(lines.action(event(Action.ENTITY_NAME, "minecraft:wolf", 0,
+                new Payload.Text("Rex")))), "a name tag shows the name it gave");
         assertEquals(List.of("minecraft:horse\nUUID: " + pet + "\nMax health: 26.5"), hovers(horse));
         assertEquals("0.33", EventLines.health(1 / 3.0));
     }

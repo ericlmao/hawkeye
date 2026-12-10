@@ -46,6 +46,8 @@ public class RedactingDataSourceTest {
         driver.properties.setProperty("user", "the driver may write to it");
         assertThrows(SQLException.class, dataSource::getConnection);
         assertEquals(USER, driver.properties.getProperty("user"), "every connect gets a fresh copy");
+        assertThrows(SQLFeatureNotSupportedException.class, () -> dataSource.getConnection("other", "pw"),
+                "the credentials cannot be swapped per connection");
     }
 
     @Test

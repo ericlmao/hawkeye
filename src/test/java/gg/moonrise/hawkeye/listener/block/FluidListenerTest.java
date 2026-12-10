@@ -69,6 +69,16 @@ public class FluidListenerTest {
         assertTrue(Recorded.at(11, Action.BLOCK_PLACE).isEmpty(), "within the same fluid");
         assertTrue(Recorded.at(13, Action.BLOCK_PLACE).isEmpty(), "of a block without fluid");
 
+        Block falling = block(14, Material.WATER);
+        server.getPluginManager().callEvent(new BlockFromToEvent(falling, falling.getRelative(BlockFace.DOWN)));
+        StoredEvent down = Recorded.onlyAt(14, Action.BLOCK_PLACE);
+        assertEquals(63, down.y());
+        assertEquals(level(Material.WATER, 8), down.subject(), "a flow down is falling water");
+        server.getPluginManager().callEvent(new BlockFromToEvent(block(15, Material.LAVA), block(16, Material.AIR)));
+        StoredEvent lava = Recorded.onlyAt(16, Action.BLOCK_PLACE);
+        assertEquals("#lava", lava.actor().name());
+        assertEquals(level(Material.LAVA, 2), lava.subject(), "lava drops two levels outside the nether");
+
         Block poured = pour(20, Material.WATER_BUCKET, Material.WATER);
         Block first = block(21, Material.AIR);
         server.getPluginManager().callEvent(new BlockFromToEvent(poured, first));

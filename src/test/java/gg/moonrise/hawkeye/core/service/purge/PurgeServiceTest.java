@@ -48,6 +48,8 @@ public class PurgeServiceTest {
         TestPlugins.reload();
         PurgeEvents.write(Duration.ofDays(40), "world", 250);
         PurgeEvents.write(Duration.ofDays(10), "world", 3);
+        assertEquals(0, assertInstanceOf(PurgeOutcome.Purged.class, run(new PurgeRequest(MONTH, Set.of("unknown"),
+                false))).events(), "a world without events purges nothing");
         PurgeOutcome.Purged purged = assertInstanceOf(PurgeOutcome.Purged.class, run(new PurgeRequest(MONTH, Set.of(),
                 false)));
         assertEquals(250, purged.events(), "the next purge runs, in batches of 100");
