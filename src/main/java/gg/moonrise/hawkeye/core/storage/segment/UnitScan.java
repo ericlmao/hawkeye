@@ -270,37 +270,64 @@ public final class UnitScan {
                 }
             }
         }
-        while (positionsDecoded < limit) {
-            int e = entriesDecoded;
-            int first = positionsDecoded;
-            long dx = positionReaders[0].readZigZag();
-            long dz = positionReaders[1].readZigZag();
-            chunkX += dx;
-            chunkZ += dz;
-            int stored = positionReaders[2].readByte();
-            boolean sameChunk = placed && e > 0 && dx == 0 && dz == 0 && entryWorlds[e] == entryWorlds[e - 1];
-            if (sameChunk) {
-                local += stored;
-                y += stored == 0 ? positionReaders[3].readVarLong() : positionReaders[3].readZigZag();
+        // The loop keeps its state in locals and writes it back once: one call decodes a whole unit or the part of
+        // it up to an area's last key.
+        ByteReader xs = positionReaders[0];
+        ByteReader zs = positionReaders[1];
+        ByteReader locals = positionReaders[2];
+        ByteReader ys = positionReaders[3];
+        int[] worlds = entryWorlds;
+        int[] ends = runEnds;
+        long[] out = positions;
+        long x = chunkX;
+        long z = chunkZ;
+        long height = y;
+        int localXz = local;
+        int e = entriesDecoded;
+        int decoded = positionsDecoded;
+        int result = -1;
+        while (decoded < limit) {
+            int first = decoded;
+            long dx = xs.readZigZag();
+            long dz = zs.readZigZag();
+            x += dx;
+            z += dz;
+            int stored = locals.readByte();
+            if (placed && e > 0 && dx == 0 && dz == 0 && worlds[e] == worlds[e - 1]) {
+                localXz += stored;
+                height += stored == 0 ? ys.readVarLong() : ys.readZigZag();
             } else {
-                local = stored;
-                y += positionReaders[3].readZigZag();
+                localXz = stored;
+                height += ys.readZigZag();
             }
-            if (local > 255) {
-                throw new CodecException("local position out of range in row " + (start() + first));
+            if (localXz > 255 || x < MIN_CHUNK || x > MAX_CHUNK || z < MIN_CHUNK || z > MAX_CHUNK
+                    || height < BlockPositions.MIN_Y || height > BlockPositions.MAX_Y) {
+                throw new CodecException("position out of range in row " + (start() + first));
             }
-            long packed = checkedPosition(first, local);
-            int end = runEnds == null ? first + 1 : runEnds[e];
+            long packed = BlockPositions.pack((int) x << 4 | localXz >>> 4, (int) height,
+                    (int) z << 4 | localXz & 15);
+            int end = ends == null ? first + 1 : ends[e];
             if (end == first + 1) {
-                positions[first] = packed;
+                out[first] = packed;
             } else {
-                Arrays.fill(positions, first, end, packed);
+                Arrays.fill(out, first, end, packed);
             }
-            positionsDecoded = end;
-            entriesDecoded++;
-            if (bounded && beyond(entryWorlds[e], packed, world, position)) {
-                return first;
+            decoded = end;
+            if (bounded && beyond(worlds[e], packed, world, position)) {
+                e++;
+                result = first;
+                break;
             }
+            e++;
+        }
+        chunkX = x;
+        chunkZ = z;
+        y = height;
+        local = localXz;
+        entriesDecoded = e;
+        positionsDecoded = decoded;
+        if (result >= 0) {
+            return result;
         }
         if (positionsDecoded == rows) {
             for (ByteReader reader : positionReaders) {
