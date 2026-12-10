@@ -13,16 +13,16 @@ public class RankExpectationTest {
         int keys = 5_000;
         for (int i = 0; i < keys; i++) {
             long key = i * 7_919L * 1_000_003L;
-            assertEquals(0, expectation.expected(key), "a new key");
-            expectation.record(key, i % 17);
+            assertEquals(0, expectation.exchange(key, i % 17), "a new key");
         }
         // Several growths later every key still finds its rank, and a repeat replaces it in place.
         for (int i = 0; i < keys; i++) {
             long key = i * 7_919L * 1_000_003L;
-            assertEquals(i % 17 + 1, expectation.expected(key), "key " + i);
+            assertEquals(i % 17 + 1, expectation.exchange(key, i % 17), "key " + i);
         }
-        expectation.record(0, 40);
-        assertEquals(41, expectation.expected(0));
-        assertEquals(0, expectation.expected(1), "a key never recorded");
+        // Key 0 (i = 0) is replaced in place.
+        expectation.exchange(0, 40);
+        assertEquals(41, expectation.exchange(0, 0));
+        assertEquals(0, expectation.exchange(1, 0), "a key never recorded");
     }
 }
