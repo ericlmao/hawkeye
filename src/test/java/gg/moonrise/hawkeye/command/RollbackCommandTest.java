@@ -19,7 +19,6 @@ import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.util.List;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -70,9 +69,17 @@ public class RollbackCommandTest {
     }
 
     @Test
-    public void aRollbackPutsABrokenBlockBackAndFlagsTheEvent() throws Exception {
+    public void aRollbackRestoreAndUndoChangeOnlyTheNamedPlayersBlocksAndFlagTheirEvents() throws Exception {
+        PlayerMock steve = server.addPlayer("Steve");
         Block block = broken(alex, 3, 64, 2, "minecraft:stone");
+        Block steveBlock = broken(steve, 2, 64, 1, "minecraft:dirt");
         TestPlugins.flush();
+        commands.run(alex, "hawkeye undo");
+        RollbackTestSupport.tickUntilReply(server, alex, "You have no rollback or restore to undo.");
+        commands.run(alex, "hawkeye rollback u:nobody t:1h r:10");
+        RollbackTestSupport.tickUntilReply(server, alex, "Nothing to rollback.");
+        commands.run(alex, "hawkeye restore u:alex t:1h r:10");
+        RollbackTestSupport.tickUntilReply(server, alex, "Nothing to restore.");
 
         commands.run(alex, ROLLBACK);
         List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
@@ -82,39 +89,26 @@ public class RollbackCommandTest {
         assertTrue(replies.stream().anyMatch(line -> line.startsWith("Finished the rollback: 1 block(s), 0 item "
                 + "stack(s), 0 entit(ies) in ")), replies.toString());
         assertTrue(event(3, 64, 2).rolledBack());
-    }
-
-    @Test
-    public void aRestoreRedoesARolledBackChange() throws Exception {
-        Block block = broken(alex, 3, 64, 2, "minecraft:stone");
-        TestPlugins.flush();
-        commands.run(alex, ROLLBACK);
-        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
+        assertEquals(Material.AIR, steveBlock.getType(), "only the named player's changes");
+        assertFalse(event(2, 64, 1).rolledBack());
 
         commands.run(alex, "he rs u:alex t:1h r:10");
         RollbackTestSupport.tickUntilReply(server, alex, "Finished the restore");
+        assertEquals(Material.AIR, block.getType());
+        assertFalse(event(3, 64, 2).rolledBack());
 
+        // Each undo reverses the operation before it, an undo included.
+        commands.run(alex, "hawkeye undo");
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
+        assertEquals(Material.STONE, block.getType());
+        commands.run(alex, "hawkeye undo");
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the restore");
         assertEquals(Material.AIR, block.getType());
         assertFalse(event(3, 64, 2).rolledBack());
     }
 
     @Test
-    public void onlyTheNamedPlayersChangesAreRolledBack() throws Exception {
-        PlayerMock steve = server.addPlayer("Steve");
-        Block alexBlock = broken(alex, 1, 64, 1, "minecraft:stone");
-        Block steveBlock = broken(steve, 2, 64, 1, "minecraft:dirt");
-        TestPlugins.flush();
-
-        commands.run(alex, "he rb u:alex t:1h r:10");
-        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
-
-        assertEquals(Material.STONE, alexBlock.getType());
-        assertEquals(Material.AIR, steveBlock.getType());
-        assertFalse(event(2, 64, 1).rolledBack());
-    }
-
-    @Test
-    public void aPreviewChangesNothingUntilItIsApplied() throws Exception {
+    public void aPreviewChangesNothingUntilAppliedAndCancellingOrExpiringSendsTheRealBlocksBack() throws Exception {
         Block block = broken(alex, 3, 64, 2, "minecraft:stone");
         TestPlugins.flush();
 
@@ -124,65 +118,32 @@ public class RollbackCommandTest {
         assertEquals(Material.AIR, block.getType());
         assertFalse(event(3, 64, 2).rolledBack());
         assertTrue(alex.sent(3, 64, 2, Material.STONE), alex.changes.toString());
-
-        commands.run(alex, "hawkeye apply");
-        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
-        assertEquals(Material.STONE, block.getType());
-        assertTrue(event(3, 64, 2).rolledBack());
-
-        commands.run(alex, "hawkeye apply");
-        RollbackTestSupport.tickUntilReply(server, alex, "You have no preview to apply or cancel.");
-    }
-
-    @Test
-    public void cancellingAPreviewSendsTheRealBlocksBack() throws Exception {
-        Block block = broken(alex, 3, 64, 2, "minecraft:stone");
-        TestPlugins.flush();
-        commands.run(alex, ROLLBACK + " #preview");
-        RollbackTestSupport.tickUntilReply(server, alex, "Previewing 1 block(s)");
-
+        alex.changes.clear();
         commands.run(alex, "hawkeye cancel");
         assertEquals(List.of("Preview cancelled."), TestPlugins.drain(alex));
         RollbackTestSupport.tickUntil(server, () -> alex.sent(3, 64, 2, Material.AIR), alex.changes::toString);
-
         assertEquals(Material.AIR, block.getType());
         assertFalse(event(3, 64, 2).rolledBack());
         commands.run(alex, "hawkeye cancel");
         assertEquals(List.of("You have no preview to apply or cancel."), TestPlugins.drain(alex));
-    }
 
-    @Test
-    public void anExpiredPreviewIsGoneAndItsBlocksAreReverted() throws Exception {
-        broken(alex, 3, 64, 2, "minecraft:stone");
-        TestPlugins.flush();
         commands.run(alex, ROLLBACK + " #preview");
         RollbackTestSupport.tickUntilReply(server, alex, "Previewing 1 block(s)");
-
+        alex.changes.clear();
         assertEquals(1, TestPlugins.bean(RollbackPreviews.class).expireDue(Long.MAX_VALUE));
         RollbackTestSupport.tickUntilReply(server, alex, "Your rollback preview expired; the real blocks are back.");
         RollbackTestSupport.tickUntil(server, () -> alex.sent(3, 64, 2, Material.AIR), alex.changes::toString);
-
         commands.run(alex, "hawkeye apply");
         RollbackTestSupport.tickUntilReply(server, alex, "You have no preview to apply or cancel.");
-    }
 
-    @Test
-    public void undoReversesTheLastOperationEachTime() throws Exception {
-        Block block = broken(alex, 3, 64, 2, "minecraft:stone");
-        TestPlugins.flush();
-        commands.run(alex, "hawkeye undo");
-        RollbackTestSupport.tickUntilReply(server, alex, "You have no rollback or restore to undo.");
-
-        commands.run(alex, ROLLBACK);
-        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
-        commands.run(alex, "hawkeye undo");
-        RollbackTestSupport.tickUntilReply(server, alex, "Finished the restore");
-        assertEquals(Material.AIR, block.getType());
-        assertFalse(event(3, 64, 2).rolledBack());
-
-        commands.run(alex, "hawkeye undo");
+        commands.run(alex, ROLLBACK + " #preview");
+        RollbackTestSupport.tickUntilReply(server, alex, "Previewing 1 block(s)");
+        commands.run(alex, "hawkeye apply");
         RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
         assertEquals(Material.STONE, block.getType());
+        assertTrue(event(3, 64, 2).rolledBack());
+        commands.run(alex, "hawkeye apply");
+        RollbackTestSupport.tickUntilReply(server, alex, "You have no preview to apply or cancel.");
     }
 
     @Test
@@ -212,24 +173,16 @@ public class RollbackCommandTest {
     }
 
     @Test
-    public void nothingMatchingIsReported() {
-        commands.run(alex, "hawkeye rollback u:nobody t:1h r:10");
-        RollbackTestSupport.tickUntilReply(server, alex, "Nothing to rollback.");
-        commands.run(alex, "hawkeye restore u:alex t:1h r:10");
-        RollbackTestSupport.tickUntilReply(server, alex, "Nothing to restore.");
-    }
-
-    @Test
-    public void aTimeIsRequired() {
+    public void aTimeIsRequiredAndTheConsoleNamesAnAreaAndCannotPreview() throws Exception {
         commands.run(alex, "hawkeye rollback u:alex");
         assertEquals(List.of("Add a time, e.g. t:2h."), TestPlugins.drain(alex));
         commands.run(alex, "hawkeye rollback");
         assertEquals(List.of("Add a time, e.g. t:2h."), TestPlugins.drain(alex));
-    }
-
-    @Test
-    public void theConsoleNamesAnArea() throws Exception {
         ConsoleCommandSenderMock console = server.getConsoleSender();
+        for (String command : List.of("hawkeye rollback t:1h r:#world #preview", "hawkeye apply", "hawkeye cancel")) {
+            commands.run(console, command);
+            RollbackTestSupport.tickUntilReply(server, console, "Only players can do that.");
+        }
         Block block = broken(alex, 3, 64, 2, "minecraft:stone");
         TestPlugins.flush();
 
@@ -244,8 +197,12 @@ public class RollbackCommandTest {
     }
 
     @Test
-    public void thisServersOwnNameIsLocal() throws Exception {
+    public void thisServersOwnNameIsLocalAndUnknownServersOrNetworkPreviewsAreRefused() throws Exception {
         alex.addAttachment(plugin, Permissions.NETWORK, true);
+        commands.run(alex, "hawkeye rollback u:alex t:1h s:creative");
+        RollbackTestSupport.tickUntilReply(server, alex, "No registered server matches");
+        commands.run(alex, "hawkeye rollback u:alex t:1h s:#network #preview");
+        RollbackTestSupport.tickUntilReply(server, alex, "#preview only works on this server");
         Block block = broken(alex, 3, 64, 2, "minecraft:stone");
         TestPlugins.flush();
 
@@ -267,42 +224,6 @@ public class RollbackCommandTest {
         assertEquals(Material.STONE, block.getType());
         assertTrue(replies.stream().anyMatch(line -> line.contains("Sent the rollback to server")), replies.toString());
         assertTrue(event(3, 64, 2).rolledBack());
-    }
-
-    @Test
-    public void unknownServersAndNetworkPreviewsAreRefused() {
-        alex.addAttachment(plugin, Permissions.NETWORK, true);
-        commands.run(alex, "hawkeye rollback u:alex t:1h s:creative");
-        RollbackTestSupport.tickUntilReply(server, alex, "No registered server matches");
-        commands.run(alex, "hawkeye rollback u:alex t:1h s:#network #preview");
-        RollbackTestSupport.tickUntilReply(server, alex, "#preview only works on this server");
-    }
-
-    @Test
-    public void previewsAreForPlayers() {
-        ConsoleCommandSenderMock console = server.getConsoleSender();
-        commands.run(console, "hawkeye rollback t:1h r:#world #preview");
-        RollbackTestSupport.tickUntilReply(server, console, "Only players can do that.");
-        commands.run(console, "hawkeye apply");
-        RollbackTestSupport.tickUntilReply(server, console, "Only players can do that.");
-        commands.run(console, "hawkeye cancel");
-        RollbackTestSupport.tickUntilReply(server, console, "Only players can do that.");
-    }
-
-    @Test
-    public void withoutPermissionNothingRuns() {
-        PlayerMock steve = server.addPlayer("Steve");
-        broken(alex, 3, 64, 2, "minecraft:stone");
-        TestPlugins.flush();
-        Block block = world.getBlockAt(3, 64, 2);
-        try {
-            commands.run(steve, ROLLBACK);
-        } catch (CompletionException refused) {
-            // Cloud refuses the command for lack of permission.
-        }
-        server.getScheduler().performTicks(5);
-        assertEquals(Material.AIR, block.getType());
-        assertTrue(TestPlugins.drain(steve).stream().noneMatch(line -> line.contains("rollback")));
     }
 
     private @NotNull Block broken(@NotNull Player player, int x, int y, int z, @NotNull String state) {

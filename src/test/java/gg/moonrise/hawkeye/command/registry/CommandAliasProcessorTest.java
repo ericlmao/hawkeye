@@ -15,7 +15,7 @@ public class CommandAliasProcessorTest {
     private static final Set<String> SUBCOMMANDS = Set.of("lookup", "near", "inspect", "help");
 
     @Test
-    public void addsTheRootAndSubcommandAliases() {
+    public void addsTheDefaultOrConfiguredRootAndSubcommandAliases() throws ReflectiveOperationException {
         CommandAliasProcessor processor = CommandAliasProcessor.of(new CommandsConfig(), SUBCOMMANDS);
         assertEquals("hawkeye|he", processor.processString("hawkeye"));
         assertEquals("hawkeye|he lookup|l [parameters]", processor.processString("hawkeye lookup [parameters]"));
@@ -23,6 +23,18 @@ public class CommandAliasProcessorTest {
         assertEquals("hawkeye|he near [radius]", processor.processString("hawkeye near [radius]"));
         assertEquals("hawkeye|he import coreprotect [source]",
                 processor.processString("hawkeye import coreprotect [source]"));
+
+        Map<String, List<String>> aliases = new LinkedHashMap<>();
+        aliases.put("lookup", List.of("l", "search"));
+        aliases.put("help", List.of());
+        CommandAliasProcessor configured = CommandAliasProcessor.of(config(List.of("he", "co"), aliases), SUBCOMMANDS);
+        assertEquals("hawkeye|he|co lookup|l|search [parameters]",
+                configured.processString("hawkeye lookup [parameters]"));
+        assertEquals("hawkeye|he|co help", configured.processString("hawkeye help"));
+        assertEquals("hawkeye|he|co inspect", configured.processString("hawkeye inspect"));
+
+        CommandAliasProcessor none = CommandAliasProcessor.of(config(List.of(), Map.of()), SUBCOMMANDS);
+        assertEquals("hawkeye lookup [parameters]", none.processString("hawkeye lookup [parameters]"));
     }
 
     @Test
@@ -32,24 +44,6 @@ public class CommandAliasProcessorTest {
         assertEquals("Shows the Hawkeye version", processor.processString("Shows the Hawkeye version"));
         assertEquals("parameters", processor.processString("parameters"));
         assertEquals("", processor.processString(""));
-    }
-
-    @Test
-    public void usesTheConfiguredAliases() throws ReflectiveOperationException {
-        Map<String, List<String>> aliases = new LinkedHashMap<>();
-        aliases.put("lookup", List.of("l", "search"));
-        aliases.put("help", List.of());
-        CommandAliasProcessor processor = CommandAliasProcessor.of(config(List.of("he", "co"), aliases), SUBCOMMANDS);
-        assertEquals("hawkeye|he|co lookup|l|search [parameters]",
-                processor.processString("hawkeye lookup [parameters]"));
-        assertEquals("hawkeye|he|co help", processor.processString("hawkeye help"));
-        assertEquals("hawkeye|he|co inspect", processor.processString("hawkeye inspect"));
-    }
-
-    @Test
-    public void withoutAliasesTheNamesStayAsTheyAre() throws ReflectiveOperationException {
-        CommandAliasProcessor processor = CommandAliasProcessor.of(config(List.of(), Map.of()), SUBCOMMANDS);
-        assertEquals("hawkeye lookup [parameters]", processor.processString("hawkeye lookup [parameters]"));
     }
 
     @Test

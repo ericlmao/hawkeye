@@ -47,7 +47,18 @@ public class TeleportCommandTest {
     }
 
     @Test
-    public void tpMovesToTheCentreOfTheBlockKeepingTheView() {
+    public void tpMovesAPlayerToTheCentreOfASuggestedWorldsBlockKeepingTheView() {
+        commands.run(server.getConsoleSender(), "hawkeye tp world 1 2 3");
+        assertEquals(List.of("Only players can do that."), TestPlugins.drain(server.getConsoleSender()));
+        commands.run(alex, "hawkeye tp nowhere 1 2 3");
+        assertEquals(List.of("There is no world called nowhere on this server."), TestPlugins.drain(alex));
+        assertEquals("world", alex.getLocation().getWorld().getName());
+        List<String> suggestions = commands.suggestionFactory()
+                .suggestImmediately(new TestCommandSource(alex), "hawkeye tp neth").list().stream()
+                .map(Suggestion::suggestion)
+                .toList();
+        assertEquals(List.of("world_nether"), suggestions);
+
         commands.run(alex, "hawkeye tp world_nether 10 70 -3");
 
         assertEquals(List.of("Teleported to 10 70 -3 in world_nether."), AwaitReplies.reply(server, alex));
@@ -58,28 +69,6 @@ public class TeleportCommandTest {
         assertEquals(-2.5, location.getZ());
         assertEquals(90, location.getYaw());
         assertEquals(10, location.getPitch());
-    }
-
-    @Test
-    public void anUnknownWorldIsRefused() {
-        commands.run(alex, "hawkeye tp nowhere 1 2 3");
-        assertEquals(List.of("There is no world called nowhere on this server."), TestPlugins.drain(alex));
-        assertEquals("world", alex.getLocation().getWorld().getName());
-    }
-
-    @Test
-    public void tpIsForPlayers() {
-        commands.run(server.getConsoleSender(), "hawkeye tp world 1 2 3");
-        assertEquals(List.of("Only players can do that."), TestPlugins.drain(server.getConsoleSender()));
-    }
-
-    @Test
-    public void worldNamesAreSuggested() {
-        List<String> suggestions = commands.suggestionFactory()
-                .suggestImmediately(new TestCommandSource(alex), "hawkeye tp neth").list().stream()
-                .map(Suggestion::suggestion)
-                .toList();
-        assertEquals(List.of("world_nether"), suggestions);
     }
 
     /** MockBukkit 4.120 does not implement {@code teleportAsync}; on a server it completes after the move. */
