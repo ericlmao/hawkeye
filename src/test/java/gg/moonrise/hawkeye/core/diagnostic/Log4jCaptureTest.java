@@ -104,6 +104,10 @@ public class Log4jCaptureTest {
                 .getFormattedMessage();
         assertTrue(crash.startsWith("Uncaught exception on Hawkeye-Query-1: OutOfMemoryError: test (details in "
                 + "crash/Crash-"), "the crash marker files a crash: " + crash);
+
+        Path elsewhere = folder.getParent().resolve("elsewhere").resolve("Error.txt").toAbsolutePath();
+        assertEquals(elsewhere.toString().replace('\\', '/'), ReportFormat.shownPath(folder, elsewhere),
+                "a file outside the server folder is shown by its absolute path, never as ../");
     }
 
     @Test
