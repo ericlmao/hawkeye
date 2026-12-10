@@ -127,6 +127,14 @@ public class AttachedBlockListenerTest {
         moving.setType(Material.AIR);
         server.getScheduler().performOneTick();
         assertEquals(2, between(9, 11, Action.BLOCK_BREAK).size(), "the break and the torch, nothing next tick");
+
+        // A watched neighbour that turns into another block next tick (not air) is not a break and not logged.
+        Block under = block(30, 64, Material.STONE);
+        Block reshaped = block(30, 65, Material.RAIL);
+        breakBlock(under);
+        reshaped.setType(Material.POWERED_RAIL);
+        server.getScheduler().performOneTick();
+        assertEquals(1, between(30, 30, Action.BLOCK_BREAK).size(), "only the broken block");
         assertTrue(Recorded.events(Action.BLOCK_CHANGE).isEmpty());
 
         TestPlugins.writeConfig(plugin, "logging:\n  attached-blocks: false\n");
