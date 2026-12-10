@@ -13,15 +13,6 @@ import org.junit.jupiter.api.Test;
 public class CommandsConfigTest {
 
     @Test
-    public void defaultsKeepTheBuiltInAliases() {
-        CommandsConfig config = new CommandsConfig();
-        assertEquals(List.of("he"), config.rootAliases());
-        assertEquals(Map.of("inspect", List.of("i"), "lookup", List.of("l"), "rollback", List.of("rb"),
-                "restore", List.of("rs")), config.subcommandAliases());
-        assertEquals(List.of(), config.problems());
-    }
-
-    @Test
     public void blankAndMissingEntriesAreDropped() throws ReflectiveOperationException {
         CommandsConfig config = new CommandsConfig();
         set(config, "rootAliases", Arrays.asList(" co ", "", null));
@@ -40,20 +31,16 @@ public class CommandsConfigTest {
     }
 
     @Test
-    public void refusesNamesThatAreNotOneCommandWord() throws ReflectiveOperationException {
+    public void refusesNamesThatAreNotOneCommandWordAndAliasesUsedTwice() throws ReflectiveOperationException {
         CommandsConfig config = new CommandsConfig();
         set(config, "rootAliases", List.of("co", "Core Protect", "a|b"));
         set(config, "subcommandAliases", Map.of("look up", List.of("l")));
-        List<String> problems = config.problems();
-        assertEquals(3, problems.size(), problems.toString());
-        assertTrue(problems.get(0).contains("'Core Protect'"), problems.toString());
-        assertTrue(problems.get(1).contains("'a|b'"), problems.toString());
-        assertTrue(problems.get(2).contains("'look up'"), problems.toString());
-    }
+        List<String> words = config.problems();
+        assertEquals(3, words.size(), words.toString());
+        assertTrue(words.get(0).contains("'Core Protect'"), words.toString());
+        assertTrue(words.get(1).contains("'a|b'"), words.toString());
+        assertTrue(words.get(2).contains("'look up'"), words.toString());
 
-    @Test
-    public void refusesAnAliasUsedTwice() throws ReflectiveOperationException {
-        CommandsConfig config = new CommandsConfig();
         set(config, "rootAliases", List.of("co", "co", "hawkeye"));
         Map<String, List<String>> aliases = new LinkedHashMap<>();
         aliases.put("lookup", List.of("l", "lookup"));

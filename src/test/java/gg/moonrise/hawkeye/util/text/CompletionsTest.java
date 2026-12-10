@@ -13,15 +13,7 @@ public class CompletionsTest {
     public void matchesAnywhereIgnoringCase() {
         assertEquals(List.of("Notch", "Dinnerbone"), Completions.containing(NAMES, "N"));
         assertEquals(List.of("jeb_"), Completions.containing(NAMES, "EB"));
-    }
-
-    @Test
-    public void emptyInputMatchesEverything() {
         assertEquals(NAMES, Completions.containing(NAMES, ""));
-    }
-
-    @Test
-    public void unknownInputMatchesNothing() {
         assertEquals(List.of(), Completions.containing(NAMES, "steve"));
     }
 }

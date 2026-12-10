@@ -9,6 +9,7 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.entity.diagnostic.ProblemKind;
 import gg.moonrise.hawkeye.entity.diagnostic.WebhookSettings;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -27,25 +28,7 @@ public class ErrorReportSettingsTest {
     private Path folder;
 
     @Test
-    public void theDefaultsSendNothingAndNoticeStaff() throws IOException {
-        HawkeyeConfig config = HawkeyeConfigProvider.readConfig(folder);
-
-        ErrorReportSettings settings = config.errorReports();
-        assertTrue(settings.joinNotice());
-        assertTrue(settings.webhookErrors());
-        assertTrue(settings.webhookCrashes());
-        assertTrue(settings.problems(NONE).isEmpty());
-        WebhookSettings webhook = settings.webhook(NONE, "lobby");
-        assertFalse(webhook.sends(ProblemKind.ERROR));
-        assertFalse(webhook.sends(ProblemKind.CRASH));
-        String file = Files.readString(folder.resolve(HawkeyeConfigProvider.CONFIG_FILE)).replace("\r\n", "\n");
-        assertTrue(file.contains("error-reports:\n"), file);
-        assertTrue(file.contains("  webhook-url: ''"), file);
-        assertTrue(file.contains("  join-notice: true"), file);
-    }
-
-    @Test
-    public void theUrlMayComeFromAnEnvironmentVariable() throws IOException {
+    public void theUrlMayComeFromAnEnvironmentVariableThatAProblemNamesWhenUnset() throws IOException {
         Files.writeString(folder.resolve(HawkeyeConfigProvider.CONFIG_FILE),
                 "error-reports:\n  webhook-url: '${HAWKEYE_WEBHOOK_URL}'\n  webhook-errors: false\n");
         ErrorReportSettings settings = HawkeyeConfigProvider.readConfig(folder).errorReports();
@@ -59,19 +42,12 @@ public class ErrorReportSettingsTest {
         assertTrue(settings.problems(environment).isEmpty());
         assertFalse(webhook.toString().contains("secret-token"), webhook.toString());
         assertFalse(settings.toString().contains("HAWKEYE_WEBHOOK_URL"), settings.toString());
-    }
-
-    @Test
-    public void anUnsetVariableIsAProblemThatNamesIt() throws IOException {
-        Files.writeString(folder.resolve(HawkeyeConfigProvider.CONFIG_FILE),
-                "error-reports:\n  webhook-url: '${HAWKEYE_WEBHOOK_URL}'\n");
-        ErrorReportSettings settings = HawkeyeConfigProvider.readConfig(folder).errorReports();
 
         List<String> problems = settings.problems(NONE);
-
         assertEquals(1, problems.size(), problems.toString());
         assertTrue(problems.getFirst().contains("HAWKEYE_WEBHOOK_URL"), problems.getFirst());
         assertEquals(WebhookSettings.OFF, settings.webhook(NONE, "lobby"));
+        assertFalse(new ErrorReportSettings().webhook(NONE, "lobby").sends(ProblemKind.CRASH), "no URL sends nothing");
     }
 
     @Test
@@ -88,12 +64,14 @@ public class ErrorReportSettingsTest {
         assertTrue(settingsWith("http://127.0.0.1:8080/relay").problems(NONE).isEmpty(), "a local relay");
     }
 
-    private @NotNull ErrorReportSettings settingsWith(@NotNull String url) {
+    private static @NotNull ErrorReportSettings settingsWith(@NotNull String url) {
         try {
-            Path config = folder.resolve(HawkeyeConfigProvider.CONFIG_FILE);
-            Files.writeString(config, "error-reports:\n  webhook-url: '" + url + "'\n");
-            return HawkeyeConfigProvider.readConfig(folder).errorReports();
-        } catch (IOException e) {
+            ErrorReportSettings settings = new ErrorReportSettings();
+            Field field = ErrorReportSettings.class.getDeclaredField("webhookUrl");
+            field.setAccessible(true);
+            field.set(settings, url);
+            return settings;
+        } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
     }

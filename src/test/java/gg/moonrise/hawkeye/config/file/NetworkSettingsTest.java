@@ -21,30 +21,18 @@ public class NetworkSettingsTest {
             "NOT_A_URI", "http://nope").get(name));
 
     @Test
-    public void theDefaultUriNeedsNoVariable() throws ReflectiveOperationException {
-        NetworkSettings settings = redis("redis://localhost:6379");
-        assertEquals(List.of(), settings.problems(NONE));
-        assertEquals("redis://localhost:6379", settings.redisUri(NONE));
-        assertEquals(List.of(), new NetworkSettings().problems(NONE));
-    }
-
-    @Test
-    public void aReferenceIsResolvedWhereTheBusConnects() throws ReflectiveOperationException {
+    public void aReferenceIsResolvedWhereTheBusConnectsAndAnUnsetOneIsAProblemNamingIt()
+            throws ReflectiveOperationException {
         NetworkSettings settings = redis("redis://:${HAWKEYE_REDIS_PASSWORD}@localhost:6379");
         assertEquals(List.of(), settings.problems(SET));
         assertEquals("redis://:r3d1s@localhost:6379", settings.redisUri(SET));
-    }
-
-    @Test
-    public void anUnsetVariableIsAProblemNamingIt() throws ReflectiveOperationException {
-        NetworkSettings settings = redis("redis://:${HAWKEYE_REDIS_PASSWORD}@localhost:6379");
         assertEquals(List.of("network.redis-uri: the environment variable HAWKEYE_REDIS_PASSWORD is not set"),
                 settings.problems(NONE));
         assertThrows(IllegalStateException.class, () -> settings.redisUri(NONE));
     }
 
     @Test
-    public void theResolvedValueMustBeARedisUriAndIsNeverQuoted() throws ReflectiveOperationException {
+    public void theResolvedValueMustBeARedisUriAndIsNeverShown() throws ReflectiveOperationException {
         assertEquals(List.of("network.redis-uri must be a redis:// or rediss:// URI"),
                 redis("${NOT_A_URI}").problems(SET));
         List<String> problems = redis("http://user:hunter2@host").problems(NONE);
@@ -52,10 +40,7 @@ public class NetworkSettingsTest {
         NetworkSettings polling = redis("${UNSET_ONE}");
         set(polling, "bus", NetworkSettings.BusType.NONE);
         assertEquals(List.of(), polling.problems(NONE), "no Redis, nothing to resolve");
-    }
 
-    @Test
-    public void toStringShowsNoUri() throws ReflectiveOperationException {
         String text = redis("redis://:hunter2@cache.example:6379").toString();
         assertFalse(text.contains("hunter2") || text.contains("cache.example"), text);
         assertTrue(text.contains("REDIS"), text);

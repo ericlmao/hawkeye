@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 public class EntitySnapshotsTest {
 
     @Test
-    public void stripsMomentaryStateFromEveryEntity() {
+    public void stripsMomentaryStateFromEveryEntityAndKeepsWhatAPlayerWouldMiss() {
         NbtCompound normalized = EntitySnapshots.normalize(zombie(20f, 1), false, false).compound();
         for (String key : List.of("UUID", "Motion", "fall_distance", "Fire", "Air", "OnGround", "PortalCooldown",
                 "HurtTime", "HurtByTimestamp", "DeathTime", "WorldUUIDLeast", "WorldUUIDMost",
@@ -37,14 +37,11 @@ public class EntitySnapshotsTest {
         assertTrue(normalized.values().containsKey("Paper.SpawnReason"));
         NbtCompound memories = normalized.compound("Brain").orElseThrow().compound("memories").orElseThrow();
         assertEquals(Set.of("minecraft:home"), memories.values().keySet());
-    }
 
-    @Test
-    public void keepsWhatAPlayerWouldMiss() {
-        NbtCompound normalized = EntitySnapshots.normalize(zombie(20f, 1), true, true).compound();
+        NbtCompound kept = EntitySnapshots.normalize(zombie(20f, 1), true, true).compound();
         for (String key : List.of("id", "DataVersion", "CustomName", "IsBaby", "equipment", "drop_chances",
                 "PersistenceRequired", "NoAI", "Silent", "Invulnerable", "Tags", "active_effects", "CanPickUpLoot")) {
-            assertTrue(normalized.values().containsKey(key), key);
+            assertTrue(kept.values().containsKey(key), "a player would miss " + key);
         }
     }
 
@@ -56,6 +53,11 @@ public class EntitySnapshotsTest {
         NbtCompound stand = EntitySnapshots.normalize(zombie(20f, 1), false, false).compound();
         assertEquals(zombie(20f, 1).compound().get("Pos"), stand.get("Pos"));
         assertEquals(zombie(20f, 1).compound().get("Rotation"), stand.get("Rotation"));
+
+        NbtRoot minimal = new NbtRoot("", compound("id", new NbtString("minecraft:armor_stand"),
+                "Pos", NbtList.of(NbtTag.DOUBLE, NbtDouble.of(1.3), NbtDouble.of(-60), NbtDouble.of(2.7))));
+        assertArrayEquals(minimal.write(), EntitySnapshots.normalize(minimal, false, true).write(),
+                "an untouched snapshot stays byte identical");
     }
 
     @Test
@@ -97,13 +99,6 @@ public class EntitySnapshotsTest {
         byte[] first = EntitySnapshots.normalize(zombie(0f, 1), true, true).write();
         byte[] second = EntitySnapshots.normalize(zombie(0f, 2), true, true).write();
         assertArrayEquals(first, second);
-    }
-
-    @Test
-    public void leavesAnUntouchedSnapshotByteIdentical() {
-        NbtRoot minimal = new NbtRoot("", compound("id", new NbtString("minecraft:armor_stand"),
-                "Pos", NbtList.of(NbtTag.DOUBLE, NbtDouble.of(1.3), NbtDouble.of(-60), NbtDouble.of(2.7))));
-        assertArrayEquals(minimal.write(), EntitySnapshots.normalize(minimal, false, true).write());
     }
 
     /** A zombie as Paper serializes it; {@code seed} varies every field that differs between two zombies. */

@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 public class ServerSoftwareTest {
 
     @Test
-    public void theMostSpecificSoftwareWins() {
+    public void theMostSpecificSoftwareWinsAndNoMarkerIsUnknown() {
         assertEquals(ServerSoftware.SPIGOT, detect(ServerSoftware.SPIGOT));
         assertEquals(ServerSoftware.PAPER, detect(ServerSoftware.PAPER, ServerSoftware.SPIGOT));
         assertEquals(ServerSoftware.PURPUR, detect(ServerSoftware.PURPUR, ServerSoftware.PUFFERFISH,
@@ -19,15 +19,7 @@ public class ServerSoftwareTest {
                 ServerSoftware.PAPER, ServerSoftware.SPIGOT));
         assertEquals(ServerSoftware.FOLIA, detect(ServerSoftware.FOLIA, ServerSoftware.PURPUR, ServerSoftware.PAPER,
                 ServerSoftware.SPIGOT));
-    }
-
-    @Test
-    public void noMarkerIsUnknown() {
         assertEquals(ServerSoftware.UNKNOWN, detect());
-    }
-
-    @Test
-    public void theTestClassPathHasNoServerClasses() {
         // paper-api and MockBukkit ship none of the server-only marker classes.
         assertEquals(ServerSoftware.UNKNOWN, ServerSoftware.detect(ServerSoftwareTest.class.getClassLoader()));
     }

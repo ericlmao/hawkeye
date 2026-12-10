@@ -30,21 +30,6 @@ public class BlockPositionsTest {
     }
 
     @Test
-    public void containsThePackableRangeWithItsEdges() {
-        int minH = BlockPositions.MIN_HORIZONTAL;
-        int maxH = BlockPositions.MAX_HORIZONTAL;
-        assertTrue(BlockPositions.contains(minH, BlockPositions.MIN_Y, minH));
-        assertTrue(BlockPositions.contains(maxH, BlockPositions.MAX_Y, maxH));
-        assertTrue(BlockPositions.contains(0, 64, 0));
-        assertFalse(BlockPositions.contains(minH - 1, 0, 0));
-        assertFalse(BlockPositions.contains(maxH + 1, 0, 0));
-        assertFalse(BlockPositions.contains(0, BlockPositions.MIN_Y - 1, 0));
-        assertFalse(BlockPositions.contains(0, BlockPositions.MAX_Y + 1, 0));
-        assertFalse(BlockPositions.contains(0, 0, minH - 1));
-        assertFalse(BlockPositions.contains(0, 0, maxH + 1));
-    }
-
-    @Test
     public void ordersChunkXFirstThenChunkZ() {
         assertTrue(BlockPositions.pack(-16, 0, 500) < BlockPositions.pack(0, 0, -500));
         assertTrue(BlockPositions.pack(0, 0, -16) < BlockPositions.pack(0, 0, 0));
@@ -63,7 +48,18 @@ public class BlockPositionsTest {
     }
 
     @Test
-    public void refusesPositionsOutsideTheRange() {
+    public void containsThePackableRangeWithItsEdgesAndRefusesTheRest() {
+        int minH = BlockPositions.MIN_HORIZONTAL;
+        int maxH = BlockPositions.MAX_HORIZONTAL;
+        assertTrue(BlockPositions.contains(minH, BlockPositions.MIN_Y, minH));
+        assertTrue(BlockPositions.contains(maxH, BlockPositions.MAX_Y, maxH));
+        assertTrue(BlockPositions.contains(0, 64, 0));
+        assertFalse(BlockPositions.contains(minH - 1, 0, 0));
+        assertFalse(BlockPositions.contains(maxH + 1, 0, 0));
+        assertFalse(BlockPositions.contains(0, BlockPositions.MIN_Y - 1, 0));
+        assertFalse(BlockPositions.contains(0, BlockPositions.MAX_Y + 1, 0));
+        assertFalse(BlockPositions.contains(0, 0, minH - 1));
+        assertFalse(BlockPositions.contains(0, 0, maxH + 1));
         assertThrows(IllegalArgumentException.class, () -> BlockPositions.pack(0, 2048, 0));
         assertThrows(IllegalArgumentException.class, () -> BlockPositions.pack(BlockPositions.MAX_HORIZONTAL + 1, 0,
                 0));

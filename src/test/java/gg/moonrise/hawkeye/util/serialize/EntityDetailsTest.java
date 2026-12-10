@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 public class EntityDetailsTest {
 
     @Test
-    public void aModernSnapshotGivesItsNameAndMaxHealth() {
+    public void aModernSnapshotGivesItsNameAndMaxHealthAndOtherBytesNothing() {
         byte[] bytes = entity(compound("id", str("minecraft:zombie"),
                 "CustomName", compound("text", str("Bob"), "color", str("red")),
                 "attributes", list(NbtTag.COMPOUND,
@@ -26,33 +26,27 @@ public class EntityDetailsTest {
         assertEquals(Optional.of("Bob"), details.name());
         assertEquals(20, details.maxHealth());
         assertEquals(details, EntityDetails.of(NbtGzip.gzip(bytes)).orElseThrow());
+
+        EntityDetails nothing = EntityDetails.of(entity(compound("id", str("minecraft:pig"),
+                "CustomName", str("  ")))).orElseThrow();
+        assertTrue(nothing.name().isEmpty(), "a blank name is no name");
+        assertEquals(0, nothing.maxHealth());
+        assertTrue(EntityDetails.of(new byte[] {1, 2, 3}).isEmpty());
     }
 
     @Test
-    public void aMinecraft1211SnapshotHoldsJsonAndTheGenericAttribute() {
+    public void olderSnapshotsHoldJsonAndTheGenericOrCapitalisedAttribute() {
         byte[] bytes = entity(compound("id", str("minecraft:wolf"),
                 "CustomName", str("{\"text\":\"Rex\"}"),
                 "attributes", list(NbtTag.COMPOUND,
                         compound("id", str("minecraft:generic.max_health"), "base", NbtTag.NbtDouble.of(40)))));
 
         assertEquals(new EntityDetails("Rex", 40), EntityDetails.of(bytes).orElseThrow());
-    }
 
-    @Test
-    public void anOldSnapshotUsesTheCapitalisedAttributeList() {
-        byte[] bytes = entity(compound("id", str("minecraft:cow"), "Attributes", list(NbtTag.COMPOUND,
+        // Before 1.20.5 the list was capitalised.
+        byte[] old = entity(compound("id", str("minecraft:cow"), "Attributes", list(NbtTag.COMPOUND,
                 compound("Name", str("generic.maxHealth"), "Base", NbtTag.NbtDouble.of(10)))));
-
-        assertEquals(new EntityDetails(null, 10), EntityDetails.of(bytes).orElseThrow());
-    }
-
-    @Test
-    public void aSnapshotWithoutNameOrAttributesShowsNothingMore() {
-        EntityDetails details = EntityDetails.of(entity(compound("id", str("minecraft:pig"),
-                "CustomName", str("  ")))).orElseThrow();
-        assertTrue(details.name().isEmpty());
-        assertEquals(0, details.maxHealth());
-        assertTrue(EntityDetails.of(new byte[] {1, 2, 3}).isEmpty());
+        assertEquals(new EntityDetails(null, 10), EntityDetails.of(old).orElseThrow());
     }
 
     private static byte[] entity(NbtTag.NbtCompound root) {

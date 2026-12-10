@@ -47,19 +47,16 @@ public class ItemDetailsTest {
         assertEquals(TextDecoration.State.TRUE, first.decoration(TextDecoration.BOLD));
         assertFalse(details.isEmpty());
         assertEquals(details, ItemDetails.of(NbtGzip.gzip(bytes)).orElseThrow(), "gzip NBT reads the same");
-    }
 
-    @Test
-    public void aWrittenBookWithABareTitleAndStringPages() {
-        NbtTag.NbtCompound content = compound(
+        NbtTag.NbtCompound bare = compound(
                 "pages", list(NbtTag.STRING, str("first"), str("{\"text\":\"json\",\"italic\":true}")),
                 "title", str("Notes"),
                 "author", str("Steve"));
-        ItemDetails.BookContent book = ItemDetails.of(item("minecraft:written_book",
-                compound("minecraft:written_book_content", content))).orElseThrow().book().orElseThrow();
-        assertEquals("Notes", book.title());
-        assertEquals(List.of("first", "json"), book.pages().stream().map(ItemDetailsTest::plain).toList());
-        assertEquals(TextDecoration.State.TRUE, book.pages().get(1).decoration(TextDecoration.ITALIC));
+        ItemDetails.BookContent strings = ItemDetails.of(item("minecraft:written_book",
+                compound("minecraft:written_book_content", bare))).orElseThrow().book().orElseThrow();
+        assertEquals("Notes", strings.title(), "a bare title");
+        assertEquals(List.of("first", "json"), strings.pages().stream().map(ItemDetailsTest::plain).toList());
+        assertEquals(TextDecoration.State.TRUE, strings.pages().get(1).decoration(TextDecoration.ITALIC));
     }
 
     @Test
@@ -113,7 +110,7 @@ public class ItemDetailsTest {
     }
 
     @Test
-    public void enchantmentsAreReadInTheNewAndTheOldForm() {
+    public void enchantmentsAndStoredEnchantmentsAreReadInTheNewAndTheOldForm() {
         ItemDetails current = ItemDetails.of(item("minecraft:diamond_sword", compound("minecraft:enchantments",
                 compound("minecraft:sharpness", new NbtTag.NbtInt(5), "minecraft:unbreaking",
                         new NbtTag.NbtInt(3))))).orElseThrow();
@@ -124,24 +121,12 @@ public class ItemDetailsTest {
                 compound("levels", compound("minecraft:power", new NbtTag.NbtInt(4)),
                         "show_in_tooltip", new NbtTag.NbtByte((byte) 0))))).orElseThrow();
         assertEquals(List.of(new ItemDetails.Enchantment("minecraft:power", 4)), old.enchantments());
-    }
 
-    @Test
-    public void anEnchantedBookShowsItsStoredEnchantments() {
         ItemDetails book = ItemDetails.of(item("minecraft:enchanted_book", compound(
                 "minecraft:stored_enchantments", compound("minecraft:mending", new NbtTag.NbtInt(1)))))
                 .orElseThrow();
         assertEquals(List.of(new ItemDetails.Enchantment("minecraft:mending", 1)), book.enchantments());
         assertTrue(book.book().isEmpty(), "an enchanted book is not a written book");
-    }
-
-    @Test
-    public void anItemWithoutComponentsHasNoDetails() {
-        ItemDetails plain = ItemDetails.of(ItemSummaryTest.item("minecraft:stone", 64)).orElseThrow();
-        assertTrue(plain.isEmpty());
-        ItemDetails other = ItemDetails.of(item("minecraft:leather_helmet", compound("minecraft:dyed_color",
-                new NbtTag.NbtInt(0xff0000)))).orElseThrow();
-        assertTrue(other.isEmpty(), "components that show nothing here");
     }
 
     @Test
@@ -166,7 +151,12 @@ public class ItemDetailsTest {
     }
 
     @Test
-    public void bytesThatAreNotItemNbtHaveNoDetails() {
+    public void itemsWithoutShownComponentsAndBytesThatAreNotItemNbtHaveNoDetails() {
+        ItemDetails plain = ItemDetails.of(ItemSummaryTest.item("minecraft:stone", 64)).orElseThrow();
+        assertTrue(plain.isEmpty());
+        ItemDetails other = ItemDetails.of(item("minecraft:leather_helmet", compound("minecraft:dyed_color",
+                new NbtTag.NbtInt(0xff0000)))).orElseThrow();
+        assertTrue(other.isEmpty(), "components that show nothing here");
         assertTrue(ItemDetails.of(new byte[] {(byte) 0xac, (byte) 0xed, 0, 5}).isEmpty(), "Java serialization");
         assertTrue(ItemDetails.of(new byte[] {10, 0}).isEmpty(), "truncated NBT");
         assertTrue(ItemDetails.of(new byte[0]).isEmpty(), "no bytes");

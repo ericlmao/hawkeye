@@ -139,6 +139,11 @@ update them in the same change when you learn something durable or an entry stop
   benchmarks with `--rerun`.
 - ConfigLib (through the engine's `Configuration.config`) writes the file back on load: a removed key
   (`archive.batch-events`) is dropped and new keys are added with their defaults.
+- Every key `config.yml`, `messages.yml` and `commands.yml` write, in written order, is pinned in
+  `src/test/resources/gg/moonrise/hawkeye/config/provider/written-keys.txt`
+  (`HawkeyeConfigProviderTest.writtenKeysAreTheOperatorContract`): a new key gets a line there in the same change, and
+  a renamed, removed or moved one fails the test. `HawkeyeConfigProviderTest` runs the provider on a bare
+  `MockBukkit.createMockPlugin` (it only reads `getDataPath()`), not on a full plugin load.
 - Paper 26.3's `UnsafeValues#serializeEntity` rejects an entity that is no longer valid unless it is
   passed `EntitySerializationFlag.FORCE`, and a mob in its `EntityDeathEvent` is no longer valid.
   `ForcedEntitySerializer` passes it (before, `/kill`ed zombies, villagers, cows and skeletons were
