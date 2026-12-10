@@ -116,14 +116,8 @@ public final class BestIds {
         return size < limit || limit > 0 && key(id) >= heap[0];
     }
 
-    /**
-     * The order key of an id: larger is better (the id itself newest first, its negation oldest first; ids are
-     * not negative).
-     *
-     * @param id the id
-     * @return its key
-     */
-    public long key(long id) {
+    /** The order key of an id: larger is better (the id itself newest first, its negation oldest first). */
+    private long key(long id) {
         return newestFirst ? id : -id;
     }
 

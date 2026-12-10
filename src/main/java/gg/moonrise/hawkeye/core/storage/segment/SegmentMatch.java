@@ -179,10 +179,10 @@ public final class SegmentMatch {
 
     /**
      * Builds only the matching rows that can make a page of the best ids: those that pass the id rule and the
-     * item search and that {@code best} still keeps after every candidate was offered to it. Every row a page
-     * cannot use is skipped before it is built; an item search is applied best id first and stops once no
-     * remaining candidate can beat the worst kept id. The ids built are offered to {@code best}, so it carries
-     * the page's state on to the next segment.
+     * item search and that {@code best} still keeps after every candidate was offered to it. A row whose id
+     * cannot beat the worst kept id when it is reached is skipped before its payload is tested or the row is
+     * built (rows are visited in stored order, which keeps a repeated payload's cached answer close). The ids
+     * that pass are offered to {@code best}, so it carries the page's state on to the next segment.
      *
      * @param shared the segment's decoded shared frames
      * @param idRule the rules that need the id
@@ -199,15 +199,14 @@ public final class SegmentMatch {
         long[] candidateIds = new long[candidateUnits.length];
         int size = 0;
         for (int u = 0; u < scans.size(); u++) {
-            int start = scans.get(u).start();
+            UnitScan scan = scans.get(u);
+            int start = scan.start();
             for (int row : matches.get(u)) {
                 long id = ids[start + row];
-                if (!idRule.test(id) || !best.accepts(id)) {
+                if (!idRule.test(id) || !best.accepts(id) || items != null && !scan.dataPasses(row, items)) {
                     continue;
                 }
-                if (items == null) {
-                    best.offer(id);
-                }
+                best.offer(id);
                 if (size == candidateIds.length) {
                     int grown = Math.min(count, size * 2);
                     candidateUnits = Arrays.copyOf(candidateUnits, grown);
@@ -220,29 +219,11 @@ public final class SegmentMatch {
                 size++;
             }
         }
-        boolean[] build = new boolean[size];
-        if (items == null) {
-            for (int i = 0; i < size; i++) {
-                build[i] = best.keeps(candidateIds[i]);
-            }
-        } else {
-            CandidateOrder order = new CandidateOrder(candidateIds, size, best);
-            while (order.hasNext()) {
-                int i = order.next();
-                if (!best.accepts(candidateIds[i])) {
-                    break;
-                }
-                if (scans.get(candidateUnits[i]).dataPasses(candidateRows[i], items)) {
-                    best.offer(candidateIds[i]);
-                    build[i] = true;
-                }
-            }
-        }
         List<EventRow> out = new ArrayList<>();
         int unit = -1;
         int flagAt = 0;
         for (int i = 0; i < size; i++) {
-            if (!build[i]) {
+            if (!best.keeps(candidateIds[i])) {
                 continue;
             }
             UnitScan scan = scans.get(candidateUnits[i]);
@@ -258,61 +239,5 @@ public final class SegmentMatch {
             out.add(scan.row(candidateRows[i], candidateIds[i], flags, shared.palettes()));
         }
         return out;
-    }
-
-    /**
-     * Candidate indexes, best id first, taken one at a time: a binary heap over the indexes, so an item search
-     * that is satisfied by the first few candidates does not sort them all.
-     */
-    private static final class CandidateOrder {
-
-        private final long[] ids;
-        private final BestIds best;
-        private final int[] heap;
-        private int size;
-
-        private CandidateOrder(long @NotNull [] ids, int count, @NotNull BestIds best) {
-            this.ids = ids;
-            this.best = best;
-            this.heap = new int[count];
-            for (int i = 0; i < count; i++) {
-                heap[i] = i;
-            }
-            this.size = count;
-            for (int i = size / 2 - 1; i >= 0; i--) {
-                down(i);
-            }
-        }
-
-        private boolean hasNext() {
-            return size > 0;
-        }
-
-        private int next() {
-            int top = heap[0];
-            heap[0] = heap[--size];
-            down(0);
-            return top;
-        }
-
-        private void down(int at) {
-            int index = heap[at];
-            long key = best.key(ids[index]);
-            while (true) {
-                int child = 2 * at + 1;
-                if (child >= size) {
-                    break;
-                }
-                if (child + 1 < size && best.key(ids[heap[child + 1]]) > best.key(ids[heap[child]])) {
-                    child++;
-                }
-                if (best.key(ids[heap[child]]) <= key) {
-                    break;
-                }
-                heap[at] = heap[child];
-                at = child;
-            }
-            heap[at] = index;
-        }
     }
 }

@@ -30,7 +30,7 @@ import org.junit.jupiter.api.Test;
  * {@link SegmentMatch#rows(SharedColumns, java.util.function.LongPredicate, ItemRule, BestIds)} builds exactly the
  * rows of a segment that are among a page's best ids, given the ids a read kept before it (hot rows): the same rows
  * as building every match and trimming, for both orders, page sizes from 1 to more than the segment holds, and an
- * item search (tested best id first).
+ * item search (tested only for rows that can still make the page).
  */
 public class SegmentMatchBestTest {
 
