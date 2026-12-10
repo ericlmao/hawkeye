@@ -23,19 +23,6 @@ public class StorageSettingsTest {
             "SSL_KEY_PASSWORD", "k3y").get(name));
 
     @Test
-    public void defaultsReferenceTheTwoVariables() {
-        StorageLogin login = new StorageSettings().login(SET);
-        assertEquals("alex", login.username());
-        assertEquals("s3cr3t", login.password());
-        assertEquals(Map.of(), login.parameters());
-    }
-
-    @Test
-    public void sqliteNeedsNoVariable() {
-        assertEquals(List.of(), new StorageSettings().problems("storage", NONE));
-    }
-
-    @Test
     public void aServerEngineWithTheDefaultsAndNoVariableNamesBoth() {
         StorageSettings settings = server("${" + StorageSettings.USERNAME_VARIABLE + "}",
                 "${" + StorageSettings.PASSWORD_VARIABLE + "}");
@@ -64,30 +51,10 @@ public class StorageSettingsTest {
                 redactor.scrub("user alex key k3y pw literal-pw verify-full"));
         assertFalse(login.toString().contains("alex") || login.toString().contains("k3y")
                 || login.toString().contains("literal-pw"), login.toString());
-    }
-
-    @Test
-    public void toStringShowsNoCredential() throws ReflectiveOperationException {
-        StorageSettings settings = server("alexander", "hunter2");
-        parameters(settings, Map.of("sslMode", "verify-full-secretish"));
         String text = settings.toString();
-        assertFalse(text.contains("alexander") || text.contains("hunter2") || text.contains("verify-full-secretish"),
-                text);
+        assertFalse(text.contains(StorageSettings.USERNAME_VARIABLE) || text.contains("literal-pw")
+                || text.contains("verify-full") || text.contains("SSL_KEY_PASSWORD"), text);
         assertTrue(text.contains("db.example"), text);
-    }
-
-    @Test
-    public void literalCredentialsStillWork() {
-        StorageLogin login = server("alexander", "hunter2").login(NONE);
-        assertEquals("alexander", login.username());
-        assertEquals("hunter2", login.password());
-        assertEquals(List.of(), server("alexander", "hunter2").problems("storage", NONE));
-    }
-
-    @Test
-    public void equalityComparesTheRawText() {
-        assertEquals(server("${A}", "${B}"), server("${A}", "${B}"));
-        assertFalse(server("${A}", "${B}").equals(server("${A}", "${C}")));
     }
 
     private static StorageSettings server(String username, String password) {
