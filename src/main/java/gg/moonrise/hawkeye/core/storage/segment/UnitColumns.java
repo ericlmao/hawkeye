@@ -27,8 +27,7 @@ import org.jetbrains.annotations.NotNull;
  * Subject and secondary are 0 or type palette index + 1; deltas start from 0 in every unit. Runs pay off where
  * rows repeat a place (hopper lines, farms, pistons) and the table where they repeat what happened (the same
  * hopper moving the same item); each is chosen per unit when it saves enough, so scattered rows keep the plain
- * columns. The payload frame is the data bytes of the unit's rows grouped by (action, subject) ({@link
- * PayloadOrder}).
+ * columns. The payload frame is the data bytes of the unit's rows, concatenated in row order.
  */
 public final class UnitColumns {
 
@@ -194,23 +193,19 @@ public final class UnitColumns {
     /**
      * The raw payload frame.
      *
-     * @return the data bytes grouped by (action, subject), empty when no row has data
+     * @return the data bytes in row order, empty when no row has data
      */
     public byte @NotNull [] payload() {
-        int[] lengths = new int[rows];
-        boolean any = false;
+        int length = 0;
         for (int i = 0; i < rows; i++) {
-            lengths[i] = data[i] == null ? -1 : data[i].length;
-            any |= data[i] != null;
+            length += data[i] == null ? 0 : data[i].length;
         }
-        if (!any) {
-            return new byte[0];
-        }
-        int[] starts = PayloadOrder.starts(Arrays.copyOf(actions, rows), Arrays.copyOf(subjects, rows), lengths);
-        byte[] out = new byte[starts[rows]];
+        byte[] out = new byte[length];
+        int at = 0;
         for (int i = 0; i < rows; i++) {
             if (data[i] != null) {
-                System.arraycopy(data[i], 0, out, starts[i], data[i].length);
+                System.arraycopy(data[i], 0, out, at, data[i].length);
+                at += data[i].length;
             }
         }
         return out;
@@ -220,14 +215,18 @@ public final class UnitColumns {
     private record Tuples(int[] actor, int[] action, int[] subject, int[] secondary, int[] amountKind, int size,
             int[] rowTuples) {
 
-        /** The table, or empty when it would not save enough: at least two rows a tuple on average. */
+        /**
+         * The table, or empty when the rows repeat too little: at least eight rows a tuple on average. With more
+         * tuples most rows' indexes take two bytes, which zstd still shrinks but which decode slower than the
+         * plain columns.
+         */
         static @NotNull Optional<Tuples> of(int rows, int @NotNull [] actors, int @NotNull [] actions, int @NotNull [] subjects,
                 int @NotNull [] secondaries, int @NotNull [] amounts) {
             int capacity = Integer.highestOneBit(Math.max(16, rows * 2) - 1) << 1;
             int mask = capacity - 1;
             int[] slots = new int[capacity];
             Arrays.fill(slots, -1);
-            int limit = rows / 2;
+            int limit = rows / 8;
             int[] actor = new int[limit + 1];
             int[] action = new int[limit + 1];
             int[] subject = new int[limit + 1];

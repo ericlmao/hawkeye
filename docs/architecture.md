@@ -194,11 +194,12 @@ rewrite of one writes format 3.
   and y are written as increases, since rows are sorted by position; and the rest of a row (actor, action,
   subject, secondary, amount) is either five columns or an index into a table of the unit's distinct
   (actor, action, subject, secondary, amount 0 / 1 / other) tuples, most frequent first, with the other
-  amounts apart. The data length column ends the frame. The payload frame holds the rows' payloads grouped by
-  (action, subject), stored order within a group (`PayloadOrder`): payloads of one kind sit together, where
-  zstd finds what they share, and a reader works their offsets out from the columns it already has.
-  Format 2 has the plain time deltas, eleven columns per unit (one value a row each) and payloads in row
-  order.
+  amounts apart; the table is used when the unit averages at least eight rows a tuple. The data length column
+  ends the frame, and the payload frame holds the rows' payloads in row order.
+  Format 2 has the plain time deltas and eleven columns per unit (one value a row each). Grouping payloads by
+  (action, subject) was measured and left out: 3% fewer payload bytes on replayed history (0.75% of the
+  archive), none on item-heavy history, and building rows in stored order then reads the payload frame out of
+  order (1.3-1.5x slower in `SegmentCodecBenchmark`).
 - **Reading.** Candidates are found by id range on `last_id` (header and flags, never the body), in
   reading order (`last_id DESC` or `first_id ASC`, keyset paged). Each header selects the units that
   can match; a read then has two steps. (1) One statement fetches the selected units by `substr` on the

@@ -102,8 +102,8 @@ second release in a quarter).
   of 50,000), and chat, command and sign text is no longer deflated row by row (the archive compresses it better
   together with the other rows). Rows written by earlier builds read as before.
 - Archive format 3 for new segments: a busy block's repeated rows store their place once, rows that repeat
-  what happened (the same hopper moving the same item) store it once per unit, payloads of one kind are stored
-  next to each other, timestamps and segment headers are stored more compactly. Segments written by earlier
+  what happened (the same hopper moving the same item) store it once per unit, and timestamps and segment
+  headers are stored more compactly. Segments written by earlier
   builds (format 2) are read as they are and never converted; a purge that rewrites one writes format 3.
 - Breaking for networks: schema version 9 (no table changes) marks data that builds before it cannot read
   (archive format 3 segments, rolled-back flags stored as runs). Every

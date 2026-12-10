@@ -13,7 +13,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * One unit's frames, decoded column by column on demand, in either format ({@link UnitColumns} describes format
  * 3; format 2 is eleven columns, one value per row each: world index, chunk x delta, chunk z delta, local byte,
- * y delta, actor, action, subject, secondary, amount, data length, and the payloads in row order). The scalar
+ * y delta, actor, action, subject, secondary, amount, data length; both store the payloads in row order). The scalar
  * frame is decompressed when the scan is made; each column is decoded into a primitive array the first time it
  * is asked for, and the payload frame only when a row's data is. Every column decoded is checked like a full
  * decode checks it. Not thread-safe.
@@ -61,8 +61,6 @@ public final class UnitScan {
     private int[] secondaries;
     private int[] amounts;
     private int[] dataStarts;
-    private int[] dataEnds;
-    private int dataTotal;
     private boolean[] hasData;
     private byte[] payload;
 
@@ -526,8 +524,7 @@ public final class UnitScan {
     }
 
     /**
-     * Per row: whether it has a payload. Decodes the data-length column only (format 3 also the action and
-     * subject columns, which say where each payload lies).
+     * Per row: whether it has a payload. Decodes the data-length column only.
      *
      * @return the flags (the array itself: do not modify)
      */
@@ -552,7 +549,7 @@ public final class UnitScan {
         if (!hasData[row]) {
             return null;
         }
-        return Arrays.copyOfRange(payload(), dataStarts[row], dataEnds[row]);
+        return Arrays.copyOfRange(payload(), dataStarts[row], dataStarts[row + 1]);
     }
 
     /**
@@ -571,24 +568,24 @@ public final class UnitScan {
         if (!hasData[row]) {
             return items.test(null);
         }
-        return items.test(payload(), dataStarts[row], dataEnds[row] - dataStarts[row]);
+        return items.test(payload(), dataStarts[row], dataStarts[row + 1] - dataStarts[row]);
     }
 
     private byte @NotNull [] payload() {
         if (payload == null) {
             payload = payloadLength == 0 ? new byte[0] : Compression.decompress(bytes, payloadOffset, payloadLength);
-            if (payload.length != dataTotal) {
+            if (payload.length != dataStarts[rows]) {
                 throw new CodecException("the payload frame of unit " + unit + " holds " + payload.length
-                        + " bytes, its rows " + dataTotal);
+                        + " bytes, its rows " + dataStarts[rows]);
             }
         }
         return payload;
     }
 
-    /** Per row where its data starts and ends in the payload, the total; and which rows have data. */
+    /** Per row where its data starts in the payload, then the total; and which rows have data. */
     private void readDataStarts() {
         ByteReader in = column(dataColumn);
-        int[] lengths = new int[rows];
+        int[] starts = new int[rows + 1];
         boolean[] present = new boolean[rows];
         long at = 0;
         for (int i = 0; i < rows; i++) {
@@ -596,33 +593,13 @@ public final class UnitScan {
             if (length < 0 || length - 1 > Integer.MAX_VALUE - at) {
                 throw new CodecException("data length out of range in unit " + unit);
             }
+            starts[i] = (int) at;
             present[i] = length != 0;
-            lengths[i] = (int) length - 1;
             at += length == 0 ? 0 : length - 1;
         }
         finish(in);
-        int[] starts;
-        if (format2) {
-            starts = new int[rows + 1];
-            int offset = 0;
-            for (int i = 0; i < rows; i++) {
-                starts[i] = offset;
-                offset += present[i] ? lengths[i] : 0;
-            }
-            starts[rows] = offset;
-        } else if (tupleColumn >= 0) {
-            starts = PayloadOrder.startsByTuple(tupleIds(), tableColumn(actorColumn + 1, Integer.MAX_VALUE, "action"),
-                    tableColumn(actorColumn + 2, Integer.MAX_VALUE, "subject"), lengths);
-        } else {
-            starts = PayloadOrder.starts(actions(), subjects(), lengths);
-        }
-        int[] ends = new int[rows];
-        for (int i = 0; i < rows; i++) {
-            ends[i] = present[i] ? starts[i] + lengths[i] : starts[i];
-        }
-        dataTotal = (int) at;
+        starts[rows] = (int) at;
         hasData = present;
-        dataEnds = ends;
         dataStarts = starts;
     }
 
