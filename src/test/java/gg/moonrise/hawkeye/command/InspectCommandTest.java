@@ -38,8 +38,10 @@ public class InspectCommandTest {
     }
 
     @Test
-    public void inspectTogglesTheInspector() {
+    public void inspectTogglesTheInspectorOfAPlayer() {
         InspectorService inspector = TestPlugins.bean(InspectorService.class);
+        commands.run(server.getConsoleSender(), "hawkeye inspect");
+        assertEquals(List.of("Only players can do that."), TestPlugins.drain(server.getConsoleSender()));
 
         commands.run(alex, "hawkeye inspect");
         List<String> on = TestPlugins.drain(alex);
@@ -50,11 +52,5 @@ public class InspectCommandTest {
         commands.run(alex, "he i");
         assertEquals(List.of("Inspector off."), TestPlugins.drain(alex));
         assertFalse(inspector.isInspecting(alex.getUniqueId()));
-    }
-
-    @Test
-    public void theInspectorIsForPlayers() {
-        commands.run(server.getConsoleSender(), "hawkeye inspect");
-        assertEquals(List.of("Only players can do that."), TestPlugins.drain(server.getConsoleSender()));
     }
 }

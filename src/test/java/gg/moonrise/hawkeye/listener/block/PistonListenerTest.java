@@ -51,12 +51,11 @@ public class PistonListenerTest {
     }
 
     @Test
-    public void anExtendingPistonMovesEachBlockOneStepFarthestFirst() {
+    public void aPistonMovesBlocksFarthestFirstAndBreaksWhatItDestroysKeepingItsContents() {
         Block stone = block(1, Material.STONE, PistonMoveReaction.MOVE);
         Block dirt = block(2, Material.DIRT, PistonMoveReaction.MOVE);
         server.getPluginManager().callEvent(new BlockPistonExtendEvent(piston, List.of(stone, dirt), BlockFace.EAST));
-
-        List<StoredEvent> events = Recorded.byX(Action.BLOCK_BREAK, Action.BLOCK_PLACE);
+        List<StoredEvent> events = moves(0, 9);
         assertEquals(4, events.size());
         assertTrue(events.stream().allMatch(event -> event.actor().name().equals("#piston")));
         // At x = 2 the dirt leaves before the stone arrives: the farthest block moves first.
@@ -64,46 +63,45 @@ public class PistonListenerTest {
         assertMove(events.get(1), Action.BLOCK_BREAK, 2, "minecraft:dirt", "minecraft:air");
         assertMove(events.get(2), Action.BLOCK_PLACE, 2, "minecraft:stone", "minecraft:air");
         assertMove(events.get(3), Action.BLOCK_PLACE, 3, "minecraft:dirt", "minecraft:air");
-    }
 
-    @Test
-    public void aRetractingPistonPullsTowardsItself() {
-        Block stone = block(2, Material.STONE, PistonMoveReaction.MOVE);
-        server.getPluginManager().callEvent(new BlockPistonRetractEvent(piston, List.of(stone), BlockFace.EAST));
+        Block pushing = piston(10);
+        Block pushed = block(11, Material.STONE, PistonMoveReaction.MOVE);
+        Block torch = block(12, Material.TORCH, PistonMoveReaction.BREAK);
+        server.getPluginManager().callEvent(new BlockPistonExtendEvent(pushing, List.of(pushed, torch),
+                BlockFace.EAST));
+        List<StoredEvent> broken = moves(10, 19);
+        assertEquals(3, broken.size(), broken.toString());
+        assertTrue(broken.stream().allMatch(event -> event.actor().name().equals("#piston")));
+        assertMove(broken.get(0), Action.BLOCK_BREAK, 11, "minecraft:stone", "minecraft:air");
+        assertMove(broken.get(1), Action.BLOCK_BREAK, 12, "minecraft:torch", "minecraft:air");
+        assertMove(broken.get(2), Action.BLOCK_PLACE, 12, "minecraft:stone", "minecraft:air");
+        assertTrue(broken.stream().noneMatch(event -> event.x() == 13), "no torch lands beyond the stone");
 
-        List<StoredEvent> events = Recorded.byX(Action.BLOCK_BREAK, Action.BLOCK_PLACE);
-        assertEquals(2, events.size());
-        assertMove(events.get(0), Action.BLOCK_PLACE, 1, "minecraft:stone", "minecraft:air");
-        assertMove(events.get(1), Action.BLOCK_BREAK, 2, "minecraft:stone", "minecraft:air");
-    }
-
-    @Test
-    public void aTorchInFrontOfAPushedBlockIsBrokenNotMoved() {
-        Block stone = block(1, Material.STONE, PistonMoveReaction.MOVE);
-        Block torch = block(2, Material.TORCH, PistonMoveReaction.BREAK);
-        server.getPluginManager().callEvent(new BlockPistonExtendEvent(piston, List.of(stone, torch), BlockFace.EAST));
-
-        List<StoredEvent> events = Recorded.byX(Action.BLOCK_BREAK, Action.BLOCK_PLACE);
-        assertEquals(3, events.size(), events.toString());
-        assertTrue(events.stream().allMatch(event -> event.actor().name().equals("#piston")));
-        assertMove(events.get(0), Action.BLOCK_BREAK, 1, "minecraft:stone", "minecraft:air");
-        assertMove(events.get(1), Action.BLOCK_BREAK, 2, "minecraft:torch", "minecraft:air");
-        assertMove(events.get(2), Action.BLOCK_PLACE, 2, "minecraft:stone", "minecraft:air");
-        assertTrue(events.stream().noneMatch(event -> event.x() == 3), "no torch lands beyond the stone");
-    }
-
-    @Test
-    public void aDestroyedBlockKeepsItsContentsAndARetractDestroysToo() {
-        Block stone = block(2, Material.STONE, PistonMoveReaction.MOVE);
-        Block sign = block(1, Material.OAK_SIGN, PistonMoveReaction.BREAK);
+        Block pulling = piston(20);
+        Block pulled = block(22, Material.STONE, PistonMoveReaction.MOVE);
+        Block sign = block(21, Material.OAK_SIGN, PistonMoveReaction.BREAK);
         ((Sign) sign.getState()).getSide(Side.FRONT).line(0, Component.text("Hi"));
-        server.getPluginManager().callEvent(new BlockPistonRetractEvent(piston, List.of(stone, sign), BlockFace.EAST));
+        server.getPluginManager().callEvent(new BlockPistonRetractEvent(pulling, List.of(pulled, sign),
+                BlockFace.EAST));
+        List<StoredEvent> retracted = moves(20, 29);
+        assertEquals(3, retracted.size(), retracted.toString());
+        assertMove(retracted.get(0), Action.BLOCK_BREAK, 21, sign.getBlockData().getAsString(), "minecraft:air");
+        assertTrue(retracted.get(0).payload().orElseThrow() instanceof Payload.Sign);
+        assertMove(retracted.get(1), Action.BLOCK_PLACE, 21, "minecraft:stone", "minecraft:air");
+        assertMove(retracted.get(2), Action.BLOCK_BREAK, 22, "minecraft:stone", "minecraft:air");
+    }
 
-        List<StoredEvent> events = Recorded.byX(Action.BLOCK_BREAK, Action.BLOCK_PLACE);
-        assertEquals(3, events.size(), events.toString());
-        assertMove(events.get(0), Action.BLOCK_BREAK, 1, sign.getBlockData().getAsString(), "minecraft:air");
-        assertTrue(events.get(0).payload().orElseThrow() instanceof Payload.Sign);
-        assertMove(events.get(1), Action.BLOCK_PLACE, 1, "minecraft:stone", "minecraft:air");
+    private List<StoredEvent> moves(int fromX, int toX) {
+        return Recorded.byX(Action.BLOCK_BREAK, Action.BLOCK_PLACE).stream()
+                .filter(event -> event.x() >= fromX && event.x() <= toX).toList();
+    }
+
+    private Block piston(int x) {
+        Block block = world.getBlockAt(x, 64, 0);
+        Piston data = (Piston) Material.STICKY_PISTON.createBlockData();
+        data.setFacing(BlockFace.EAST);
+        block.setBlockData(data);
+        return block;
     }
 
     /**

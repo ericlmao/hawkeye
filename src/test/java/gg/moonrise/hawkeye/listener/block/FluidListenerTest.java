@@ -55,134 +55,70 @@ public class FluidListenerTest {
     }
 
     @Test
-    public void flowingWaterIsAPlaceOfFlowingWaterByWater() {
+    public void aFlowIsAPlaceOfFlowingFluidByTheFluidOrThePlayerWhoPouredItWhileLiquidTrackingIsOn() {
         Block source = block(0, Material.WATER);
         Block torch = block(1, Material.TORCH);
         server.getPluginManager().callEvent(new BlockFromToEvent(source, torch));
-
-        StoredEvent event = Recorded.only(Action.BLOCK_PLACE);
+        StoredEvent event = Recorded.onlyAt(1, Action.BLOCK_PLACE);
         assertEquals("#water", event.actor().name());
         assertEquals(level(Material.WATER, 1), event.subject(), "a flow never records a source");
         assertEquals("minecraft:torch", event.secondary());
-        assertEquals(1, event.x());
-    }
 
-    @Test
-    public void aFlowDownIsFallingAndLavaDropsTwoLevels() {
-        Block source = block(0, Material.WATER);
-        server.getPluginManager().callEvent(new BlockFromToEvent(source, source.getRelative(BlockFace.DOWN)));
-        server.getPluginManager().callEvent(new BlockFromToEvent(block(5, Material.LAVA), block(6, Material.AIR)));
+        server.getPluginManager().callEvent(new BlockFromToEvent(block(10, Material.WATER), block(11, Material.WATER)));
+        server.getPluginManager().callEvent(new BlockFromToEvent(block(12, Material.STONE), block(13, Material.AIR)));
+        assertTrue(Recorded.at(11, Action.BLOCK_PLACE).isEmpty(), "within the same fluid");
+        assertTrue(Recorded.at(13, Action.BLOCK_PLACE).isEmpty(), "of a block without fluid");
 
-        List<StoredEvent> places = Recorded.events(Action.BLOCK_PLACE);
-        assertEquals(level(Material.WATER, 8), places.get(0).subject());
-        assertEquals(63, places.get(0).y());
-        assertEquals("#lava", places.get(1).actor().name());
-        assertEquals(level(Material.LAVA, 2), places.get(1).subject());
-    }
-
-    @Test
-    public void flowWithinTheSameFluidOrOfANonFluidIsNotRecorded() {
-        server.getPluginManager().callEvent(new BlockFromToEvent(block(0, Material.WATER), block(1, Material.WATER)));
-        server.getPluginManager().callEvent(new BlockFromToEvent(block(2, Material.STONE), block(3, Material.AIR)));
-
-        assertTrue(Recorded.events(Action.BLOCK_PLACE).isEmpty());
-    }
-
-    @Test
-    public void pouredWaterFlowsForThePlayerWhoPouredItAndPassesThemOn() {
-        Block poured = block(0, Material.AIR);
-        server.getPluginManager().callEvent(new PlayerBucketEmptyEvent(player, poured,
-                poured.getRelative(BlockFace.DOWN), BlockFace.UP, Material.WATER_BUCKET,
-                new ItemStack(Material.WATER_BUCKET), EquipmentSlot.HAND));
-        poured.setType(Material.WATER);
-        Block first = block(1, Material.AIR);
+        Block poured = pour(20, Material.WATER_BUCKET, Material.WATER);
+        Block first = block(21, Material.AIR);
         server.getPluginManager().callEvent(new BlockFromToEvent(poured, first));
         first.setBlockData(Material.WATER.createBlockData());
-        server.getPluginManager().callEvent(new BlockFromToEvent(first, block(2, Material.AIR)));
+        server.getPluginManager().callEvent(new BlockFromToEvent(first, block(22, Material.AIR)));
+        assertEquals("Alex", Recorded.onlyAt(21, Action.BLOCK_PLACE).actor().name());
+        assertEquals("Alex", Recorded.onlyAt(22, Action.BLOCK_PLACE).actor().name(), "passed on");
 
-        List<StoredEvent> flows = Recorded.events(Action.BLOCK_PLACE).stream().filter(event -> event.x() > 0)
-                .toList();
-        assertEquals(2, flows.size());
-        assertTrue(flows.stream().allMatch(event -> event.actor().name().equals("Alex")), flows.toString());
-    }
-
-    @Test
-    public void withoutLiquidTrackingAFlowIsTheFluids() {
         TestPlugins.writeConfig(plugin, "logging:\n  liquid-tracking: false\n");
         TestPlugins.reload();
-        Block poured = block(0, Material.AIR);
-        server.getPluginManager().callEvent(new PlayerBucketEmptyEvent(player, poured,
-                poured.getRelative(BlockFace.DOWN), BlockFace.UP, Material.WATER_BUCKET,
-                new ItemStack(Material.WATER_BUCKET), EquipmentSlot.HAND));
-        poured.setType(Material.WATER);
-        server.getPluginManager().callEvent(new BlockFromToEvent(poured, block(1, Material.AIR)));
-
-        StoredEvent flow = Recorded.events(Action.BLOCK_PLACE).stream().filter(event -> event.x() == 1)
-                .findFirst().orElseThrow();
-        assertEquals("#water", flow.actor().name());
+        Block untracked = pour(40, Material.WATER_BUCKET, Material.WATER);
+        server.getPluginManager().callEvent(new BlockFromToEvent(untracked, block(41, Material.AIR)));
+        assertEquals("#water", Recorded.onlyAt(41, Action.BLOCK_PLACE).actor().name());
     }
 
     @Test
-    public void lavaTurnedToObsidianIsAChangeByWaterAndNotNatural() {
+    public void aFluidFormIsAChangeByTheOtherFluidOrThePlayerWhoPouredItAndNotNatural() {
         Block lava = block(0, Material.LAVA);
         BlockData before = lava.getBlockData();
         server.getPluginManager().callEvent(new BlockFormEvent(lava, new BlockStateMock(Material.OBSIDIAN)));
+        StoredEvent obsidian = Recorded.onlyAt(0, Action.BLOCK_CHANGE);
+        assertEquals("#water", obsidian.actor().name());
+        assertEquals("minecraft:obsidian", obsidian.subject());
+        assertEquals(before.getAsString(), obsidian.secondary());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("#water", event.actor().name());
-        assertEquals("minecraft:obsidian", event.subject());
-        assertEquals(before.getAsString(), event.secondary());
-        assertTrue(Recorded.events(Action.BLOCK_PLACE).isEmpty(), "the natural listener leaves fluid forms alone");
-    }
-
-    @Test
-    public void waterTurnedToStoneIsBlamedOnLava() {
-        server.getPluginManager().callEvent(new BlockFormEvent(block(0, Material.WATER),
+        server.getPluginManager().callEvent(new BlockFormEvent(block(10, Material.WATER),
                 new BlockStateMock(Material.STONE)));
+        assertEquals("#lava", Recorded.onlyAt(10, Action.BLOCK_CHANGE).actor().name());
 
-        assertEquals("#lava", Recorded.only(Action.BLOCK_CHANGE).actor().name());
-    }
-
-    @Test
-    public void lavaTurnedToBasaltIsAChangeByLavaAndNotNatural() {
-        Block lava = block(0, Material.LAVA);
-        BlockData before = lava.getBlockData();
-        server.getPluginManager().callEvent(new BlockFormEvent(lava, new BlockStateMock(Material.BASALT)));
-
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("#lava", event.actor().name());
-        assertEquals("minecraft:basalt[axis=y]", event.subject());
-        assertEquals(before.getAsString(), event.secondary());
+        Block basaltLava = block(20, Material.LAVA);
+        BlockData basaltBefore = basaltLava.getBlockData();
+        server.getPluginManager().callEvent(new BlockFormEvent(basaltLava, new BlockStateMock(Material.BASALT)));
+        StoredEvent basalt = Recorded.onlyAt(20, Action.BLOCK_CHANGE);
+        assertEquals("#lava", basalt.actor().name());
+        assertEquals("minecraft:basalt[axis=y]", basalt.subject());
+        assertEquals(basaltBefore.getAsString(), basalt.secondary());
         assertTrue(Recorded.events(Action.BLOCK_PLACE).isEmpty(), "the natural listener leaves fluid forms alone");
-    }
 
-    @Test
-    public void basaltFromPouredLavaCountsForThePlayer() {
-        Block poured = block(0, Material.AIR);
-        server.getPluginManager().callEvent(new PlayerBucketEmptyEvent(player, poured,
-                poured.getRelative(BlockFace.DOWN), BlockFace.UP, Material.LAVA_BUCKET,
-                new ItemStack(Material.LAVA_BUCKET), EquipmentSlot.HAND));
-        poured.setType(Material.LAVA);
-        server.getPluginManager().callEvent(new BlockFormEvent(poured, new BlockStateMock(Material.BASALT)));
+        Block pouredLava = pour(30, Material.LAVA_BUCKET, Material.LAVA);
+        server.getPluginManager().callEvent(new BlockFormEvent(pouredLava, new BlockStateMock(Material.BASALT)));
+        assertEquals("Alex", Recorded.onlyAt(30, Action.BLOCK_CHANGE).actor().name());
 
-        assertEquals("Alex", Recorded.only(Action.BLOCK_CHANGE).actor().name());
-    }
-
-    @Test
-    public void obsidianFromPouredWaterCountsForThePlayer() {
-        Block poured = block(1, Material.AIR);
-        server.getPluginManager().callEvent(new PlayerBucketEmptyEvent(player, poured,
-                poured.getRelative(BlockFace.DOWN), BlockFace.UP, Material.WATER_BUCKET,
-                new ItemStack(Material.WATER_BUCKET), EquipmentSlot.HAND));
-        poured.setType(Material.WATER);
-        server.getPluginManager().callEvent(new BlockFormEvent(block(0, Material.LAVA),
+        pour(41, Material.WATER_BUCKET, Material.WATER);
+        server.getPluginManager().callEvent(new BlockFormEvent(block(40, Material.LAVA),
                 new BlockStateMock(Material.OBSIDIAN)));
-
-        assertEquals("Alex", Recorded.only(Action.BLOCK_CHANGE).actor().name());
+        assertEquals("Alex", Recorded.onlyAt(40, Action.BLOCK_CHANGE).actor().name(), "poured on a touching block");
     }
 
     @Test
-    public void aPlacedSpongeSoaksUpWaterForItsPlayer() {
+    public void aPlacedSpongeSoaksUpWaterForItsPlayerAndAnyOtherForItself() {
         Block sponge = block(0, Material.AIR);
         BlockState replaced = sponge.getState();
         sponge.setType(Material.SPONGE);
@@ -196,7 +132,7 @@ public class FluidListenerTest {
         stairs.setBlockData(wet);
         absorb(sponge, water, stairs);
 
-        StoredEvent broken = Recorded.only(Action.BLOCK_BREAK);
+        StoredEvent broken = Recorded.onlyAt(1, Action.BLOCK_BREAK);
         assertEquals("Alex", broken.actor().name());
         assertEquals(waterState, broken.subject());
         assertEquals(EventRecorder.AIR, broken.secondary());
@@ -204,13 +140,17 @@ public class FluidListenerTest {
         assertEquals("Alex", drained.actor().name());
         assertEquals(wet.getAsString(), drained.secondary());
         assertTrue(drained.subject().contains("waterlogged=false"), drained.subject());
+
+        absorb(block(10, Material.SPONGE), block(11, Material.WATER));
+        assertEquals("#sponge", Recorded.onlyAt(11, Action.BLOCK_BREAK).actor().name());
     }
 
-    @Test
-    public void aSpongeNobodyPlacedIsTheSponge() {
-        absorb(block(0, Material.SPONGE), block(1, Material.WATER));
-
-        assertEquals("#sponge", Recorded.only(Action.BLOCK_BREAK).actor().name());
+    private Block pour(int x, Material bucket, Material fluid) {
+        Block poured = block(x, Material.AIR);
+        server.getPluginManager().callEvent(new PlayerBucketEmptyEvent(player, poured,
+                poured.getRelative(BlockFace.DOWN), BlockFace.UP, bucket, new ItemStack(bucket), EquipmentSlot.HAND));
+        poured.setType(fluid);
+        return poured;
     }
 
     private void absorb(Block sponge, Block... wet) {

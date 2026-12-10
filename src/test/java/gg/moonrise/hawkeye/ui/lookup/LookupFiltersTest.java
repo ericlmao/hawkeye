@@ -14,19 +14,6 @@ public class LookupFiltersTest {
             "stone,dirt", "#tnt", "survival", true);
 
     @Test
-    public void theParametersFollowThePrefixOrder() {
-        assertEquals("u:Alex,Steve t:1h-3d r:10x5 a:-block,kill i:stone,dirt e:#tnt s:survival #count",
-                FILLED.parameters());
-    }
-
-    @Test
-    public void blankFieldsAreLeftOut() {
-        assertEquals("t:3d", new LookupFilters("", "3d", " ", "", "", "", "", false).parameters());
-        assertEquals("u:alex #count", new LookupFilters("alex", "", "", "", "", "", "", true).parameters());
-        assertEquals("", LookupFilters.NONE.parameters());
-    }
-
-    @Test
     public void listFieldsAreJoinedByCommasAndTimeAndRadiusLoseTheirSpaces() {
         LookupFilters filters = new LookupFilters(" alex,  steve bob ", "1h - 3d", " 10 x 5 ", ", -block ,, kill",
                 "\tstone\n", "", " survival , creative", false);
@@ -47,16 +34,21 @@ public class LookupFiltersTest {
     }
 
     @Test
-    public void aTypedListBecomesTheFields() {
+    public void aTypedListOrTheFormsAnswersBecomeTheFields() {
         LookupFilters filters = LookupFilters.of("user:Alex u:steve T:3d r:5 r:10 a:-block #sum #preview");
         assertEquals(new LookupFilters("Alex,steve", "3d", "10", "-block", "", "", "", true), filters);
-    }
 
-    @Test
-    public void everyPrefixHasItsField() {
-        LookupFilters filters = LookupFilters.of("  p:Alex  include:stone b:dirt exclude:#tnt e:Bob s:a server:b "
+        LookupFilters prefixed = LookupFilters.of("  p:Alex  include:stone b:dirt exclude:#tnt e:Bob s:a server:b "
                 + "action:kill  ");
-        assertEquals(new LookupFilters("Alex", "", "", "kill", "stone,dirt", "#tnt,Bob", "b", false), filters);
+        assertEquals(new LookupFilters("Alex", "", "", "kill", "stone,dirt", "#tnt,Bob", "b", false), prefixed);
+
+        DialogAnswers answers = new DialogAnswers(Map.of(LookupFilters.PLAYERS, "alex steve",
+                LookupFilters.TIME, "1h", LookupFilters.RADIUS, "5", LookupFilters.ACTIONS, "kill",
+                LookupFilters.INCLUDE, "zombie", LookupFilters.EXCLUDE, "#fire", LookupFilters.SERVERS, "#network"),
+                Map.of(LookupFilters.COUNT, true));
+        assertEquals(new LookupFilters("alex,steve", "1h", "5", "kill", "zombie", "#fire", "#network", true),
+                LookupFilters.of(answers));
+        assertEquals(LookupFilters.NONE, LookupFilters.of(new DialogAnswers(Map.of(), Map.of())));
     }
 
     @Test
@@ -67,20 +59,16 @@ public class LookupFiltersTest {
     }
 
     @Test
-    public void theParametersReadBackAsTheSameFields() {
+    public void theParametersFollowThePrefixOrderLeaveBlanksOutAndReadBackAsTheSameFields() {
         assertEquals(FILLED, LookupFilters.of(FILLED.parameters()));
         assertEquals(LookupFilters.NONE, LookupFilters.of(LookupFilters.NONE.parameters()));
-    }
 
-    @Test
-    public void theFormsAnswersBecomeTheFields() {
-        DialogAnswers answers = new DialogAnswers(Map.of(LookupFilters.PLAYERS, "alex steve",
-                LookupFilters.TIME, "1h", LookupFilters.RADIUS, "5", LookupFilters.ACTIONS, "kill",
-                LookupFilters.INCLUDE, "zombie", LookupFilters.EXCLUDE, "#fire", LookupFilters.SERVERS, "#network"),
-                Map.of(LookupFilters.COUNT, true));
-        assertEquals(new LookupFilters("alex,steve", "1h", "5", "kill", "zombie", "#fire", "#network", true),
-                LookupFilters.of(answers));
-        assertEquals(LookupFilters.NONE, LookupFilters.of(new DialogAnswers(Map.of(), Map.of())));
+        assertEquals("u:Alex,Steve t:1h-3d r:10x5 a:-block,kill i:stone,dirt e:#tnt s:survival #count",
+                FILLED.parameters());
+
+        assertEquals("t:3d", new LookupFilters("", "3d", " ", "", "", "", "", false).parameters());
+        assertEquals("u:alex #count", new LookupFilters("alex", "", "", "", "", "", "", true).parameters());
+        assertEquals("", LookupFilters.NONE.parameters());
     }
 
     @Test

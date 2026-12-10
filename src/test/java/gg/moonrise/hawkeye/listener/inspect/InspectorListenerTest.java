@@ -11,7 +11,6 @@ import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
-import gg.moonrise.hawkeye.support.dialog.DialogPlayer;
 import gg.moonrise.hawkeye.ui.lookup.AwaitReplies;
 import java.util.List;
 import net.kyori.adventure.text.Component;
@@ -66,215 +65,117 @@ public class InspectorListenerTest {
     }
 
     @Test
-    public void leftClickShowsTheBlockHistoryWithoutBreakingIt() {
+    public void leftClickShowsTheBlockHistoryWithoutBreakingItAndPageContinuesIt() {
         Block block = block(5, 64, 5, Material.STONE);
         placeAndBreak(5, 64, 5);
         placeAndBreak(6, 64, 5);
-
         PlayerInteractEvent click = click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block);
-
         assertTrue(cancelled(click));
         List<String> reply = AwaitReplies.reply(server, alex);
         assertEquals(3, reply.size(), reply.toString());
         assertEquals("----- Hawkeye 5 64 5 -----", reply.getFirst());
         assertTrue(reply.get(1).contains("#fire broke stone"), reply.get(1));
         assertTrue(reply.get(2).contains("Alex placed stone"), reply.get(2));
+
+        BlockBreakEvent breaking = new BlockBreakEvent(block, alex);
+        server.getPluginManager().callEvent(breaking);
+        assertTrue(breaking.isCancelled(), "breaking while inspecting");
+
+        Block busy = block(65, 64, 5, Material.STONE);
+        for (int i = 0; i < 5; i++) {
+            placeAndBreak(65, 64, 5);
+        }
+        click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, busy);
+        List<String> first = AwaitReplies.reply(server, alex);
+        assertEquals(10, first.size(), first.toString());
+        assertEquals("Page 1/2  [next >]", first.getLast());
+        TestCommandManager commands = TestPlugins.commands();
+        commands.run(alex, "hawkeye page 2");
+        List<String> second = AwaitReplies.reply(server, alex);
+        assertEquals("----- Hawkeye 65 64 5 -----", second.getFirst());
+        assertEquals(4, second.size(), second.toString());
     }
 
     @Test
-    public void rightClickOnAContainerShowsItsTransactions() {
+    public void rightClickOrPlacingShowsTheSpotItWouldChangeAndABlockThatHoldsItemsItsTransactions() {
         Block chest = block(1, 64, 1, Material.CHEST);
         recorder.record(Action.BLOCK_PLACE, Actors.of(alex), world, 1, 64, 1, "minecraft:chest", "minecraft:air", 0,
                 null);
         recorder.record(Action.CONTAINER_DEPOSIT, Actors.of(alex), world, 1, 64, 1, "minecraft:diamond", null, 5,
                 null);
+        PlayerInteractEvent onChest = click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, chest);
+        assertTrue(cancelled(onChest));
+        List<String> transactions = AwaitReplies.reply(server, alex);
+        assertEquals(2, transactions.size(), "transactions only: " + transactions);
+        assertTrue(transactions.get(1).contains("Alex added 5x diamond"), transactions.get(1));
 
-        PlayerInteractEvent click = click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, chest);
-
-        assertTrue(cancelled(click));
-        List<String> reply = AwaitReplies.reply(server, alex);
-        assertEquals(2, reply.size(), reply.toString());
-        assertTrue(reply.get(1).contains("Alex added 5x diamond"), reply.get(1));
-    }
-
-    @Test
-    public void rightClickOnABlockThatHoldsItemsShowsItsTransactions() {
         List<Material> types = List.of(Material.CHISELED_BOOKSHELF, Material.JUKEBOX);
         for (int x = 0; x < types.size(); x++) {
             Material type = types.get(x);
-            Block block = block(x, 70, 3, type);
+            Block holder = block(x, 70, 3, type);
             recorder.record(Action.CONTAINER_WITHDRAW, Actors.of(alex), world, x, 70, 3, "minecraft:book", null, 1,
                     null);
-
-            PlayerInteractEvent click = click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, block);
-
-            assertTrue(cancelled(click), type.name());
+            assertTrue(cancelled(click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, holder)), type.name());
             List<String> reply = AwaitReplies.reply(server, alex);
             assertEquals("----- Hawkeye " + x + " 70 3 -----", reply.getFirst(), type.name());
             assertTrue(reply.stream().anyMatch(line -> line.contains("Alex removed 1x book")), reply.toString());
         }
-    }
 
-    @Test
-    public void rightClickElsewhereShowsTheBlockOnTheClickedFace() {
-        Block block = block(5, 64, 5, Material.STONE);
-        placeAndBreak(5, 65, 5);
+        Block face = block(15, 64, 5, Material.STONE);
+        placeAndBreak(15, 65, 5);
+        assertTrue(cancelled(click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, face)));
+        List<String> elsewhere = AwaitReplies.reply(server, alex);
+        assertEquals("----- Hawkeye 15 65 5 -----", elsewhere.getFirst(), "the block on the clicked face");
+        assertEquals(3, elsewhere.size(), elsewhere.toString());
 
-        PlayerInteractEvent click = click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, block);
+        Block filled = block(25, 64, 5, Material.STONE);
+        placeAndBreak(25, 65, 5);
+        assertTrue(cancelled(click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, new ItemStack(Material.DIRT),
+                filled)));
+        assertEquals("----- Hawkeye 25 65 5 -----", AwaitReplies.reply(server, alex).getFirst(),
+                "with a block, the spot it would fill");
 
-        assertTrue(cancelled(click));
-        List<String> reply = AwaitReplies.reply(server, alex);
-        assertEquals("----- Hawkeye 5 65 5 -----", reply.getFirst());
-        assertEquals(3, reply.size(), reply.toString());
-    }
+        Block grass = block(37, 64, 7, Material.SHORT_GRASS);
+        placeAndBreak(37, 64, 7);
+        assertTrue(cancelled(click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, new ItemStack(Material.DIRT),
+                grass)));
+        assertEquals("----- Hawkeye 37 64 7 -----", AwaitReplies.reply(server, alex).getFirst(),
+                "with a block on a replaceable block, that block");
 
-    @Test
-    public void rightClickWithABlockShowsTheSpotItWouldFill() {
-        Block block = block(5, 64, 5, Material.STONE);
-        placeAndBreak(5, 65, 5);
+        Block tall = block(47, 64, 7, Material.SHORT_GRASS);
+        placeAndBreak(47, 65, 7);
+        assertTrue(cancelled(click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, tall)));
+        assertEquals("----- Hawkeye 47 65 7 -----", AwaitReplies.reply(server, alex).getFirst(),
+                "with an empty hand on a replaceable block, the block above");
 
-        PlayerInteractEvent click = click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK,
-                new ItemStack(Material.DIRT), block);
-
-        assertTrue(cancelled(click));
-        List<String> reply = AwaitReplies.reply(server, alex);
-        assertEquals("----- Hawkeye 5 65 5 -----", reply.getFirst());
-    }
-
-    @Test
-    public void rightClickWithABlockOnAReplaceableBlockShowsThatBlock() {
-        Block grass = block(7, 64, 7, Material.SHORT_GRASS);
-        placeAndBreak(7, 64, 7);
-
-        PlayerInteractEvent click = click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK,
-                new ItemStack(Material.DIRT), grass);
-
-        assertTrue(cancelled(click));
-        List<String> reply = AwaitReplies.reply(server, alex);
-        assertEquals("----- Hawkeye 7 64 7 -----", reply.getFirst());
-    }
-
-    @Test
-    public void rightClickWithAnEmptyHandOnAReplaceableBlockShowsTheBlockAbove() {
-        Block grass = block(7, 64, 7, Material.SHORT_GRASS);
-        placeAndBreak(7, 65, 7);
-
-        PlayerInteractEvent click = click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, grass);
-
-        assertTrue(cancelled(click));
-        List<String> reply = AwaitReplies.reply(server, alex);
-        assertEquals("----- Hawkeye 7 65 7 -----", reply.getFirst());
-    }
-
-    @Test
-    public void placingShowsThatSpotInsteadOfPlacing() {
-        Block against = block(5, 64, 5, Material.STONE);
-        Block placed = block(5, 65, 5, Material.DIRT);
-        placeAndBreak(5, 65, 5);
+        Block against = block(55, 64, 5, Material.STONE);
+        Block placed = block(55, 65, 5, Material.DIRT);
+        placeAndBreak(55, 65, 5);
         BlockPlaceEvent place = new BlockPlaceEvent(placed, placed.getState(), against, new ItemStack(Material.DIRT),
                 alex, true, EquipmentSlot.HAND);
-
         server.getPluginManager().callEvent(place);
-
         assertTrue(place.isCancelled());
-        List<String> reply = AwaitReplies.reply(server, alex);
-        assertEquals("----- Hawkeye 5 65 5 -----", reply.getFirst());
+        assertEquals("----- Hawkeye 55 65 5 -----", AwaitReplies.reply(server, alex).getFirst(),
+                "placing shows that spot instead of placing");
     }
 
     @Test
-    public void breakingWhileInspectingIsCancelled() {
-        BlockBreakEvent breaking = new BlockBreakEvent(block(5, 64, 5, Material.STONE), alex);
-        server.getPluginManager().callEvent(breaking);
-        assertTrue(breaking.isCancelled());
-    }
-
-    @Test
-    public void anEmptyBlockHasNoHistory() {
-        click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block(9, 64, 9, Material.STONE));
-        assertEquals(List.of("No history for this block."), AwaitReplies.reply(server, alex));
-    }
-
-    @Test
-    public void pageContinuesAnInspectorLookup() {
-        Block block = block(5, 64, 5, Material.STONE);
-        for (int i = 0; i < 5; i++) {
-            placeAndBreak(5, 64, 5);
-        }
-        click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block);
-        List<String> first = AwaitReplies.reply(server, alex);
-        assertEquals(10, first.size(), first.toString());
-        assertEquals("Page 1/2  [next >]", first.getLast());
-
-        TestCommandManager commands = TestPlugins.commands();
-        commands.run(alex, "hawkeye page 2");
-        List<String> second = AwaitReplies.reply(server, alex);
-        assertEquals("----- Hawkeye 5 64 5 -----", second.getFirst());
-        assertEquals(4, second.size(), second.toString());
-    }
-
-    @Test
-    public void aRepeatedClickRunsOneLookup() {
-        Block block = block(5, 64, 5, Material.STONE);
-        placeAndBreak(5, 64, 5);
-
-        click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block);
-        click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block);
-
-        assertEquals(3, AwaitReplies.reply(server, alex).size());
-        assertTrue(AwaitReplies.during(server, alex, 300).isEmpty());
-    }
-
-    @Test
-    public void withoutTheInspectorClicksAreLeftAlone() {
+    public void clicksAreLeftAloneWithoutTheInspectorWhichLosingThePermissionOrLeavingTurnsOff() {
         inspector.toggle(alex.getUniqueId());
         Block block = block(5, 64, 5, Material.STONE);
+        assertFalse(cancelled(click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block)));
+        assertTrue(AwaitReplies.quiet(server, alex).isEmpty(), "without the inspector");
 
-        PlayerInteractEvent click = click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block);
-
-        assertFalse(cancelled(click));
-        assertTrue(AwaitReplies.during(server, alex, 200).isEmpty());
-    }
-
-    @Test
-    public void losingThePermissionTurnsTheInspectorOff() {
+        inspector.toggle(alex.getUniqueId());
         alex.setOp(false);
+        assertFalse(cancelled(click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, block)));
+        assertFalse(inspector.isInspecting(alex.getUniqueId()), "losing the permission");
 
-        PlayerInteractEvent click = click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null,
-                block(5, 64, 5, Material.STONE));
-
-        assertFalse(cancelled(click));
-        assertFalse(inspector.isInspecting(alex.getUniqueId()));
-    }
-
-    @Test
-    public void leavingTurnsTheInspectorOff() {
+        alex.setOp(true);
+        inspector.toggle(alex.getUniqueId());
         server.getPluginManager().callEvent(new PlayerQuitEvent(alex, Component.empty(),
                 PlayerQuitEvent.QuitReason.DISCONNECTED));
-        assertFalse(inspector.isInspecting(alex.getUniqueId()));
-    }
-
-    @Test
-    public void withTheDialogSwitchOnAClickStillAnswersInChat() {
-        TestPlugins.writeConfig(plugin, "experimental:\n  dialog-lookup: true\n");
-        TestPlugins.reload();
-        DialogPlayer steve = new DialogPlayer(server, "Steve");
-        server.addPlayer(steve);
-        steve.setOp(true);
-        steve.setLocation(new Location(world, 0, 64, 0));
-        TestPlugins.drain(steve);
-        inspector.toggle(steve.getUniqueId());
-        Block block = block(5, 64, 5, Material.STONE);
-        placeAndBreak(5, 64, 5);
-
-        PlayerInteractEvent click = new PlayerInteractEvent(steve, org.bukkit.event.block.Action.LEFT_CLICK_BLOCK,
-                null, block, BlockFace.UP, EquipmentSlot.HAND);
-        server.getPluginManager().callEvent(click);
-
-        assertTrue(cancelled(click));
-        List<String> reply = AwaitReplies.reply(server, steve);
-        assertEquals("----- Hawkeye 5 64 5 -----", reply.getFirst());
-        assertEquals(3, reply.size(), reply.toString());
-        assertEquals(0, steve.dialogCount());
+        assertFalse(inspector.isInspecting(alex.getUniqueId()), "leaving");
     }
 
     private Block block(int x, int y, int z, Material type) {

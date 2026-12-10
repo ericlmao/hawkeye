@@ -43,7 +43,7 @@ public class InteractionListenerTest {
     }
 
     @Test
-    public void openingADoorIsRecordedNextTickWithBothStates() {
+    public void aDoorUseIsRecordedNextTickAndAClickedDragonEggIsABreakAndAPlaceByThePlayerElseTheEgg() {
         Block block = world.getBlockAt(0, 64, 0);
         Door closed = (Door) Material.OAK_DOOR.createBlockData();
         block.setBlockData(closed);
@@ -51,57 +51,44 @@ public class InteractionListenerTest {
         Door open = (Door) closed.clone();
         open.setOpen(true);
         block.setBlockData(open);
-        server.getScheduler().performOneTick();
-
-        StoredEvent event = Recorded.only(Action.INTERACT);
-        assertEquals("Alex", event.actor().name());
-        assertEquals(open.getAsString(), event.subject());
-        assertEquals(closed.getAsString(), event.secondary());
-    }
-
-    @Test
-    public void aUseThatChangesNothingOrAnUntrackedBlockIsNotRecorded() {
-        Block door = world.getBlockAt(0, 64, 0);
-        door.setType(Material.IRON_DOOR);
-        rightClick(door);
-        Block stone = world.getBlockAt(1, 64, 0);
+        Block ironDoor = world.getBlockAt(10, 64, 0);
+        ironDoor.setType(Material.IRON_DOOR);
+        rightClick(ironDoor);
+        Block stone = world.getBlockAt(11, 64, 0);
         stone.setType(Material.STONE);
         rightClick(stone);
         stone.setType(Material.COBBLESTONE);
         server.getScheduler().performOneTick();
 
-        assertTrue(Recorded.events(Action.INTERACT).isEmpty());
-    }
+        StoredEvent event = Recorded.only(Action.INTERACT);
+        assertEquals("Alex", event.actor().name());
+        assertEquals(0, event.x());
+        assertEquals(open.getAsString(), event.subject());
+        assertEquals(closed.getAsString(), event.secondary());
 
-    @Test
-    public void aClickedDragonEggTeleportingIsABreakAndAPlaceByThePlayer() {
-        Block egg = world.getBlockAt(0, 64, 0);
+        Block egg = world.getBlockAt(20, 64, 0);
         egg.setType(Material.DRAGON_EGG);
         server.getPluginManager().callEvent(new PlayerInteractEvent(player,
                 org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, egg, BlockFace.NORTH, EquipmentSlot.HAND));
-        Block landing = world.getBlockAt(5, 66, -3);
+        Block landing = world.getBlockAt(25, 66, -3);
         server.getPluginManager().callEvent(new BlockFromToEvent(egg, landing));
-
+        server.getScheduler().performOneTick();
         List<StoredEvent> events = Recorded.byX(Action.BLOCK_BREAK, Action.BLOCK_PLACE);
         assertEquals(2, events.size(), events.toString());
-        assertTrue(events.stream().allMatch(event -> event.actor().name().equals("Alex")));
+        assertTrue(events.stream().allMatch(moved -> moved.actor().name().equals("Alex")));
         assertEquals(Action.BLOCK_BREAK, events.get(0).action());
         assertEquals("minecraft:dragon_egg", events.get(0).subject());
-        assertEquals(0, events.get(0).x());
+        assertEquals(20, events.get(0).x());
         assertEquals(Action.BLOCK_PLACE, events.get(1).action());
         assertEquals("minecraft:dragon_egg", events.get(1).subject());
         assertEquals("minecraft:air", events.get(1).secondary());
-        assertEquals(5, events.get(1).x());
-        assertTrue(Recorded.events(Action.INTERACT).isEmpty());
-    }
+        assertEquals(25, events.get(1).x());
+        assertEquals(1, Recorded.events(Action.INTERACT).size(), "a clicked egg is no interaction");
 
-    @Test
-    public void aDragonEggNobodyClickedIsTheEgg() {
-        Block egg = world.getBlockAt(0, 64, 0);
-        egg.setType(Material.DRAGON_EGG);
-        server.getPluginManager().callEvent(new BlockFromToEvent(egg, world.getBlockAt(2, 64, 0)));
-
-        assertEquals("#dragon_egg", Recorded.only(Action.BLOCK_PLACE).actor().name());
+        Block unclicked = world.getBlockAt(40, 64, 0);
+        unclicked.setType(Material.DRAGON_EGG);
+        server.getPluginManager().callEvent(new BlockFromToEvent(unclicked, world.getBlockAt(42, 64, 0)));
+        assertEquals("#dragon_egg", Recorded.onlyAt(42, Action.BLOCK_PLACE).actor().name());
     }
 
     private void rightClick(Block block) {

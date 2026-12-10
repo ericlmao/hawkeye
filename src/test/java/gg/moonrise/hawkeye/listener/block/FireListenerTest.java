@@ -43,64 +43,45 @@ public class FireListenerTest {
     }
 
     @Test
-    public void aBurntBlockIsABreakByFire() {
+    public void burningIgnitingAndLightingAreRecordedAndASpreadOnceAsASpread() {
         Block planks = world.getBlockAt(0, 64, 0);
         planks.setType(Material.OAK_PLANKS);
         server.getPluginManager().callEvent(new BlockBurnEvent(planks, null));
+        StoredEvent burnt = Recorded.onlyAt(0, Action.BLOCK_BREAK);
+        assertEquals("#fire", burnt.actor().name());
+        assertEquals("minecraft:oak_planks", burnt.subject());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_BREAK);
-        assertEquals("#fire", event.actor().name());
-        assertEquals("minecraft:oak_planks", event.subject());
-    }
+        server.getPluginManager().callEvent(new BlockIgniteEvent(world.getBlockAt(10, 64, 0),
+                BlockIgniteEvent.IgniteCause.FLINT_AND_STEEL, player));
+        StoredEvent lit = Recorded.onlyAt(10, Action.BLOCK_PLACE);
+        assertEquals("Alex", lit.actor().name());
+        assertEquals(Material.FIRE.createBlockData().getAsString(), lit.subject());
+        assertEquals("minecraft:air", lit.secondary());
 
-    @Test
-    public void fireLitByAPlayerIsAPlaceByThePlayer() {
-        Block block = world.getBlockAt(0, 64, 0);
-        server.getPluginManager().callEvent(new BlockIgniteEvent(block, BlockIgniteEvent.IgniteCause.FLINT_AND_STEEL,
-                player));
+        Block soul = world.getBlockAt(20, 64, 0);
+        soul.getRelative(BlockFace.DOWN).setType(Material.SOUL_SOIL);
+        server.getPluginManager().callEvent(new BlockIgniteEvent(soul, BlockIgniteEvent.IgniteCause.LAVA,
+                world.getBlockAt(21, 64, 0)));
+        StoredEvent soulFire = Recorded.onlyAt(20, Action.BLOCK_PLACE);
+        assertEquals("#lava", soulFire.actor().name());
+        assertEquals("minecraft:soul_fire", soulFire.subject());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_PLACE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals(Material.FIRE.createBlockData().getAsString(), event.subject());
-        assertEquals("minecraft:air", event.secondary());
-    }
-
-    @Test
-    public void fireOnSoulSoilIsSoulFireAndLavaIsTheCause() {
-        Block block = world.getBlockAt(0, 64, 0);
-        block.getRelative(BlockFace.DOWN).setType(Material.SOUL_SOIL);
-        server.getPluginManager().callEvent(new BlockIgniteEvent(block, BlockIgniteEvent.IgniteCause.LAVA,
-                world.getBlockAt(1, 64, 0)));
-
-        StoredEvent event = Recorded.only(Action.BLOCK_PLACE);
-        assertEquals("#lava", event.actor().name());
-        assertEquals("minecraft:soul_fire", event.subject());
-    }
-
-    @Test
-    public void aLitCampfireIsAChange() {
-        Block block = world.getBlockAt(0, 64, 0);
+        Block campfireBlock = world.getBlockAt(30, 64, 0);
         Campfire campfire = (Campfire) Material.CAMPFIRE.createBlockData();
         campfire.setLit(false);
-        block.setBlockData(campfire);
-        server.getPluginManager().callEvent(new BlockIgniteEvent(block, BlockIgniteEvent.IgniteCause.FLINT_AND_STEEL,
-                player));
+        campfireBlock.setBlockData(campfire);
+        server.getPluginManager().callEvent(new BlockIgniteEvent(campfireBlock,
+                BlockIgniteEvent.IgniteCause.FLINT_AND_STEEL, player));
+        StoredEvent lighting = Recorded.onlyAt(30, Action.BLOCK_CHANGE);
+        assertEquals(campfire.getAsString(), lighting.secondary());
+        assertTrue(lighting.subject().contains("lit=true"), lighting.subject());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals(campfire.getAsString(), event.secondary());
-        assertTrue(event.subject().contains("lit=true"), event.subject());
-    }
-
-    @Test
-    public void spreadingFireIsRecordedOnceAsASpread() {
-        Block block = world.getBlockAt(0, 64, 0);
-        Block source = world.getBlockAt(1, 64, 0);
+        Block spread = world.getBlockAt(40, 64, 0);
+        Block source = world.getBlockAt(41, 64, 0);
         source.setType(Material.FIRE);
-        server.getPluginManager().callEvent(new BlockIgniteEvent(block, BlockIgniteEvent.IgniteCause.SPREAD, source));
-        server.getPluginManager().callEvent(new BlockSpreadEvent(block, source, new BlockStateMock(Material.FIRE)));
-
-        StoredEvent event = Recorded.only(Action.BLOCK_PLACE);
-        assertEquals("#fire", event.actor().name());
-        assertTrue(Recorded.events(Action.BLOCK_CHANGE).isEmpty(), "natural spread ignores fire");
+        server.getPluginManager().callEvent(new BlockIgniteEvent(spread, BlockIgniteEvent.IgniteCause.SPREAD, source));
+        server.getPluginManager().callEvent(new BlockSpreadEvent(spread, source, new BlockStateMock(Material.FIRE)));
+        assertEquals("#fire", Recorded.onlyAt(40, Action.BLOCK_PLACE).actor().name());
+        assertTrue(Recorded.at(40, Action.BLOCK_CHANGE).isEmpty(), "natural spread ignores fire");
     }
 }

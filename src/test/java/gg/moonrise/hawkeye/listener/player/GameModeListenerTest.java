@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.listener.player;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
@@ -38,19 +37,15 @@ public class GameModeListenerTest {
     }
 
     @Test
-    public void aChangeRecordsTheNewModeAndTheCause() {
+    public void aChangeRecordsTheNewModeAndTheCauseUnlessCancelledOrSwitchedOff() {
         change(GameMode.CREATIVE, PlayerGameModeChangeEvent.Cause.COMMAND);
         change(GameMode.SPECTATOR, PlayerGameModeChangeEvent.Cause.HARDCORE_DEATH);
-
         StoredEvent first = Recorded.events(Action.GAMEMODE_CHANGE).get(0);
         assertEquals("Alex", first.actor().name());
         assertEquals(new Payload.Text("creative (command)"), first.payload().orElseThrow());
         assertEquals(new Payload.Text("spectator (hardcore_death)"), Recorded.events(Action.GAMEMODE_CHANGE).get(1)
                 .payload().orElseThrow());
-    }
 
-    @Test
-    public void aCancelledChangeOrADisabledCategoryRecordsNothing() {
         PlayerGameModeChangeEvent cancelled = new PlayerGameModeChangeEvent(player, GameMode.CREATIVE,
                 PlayerGameModeChangeEvent.Cause.PLUGIN, null);
         cancelled.setCancelled(true);
@@ -58,8 +53,7 @@ public class GameModeListenerTest {
         TestPlugins.writeConfig(plugin, "logging:\n  gamemodes: false\n");
         TestPlugins.reload();
         change(GameMode.CREATIVE, PlayerGameModeChangeEvent.Cause.COMMAND);
-
-        assertTrue(Recorded.events(Action.GAMEMODE_CHANGE).isEmpty());
+        assertEquals(2, Recorded.events(Action.GAMEMODE_CHANGE).size(), "a cancelled change or gamemodes off");
     }
 
     private void change(GameMode mode, PlayerGameModeChangeEvent.Cause cause) {

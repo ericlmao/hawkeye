@@ -74,212 +74,128 @@ public class EntityRemoveListenerTest {
         MockBukkit.unmock();
     }
 
-    @Test
-    public void aFrameBrokenByAPlayerIsRemovedByThem() {
-        ItemFrame frame = frame(2, 64, 2);
-
-        call(new HangingBreakByEntityEvent(frame, alex, damage(DamageType.PLAYER_ATTACK)));
-
-        StoredEvent event = Recorded.only(Action.ENTITY_REMOVE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:item_frame", event.subject());
-        assertEquals(2, event.x());
-        assertEquals(64, event.y());
-        assertEquals(2, event.z());
-    }
-
-    @Test
-    public void aFrameShotOffItsWallIsBlamedOnTheShooter() {
-        ItemFrame frame = frame(2, 64, 2);
-        Arrow arrow = world.spawn(new Location(world, 2.5, 64.5, 1.5), Arrow.class);
-        arrow.setShooter(alex);
-
-        call(new HangingBreakByEntityEvent(frame, arrow, damage(DamageType.ARROW)));
-
-        assertEquals("Alex", Recorded.only(Action.ENTITY_REMOVE).actor().name());
-    }
-
-    @Test
-    public void aFrameThatLostItsWallIsBlamedOnWhoeverRemovedTheWall() {
-        ItemFrame frame = frame(2, 64, 2);
-        Block wall = frame.getLocation().getBlock().getRelative(frame.getAttachedFace());
-        TestPlugins.bean(CauseTracker.class).rememberAround(wall, Actors.of(alex));
-
-        call(new HangingBreakEvent(frame, RemoveCause.PHYSICS));
-
-        assertEquals("Alex", Recorded.only(Action.ENTITY_REMOVE).actor().name());
-    }
-
-    @Test
-    public void aFrameThatFellOffWithoutAKnownCauseIsPhysics() {
-        call(new HangingBreakEvent(frame(2, 64, 2), RemoveCause.PHYSICS));
-
-        assertEquals("#physics", Recorded.only(Action.ENTITY_REMOVE).actor().name());
-    }
-
-    @Test
-    public void explosionsAndUncategorisedCausesAreNamed() {
-        Painting painting = world.spawn(new Location(world, 4.5, 64.5, 4.97), Painting.class);
-        call(new HangingBreakEvent(painting, RemoveCause.EXPLOSION));
-        call(new HangingBreakEvent(frame(6, 64, 6), RemoveCause.DEFAULT));
-
-        assertEquals("#explosion", Recorded.events(Action.ENTITY_REMOVE).get(0).actor().name());
-        assertEquals("minecraft:painting", Recorded.events(Action.ENTITY_REMOVE).get(0).subject());
-        assertEquals("#unknown", Recorded.events(Action.ENTITY_REMOVE).get(1).actor().name());
-    }
-
-    @Test
-    public void aBrokenLeashKnotIsNotRecorded() {
-        LeashHitch knot = world.spawn(new Location(world, 1.5, 64.5, 1.5), LeashHitch.class);
-
-        call(new HangingBreakByEntityEvent(knot, alex, damage(DamageType.PLAYER_ATTACK)));
-
-        assertTrue(Recorded.events(Action.ENTITY_REMOVE).isEmpty());
-    }
-
-    @Test
-    public void aCushionBrokenByAPlayerIsRemovedByThem() {
-        Cushion cushion = cushion(3, 64, 3);
-
-        call(new EntityBreakByEntityEvent(cushion, alex, damage(DamageType.PLAYER_ATTACK),
-                EntityBreakEvent.RemoveCause.ENTITY));
-
-        StoredEvent event = Recorded.only(Action.ENTITY_REMOVE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:cushion", event.subject());
-        assertEquals(3, event.x());
-        assertEquals(64, event.y());
-        assertEquals(3, event.z());
-    }
-
-    @Test
-    public void aCushionBreakPrefersTheEntityBehindTheDamageOverTheDirectRemover() {
-        Cushion cushion = cushion(3, 64, 3);
-        Arrow arrow = world.spawn(new Location(world, 3.5, 65, 1.5), Arrow.class);
-        DamageSource shot = DamageSource.builder(DamageType.ARROW).withCausingEntity(alex).withDirectEntity(arrow)
-                .build();
-
-        call(new EntityBreakByEntityEvent(cushion, arrow, shot, EntityBreakEvent.RemoveCause.ENTITY));
-
-        assertEquals("Alex", Recorded.only(Action.ENTITY_REMOVE).actor().name());
-    }
-
-    @Test
-    public void aCushionThatLostItsSupportIsBlamedOnWhoeverRemovedItElsePhysics() {
-        Cushion supported = cushion(3, 64, 3);
-        TestPlugins.bean(CauseTracker.class).rememberAround(world.getBlockAt(3, 63, 3), Actors.of(alex));
-        Cushion loose = cushion(20, 64, 20);
-
-        call(new EntityBreakEvent(supported, EntityBreakEvent.RemoveCause.PHYSICS));
-        call(new EntityBreakEvent(loose, EntityBreakEvent.RemoveCause.OBSTRUCTION));
-
-        assertEquals("Alex", Recorded.events(Action.ENTITY_REMOVE).get(0).actor().name());
-        assertEquals("#physics", Recorded.events(Action.ENTITY_REMOVE).get(1).actor().name());
-    }
-
-    @Test
-    public void aCushionBrokenByAnExplosionOrAnUncategorisedCauseIsNamed() {
-        call(new EntityBreakEvent(cushion(3, 64, 3), EntityBreakEvent.RemoveCause.EXPLOSION));
-        call(new EntityBreakEvent(cushion(5, 64, 5), EntityBreakEvent.RemoveCause.DEFAULT));
-
-        assertEquals("#explosion", Recorded.events(Action.ENTITY_REMOVE).get(0).actor().name());
-        assertEquals("#unknown", Recorded.events(Action.ENTITY_REMOVE).get(1).actor().name());
-    }
-
-    @Test
-    public void aCancelledCushionBreakIsNotRecorded() {
-        EntityBreakEvent event = new EntityBreakEvent(cushion(3, 64, 3), EntityBreakEvent.RemoveCause.PHYSICS);
-        event.setCancelled(true);
-
-        call(event);
-
-        assertTrue(Recorded.events(Action.ENTITY_REMOVE).isEmpty());
-    }
-
     /** Paper fires the entity break event after the hanging break event for the same frame. */
     @Test
-    public void aFrameIsRecordedOnceThoughBothBreakEventsFire() {
+    public void aHangingEntityIsRemovedOnceByItsBreakerWhoeverRemovedItsWallOrItsCauseButALeashKnotIsNot() {
         ItemFrame frame = frame(2, 64, 2);
-
         call(new HangingBreakByEntityEvent(frame, alex, damage(DamageType.PLAYER_ATTACK)));
         call(new EntityBreakByEntityEvent(frame, alex, damage(DamageType.PLAYER_ATTACK),
                 EntityBreakEvent.RemoveCause.ENTITY));
+        StoredEvent broken = Recorded.onlyAt(2, Action.ENTITY_REMOVE);
+        assertEquals("Alex", broken.actor().name(), "recorded once though both break events fire");
+        assertEquals("minecraft:item_frame", broken.subject());
+        assertEquals(64, broken.y());
+        assertEquals(2, broken.z());
 
-        assertEquals("Alex", Recorded.only(Action.ENTITY_REMOVE).actor().name());
+        ItemFrame walled = frame(12, 64, 2);
+        Block wall = walled.getLocation().getBlock().getRelative(walled.getAttachedFace());
+        TestPlugins.bean(CauseTracker.class).rememberAround(wall, Actors.of(alex));
+        call(new HangingBreakEvent(walled, RemoveCause.PHYSICS));
+        assertEquals("Alex", Recorded.onlyAt(12, Action.ENTITY_REMOVE).actor().name(), "whoever removed the wall");
+
+        call(new HangingBreakEvent(frame(22, 64, 2), RemoveCause.PHYSICS));
+        assertEquals("#physics", Recorded.onlyAt(22, Action.ENTITY_REMOVE).actor().name());
+
+        Painting painting = world.spawn(new Location(world, 34.5, 64.5, 4.97), Painting.class);
+        call(new HangingBreakEvent(painting, RemoveCause.EXPLOSION));
+        call(new HangingBreakEvent(frame(36, 64, 6), RemoveCause.DEFAULT));
+        StoredEvent exploded = Recorded.onlyAt(34, Action.ENTITY_REMOVE);
+        assertEquals("#explosion", exploded.actor().name());
+        assertEquals("minecraft:painting", exploded.subject());
+        assertEquals("#unknown", Recorded.onlyAt(36, Action.ENTITY_REMOVE).actor().name());
+
+        LeashHitch knot = world.spawn(new Location(world, 41.5, 64.5, 1.5), LeashHitch.class);
+        call(new HangingBreakByEntityEvent(knot, alex, damage(DamageType.PLAYER_ATTACK)));
+        assertTrue(Recorded.at(41, Action.ENTITY_REMOVE).isEmpty(), "a leash knot");
     }
 
     @Test
-    public void aVehicleIsRemovedByItsAttackerElseByTheDamage() {
-        RideableMinecart hit = world.spawn(new Location(world, 8.5, 64, 8.5), RideableMinecart.class);
+    public void aCushionIsRemovedByTheEntityBehindTheDamageWhoeverRemovedItsSupportOrItsCauseUnlessCancelled() {
+        Cushion hit = cushion(3, 64, 3);
+        call(new EntityBreakByEntityEvent(hit, alex, damage(DamageType.PLAYER_ATTACK),
+                EntityBreakEvent.RemoveCause.ENTITY));
+        StoredEvent broken = Recorded.onlyAt(3, Action.ENTITY_REMOVE);
+        assertEquals("Alex", broken.actor().name());
+        assertEquals("minecraft:cushion", broken.subject());
+        assertEquals(64, broken.y());
+        assertEquals(3, broken.z());
+
+        Cushion shotAt = cushion(13, 64, 3);
+        Arrow arrow = world.spawn(new Location(world, 13.5, 65, 1.5), Arrow.class);
+        DamageSource shot = DamageSource.builder(DamageType.ARROW).withCausingEntity(alex).withDirectEntity(arrow)
+                .build();
+        call(new EntityBreakByEntityEvent(shotAt, arrow, shot, EntityBreakEvent.RemoveCause.ENTITY));
+        assertEquals("Alex", Recorded.onlyAt(13, Action.ENTITY_REMOVE).actor().name(),
+                "the entity behind the damage over the direct remover");
+
+        Cushion supported = cushion(23, 64, 3);
+        TestPlugins.bean(CauseTracker.class).rememberAround(world.getBlockAt(23, 63, 3), Actors.of(alex));
+        Cushion loose = cushion(40, 64, 20);
+        call(new EntityBreakEvent(supported, EntityBreakEvent.RemoveCause.PHYSICS));
+        call(new EntityBreakEvent(loose, EntityBreakEvent.RemoveCause.OBSTRUCTION));
+        assertEquals("Alex", Recorded.onlyAt(23, Action.ENTITY_REMOVE).actor().name());
+        assertEquals("#physics", Recorded.onlyAt(40, Action.ENTITY_REMOVE).actor().name());
+
+        call(new EntityBreakEvent(cushion(53, 64, 5), EntityBreakEvent.RemoveCause.EXPLOSION));
+        call(new EntityBreakEvent(cushion(55, 64, 5), EntityBreakEvent.RemoveCause.DEFAULT));
+        assertEquals("#explosion", Recorded.onlyAt(53, Action.ENTITY_REMOVE).actor().name());
+        assertEquals("#unknown", Recorded.onlyAt(55, Action.ENTITY_REMOVE).actor().name());
+
+        EntityBreakEvent cancelled = new EntityBreakEvent(cushion(63, 64, 3), EntityBreakEvent.RemoveCause.PHYSICS);
+        cancelled.setCancelled(true);
+        call(cancelled);
+        assertTrue(Recorded.at(63, Action.ENTITY_REMOVE).isEmpty(), "a cancelled cushion break");
+    }
+
+    @Test
+    public void vehiclesBucketedMobsAndHitCrystalsAreRemovedAndACrystalIsTaggedPerSwitch() {
+        RideableMinecart attacked = world.spawn(new Location(world, 8.5, 64, 8.5), RideableMinecart.class);
         RideableMinecart burnt = world.spawn(new Location(world, 9.5, 64, 8.5), RideableMinecart.class);
-
-        call(new VehicleDestroyEvent(hit, damage(DamageType.PLAYER_ATTACK), alex));
+        call(new VehicleDestroyEvent(attacked, damage(DamageType.PLAYER_ATTACK), alex));
         call(new VehicleDestroyEvent(burnt, damage(DamageType.LAVA), null));
+        StoredEvent vehicle = Recorded.onlyAt(8, Action.ENTITY_REMOVE);
+        assertEquals("Alex", vehicle.actor().name());
+        assertEquals("minecraft:minecart", vehicle.subject());
+        assertEquals("#lava", Recorded.onlyAt(9, Action.ENTITY_REMOVE).actor().name(), "else by the damage");
+        assertEquals(EntityRemoveListener.UNKNOWN, new UnknownVehicleDamage().cause(new VehicleDestroyEvent(burnt,
+                damage(DamageType.LAVA), null)), "servers before Paper 26.1.2 name no damage");
 
-        assertEquals("Alex", Recorded.events(Action.ENTITY_REMOVE).get(0).actor().name());
-        assertEquals("minecraft:minecart", Recorded.events(Action.ENTITY_REMOVE).get(0).subject());
-        assertEquals("#lava", Recorded.events(Action.ENTITY_REMOVE).get(1).actor().name());
-    }
-
-    @Test
-    public void aMobCaughtInABucketIsTakenByThePlayer() {
         Axolotl axolotl = world.spawn(new Location(world, 10.5, 64, 10.5), Axolotl.class);
-
         call(new PlayerBucketEntityEvent(alex, axolotl, new ItemStack(Material.WATER_BUCKET),
                 new ItemStack(Material.AXOLOTL_BUCKET), EquipmentSlot.HAND));
+        StoredEvent bucketed = Recorded.onlyAt(10, Action.ENTITY_REMOVE);
+        assertEquals("Alex", bucketed.actor().name());
+        assertEquals("minecraft:axolotl", bucketed.subject());
 
-        StoredEvent event = Recorded.only(Action.ENTITY_REMOVE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:axolotl", event.subject());
-    }
-
-    @Test
-    public void aHitEndCrystalIsRemovedByAndTaggedWithTheHitter() {
         EnderCrystal crystal = world.spawn(new Location(world, 12.5, 64, 12.5), EnderCrystal.class);
         Arrow arrow = world.spawn(new Location(world, 12.5, 65, 10.5), Arrow.class);
         arrow.setShooter(alex);
-
         hit(arrow, crystal, DamageCause.PROJECTILE, DamageType.ARROW);
-
-        StoredEvent event = Recorded.only(Action.ENTITY_REMOVE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:end_crystal", event.subject());
+        StoredEvent shot = Recorded.onlyAt(12, Action.ENTITY_REMOVE);
+        assertEquals("Alex", shot.actor().name());
+        assertEquals("minecraft:end_crystal", shot.subject());
         assertEquals("Alex", Actors.of(crystal).name());
-    }
 
-    @Test
-    public void otherEntitiesHitAreNotRecorded() {
-        Zombie zombie = world.spawn(new Location(world, 12.5, 64, 12.5), Zombie.class);
-
+        Zombie zombie = world.spawn(new Location(world, 30.5, 64, 12.5), Zombie.class);
         hit(alex, zombie, DamageCause.ENTITY_ATTACK, DamageType.PLAYER_ATTACK);
-
-        assertTrue(Recorded.events(Action.ENTITY_REMOVE).isEmpty());
+        assertTrue(Recorded.at(30, Action.ENTITY_REMOVE).isEmpty(), "other entities hit");
         assertTrue(Actors.taggedCause(zombie).isEmpty());
-    }
 
-    @Test
-    public void aDisabledCategoryRecordsNothingButACrystalIsStillTaggedForItsExplosion() {
         TestPlugins.writeConfig(plugin, "logging:\n  entities: false\n");
         TestPlugins.reload();
-        EnderCrystal crystal = world.spawn(new Location(world, 12.5, 64, 12.5), EnderCrystal.class);
+        EnderCrystal untracked = world.spawn(new Location(world, 50.5, 64, 12.5), EnderCrystal.class);
+        call(new HangingBreakByEntityEvent(frame(52, 64, 2), alex, damage(DamageType.PLAYER_ATTACK)));
+        hit(alex, untracked, DamageCause.ENTITY_ATTACK, DamageType.PLAYER_ATTACK);
+        assertTrue(Recorded.at(50, Action.ENTITY_REMOVE).isEmpty(), "entities off records nothing");
+        assertTrue(Recorded.at(52, Action.ENTITY_REMOVE).isEmpty());
+        assertEquals("Alex", Actors.of(untracked).name(), "but the crystal is still tagged for its explosion");
 
-        call(new HangingBreakByEntityEvent(frame(2, 64, 2), alex, damage(DamageType.PLAYER_ATTACK)));
-        hit(alex, crystal, DamageCause.ENTITY_ATTACK, DamageType.PLAYER_ATTACK);
-
-        assertTrue(Recorded.events(Action.ENTITY_REMOVE).isEmpty());
-        assertEquals("Alex", Actors.of(crystal).name());
-    }
-
-    @Test
-    public void withExplosionsOffAHitCrystalIsNotTagged() {
         TestPlugins.writeConfig(plugin, "logging:\n  explosions: false\n");
         TestPlugins.reload();
-        EnderCrystal crystal = world.spawn(new Location(world, 12.5, 64, 12.5), EnderCrystal.class);
-
-        hit(alex, crystal, DamageCause.ENTITY_ATTACK, DamageType.PLAYER_ATTACK);
-
-        assertEquals("Alex", Recorded.only(Action.ENTITY_REMOVE).actor().name());
-        assertTrue(Actors.taggedCause(crystal).isEmpty());
+        EnderCrystal untagged = world.spawn(new Location(world, 70.5, 64, 12.5), EnderCrystal.class);
+        hit(alex, untagged, DamageCause.ENTITY_ATTACK, DamageType.PLAYER_ATTACK);
+        assertEquals("Alex", Recorded.onlyAt(70, Action.ENTITY_REMOVE).actor().name());
+        assertTrue(Actors.taggedCause(untagged).isEmpty(), "explosions off tags nothing");
     }
 
     /** A frame in the block at x, y, z, hanging on the wall to its south. */

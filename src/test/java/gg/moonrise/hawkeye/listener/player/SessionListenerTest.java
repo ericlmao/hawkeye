@@ -36,41 +36,38 @@ public class SessionListenerTest {
     }
 
     @Test
-    public void aJoinAndAQuitAreRecorded() {
-        PlayerMock player = server.addPlayer("Alex");
-        player.disconnect();
+    public void aJoinAndAQuitAreRecordedAndAKickedPlayersQuitCarriesTheReasonOnOneLine() {
+        PlayerMock alex = server.addPlayer("Alex");
+        alex.disconnect();
+        List<StoredEvent> alexs = Recorded.events(Action.JOIN, Action.QUIT);
+        assertEquals(List.of(Action.JOIN, Action.QUIT), alexs.stream().map(StoredEvent::action).toList());
+        assertEquals("Alex", alexs.getFirst().actor().name());
+        assertTrue(alexs.get(1).payload().isEmpty());
 
-        List<StoredEvent> events = Recorded.events(Action.JOIN, Action.QUIT);
-        assertEquals(List.of(Action.JOIN, Action.QUIT), events.stream().map(StoredEvent::action).toList());
-        assertEquals("Alex", events.getFirst().actor().name());
-        assertTrue(events.get(1).payload().isEmpty());
-    }
-
-    @Test
-    public void aKickedPlayersQuitCarriesTheReasonOnOneLine() {
-        PlayerMock player = server.addPlayer("Alex");
+        PlayerMock steve = server.addPlayer("Steve");
         // Paper fires the kick, then the quit; MockBukkit's PlayerMock#kick fires no quit, so both are sent here.
-        server.getPluginManager().callEvent(new PlayerKickEvent(player, Component.text("Flying is not enabled",
+        server.getPluginManager().callEvent(new PlayerKickEvent(steve, Component.text("Flying is not enabled",
                 NamedTextColor.RED).append(Component.newline()).append(Component.text("on this server")),
-                Component.text("Alex left"), PlayerKickEvent.Cause.FLYING_PLAYER));
+                Component.text("Steve left"), PlayerKickEvent.Cause.FLYING_PLAYER));
         assertEquals(1, TestPlugins.bean(SessionListener.class).pendingKicks());
-        player.disconnect();
-
-        StoredEvent quit = Recorded.only(Action.QUIT);
-        assertEquals("Alex", quit.actor().name());
-        assertEquals(new Payload.Text("kicked: Flying is not enabled on this server"), quit.payload().orElseThrow());
+        steve.disconnect();
+        StoredEvent kicked = quitOf("Steve");
+        assertEquals(new Payload.Text("kicked: Flying is not enabled on this server"), kicked.payload().orElseThrow());
         assertEquals(0, TestPlugins.bean(SessionListener.class).pendingKicks());
-    }
 
-    @Test
-    public void aCancelledKickLeavesTheNextQuitPlain() {
-        PlayerMock player = server.addPlayer("Alex");
-        PlayerKickEvent kick = new PlayerKickEvent(player, Component.text("AFK"), Component.text("Alex left"),
+        PlayerMock carl = server.addPlayer("Carl");
+        PlayerKickEvent kick = new PlayerKickEvent(carl, Component.text("AFK"), Component.text("Carl left"),
                 PlayerKickEvent.Cause.IDLING);
         kick.setCancelled(true);
         server.getPluginManager().callEvent(kick);
-        player.disconnect();
+        carl.disconnect();
+        assertTrue(quitOf("Carl").payload().isEmpty(), "a cancelled kick leaves the next quit plain");
+    }
 
-        assertTrue(Recorded.only(Action.QUIT).payload().isEmpty());
+    private StoredEvent quitOf(String name) {
+        List<StoredEvent> quits = Recorded.events(Action.QUIT).stream()
+                .filter(event -> event.actor().name().equals(name)).toList();
+        assertEquals(1, quits.size(), quits.toString());
+        return quits.getFirst();
     }
 }

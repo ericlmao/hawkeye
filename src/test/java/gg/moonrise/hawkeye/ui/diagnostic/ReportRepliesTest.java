@@ -48,6 +48,6 @@ public class ReportRepliesTest {
             assertTrue(line.startsWith("Could not tell Admin on join about the error and crash files waiting for "
                     + "review: IOException: the errors folder cannot be listed"), line);
         }
-        assertTrue(AwaitReplies.during(server, player, 500).isEmpty());
+        assertTrue(AwaitReplies.quiet(server, player).isEmpty());
     }
 }

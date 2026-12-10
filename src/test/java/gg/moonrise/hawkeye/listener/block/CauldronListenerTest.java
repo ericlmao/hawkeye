@@ -43,40 +43,31 @@ public class CauldronListenerTest {
     }
 
     @Test
-    public void aPlayerFillingACauldronIsAChangeByThePlayer() {
-        Block cauldron = world.getBlockAt(0, 64, 0);
-        cauldron.setType(Material.CAULDRON);
-        change(cauldron, player, CauldronLevelChangeEvent.ChangeReason.BUCKET_EMPTY, 3);
+    public void aPlayerFillIsTheirsEvaporationIsNatureFollowingTheNaturalSwitchAndNoChangeIsNothing() {
+        Block filled = world.getBlockAt(0, 64, 0);
+        filled.setType(Material.CAULDRON);
+        change(filled, player, CauldronLevelChangeEvent.ChangeReason.BUCKET_EMPTY, 3);
+        StoredEvent fill = Recorded.onlyAt(0, Action.BLOCK_CHANGE);
+        assertEquals("Alex", fill.actor().name());
+        assertEquals("minecraft:cauldron", fill.secondary());
+        assertTrue(fill.subject().startsWith("minecraft:water_cauldron"), fill.subject());
 
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
-        assertEquals("Alex", event.actor().name());
-        assertEquals("minecraft:cauldron", event.secondary());
-        assertTrue(event.subject().startsWith("minecraft:water_cauldron"), event.subject());
-    }
+        Block unchanged = world.getBlockAt(20, 64, 0);
+        unchanged.setBlockData(waterCauldron(3));
+        change(unchanged, player, CauldronLevelChangeEvent.ChangeReason.BUCKET_EMPTY, 3);
+        assertTrue(Recorded.at(20, Action.BLOCK_CHANGE).isEmpty(), "an unchanged cauldron");
 
-    @Test
-    public void evaporationIsNatureAndFollowsTheNaturalSwitch() {
-        Block cauldron = world.getBlockAt(0, 64, 0);
+        Block cauldron = world.getBlockAt(10, 64, 0);
         cauldron.setBlockData(waterCauldron(2));
         change(cauldron, null, CauldronLevelChangeEvent.ChangeReason.EVAPORATE, 1);
-
-        StoredEvent event = Recorded.only(Action.BLOCK_CHANGE);
+        StoredEvent event = Recorded.onlyAt(10, Action.BLOCK_CHANGE);
         assertEquals("#nature", event.actor().name());
         assertEquals(waterCauldron(1).getAsString(), event.subject());
 
         TestPlugins.writeConfig(plugin, "logging:\n  natural: false\n");
         TestPlugins.reload();
         change(cauldron, null, CauldronLevelChangeEvent.ChangeReason.EVAPORATE, 1);
-        assertEquals(1, Recorded.events(Action.BLOCK_CHANGE).size());
-    }
-
-    @Test
-    public void anUnchangedCauldronIsNotRecorded() {
-        Block cauldron = world.getBlockAt(0, 64, 0);
-        cauldron.setBlockData(waterCauldron(3));
-        change(cauldron, player, CauldronLevelChangeEvent.ChangeReason.BUCKET_EMPTY, 3);
-
-        assertTrue(Recorded.events(Action.BLOCK_CHANGE).isEmpty());
+        assertEquals(1, Recorded.at(10, Action.BLOCK_CHANGE).size());
     }
 
     private void change(Block cauldron, Entity entity, CauldronLevelChangeEvent.ChangeReason reason, int level) {

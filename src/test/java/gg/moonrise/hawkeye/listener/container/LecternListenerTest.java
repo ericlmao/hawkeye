@@ -44,10 +44,9 @@ public class LecternListenerTest {
     }
 
     @Test
-    public void aBookPutOnALecternIsADepositAtTheLectern() {
+    public void aBookPutOnALecternIsADepositAndOneTakenAWithdrawalUnlessCancelled() {
         server.getPluginManager().callEvent(new PlayerInsertLecternBookEvent(player, block,
                 new ItemStack(Material.WRITTEN_BOOK)));
-
         StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
         assertEquals("Alex", deposit.actor().name());
         assertEquals("minecraft:written_book", deposit.subject());
@@ -55,28 +54,19 @@ public class LecternListenerTest {
         assertEquals(-2, deposit.x());
         assertEquals(70, deposit.y());
         assertEquals(9, deposit.z());
-    }
 
-    @Test
-    public void aBookTakenFromALecternIsAWithdrawal() {
         Lectern lectern = (Lectern) block.getState();
         lectern.getInventory().setItem(0, new ItemStack(Material.WRITABLE_BOOK));
-        server.getPluginManager().callEvent(new PlayerTakeLecternBookEvent(player, (LecternInventory) lectern.getInventory(), lectern));
-
+        PlayerTakeLecternBookEvent cancelled = new PlayerTakeLecternBookEvent(player,
+                (LecternInventory) lectern.getInventory(), lectern);
+        cancelled.setCancelled(true);
+        server.getPluginManager().callEvent(cancelled);
+        assertTrue(Recorded.events(Action.CONTAINER_WITHDRAW).isEmpty(), "a cancelled take");
+        server.getPluginManager().callEvent(new PlayerTakeLecternBookEvent(player,
+                (LecternInventory) lectern.getInventory(), lectern));
         StoredEvent withdrawal = Recorded.only(Action.CONTAINER_WITHDRAW);
         assertEquals("minecraft:writable_book", withdrawal.subject());
         assertEquals(1, withdrawal.amount());
         assertEquals(-2, withdrawal.x());
-    }
-
-    @Test
-    public void aCancelledTakeIsNotRecorded() {
-        Lectern lectern = (Lectern) block.getState();
-        lectern.getInventory().setItem(0, new ItemStack(Material.WRITABLE_BOOK));
-        PlayerTakeLecternBookEvent take = new PlayerTakeLecternBookEvent(player, (LecternInventory) lectern.getInventory(), lectern);
-        take.setCancelled(true);
-        server.getPluginManager().callEvent(take);
-
-        assertTrue(Recorded.events(Action.CONTAINER_WITHDRAW).isEmpty());
     }
 }

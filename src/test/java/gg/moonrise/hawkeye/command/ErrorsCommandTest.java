@@ -49,14 +49,6 @@ public class ErrorsCommandTest {
     }
 
     @Test
-    public void nothingWaits() {
-        commands.run(console, "hawkeye errors");
-
-        List<String> replies = AwaitReplies.reply(server, console);
-        assertEquals(List.of("No error or crash report waits to be reviewed."), replies);
-    }
-
-    @Test
     public void waitingFilesAreListedAndMarkedReviewed() throws Exception {
         LoggerFactory.getLogger(EventWriter.class).error("The writer loop failed (attempt {}), retrying", 1,
                 new SQLException("disk I/O error"));

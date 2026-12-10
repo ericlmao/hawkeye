@@ -42,38 +42,31 @@ public class IgnitionListenerTest {
     }
 
     @Test
-    public void aCreeperLitWithFlintAndSteelCountsForThePlayer() {
-        ignite(Material.FLINT_AND_STEEL, EquipmentSlot.HAND);
-
+    public void aCreeperLitWithAnIgniterInEitherHandCountsForThePlayerWhileExplosionsAreRecorded() {
+        ignite(creeper, Material.FLINT_AND_STEEL, EquipmentSlot.HAND);
         assertEquals("Alex", Actors.of(creeper).name());
-    }
 
-    @Test
-    public void aFireChargeInTheOffHandCountsToo() {
-        ignite(Material.FIRE_CHARGE, EquipmentSlot.OFF_HAND);
+        Creeper offHand = spawnCreeper(13.5);
+        ignite(offHand, Material.FIRE_CHARGE, EquipmentSlot.OFF_HAND);
+        assertEquals(Actors.of(alex), Actors.taggedCause(offHand).orElseThrow(), "a fire charge in the off hand");
 
-        assertEquals(Actors.of(alex), Actors.taggedCause(creeper).orElseThrow());
-    }
+        Creeper poked = spawnCreeper(23.5);
+        ignite(poked, Material.STICK, EquipmentSlot.HAND);
+        assertEquals("#creeper", Actors.of(poked).name(), "any other item leaves the creeper its own cause");
 
-    @Test
-    public void anyOtherItemLeavesTheCreeperItsOwnCause() {
-        ignite(Material.STICK, EquipmentSlot.HAND);
-
-        assertEquals("#creeper", Actors.of(creeper).name());
-    }
-
-    @Test
-    public void withExplosionsOffNothingIsTagged() {
         TestPlugins.writeConfig(plugin, "logging:\n  explosions: false\n");
         TestPlugins.reload();
-
-        ignite(Material.FLINT_AND_STEEL, EquipmentSlot.HAND);
-
-        assertTrue(Actors.taggedCause(creeper).isEmpty());
+        Creeper untagged = spawnCreeper(33.5);
+        ignite(untagged, Material.FLINT_AND_STEEL, EquipmentSlot.HAND);
+        assertTrue(Actors.taggedCause(untagged).isEmpty(), "explosions off tags nothing");
     }
 
-    private void ignite(Material item, EquipmentSlot hand) {
+    private Creeper spawnCreeper(double x) {
+        return creeper.getWorld().spawn(new Location(creeper.getWorld(), x, 64, 3.5), Creeper.class);
+    }
+
+    private void ignite(Creeper target, Material item, EquipmentSlot hand) {
         alex.getInventory().setItem(hand, new ItemStack(item));
-        server.getPluginManager().callEvent(new PlayerInteractEntityEvent(alex, creeper, hand));
+        server.getPluginManager().callEvent(new PlayerInteractEntityEvent(alex, target, hand));
     }
 }

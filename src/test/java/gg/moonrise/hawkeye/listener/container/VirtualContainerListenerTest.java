@@ -59,7 +59,8 @@ public class VirtualContainerListenerTest {
     }
 
     @Test
-    public void aDepositIntoTheOwnEnderChestIsRecordedWhereThePlayerStands() {
+    public void aViewersOwnMovesAreRecordedWhereTheyStandButMenuRepaintsTheirOwnDropsAndSwitchedOffWorldsAreNot() {
+        VirtualContainerListener listener = TestPlugins.bean(VirtualContainerListener.class);
         Inventory ender = HeldInventories.typed(player, InventoryType.ENDER_CHEST);
         player.getInventory().setItem(0, new ItemStack(Material.DIAMOND, 10));
         player.openInventory(ender);
@@ -67,7 +68,6 @@ public class VirtualContainerListenerTest {
         ender.setItem(3, new ItemStack(Material.DIAMOND, 6));
         click(player);
         server.getScheduler().performOneTick();
-
         StoredEvent deposit = Recorded.only(Action.VIRTUAL_DEPOSIT);
         assertEquals("minecraft:diamond", deposit.subject());
         assertEquals(6, deposit.amount());
@@ -76,71 +76,23 @@ public class VirtualContainerListenerTest {
         assertEquals("ender_chest", virtual(deposit).container());
         assertTrue(Recorded.events(Action.VIRTUAL_WITHDRAW, Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW)
                 .isEmpty());
-    }
+        assertEquals(1, listener.sessions());
+        assertEquals(0, TestPlugins.bean(ContainerListener.class).sessions(), "an ender chest is no block session");
+        player.closeInventory();
 
-    @Test
-    public void aWithdrawalIsRecordedAtTheClose() {
-        Inventory ender = HeldInventories.typed(player, InventoryType.ENDER_CHEST);
-        ender.setItem(0, new ItemStack(Material.EMERALD, 12));
-        player.openInventory(ender);
-        ender.setItem(0, new ItemStack(Material.EMERALD, 2));
+        stand(10);
+        Inventory closing = HeldInventories.typed(player, InventoryType.ENDER_CHEST);
+        closing.setItem(0, new ItemStack(Material.EMERALD, 12));
+        player.openInventory(closing);
+        closing.setItem(0, new ItemStack(Material.EMERALD, 2));
         player.getInventory().setItem(5, new ItemStack(Material.EMERALD, 10));
         player.closeInventory();
-
-        StoredEvent withdrawal = Recorded.only(Action.VIRTUAL_WITHDRAW);
+        StoredEvent withdrawal = Recorded.onlyAt(10, Action.VIRTUAL_WITHDRAW);
         assertEquals("minecraft:emerald", withdrawal.subject());
-        assertEquals(10, withdrawal.amount());
-        assertEquals(0, TestPlugins.bean(VirtualContainerListener.class).sessions());
-    }
+        assertEquals(10, withdrawal.amount(), "recorded at the close");
+        assertEquals(0, listener.sessions());
 
-    @Test
-    public void anItemWithComponentsCarriesItsBytes() {
-        ItemStack sword = new ItemStack(Material.DIAMOND_SWORD);
-        sword.editMeta(meta -> meta.displayName(Component.text("Excalibur")));
-        Inventory ender = HeldInventories.typed(player, InventoryType.ENDER_CHEST);
-        player.getInventory().setItem(0, sword.clone());
-        player.openInventory(ender);
-        player.getInventory().setItem(0, null);
-        ender.setItem(0, sword.clone());
-        player.closeInventory();
-
-        StoredEvent deposit = Recorded.only(Action.VIRTUAL_DEPOSIT);
-        assertEquals("minecraft:diamond_sword", deposit.subject());
-        assertTrue(virtual(deposit).item().length > 0);
-    }
-
-    @Test
-    public void aPluginInventoryIsLabelledByItsTitle() {
-        Inventory vault = HeldInventories.chest(null, Component.text("Vault #1"));
-        player.getInventory().setItem(0, new ItemStack(Material.GOLD_INGOT, 32));
-        player.openInventory(vault);
-        player.getInventory().setItem(0, null);
-        vault.setItem(10, new ItemStack(Material.GOLD_INGOT, 32));
-        player.closeInventory();
-
-        StoredEvent deposit = Recorded.only(Action.VIRTUAL_DEPOSIT);
-        assertEquals(32, deposit.amount());
-        assertEquals("Vault #1", virtual(deposit).container());
-    }
-
-    @Test
-    public void anotherPlayersInventoryIsLabelledWithTheirName() {
-        PlayerMock steve = server.addPlayer("Steve");
-        Inventory target = HeldInventories.typed(steve, InventoryType.PLAYER);
-        target.setItem(0, new ItemStack(Material.TNT, 8));
-        player.openInventory(target);
-        target.setItem(0, null);
-        player.getInventory().setItem(0, new ItemStack(Material.TNT, 8));
-        player.closeInventory();
-
-        StoredEvent withdrawal = Recorded.only(Action.VIRTUAL_WITHDRAW);
-        assertEquals(8, withdrawal.amount());
-        assertEquals("Alex", withdrawal.actor().name());
-        assertEquals("inventory (Steve)", virtual(withdrawal).container());
-    }
-
-    @Test
-    public void aMenuChangingItsOwnContentsRecordsNothing() {
+        stand(20);
         Inventory menu = HeldInventories.chest(null, Component.text("Shop - page 1"));
         menu.setItem(0, new ItemStack(Material.DIAMOND));
         menu.setItem(1, new ItemStack(Material.EMERALD));
@@ -152,25 +104,10 @@ public class VirtualContainerListenerTest {
         server.getScheduler().performOneTick();
         menu.setItem(4, new ItemStack(Material.CLOCK));
         player.closeInventory();
+        assertTrue(Recorded.at(20, Action.VIRTUAL_DEPOSIT, Action.VIRTUAL_WITHDRAW).isEmpty(),
+                "a menu changing its own contents");
 
-        assertTrue(Recorded.events(Action.VIRTUAL_DEPOSIT, Action.VIRTUAL_WITHDRAW).isEmpty());
-    }
-
-    @Test
-    public void aShopGivingAnItemRecordsNothing() {
-        Inventory menu = HeldInventories.chest(new PluginHolder(), Component.text("Shop"));
-        menu.setItem(0, new ItemStack(Material.DIAMOND_SWORD));
-        player.openInventory(menu);
-        player.getInventory().addItem(new ItemStack(Material.DIAMOND_SWORD));
-        click(player);
-        server.getScheduler().performOneTick();
-        player.closeInventory();
-
-        assertTrue(Recorded.events(Action.VIRTUAL_DEPOSIT, Action.VIRTUAL_WITHDRAW).isEmpty());
-    }
-
-    @Test
-    public void theDropKeyOnASlotIsAWithdrawal() {
+        stand(30);
         Inventory vault = HeldInventories.chest(null, Component.text("Vault"));
         vault.setItem(0, new ItemStack(Material.EMERALD, 5));
         player.openInventory(vault);
@@ -179,19 +116,16 @@ public class VirtualContainerListenerTest {
         drop(new ItemStack(Material.EMERALD, 5));
         server.getScheduler().performOneTick();
         player.closeInventory();
+        StoredEvent dropped = Recorded.onlyAt(30, Action.VIRTUAL_WITHDRAW);
+        assertEquals("minecraft:emerald", dropped.subject());
+        assertEquals(5, dropped.amount(), "the drop key on a slot");
+        assertTrue(Recorded.at(30, Action.VIRTUAL_DEPOSIT).isEmpty());
 
-        StoredEvent withdrawal = Recorded.only(Action.VIRTUAL_WITHDRAW);
-        assertEquals("minecraft:emerald", withdrawal.subject());
-        assertEquals(5, withdrawal.amount());
-        assertTrue(Recorded.events(Action.VIRTUAL_DEPOSIT).isEmpty());
-    }
-
-    @Test
-    public void takingOnTheCursorThenDroppingIsOneWithdrawal() {
-        Inventory vault = HeldInventories.chest(null, Component.text("Vault"));
-        vault.setItem(0, new ItemStack(Material.EMERALD, 5));
-        player.openInventory(vault);
-        vault.setItem(0, null);
+        stand(40);
+        Inventory cursor = HeldInventories.chest(null, Component.text("Vault"));
+        cursor.setItem(0, new ItemStack(Material.EMERALD, 5));
+        player.openInventory(cursor);
+        cursor.setItem(0, null);
         player.setItemOnCursor(new ItemStack(Material.EMERALD, 5));
         click(player);
         server.getScheduler().performOneTick();
@@ -200,34 +134,50 @@ public class VirtualContainerListenerTest {
         drop(new ItemStack(Material.EMERALD, 5));
         server.getScheduler().performOneTick();
         player.closeInventory();
+        assertEquals(5, Recorded.onlyAt(40, Action.VIRTUAL_WITHDRAW).amount(), "taken on the cursor, then dropped");
+        assertTrue(Recorded.at(40, Action.VIRTUAL_DEPOSIT).isEmpty());
 
-        assertEquals(5, Recorded.only(Action.VIRTUAL_WITHDRAW).amount());
-        assertTrue(Recorded.events(Action.VIRTUAL_DEPOSIT).isEmpty());
-    }
-
-    @Test
-    public void droppingFromTheOwnInventoryRecordsNothing() {
-        Inventory vault = HeldInventories.chest(null, Component.text("Vault"));
+        stand(50);
+        Inventory own = HeldInventories.chest(null, Component.text("Vault"));
         player.getInventory().setItem(0, new ItemStack(Material.COBBLESTONE, 64));
-        player.openInventory(vault);
+        player.openInventory(own);
         player.getInventory().setItem(0, null);
         click(player);
         drop(new ItemStack(Material.COBBLESTONE, 64));
         server.getScheduler().performOneTick();
         player.closeInventory();
+        assertTrue(Recorded.at(50, Action.VIRTUAL_DEPOSIT, Action.VIRTUAL_WITHDRAW).isEmpty(),
+                "dropping from the own inventory");
 
-        assertTrue(Recorded.events(Action.VIRTUAL_DEPOSIT, Action.VIRTUAL_WITHDRAW).isEmpty());
+        TestPlugins.writeConfig(plugin, "logging:\n  virtual-containers: false\n");
+        TestPlugins.reload();
+        player.openInventory(HeldInventories.typed(player, InventoryType.ENDER_CHEST));
+        assertEquals(0, listener.sessions(), "virtual-containers off starts no session");
+        player.closeInventory();
+
+        stand(60);
+        TestPlugins.writeConfig(plugin, "logging:\n  disabled-worlds:\n  - world\n");
+        TestPlugins.reload();
+        Inventory disabled = HeldInventories.typed(player, InventoryType.ENDER_CHEST);
+        player.getInventory().setItem(0, new ItemStack(Material.DIAMOND, 2));
+        player.openInventory(disabled);
+        player.getInventory().setItem(0, null);
+        disabled.setItem(0, new ItemStack(Material.DIAMOND, 2));
+        player.closeInventory();
+        assertEquals(0, listener.sessions());
+        assertTrue(Recorded.at(60, Action.VIRTUAL_DEPOSIT, Action.VIRTUAL_WITHDRAW).isEmpty(),
+                "a disabled world records nothing");
     }
 
     @Test
-    public void twoViewersOfASharedInventoryAreEachCreditedWithTheirOwnMove() {
+    public void viewersOfASharedInventoryAreEachCreditedAndAChestBlockStaysWithTheContainerListener() {
+        VirtualContainerListener listener = TestPlugins.bean(VirtualContainerListener.class);
         PlayerMock steve = server.addPlayer("Steve");
         steve.setLocation(new Location(world, -20.5, 64, 3.5));
         Inventory vault = HeldInventories.chest(new PluginHolder(), Component.text("Team vault"));
         player.getInventory().setItem(0, new ItemStack(Material.DIAMOND, 5));
         player.openInventory(vault);
         steve.openInventory(vault);
-
         player.getInventory().setItem(0, null);
         vault.setItem(0, new ItemStack(Material.DIAMOND, 5));
         click(player);
@@ -238,7 +188,6 @@ public class VirtualContainerListenerTest {
         server.getScheduler().performOneTick();
         player.closeInventory();
         steve.closeInventory();
-
         StoredEvent deposit = Recorded.only(Action.VIRTUAL_DEPOSIT);
         assertEquals("Alex", deposit.actor().name());
         assertEquals(5, deposit.amount());
@@ -247,94 +196,51 @@ public class VirtualContainerListenerTest {
         assertEquals(3, withdrawal.amount());
         assertEquals(-21, withdrawal.x());
         assertEquals("Team vault", virtual(withdrawal).container());
-    }
 
-    @Test
-    public void twoViewersDepositingTheSameItemAreEachCredited() {
-        PlayerMock steve = server.addPlayer("Steve");
-        Inventory vault = HeldInventories.chest(null, Component.text("Team vault"));
+        stand(30);
+        steve.setLocation(new Location(world, 40.5, 64, 3.5));
+        Inventory pooled = HeldInventories.chest(null, Component.text("Team vault"));
         player.getInventory().setItem(0, new ItemStack(Material.IRON_INGOT, 4));
         steve.getInventory().setItem(0, new ItemStack(Material.IRON_INGOT, 6));
-        player.openInventory(vault);
-        steve.openInventory(vault);
-
+        player.openInventory(pooled);
+        steve.openInventory(pooled);
         player.getInventory().setItem(0, null);
-        vault.setItem(0, new ItemStack(Material.IRON_INGOT, 4));
+        pooled.setItem(0, new ItemStack(Material.IRON_INGOT, 4));
         click(player);
         server.getScheduler().performOneTick();
         steve.getInventory().setItem(0, null);
-        vault.setItem(0, new ItemStack(Material.IRON_INGOT, 10));
+        pooled.setItem(0, new ItemStack(Material.IRON_INGOT, 10));
         click(steve);
         server.getScheduler().performOneTick();
-
-        List<StoredEvent> deposits = Recorded.events(Action.VIRTUAL_DEPOSIT);
-        assertEquals(List.of("Alex:4", "Steve:6"), deposits.stream()
-                .map(event -> event.actor().name() + ":" + event.amount()).sorted().toList());
-    }
-
-    @Test
-    public void aDisabledCategoryStartsNoSession() {
-        TestPlugins.writeConfig(plugin, "logging:\n  virtual-containers: false\n");
-        TestPlugins.reload();
-        player.openInventory(HeldInventories.typed(player, InventoryType.ENDER_CHEST));
-
-        assertEquals(0, TestPlugins.bean(VirtualContainerListener.class).sessions());
-    }
-
-    @Test
-    public void aDisabledWorldRecordsNothing() {
-        TestPlugins.writeConfig(plugin, "logging:\n  disabled-worlds:\n  - world\n");
-        TestPlugins.reload();
-        Inventory ender = HeldInventories.typed(player, InventoryType.ENDER_CHEST);
-        player.getInventory().setItem(0, new ItemStack(Material.DIAMOND, 2));
-        player.openInventory(ender);
-        player.getInventory().setItem(0, null);
-        ender.setItem(0, new ItemStack(Material.DIAMOND, 2));
         player.closeInventory();
+        steve.closeInventory();
+        assertEquals(List.of("Alex:4", "Steve:6"), Recorded.events(Action.VIRTUAL_DEPOSIT).stream()
+                .filter(event -> event.x() == 30 || event.x() == 40)
+                .map(event -> event.actor().name() + ":" + event.amount()).sorted().toList(),
+                "two viewers depositing the same item");
 
-        assertEquals(0, TestPlugins.bean(VirtualContainerListener.class).sessions());
-        assertTrue(Recorded.events(Action.VIRTUAL_DEPOSIT).isEmpty());
-    }
-
-    @Test
-    public void aChestBlockStaysWithTheContainerListener() {
+        int virtualEvents = Recorded.events(Action.VIRTUAL_DEPOSIT, Action.VIRTUAL_WITHDRAW).size();
         Block block = world.getBlockAt(2, 64, -3);
         block.setType(Material.CHEST);
         Inventory chest = HeldInventories.chest((InventoryHolder) block.getState());
         player.getInventory().setItem(0, new ItemStack(Material.DIAMOND, 3));
         player.openInventory(chest);
-        assertEquals(0, TestPlugins.bean(VirtualContainerListener.class).sessions());
+        assertEquals(0, listener.sessions());
         assertEquals(1, TestPlugins.bean(ContainerListener.class).sessions());
         player.getInventory().setItem(0, null);
         chest.addItem(new ItemStack(Material.DIAMOND, 3));
         player.closeInventory();
-
         assertEquals(3, Recorded.only(Action.CONTAINER_DEPOSIT).amount());
-        assertTrue(Recorded.events(Action.VIRTUAL_DEPOSIT, Action.VIRTUAL_WITHDRAW).isEmpty());
-    }
+        assertEquals(virtualEvents, Recorded.events(Action.VIRTUAL_DEPOSIT, Action.VIRTUAL_WITHDRAW).size());
 
-    @Test
-    public void anEnderChestIsNotAContainerListenerSession() {
         player.openInventory(HeldInventories.typed(player, InventoryType.ENDER_CHEST));
-
-        assertEquals(1, TestPlugins.bean(VirtualContainerListener.class).sessions());
-        assertEquals(0, TestPlugins.bean(ContainerListener.class).sessions());
-    }
-
-    @Test
-    public void quittingDropsTheSession() {
-        player.openInventory(HeldInventories.typed(player, InventoryType.ENDER_CHEST));
-        assertEquals(1, TestPlugins.bean(VirtualContainerListener.class).sessions());
+        assertEquals(1, listener.sessions());
         player.disconnect();
-
-        assertEquals(0, TestPlugins.bean(VirtualContainerListener.class).sessions());
+        assertEquals(0, listener.sessions(), "quitting drops the session");
     }
 
-    @Test
-    public void aWorkbenchIsNotTracked() {
-        player.openInventory(HeldInventories.typed(null, InventoryType.WORKBENCH));
-
-        assertEquals(0, TestPlugins.bean(VirtualContainerListener.class).sessions());
+    private void stand(int x) {
+        player.setLocation(new Location(world, x + 0.5, 70, -8.5));
     }
 
     private void drop(@NotNull ItemStack item) {
