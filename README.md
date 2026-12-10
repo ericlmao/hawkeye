@@ -21,6 +21,7 @@ history, and logs that take megabytes instead of gigabytes.
 ## ► Contents
 
 - [Highlights](#highlights)
+- [Performance](#performance)
 - [Getting started](#getting-started)
 - [Commands](#commands)
 - [Parameters](#parameters)
@@ -61,6 +62,93 @@ history, and logs that take megabytes instead of gigabytes.
 The ratio depends on your history: that database was 35 minutes of mass edits, which packs best. On a real
 server's 1.4 billion events over 59 days, Hawkeye stores 1.085 bytes per event. Lookups, rollbacks and
 restores read the compressed data directly. How storage works is in [docs/architecture.md](docs/architecture.md).
+
+## ► Performance
+
+Every figure below comes from an opt-in benchmark in the test sources ([how to run them](#running-the-benchmarks)).
+**Before** is the build before the December 2026 performance work (commit `3104049`, after 26.4). Each figure is
+the median of three runs, alternating the two builds on the same shared host. A difference within about 20% is
+noise there.
+
+### ➥ On the server thread
+
+What capturing an event costs the tick (`CaptureBenchmark`).
+
+| Work | Before | Now |
+|---|---:|---:|
+| Breaking a block | 86.0 µs | **7.6 µs** |
+| An explosion, per block | 26.4 µs | **4.1 µs** |
+| A hopper move with 50 chests open (hoppers not logged) | 1,686 ns | **122 ns** |
+| A logged hopper move of an item with meta | 67.0 µs | **35.0 µs** |
+| Breaking a chest holding 27 items | 469 µs | **323 µs** |
+| Rolling back a block | 7.4 µs | **1.0 µs** |
+
+These run on MockBukkit, whose world is slower than Paper's, so the figures compare builds rather than giving
+Paper's own costs. The stored data is byte-for-byte the same on both builds.
+
+### ➥ Lookups and rollbacks
+
+| Work | Before | Now |
+|---|---:|---:|
+| An oldest-first page of 1,000 over every event | 414 ms | **44 ms** |
+| An oldest-first page of 1,000 block breaks | 125 ms | **43 ms** |
+| Planning a rollback of two hours of a server (111,658 events) | 2,967 ms | **1,098 ms** |
+| Planning a rollback of one player's 3,358 events | 210 ms | **109 ms** |
+| Packing 262,144 events into compressed segments | 9.7 s | **6.8 s** |
+| Reading a segment's shared columns | 12.6 ms | **5.7 ms** |
+
+Measured with `ArchiveReadBenchmark`, `RollbackPlanBenchmark` and `SegmentCodecBenchmark`. Small lookups, such as one
+block's history, take 10-40 ms, mostly SQL, and did not change.
+
+### ➥ Storage
+
+New archive segments use format 3. To compare the formats, real segments were decoded and packed again by each
+build (`SegmentRepackBenchmark`):
+
+| | Replay server, 5.2 M events | Item-heavy server, 1 M events |
+|---|---:|---:|
+| Bytes per event | 1.188 → **1.069** (−10%) | 15.08 → **12.94** (−14%) |
+| Reading every row | 2,372 → **2,233 ms** | 2,365 → **2,179 ms** |
+| Finding a busy block's events | 24 → **14 ms** | 8.0 → **7.7 ms** |
+| Finding one player's actions of one kind | 152 → **90 ms** | 65 → **36 ms** |
+
+Segments written in format 2 stay as they are and remain readable. A purge that rewrites one writes it in
+format 3.
+
+### ➥ Under load
+
+How the writer copes with a slow or missing database (`WriterOutageBenchmark`, `ArchiveLockBenchmark`, SQLite).
+
+| | Before | Now |
+|---|---:|---:|
+| Writer CPU while the database is unreachable | 909 ms/s | **0.5 ms/s** |
+| Write attempts while every insert fails | 14,233/s | **0.5/s** |
+| Longest event write while a purge rewrites the archive | 15.5 s | **0.5 s** |
+| Event writes failing with `SQLITE_BUSY` during that purge | 2-8 a run | **0** |
+| 99th percentile event write while the place index catches up | 4.4 s | **85 ms** |
+| Longest event write during four lookups at once | 3,990 ms | **247 ms** |
+
+### ➥ Running the benchmarks
+
+A normal build skips every benchmark. To run one, set its variable and name its class:
+
+```bash
+HAWKEYE_BENCH_CAPTURE=build/capture.txt ./gradlew test --tests '*CaptureBenchmark' --rerun
+```
+
+| Benchmark | Variable | Measures |
+|---|---|---|
+| `CaptureBenchmark` | `HAWKEYE_BENCH_CAPTURE=<report file>` | capture and rollback cost on the server thread |
+| `SegmentCodecBenchmark` | `HAWKEYE_BENCH_SEGMENT=<folder>` | numbering, packing, decoding and matching 262,144 events |
+| `ArchiveReadBenchmark`, then `RollbackPlanBenchmark` | `HAWKEYE_BENCH_ARCHIVE=<folder>` | lookups, pages, counts and rollback planning on SQLite |
+| `SegmentRepackBenchmark` | `HAWKEYE_BENCH_REPACK=<hawkeye.db>` | the bytes and speed of a real database's segments |
+| `WriterOutageBenchmark` | `HAWKEYE_BENCH_WRITER=<report file>` | the writer while the database is down or failing |
+| `ArchiveLockBenchmark` | `HAWKEYE_BENCH_LOCKS=<folder>` | event writes during a purge, an index catch-up and lookups |
+| `ItemTextBenchmark`, `ItemSearchBenchmark` | `HAWKEYE_BENCH_DIR`, `HAWKEYE_BENCH_ITEM_DB` | item name and lore searches |
+| `ImportBenchmark` | `HAWKEYE_BENCH_COREPROTECT=<database.db>` | a CoreProtect import |
+
+Each benchmark's setup, and every result with the conditions it was measured under, is in
+[docs/knowledge/README.md](docs/knowledge/README.md).
 
 ## ► Getting started
 
@@ -402,7 +490,12 @@ incompatible changes.
 ./gradlew test --tests '<TestClass>'     # one test class
 ```
 
-The jar lands in `build/libs/`. Before changing anything, read:
+The jar lands in `build/libs/`. The test suite has about 700 tests and takes about 2½ minutes (median of
+`./gradlew test --rerun`, down from about 5 minutes and 1,324 tests before the December 2026 cleanup). Line coverage
+is 90% and branch coverage 82%. Before adding a test, read [docs/testing.md](docs/testing.md): a test has to catch
+a bug that no other test catches.
+
+Before changing anything, read:
 
 - [AGENTS.md](AGENTS.md): the rules every change follows.
 - [docs/knowledge/README.md](docs/knowledge/README.md): verified project facts, testing against real
