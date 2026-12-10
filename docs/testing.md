@@ -1,10 +1,23 @@
 # Test policy
 
 Every test costs run time on every build and maintenance on every change. A test earns its place only by failing
-on a plausible bug that nothing else catches. This policy comes from the December 2026 purge, which took the suite
-from 1,324 test methods to about 650 (ledgers below). The purge kept line and branch coverage within a few tenths
-of a percent of the old suite, and a mutation comparison checked it. `AGENTS.md` holds the binding rules; this
-file explains them and shows what was removed.
+on a plausible bug that nothing else catches. This policy comes from the December 2026 purge, which took the
+existing suite from 1,324 test methods to 652 (ledgers below). `AGENTS.md` holds the binding rules; this file
+explains them and shows what was removed.
+
+How the purge was checked, comparing commit `5b138d8` with the final purged branch:
+- **Coverage did not drop.** Line coverage went from 89.8% to 90.3% and branch coverage from 81.3% to 82.1%. Every
+  line or branch the purge lost was restored. The exceptions, each accepted with a written reason, are: guards
+  against programmer error, unreachable checks, trivial accessors, dev-mode randomness and timing-dependent paths.
+- **Mutation testing found no lost signal.** PIT sampled 516 mutants found in both commits, across 84 classes. The
+  old suite detected 330 and the new one 333. Nine mutants were detected only by the old suite. Eight were trivial,
+  dead or equivalent; the ninth (the `ItemTexts` depth guard) now has a test.
+- **Why the cut stopped at half.** The removals were limited to tests whose signal another test provably still
+  carries. Most of the remaining tests are the only check on a branch or a contract. Removing them would lose
+  coverage or let mutants survive.
+- **Runtime fell by half.** Over three alternating runs each of `./gradlew test --rerun`, the median wall time went
+  from 303 s to 143 s on the same shared 6-core host. Later work added 33 regression and format tests and 14
+  opt-in benchmarks, and the 143 s includes them.
 
 ## What earns a test
 

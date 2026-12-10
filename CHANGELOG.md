@@ -164,6 +164,10 @@ second release in a quarter).
 - `scripts/smoke/dev-data.txt` runs dev mode on a real server: fake data is generated, looked up and rolled
   back, and a long run reports its progress and is cancelled. `scripts/smoke/run.py` now waits up to a minute
   for an expected reply that takes longer than three seconds.
+- The test suite is half its size and runs in half the time: 1,324 test methods down to 652, and a median of 303 s
+  down to 143 s for `./gradlew test --rerun`. Coverage rose and a mutation comparison found no lost signal. The
+  policy behind the cut, and the rules for new tests, are in `docs/testing.md`, the `test-review` skill and
+  `AGENTS.md`. `scripts/tests/` holds the coverage diff, the PIT runner and the per-class timing tools.
 
 ## [26.4] - 2026-11-26
 

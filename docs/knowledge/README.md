@@ -1138,6 +1138,16 @@ update them in the same change when you learn something durable or an entry stop
   (`java.io.tmpdir`): `/tmp` is tmpfs on the agent host, where fsync is free and memory is shared.
   `SqliteHarness` opens SQLite with `synchronous=OFF` (otherwise the production pool): on disk the five
   SQLite-heavy store test classes took 62 s instead of 80 s.
+- Suite size and time after the December 2026 purge (verified 2026-12-10, `./gradlew test --rerun`, three
+  alternating runs each on the shared agent host, load 3-11): pre-purge `5b138d8`, 1,324 test methods, median
+  303 s wall; purged suite, 699 methods (652 kept from the old suite plus later regression and format tests),
+  median 143 s. Coverage went from 89.8% to 90.3% for lines and from 81.3% to 82.1% for branches. The figures and
+  the PIT comparison are in `docs/testing.md`.
+- PIT on this project: pass system properties through `JAVA_TOOL_OPTIONS`, because PIT's `--jvmArgs` splits on
+  commas and breaks a class path. Add commons-text and commons-lang3 to PIT's class path, since
+  pitest-junit5-plugin 1.2.3 needs them. A full-codebase run takes many hours: plugin-boot tests cover most
+  classes, so every surviving mutant re-runs hundreds of tests. Scope runs with `scripts/tests/pit.sh`, or sample
+  with `--features=+CLASSLIMIT(limit[6])`.
 - CI pins `gradle/actions/setup-gradle@v5` on purpose. v6 (2026-03) moved caching into the closed-source
   `gradle-actions-caching` component; using v6 accepts the Gradle Terms of Use. Dependabot ignores
   `gradle/actions >= 6` until the owner decides to accept them.
