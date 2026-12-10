@@ -1,0 +1,75 @@
+package gg.moonrise.hawkeye.listener.container;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.listener.HeldInventories;
+import gg.moonrise.hawkeye.listener.Recorded;
+import gg.moonrise.hawkeye.support.TestPlugins;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.event.inventory.InventoryMoveItemEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockbukkit.mockbukkit.inventory.PlayerInventoryViewMock;
+
+/** {@link ContainerListener}'s index of open sessions by container. */
+public class ContainerViewersTest {
+
+    private ServerMock server;
+    private World world;
+    private PlayerMock player;
+
+    @BeforeEach
+    public void setUp() {
+        server = MockBukkit.mock();
+        TestPlugins.load();
+        world = server.addSimpleWorld("world");
+        player = server.addPlayer("Alex");
+    }
+
+    @AfterEach
+    public void tearDown() {
+        MockBukkit.unmock();
+    }
+
+    /**
+     * A container opened without closing the last one (no close event) replaces the session; the old container
+     * is no longer watched, so a hopper move there compares nothing and records nothing for the player.
+     */
+    @Test
+    public void aSessionReplacedWithoutACloseNoLongerWatchesItsContainer() {
+        Inventory first = HeldInventories.chest(holder(0, 64, 0, Material.CHEST));
+        Inventory second = HeldInventories.chest(holder(5, 64, 0, Material.CHEST));
+        player.openInventory(first);
+        server.getPluginManager().callEvent(new InventoryOpenEvent(new PlayerInventoryViewMock(player, second)));
+        first.setItem(3, new ItemStack(Material.EMERALD, 5));
+        Inventory hopper = HeldInventories.hopper(holder(0, 63, 0, Material.HOPPER));
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(first, new ItemStack(Material.EMERALD), hopper,
+                false));
+
+        assertTrue(Recorded.events(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT).isEmpty());
+
+        second.setItem(0, new ItemStack(Material.DIAMOND, 2));
+        player.closeInventory();
+        StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
+        assertEquals(5, deposit.x(), "the replacing session is still watched");
+    }
+
+    private InventoryHolder holder(int x, int y, int z, Material material) {
+        Block block = world.getBlockAt(x, y, z);
+        block.setType(material);
+        return (InventoryHolder) block.getState();
+    }
+}
