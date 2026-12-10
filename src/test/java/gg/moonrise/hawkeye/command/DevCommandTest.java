@@ -20,6 +20,7 @@ import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -89,14 +90,16 @@ public class DevCommandTest {
 
         commands.run(console, "hawkeye dev generate 200");
 
-        List<String> replies = RollbackTestSupport.tickUntilReply(server, console, DONE);
-        assertEquals("Generating 200 fake event(s) over the last 30 day(s) as server-dev. Use /he dev status to "
-                + "follow it.", replies.getFirst());
+        List<String> replies = new ArrayList<>(RollbackTestSupport.tickUntilReply(server, console, DONE));
+        // The progress ticker starts before the started line on purpose (DevDataRun), so with a 1 ms interval a
+        // progress line may come first; the started line is still there exactly once.
+        assertTrue(replies.remove("Generating 200 fake event(s) over the last 30 day(s) as server-dev. Use /he dev "
+                + "status to follow it."), replies.toString());
         int done = replies.size() - 1;
         assertTrue(replies.get(done).startsWith("Fake data done: 200 event(s) by 8 fake player(s) written as "
                 + "server-dev in "), replies.get(done));
-        assertTrue(done > 1, "progress lines come before the done line: " + replies);
-        assertTrue(replies.subList(1, done).stream().allMatch(line -> line.startsWith("Generating: ")),
+        assertTrue(done > 0, "progress lines come before the done line: " + replies);
+        assertTrue(replies.subList(0, done).stream().allMatch(line -> line.startsWith("Generating: ")),
                 replies.toString());
         server.getScheduler().performTicks(20);
         assertTrue(TestPlugins.drain(console).stream().noneMatch(line -> line.startsWith("Generating: ")),
