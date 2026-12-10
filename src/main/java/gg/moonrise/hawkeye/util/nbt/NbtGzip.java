@@ -5,9 +5,13 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
+import java.util.zip.Inflater;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The two forms of NBT that Paper and Hawkeye exchange: gzip (what {@code ItemStack#serializeAsBytes}
@@ -21,6 +25,15 @@ public final class NbtGzip {
 
     private static final int GZIP_MAGIC_0 = 0x1f;
     private static final int GZIP_MAGIC_1 = 0x8b;
+    private static final int DEFLATE = 8;
+    private static final int HEADER_BYTES = 10;
+    private static final int TRAILER_BYTES = 8;
+
+    /**
+     * One raw inflater per thread for {@link #gunzip}: capture runs on every region thread, and creating an
+     * inflater (native zlib state) per item cost more than inflating a small item.
+     */
+    private static final ThreadLocal<Inflater> INFLATERS = ThreadLocal.withInitial(() -> new Inflater(true));
 
     private NbtGzip() {
     }
@@ -92,6 +105,51 @@ public final class NbtGzip {
      * @throws CodecException when the stream is corrupt, truncated or too large
      */
     public static byte @NotNull [] gunzip(byte @NotNull [] bytes) {
+        byte[] inflated = inflatePlainMember(bytes);
+        return inflated != null ? inflated : gunzipStream(bytes);
+    }
+
+    /**
+     * Inflates the common form directly into an array of its final size: one gzip member with no optional
+     * header fields (what {@code GZIPOutputStream}, and so Paper, writes) whose trailer checks out (CRC-32 and
+     * length) and nothing after it. Returns {@code null} for anything else, which {@link #gunzipStream} reads
+     * exactly as before, errors included.
+     */
+    private static byte @Nullable [] inflatePlainMember(byte @NotNull [] bytes) {
+        if (bytes.length < HEADER_BYTES + TRAILER_BYTES || !isGzip(bytes) || bytes[2] != DEFLATE || bytes[3] != 0) {
+            return null;
+        }
+        int size = littleEndianInt(bytes, bytes.length - 4);
+        if (size <= 0 || size > MAX_INFLATED_BYTES) {
+            return null;
+        }
+        byte[] out = new byte[size];
+        Inflater inflater = INFLATERS.get();
+        try {
+            inflater.setInput(bytes, HEADER_BYTES, bytes.length - HEADER_BYTES);
+            int inflated = 0;
+            while (inflated < size && !inflater.finished() && !inflater.needsInput() && !inflater.needsDictionary()) {
+                inflated += inflater.inflate(out, inflated, size - inflated);
+            }
+            if (inflated != size || !inflater.finished() || inflater.getRemaining() != TRAILER_BYTES) {
+                return null;
+            }
+            CRC32 crc = new CRC32();
+            crc.update(out);
+            return (int) crc.getValue() == littleEndianInt(bytes, bytes.length - TRAILER_BYTES) ? out : null;
+        } catch (DataFormatException e) {
+            return null;
+        } finally {
+            inflater.reset();
+        }
+    }
+
+    private static int littleEndianInt(byte @NotNull [] bytes, int at) {
+        return (bytes[at] & 0xFF) | (bytes[at + 1] & 0xFF) << 8 | (bytes[at + 2] & 0xFF) << 16
+                | (bytes[at + 3] & 0xFF) << 24;
+    }
+
+    private static byte @NotNull [] gunzipStream(byte @NotNull [] bytes) {
         try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(bytes))) {
             ByteArrayOutputStream out = new ByteArrayOutputStream(bytes.length * 4 + 64);
             byte[] buffer = new byte[8192];

@@ -1,5 +1,7 @@
 package gg.moonrise.hawkeye.core.service.rollback.apply;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.util.serialize.EntityBytes;
@@ -38,6 +40,7 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Makes one planned change in the world. Call only on the thread that owns the change's chunk.
+ * Stored block states are parsed once each ({@link #blockData}) and copied for every block.
  * Blocks are set without physics, so nothing drops, flows or updates its neighbours mid-rollback.
  * Container items go into the block's inventory when it holds items ({@link BlockInventories}: containers,
  * lecterns, chiseled bookshelves, decorated pots, shelves, jukeboxes), else to the item frames and
@@ -50,8 +53,14 @@ public final class WorldWriter {
 
     private static final int SIGN_LINES = 4;
 
+    /** Distinct block states remembered, parsed; a rollback writes few distinct states many times. */
+    private static final int PARSED_STATES = 4_096;
+
     private final @NotNull JavaPlugin plugin;
     private final @NotNull EntityBytes entityBytes;
+    /** Parsed states, never handed out or written to themselves: every use takes a copy. */
+    private final Cache<String, Optional<BlockData>> parsed = Caffeine.newBuilder().maximumSize(PARSED_STATES)
+            .build();
 
     /** What a change did. */
     public enum Effect {
@@ -93,6 +102,10 @@ public final class WorldWriter {
      * @return the block data, or empty when this server does not know the block or a property
      */
     public @NotNull Optional<BlockData> blockData(@NotNull String state) {
+        return parsed.get(state, this::parse).map(BlockData::clone);
+    }
+
+    private @NotNull Optional<BlockData> parse(@NotNull String state) {
         try {
             return Optional.of(plugin.getServer().createBlockData(state));
         } catch (IllegalArgumentException e) {

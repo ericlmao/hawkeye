@@ -343,6 +343,37 @@ update them in the same change when you learn something durable or an entry stop
     `EntityBlockFormEvent`, `BlockMultiPlaceEvent`, `EntityBreakDoorEvent`, `PlayerDeathEvent` and
     `HangingBreakByEntityEvent` share their parent's.
 
+## Capture cost on the server thread (verified 2026-12-10)
+
+- `CaptureBenchmark` (opt-in: `HAWKEYE_BENCH_CAPTURE=<report file>`) times capture and rollback work on MockBukkit
+  with the plugin loaded and prints one `capture-bench` line per scenario (median ns per operation over 11 rounds,
+  5 warm-up rounds). It fires events through each `HandlerList` itself: MockBukkit's `callEvent` appends every
+  event to a copy-on-write list, so a round of 20,000 events became quadratic (1.2 ms per hopper move). It times
+  only the break events and counts the next-tick rechecks (`tasksPerOp`): MockBukkit's scheduler copies every
+  pending task on each tick, which made a break look like 440 us. `WorldMock#getBlockAt` is also far slower than
+  Paper's `getRelative`, so the figures rank changes; they are not Paper's costs.
+- Measured against commit `3104049` (three alternating runs per side, load 5-17, median of the run medians):
+  block break in a stone cube 86.0 -> 7.6 us and 1.12 -> 0 recheck tasks per break; explosion 26.4 -> 4.1 us per
+  block; hopper move with 50 chests open (hoppers not logged) 1,686 -> 122 ns; recorded hopper move of an item with
+  meta 67.0 -> 35.0 us; rolled-back block 7.4 -> 1.0 us; kill payload after Paper's serializer 65 -> 56 us; chest
+  break payload (27 items) 469 -> 323 us. The payload CRCs are the same on both sides.
+- `CauseTracker` writes one entry per removed block and `recentCause` probes 31 keys (the block's own remember,
+  the removal at the block, beside it, above it and up to `COLUMN` below it), newest write wins.
+  `CauseTrackerTest` replays random removals against the earlier 30-entry form.
+- No occluding block (`Material#isOccluding` is the default state's `isRedstoneConductor` on 1.21.1 and 26.3)
+  is removed without an event when a neighbour goes. Checked by bootstrapping both server jars, listing the
+  occluding blocks by class (371 of 1,060 on 1.21.1, 397 of 1,286 on 26.3) and scanning those classes' bytecode
+  for `removeBlock`/`destroyBlock`/`setBlock`: only falling blocks turn to air, two ticks later through
+  `FallingBlockEntity.fall`, which calls `callEntityChangeBlockEvent` on both. The silent removals (rails,
+  redstone wire, repeaters, comparators) and TNT are not occluding.
+- `BlockData#createBlockState()` (1.21.1 API, Paper and MockBukkit) builds a detached default state whose type
+  depends only on the material; `BlockContents.canHoldContents` uses it to skip `getState` for blocks that can
+  hold nothing.
+- `Location#hashCode` of whole block coordinates collides badly (the doubles' low bits are zero), so maps keyed
+  by block locations use a record of world UUID and block ints.
+- `NbtGzip.gunzip` keeps one raw `Inflater` per thread (a `ThreadLocal`, never closed; its native memory is
+  freed when the thread ends) and falls back to `GZIPInputStream` for anything but one plain member.
+
 ## Dev mode facts (verified 2026-11-27)
 
 - Each `/hawkeye dev generate` run takes a fresh node (`<server.name>-dev`, `-dev-2`, ...; `DevDataStore`):

@@ -56,8 +56,7 @@ public final class HopperListener implements Listener {
         }
         Actor actor = event.getInitiator().getType() == InventoryType.DROPPER ? Actors.DISPENSER : Actors.HOPPER;
         ItemStack item = event.getItem();
-        source.ifPresent(at -> recorder.container(Action.CONTAINER_WITHDRAW, actor, at, item, item.getAmount()));
-        destination.ifPresent(at -> recorder.container(Action.CONTAINER_DEPOSIT, actor, at, item, item.getAmount()));
+        recorder.transfer(actor, source.orElse(null), destination.orElse(null), item, item.getAmount());
     }
 
     /**
