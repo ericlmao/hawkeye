@@ -25,50 +25,32 @@ public class FluidFlowsTest {
     }
 
     @Test
-    public void waterFlowingSidewaysDropsOneLevelAndIsNeverASource() {
-        assertEquals(1, sideways(fluid(Material.WATER, 0), false));
+    public void sidewaysWaterDropsOneLevelLavaTwoExceptWhereItFlowsFastAndFallingFluidSpreadsLikeASource() {
+        assertEquals(1, sideways(fluid(Material.WATER, 0), false), "water is never a source");
         assertEquals(4, sideways(fluid(Material.WATER, 3), false));
-    }
-
-    @Test
-    public void fallingFluidSpreadsSidewaysLikeASource() {
-        assertEquals(1, sideways(fluid(Material.WATER, 8), false));
+        assertEquals(1, sideways(fluid(Material.WATER, 8), false), "falling fluid spreads like a source");
         assertEquals(1, sideways(fluid(Material.WATER, 12), false));
-    }
-
-    @Test
-    public void aFluidFlowingDownIsFalling() {
-        Levelled down = (Levelled) FluidFlows.flowing(fluid(Material.WATER, 3), true, false).orElseThrow();
-        assertEquals(Material.WATER, down.getMaterial());
-        assertEquals(FluidFlows.FALLING, down.getLevel());
-        assertEquals(FluidFlows.FALLING, ((Levelled) FluidFlows.flowing(fluid(Material.LAVA, 0), true, false)
-                .orElseThrow()).getLevel());
-    }
-
-    @Test
-    public void lavaDropsTwoLevelsExceptWhereItFlowsFast() {
         assertEquals(2, sideways(fluid(Material.LAVA, 0), false));
         assertEquals(6, sideways(fluid(Material.LAVA, 4), false));
+        assertEquals(FluidFlows.WEAKEST, sideways(fluid(Material.LAVA, 6), false), "the weakest flow stays flowing");
         assertEquals(1, sideways(fluid(Material.LAVA, 0), true));
         assertEquals(1, sideways(fluid(Material.WATER, 0), true), "fast lava does not change water");
     }
 
     @Test
-    public void theWeakestFlowStaysFlowing() {
-        assertEquals(FluidFlows.WEAKEST, sideways(fluid(Material.LAVA, 6), false));
-    }
+    public void aFlowDownIsFallingAWaterloggedBlockFlowsAsWaterAndOtherBlocksDoNotFlow() {
+        Levelled down = (Levelled) FluidFlows.flowing(fluid(Material.WATER, 3), true, false).orElseThrow();
+        assertEquals(Material.WATER, down.getMaterial());
+        assertEquals(FluidFlows.FALLING, down.getLevel());
+        assertEquals(FluidFlows.FALLING, ((Levelled) FluidFlows.flowing(fluid(Material.LAVA, 0), true, false)
+                .orElseThrow()).getLevel());
 
-    @Test
-    public void aWaterloggedBlockFlowsAsWater() {
         Stairs stairs = (Stairs) Material.OAK_STAIRS.createBlockData();
         stairs.setWaterlogged(true);
         Levelled flow = (Levelled) FluidFlows.flowing(stairs, false, false).orElseThrow();
         assertEquals(Material.WATER, flow.getMaterial());
         assertEquals(1, flow.getLevel());
-    }
 
-    @Test
-    public void aBlockWithoutFluidDoesNotFlow() {
         assertTrue(FluidFlows.flowing(Material.DRAGON_EGG.createBlockData(), false, false).isEmpty());
         assertTrue(FluidFlows.flowing(Material.OAK_STAIRS.createBlockData(), false, false).isEmpty());
     }

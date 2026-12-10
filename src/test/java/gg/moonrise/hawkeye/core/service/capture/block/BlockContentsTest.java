@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import gg.moonrise.hawkeye.core.service.capture.text.SignText;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
@@ -51,21 +50,19 @@ public class BlockContentsTest {
         assertEquals(1, inventory.slots().size());
         assertEquals(3, inventory.slots().getFirst().index());
         assertArrayEquals(ItemBytes.serialize(diamonds), inventory.slots().getFirst().item());
-    }
 
-    @Test
-    public void anEmptyContainerOrPlainBlockHasNoContents() {
-        Block block = world.getBlockAt(0, 64, 0);
-        block.setType(Material.BARREL);
-        assertTrue(BlockContents.of(block).isEmpty());
-        block.setType(Material.STONE);
-        assertTrue(BlockContents.of(block).isEmpty());
+        Block empty = world.getBlockAt(1, 64, 0);
+        empty.setType(Material.BARREL);
+        assertTrue(BlockContents.of(empty).isEmpty(), "an empty container");
+        empty.setType(Material.STONE);
+        assertTrue(BlockContents.of(empty).isEmpty(), "a plain block");
     }
 
     @Test
     public void aSignKeepsItsTextAsJsonBeforeAndNothingAfter() {
         Block block = world.getBlockAt(0, 64, 0);
         block.setType(Material.OAK_SIGN);
+        assertTrue(BlockContents.of(block).isEmpty(), "a blank sign has no contents");
         Component line = Component.text("Keep out", NamedTextColor.RED);
         ((Sign) block.getState()).getSide(Side.FRONT).line(1, line);
 
@@ -75,19 +72,5 @@ public class BlockContentsTest {
         assertEquals(List.of(empty, json, empty, empty), sign.before().front());
         assertEquals(List.of(), sign.before().back());
         assertEquals(SignSides.EMPTY, sign.after());
-    }
-
-    @Test
-    public void aBlankSignHasNoContents() {
-        Block block = world.getBlockAt(0, 64, 0);
-        block.setType(Material.OAK_SIGN);
-        assertTrue(BlockContents.of(block).isEmpty());
-    }
-
-    @Test
-    public void editingASideKeepsTheOther() {
-        SignSides sides = new SignSides(List.of("a", "b", "c", "d"), List.of("e", "f", "g", "h"));
-        assertEquals(new SignSides(List.of("1"), sides.back()), SignText.with(sides, Side.FRONT, List.of("1")));
-        assertEquals(new SignSides(sides.front(), List.of()), SignText.with(sides, Side.BACK, List.of()));
     }
 }

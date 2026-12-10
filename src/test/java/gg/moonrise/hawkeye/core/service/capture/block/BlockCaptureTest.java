@@ -42,35 +42,26 @@ public class BlockCaptureTest {
     }
 
     @Test
-    public void aBrokenBlockIsRememberedAroundItAndUpItsColumn() {
+    public void breaksByAKnownCauseAreRememberedAroundTheBlockAndUpItsColumn() {
         Block block = block(0, Material.STONE);
         blocks.broken(ALEX, block);
-
         assertEquals(ALEX, causes.recentCause(block.getRelative(BlockFace.NORTH)).orElseThrow());
         assertEquals(ALEX, causes.recentCause(block.getRelative(0, 3, 0)).orElseThrow());
-    }
 
-    @Test
-    public void aClassifiedOrAppliedBreakIsRememberedButAPlaceIsNot() {
-        Block changed = block(0, Material.DIRT);
+        Block changed = block(10, Material.DIRT);
         blocks.changed(ALEX, changed, changed.getBlockData(), Material.AIR.createBlockData());
-        Block applied = block(10, Material.RAIL);
+        Block applied = block(20, Material.RAIL);
         blocks.applied(ALEX, applied, new BlockChange(Action.BLOCK_BREAK, applied.getBlockData(),
                 Material.AIR.createBlockData()));
-        Block placed = block(20, Material.AIR);
+        Block placed = block(30, Material.AIR);
         blocks.changed(ALEX, placed, placed.getBlockData(), Material.STONE.createBlockData());
+        assertTrue(causes.recentCause(changed.getRelative(BlockFace.UP)).isPresent(), "a classified break");
+        assertTrue(causes.recentCause(applied.getRelative(BlockFace.UP)).isPresent(), "an applied break");
+        assertTrue(causes.recentCause(placed.getRelative(BlockFace.UP)).isEmpty(), "a place is not remembered");
 
-        assertTrue(causes.recentCause(changed.getRelative(BlockFace.UP)).isPresent());
-        assertTrue(causes.recentCause(applied.getRelative(BlockFace.UP)).isPresent());
-        assertTrue(causes.recentCause(placed.getRelative(BlockFace.UP)).isEmpty());
-    }
-
-    @Test
-    public void anUnknownCauseIsNotRemembered() {
-        Block block = block(0, Material.TORCH);
-        blocks.broken(Actors.PHYSICS, block);
-
-        assertTrue(causes.recentCause(block.getRelative(BlockFace.UP)).isEmpty());
+        Block torch = block(40, Material.TORCH);
+        blocks.broken(Actors.PHYSICS, torch);
+        assertTrue(causes.recentCause(torch.getRelative(BlockFace.UP)).isEmpty(), "an unknown cause is not");
     }
 
     private Block block(int x, Material material) {

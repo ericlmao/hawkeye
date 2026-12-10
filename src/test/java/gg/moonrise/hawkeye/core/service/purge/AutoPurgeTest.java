@@ -41,16 +41,24 @@ public class AutoPurgeTest {
     }
 
     @Test
-    public void itIsOffUntilARetentionIsSet() throws Exception {
+    public void itIsOffUntilARetentionIsSetAndAnotherServersLeaseLeavesThePurgeToIt() throws Exception {
         PurgeEvents.write(Duration.ofDays(400), "world", 3);
 
         assertEquals(new AutoPurgeResult.Disabled(), autoPurge.runOnce().get(20, TimeUnit.SECONDS));
         assertEquals(3, PurgeEvents.count(new Area.Everywhere()));
         assertEquals(Optional.empty(), holder());
+
+        retention(30);
+        assertTrue(leases.tryAcquire(database, AutoPurge.LEASE, "creative", System.currentTimeMillis(),
+                Duration.ofHours(1).toMillis()));
+        assertEquals(new AutoPurgeResult.NotLeaseHolder(), autoPurge.runOnce().get(20, TimeUnit.SECONDS),
+                "another server's lease leaves the purge to it");
+        assertFalse(autoPurge.holdsLease());
+        assertEquals(3, PurgeEvents.count(new Area.Everywhere()));
     }
 
     @Test
-    public void theLeaseHolderPurgesOldEvents() throws Exception {
+    public void theLeaseHolderPurgesOldEventsAndGivesTheLeaseUpOnShutdown() throws Exception {
         retention(30);
         PurgeEvents.write(Duration.ofDays(40), "world", 3);
         PurgeEvents.write(Duration.ofDays(2), "world", 2);
@@ -63,29 +71,9 @@ public class AutoPurgeTest {
         assertTrue(autoPurge.holdsLease());
         assertEquals(Optional.of("server"), holder());
         assertInstanceOf(AutoPurgeResult.Ran.class, autoPurge.runOnce().get(20, TimeUnit.SECONDS), "renews its lease");
-    }
-
-    @Test
-    public void anotherServersLeaseLeavesThePurgeToIt() throws Exception {
-        retention(30);
-        PurgeEvents.write(Duration.ofDays(40), "world", 3);
-        assertTrue(leases.tryAcquire(database, AutoPurge.LEASE, "creative", System.currentTimeMillis(),
-                Duration.ofHours(1).toMillis()));
-
-        assertEquals(new AutoPurgeResult.NotLeaseHolder(), autoPurge.runOnce().get(20, TimeUnit.SECONDS));
-
-        assertFalse(autoPurge.holdsLease());
-        assertEquals(3, PurgeEvents.count(new Area.Everywhere()));
-    }
-
-    @Test
-    public void shuttingDownGivesTheLeaseUp() throws Exception {
-        retention(30);
-        assertInstanceOf(AutoPurgeResult.Ran.class, autoPurge.runOnce().get(20, TimeUnit.SECONDS));
 
         autoPurge.onDisable();
-
-        assertFalse(autoPurge.holdsLease());
+        assertFalse(autoPurge.holdsLease(), "shutting down gives the lease up");
         assertEquals(Optional.empty(), holder());
     }
 

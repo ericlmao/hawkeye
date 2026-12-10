@@ -27,29 +27,21 @@ public class InventorySpaceTest {
     }
 
     @Test
-    public void anEmptyInventoryTakesTheWholeStack() {
-        assertEquals(64, InventorySpace.room(hopper, new ItemStack(Material.COBBLESTONE, 64)));
-    }
+    public void roomCountsEmptyAndPartlyFilledSlotsOfTheSameItem() {
+        assertEquals(64, InventorySpace.room(hopper, new ItemStack(Material.COBBLESTONE, 64)), "an empty inventory");
 
-    @Test
-    public void partlyFilledSlotsOfTheSameItemCount() {
+        for (int slot = 0; slot < hopper.getSize(); slot++) {
+            hopper.setItem(slot, new ItemStack(Material.DIRT, 10));
+        }
+        assertEquals(0, InventorySpace.room(hopper, new ItemStack(Material.COBBLESTONE, 3)), "a full inventory");
+        assertEquals(3, InventorySpace.room(hopper, new ItemStack(Material.DIRT, 3)));
+
         for (int slot = 0; slot < hopper.getSize(); slot++) {
             hopper.setItem(slot, new ItemStack(Material.DIRT, 64));
         }
         hopper.setItem(1, new ItemStack(Material.COBBLESTONE, 60));
         hopper.setItem(3, new ItemStack(Material.COBBLESTONE, 63));
-
         assertEquals(5, InventorySpace.room(hopper, new ItemStack(Material.COBBLESTONE, 20)));
-    }
-
-    @Test
-    public void aFullInventoryOrADifferentItemTakesNothing() {
-        for (int slot = 0; slot < hopper.getSize(); slot++) {
-            hopper.setItem(slot, new ItemStack(Material.DIRT, 10));
-        }
-
-        assertEquals(0, InventorySpace.room(hopper, new ItemStack(Material.COBBLESTONE, 3)));
-        assertEquals(3, InventorySpace.room(hopper, new ItemStack(Material.DIRT, 3)));
     }
 
     @Test

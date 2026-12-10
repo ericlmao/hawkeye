@@ -10,13 +10,9 @@ public class CommandTextTest {
     private final LoggingSettings logging = new LoggingSettings();
 
     @Test
-    public void aCommandIsRecordedAsTyped() {
+    public void aCommandIsRecordedAsTypedAndARedactedOneKeepsOnlyItsLabel() {
         assertEquals("/home set base", CommandText.recorded("/home set base", logging));
         assertEquals("/spawn", CommandText.recorded("spawn", logging));
-    }
-
-    @Test
-    public void aRedactedCommandKeepsOnlyItsLabel() {
         assertEquals("/login", CommandText.recorded("/login hunter2", logging));
         assertEquals("/LOGIN", CommandText.recorded("/LOGIN hunter2", logging));
         assertEquals("/authme:register", CommandText.recorded("/authme:register a b", logging));

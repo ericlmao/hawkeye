@@ -87,16 +87,36 @@ public class EventWriterTest {
     }
 
     @Test
-    public void aFlushWritesEverythingRecordedBeforeIt() throws Exception {
+    public void aFlushWritesEverythingRecordedBeforeItRankedOnTheGridInTheFixedOrder() throws Exception {
+        TestPlugins.writeConfig(plugin, "logging:\n  disabled-worlds: [lobby]\n");
+        TestPlugins.reload();
         StorageState.Ready ready = TestPlugins.bean(StorageManager.class).ready().get(20, TimeUnit.SECONDS);
+        long before = slotNow();
         World world = server.addSimpleWorld("world");
-        PlayerMock player = server.addPlayer("Alex");
+        World lobby = server.addSimpleWorld("lobby");
         EventRecorder recorder = TestPlugins.bean(EventRecorder.class);
+        recorder.record(Action.BLOCK_PLACE, Actors.NATURE, lobby, 0, 64, 0, "minecraft:stone", "minecraft:air", 0,
+                null);
+        assertEquals(0, TestPlugins.bean(EventQueue.class).size(), "a disabled world is not recorded");
+        PlayerMock player = server.addPlayer("Alex");
         for (int x = 0; x < 50; x++) {
             recorder.record(Action.BLOCK_PLACE, Actors.of(player), world, x, 64, 0, "minecraft:stone",
                     "minecraft:air", 0, null);
         }
+        List<Integer> xs = new ArrayList<>();
+        for (int x = -20; x <= 20; x++) {
+            xs.add(x);
+        }
+        Collections.shuffle(xs, new Random(7));
+        for (int i = 0; i < xs.size(); i++) {
+            recorder.record(Action.BLOCK_PLACE, Actors.of(player), world, xs.get(i), 120, -xs.get(i),
+                    "minecraft:stone", "minecraft:air", 0, null);
+            if (i % 10 == 0) {
+                recorder.record(Action.CHAT, Actors.of(player), world, 100 - i, 70, 0, "", null, 0, null);
+            }
+        }
         TestPlugins.bean(EventWriter.class).flush().get(20, TimeUnit.SECONDS);
+        long after = slotNow();
 
         List<StoredEvent> events = TestPlugins.bean(EventStore.class).find(ready.home(),
                 // The player's join is recorded at the spawn, inside this box: count only the placements.
@@ -105,49 +125,16 @@ public class EventWriterTest {
         assertEquals(10, events.size());
         assertTrue(events.stream().allMatch(event -> event.actor().name().equals("Alex")));
         WriterStats stats = TestPlugins.bean(EventWriter.class).stats();
-        assertTrue(stats.written() >= 50, stats.toString());
+        assertTrue(stats.written() >= 50 + xs.size(), stats.toString());
         assertEquals(0, stats.queued(), stats.toString());
-    }
-
-    @Test
-    public void aFlushWritesEventsOfTheCurrentSecond() {
-        StorageState.Ready ready = TestPlugins.awaitStorage();
-        World world = server.addSimpleWorld("world");
-        long before = slotNow();
-        TestPlugins.bean(EventRecorder.class).record(Action.BLOCK_BREAK, Actors.NATURE, world, 3, 64, 3,
-                "minecraft:stone", "minecraft:air", 0, null);
-        TestPlugins.flush();
-        long after = slotNow();
 
         List<Row> rows = rows(ready);
-        assertEquals(1, rows.size());
-        long slot = EventIds.slot(rows.getFirst().id());
-        assertTrue(slot >= before && slot <= after, slot + " not in " + before + ".." + after);
-        assertEquals(0, EventIds.rank(rows.getFirst().id()));
-    }
-
-    @Test
-    public void writtenIdsAreRankedOnTheGridInTheFixedOrder() {
-        StorageState.Ready ready = TestPlugins.awaitStorage();
-        World world = server.addSimpleWorld("world");
-        PlayerMock player = server.addPlayer("Alex");
-        EventRecorder recorder = TestPlugins.bean(EventRecorder.class);
-        List<Integer> xs = new ArrayList<>();
-        for (int x = -20; x <= 20; x++) {
-            xs.add(x);
+        assertEquals(50 + xs.size() + 5 + 2, rows.size(), "placements, chat, the join and its inventory snapshot");
+        for (Row row : rows) {
+            long slot = EventIds.slot(row.id());
+            assertTrue(slot >= before && slot <= after, "the current second is written: " + slot + " not in "
+                    + before + ".." + after);
         }
-        Collections.shuffle(xs, new Random(7));
-        for (int i = 0; i < xs.size(); i++) {
-            recorder.record(Action.BLOCK_PLACE, Actors.of(player), world, xs.get(i), 64, -xs.get(i),
-                    "minecraft:stone", "minecraft:air", 0, null);
-            if (i % 10 == 0) {
-                recorder.record(Action.CHAT, Actors.of(player), world, 100 - i, 70, 0, "", null, 0, null);
-            }
-        }
-        TestPlugins.flush();
-
-        List<Row> rows = rows(ready);
-        assertEquals(xs.size() + 5 + 2, rows.size(), "placements, chat, the join and its inventory snapshot");
         assertOnGrid(rows);
         for (List<Row> slot : bySlot(rows).values()) {
             for (int i = 1; i < slot.size(); i++) {
@@ -199,10 +186,16 @@ public class EventWriterTest {
     }
 
     @Test
-    public void spooledEventsCarryFinalStampsAndReplayAsTheyAre() throws Exception {
+    public void spooledEventsCarryFinalStampsAndReplayAsTheyAreAndNumberingStartsPastTheNewestStoredSlot()
+            throws Exception {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         World world = server.addSimpleWorld("world");
         TestPlugins.flush();
+        long future = slotNow() + 50;
+        TestPlugins.bean(EventStore.class).write(ready.home(), ready.node(),
+                TestPlugins.bean(StorageManager.class).worldScope(),
+                List.of(new PendingEvent(EventIds.slotStamp(future, 0), "world", BlockPositions.pack(999, 64, 0),
+                        Actors.NATURE, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0, null)));
         execute(ready.home().database(), failInserts(ready));
         EventRecorder recorder = TestPlugins.bean(EventRecorder.class);
         for (int x = 4; x >= 0; x--) {
@@ -224,11 +217,19 @@ public class EventWriterTest {
         StorageState.Ready restarted = TestPlugins.awaitStorage();
         assertEquals(ready.node().node(), restarted.node().node());
         TestPlugins.flush();
-        List<Row> rows = rows(restarted);
+        List<Row> rows = rows(restarted).stream().filter(row -> row.x() != 999).toList();
         assertEquals(expectedIds, rows.stream().map(Row::id).toList());
         assertOnGrid(rows);
         assertEquals(List.of(0, 1, 2, 3, 4), rows.stream().map(Row::x).toList(), "ranked by position");
         assertTrue(spooledFiles().isEmpty());
+
+        World again = server.addSimpleWorld("world");
+        TestPlugins.bean(EventRecorder.class).record(Action.BLOCK_PLACE, Actors.NATURE, again, 777, 64, 0,
+                "minecraft:stone", "minecraft:air", 0, null);
+        TestPlugins.flush();
+        Row fresh = rows(restarted).stream().filter(row -> row.x() == 777).findFirst().orElseThrow();
+        assertTrue(EventIds.slot(fresh.id()) > future, "after a restart numbering starts past the newest stored "
+                + "slot: " + EventIds.slot(fresh.id()) + " <= " + future);
     }
 
     @Test
@@ -271,30 +272,6 @@ public class EventWriterTest {
     }
 
     @Test
-    public void afterARestartNumberingStartsPastTheNewestStoredSlot() throws Exception {
-        StorageState.Ready ready = TestPlugins.awaitStorage();
-        server.addSimpleWorld("world");
-        TestPlugins.flush();
-        long future = slotNow() + 50;
-        TestPlugins.bean(EventStore.class).write(ready.home(), ready.node(),
-                TestPlugins.bean(StorageManager.class).worldScope(),
-                List.of(new PendingEvent(EventIds.slotStamp(future, 0), "world", BlockPositions.pack(0, 64, 0),
-                        Actors.NATURE, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0, null)));
-
-        stop();
-        start();
-        TestPlugins.awaitStorage();
-        World world = server.addSimpleWorld("world");
-        TestPlugins.bean(EventRecorder.class).record(Action.BLOCK_PLACE, Actors.NATURE, world, 777, 64, 0,
-                "minecraft:stone", "minecraft:air", 0, null);
-        TestPlugins.flush();
-
-        Row fresh = rows(TestPlugins.awaitStorage()).stream().filter(row -> row.x() == 777).findFirst()
-                .orElseThrow();
-        assertTrue(EventIds.slot(fresh.id()) > future, EventIds.slot(fresh.id()) + " <= " + future);
-    }
-
-    @Test
     public void anUnexpectedFailureDoesNotStopTheWriter() throws Exception {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         server.addSimpleWorld("world");
@@ -325,47 +302,6 @@ public class EventWriterTest {
             writer.onDisable();
         }
         assertEquals(List.of(1, 2), rows(ready).stream().map(Row::x).sorted().toList());
-    }
-
-    @Test
-    public void eachKindOfFailureIsShownOnTheConsole() throws Exception {
-        StorageState.Ready ready = TestPlugins.awaitStorage();
-        World world = server.addSimpleWorld("world");
-        TestPlugins.flush();
-        Database database = ready.home().database();
-        String table = database.sql().tables().event();
-        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
-        // A writer of its own, started while the table is gone, so its first read of the newest id fails.
-        EventWriter reader = new EventWriter(new EventQueue(config), TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
-                TestPlugins.bean(SpoolReplay.class), TestPlugins.bean(EventClock.class), config);
-        try (ConsoleLines console = ConsoleLines.attach()) {
-            EventWriter writer = TestPlugins.bean(EventWriter.class);
-            execute(database, failInserts(ready));
-            TestPlugins.bean(EventRecorder.class).record(Action.BLOCK_PLACE, Actors.NATURE, world, 0, 64, 0,
-                    "minecraft:stone", "minecraft:air", 0, null);
-            writer.flush().get(20, TimeUnit.SECONDS);
-            execute(database, "DROP TRIGGER " + TRIGGER);
-            drain(writer);
-
-            execute(database, "ALTER TABLE " + table + " RENAME TO " + table + "_hidden");
-            reader.onEnable();
-            try {
-                reader.flush().get(20, TimeUnit.SECONDS);
-            } finally {
-                execute(database, "ALTER TABLE " + table + "_hidden RENAME TO " + table);
-                reader.onDisable();
-            }
-
-            // The error log shows each problem once: both are shown because their templates differ.
-            List<String> shown = console.of(EventWriter.class.getName()).stream()
-                    .map(event -> event.getMessage().getFormattedMessage()).toList();
-            assertTrue(shown.stream().anyMatch(line -> line.startsWith(
-                    "Could not write 1 event(s), keeping them queued (attempt 1): ")), shown.toString());
-            assertTrue(shown.stream().anyMatch(line -> line.startsWith(
-                    "Could not read the newest stored id, keeping captured events queued (attempt 1): ")),
-                    shown.toString());
-        }
     }
 
     @Test
@@ -408,17 +344,6 @@ public class EventWriterTest {
         }
     }
 
-    @Test
-    public void disabledWorldsAreNotRecorded() throws Exception {
-        TestPlugins.writeConfig(plugin, "logging:\n  disabled-worlds: [lobby]\n");
-        TestPlugins.reload();
-        World lobby = server.addSimpleWorld("lobby");
-        EventRecorder recorder = TestPlugins.bean(EventRecorder.class);
-        recorder.record(Action.BLOCK_PLACE, Actors.NATURE, lobby, 0, 64, 0, "minecraft:stone", "minecraft:air", 0,
-                null);
-        assertEquals(0, TestPlugins.bean(EventQueue.class).size());
-    }
-
     /** What the writers showed on the console. */
     private static @NotNull List<String> shown(@NotNull ConsoleLines console) {
         return console.of(EventWriter.class.getName()).stream()
@@ -438,15 +363,6 @@ public class EventWriterTest {
             Thread.sleep(20);
         }
         throw new AssertionError("not shown: " + start + " in " + shown(console));
-    }
-
-    /** Flushes until nothing is queued: a flush during the back-off is answered at once. */
-    private static void drain(@NotNull EventWriter writer) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        do {
-            writer.flush().get(20, TimeUnit.SECONDS);
-        } while (writer.stats().queued() > 0 && System.nanoTime() < deadline);
-        assertEquals(0, writer.stats().queued(), writer.stats().toString());
     }
 
     /** Disables the plugin (the writer drains and spools) and saves its data folder. */

@@ -58,8 +58,10 @@ public class DevDataServiceTest {
     }
 
     @Test
-    public void everyAskedForEventIsWrittenUnderItsOwnNode() throws Exception {
+    public void everyAskedForEventIsWrittenInsideTheWindowUnderItsOwnNodeAndASecondRunTakesTheNext()
+            throws Exception {
         AtomicInteger started = new AtomicInteger();
+        long before = System.currentTimeMillis();
         DevDataOutcome outcome = run(request(500, 30), new DevDataListener() {
             @Override
             public void started(@NotNull DevDataProgress progress) {
@@ -82,44 +84,19 @@ public class DevDataServiceTest {
                 .collect(Collectors.toCollection(() -> EnumSet.noneOf(Action.class))));
         assertEquals(500, stored.stream().map(StoredEvent::id).distinct().count());
         assertFalse(service.running());
-    }
+        long after = System.currentTimeMillis();
+        for (StoredEvent event : stored) {
+            // Ids sit on the one-second grid, so an event may be stored up to a second before its time.
+            assertTrue(event.epochMillis() >= before - 30 * DAY_MILLIS - 1_000, event.toString());
+            assertTrue(event.epochMillis() <= after - 60_000, event.toString());
+        }
 
-    @Test
-    public void aSecondRunTakesTheNextNode() throws Exception {
-        assertInstanceOf(DevDataOutcome.Finished.class, run(request(100, 2), DevDataListener.NONE));
         DevDataOutcome.Finished second = assertInstanceOf(DevDataOutcome.Finished.class,
                 run(request(100, 2), DevDataListener.NONE));
-
-        assertEquals(NODE + "-2", second.totals().node());
-        assertEquals(100, of(NODE).size());
+        assertEquals(NODE + "-2", second.totals().node(), "a second run takes the next node");
+        assertEquals(500, of(NODE).size());
         assertEquals(100, of(NODE + "-2").size());
-        assertEquals(200, all().stream().map(StoredEvent::id).distinct().count());
-    }
-
-    @Test
-    public void nothingIsWrittenWhileDevModeIsOff() throws Exception {
-        devMode(false);
-        assertFalse(service.enabled());
-        int servers = servers().size();
-
-        assertInstanceOf(DevDataOutcome.Disabled.class, run(request(100, 2), DevDataListener.NONE));
-
-        assertEquals(0, all().size());
-        assertEquals(servers, servers().size(), "no node registered");
-    }
-
-    @Test
-    public void aSecondRunWhileOneGoesIsRefused() throws Exception {
-        CountDownLatch hold = new CountDownLatch(1);
-        CompletableFuture<DevDataOutcome> running = service.start(request(100, 2), holding(new CountDownLatch(1),
-                hold));
-        try {
-            assertTrue(service.running());
-            assertInstanceOf(DevDataOutcome.AlreadyRunning.class, run(request(100, 2), DevDataListener.NONE));
-        } finally {
-            hold.countDown();
-        }
-        assertInstanceOf(DevDataOutcome.Finished.class, running.get(30, TimeUnit.SECONDS));
+        assertEquals(600, all().stream().map(StoredEvent::id).distinct().count());
     }
 
     @Test
@@ -142,12 +119,14 @@ public class DevDataServiceTest {
     }
 
     @Test
-    public void turningDevModeOffStopsARun() throws Exception {
+    public void aSecondRunIsRefusedAndTurningDevModeOffStopsARunAndRefusesTheNext() throws Exception {
         CountDownLatch opened = new CountDownLatch(1);
         CountDownLatch hold = new CountDownLatch(1);
         CompletableFuture<DevDataOutcome> running = service.start(request(5_000, 2), holding(opened, hold));
         try {
             assertTrue(opened.await(20, TimeUnit.SECONDS));
+            assertTrue(service.running());
+            assertInstanceOf(DevDataOutcome.AlreadyRunning.class, run(request(100, 2), DevDataListener.NONE));
             assertEquals(NODE, service.progress().orElseThrow().node());
             devMode(false);
         } finally {
@@ -157,6 +136,12 @@ public class DevDataServiceTest {
                 running.get(30, TimeUnit.SECONDS));
         assertEquals(0, cancelled.totals().written());
         assertEquals(0, of(NODE).size());
+
+        assertFalse(service.enabled());
+        int servers = servers().size();
+        assertInstanceOf(DevDataOutcome.Disabled.class, run(request(100, 2), DevDataListener.NONE));
+        assertEquals(0, all().size(), "nothing is written while dev mode is off");
+        assertEquals(servers, servers().size(), "no node registered");
     }
 
     @Test
@@ -198,19 +183,6 @@ public class DevDataServiceTest {
         assertFalse(afterOutcome.contains(true), "every progress call came before the outcome");
         for (int i = 1; i < written.size(); i++) {
             assertTrue(written.get(i) >= written.get(i - 1), written.toString());
-        }
-    }
-
-    @Test
-    public void eventsLieInsideTheWindow() throws Exception {
-        long before = System.currentTimeMillis();
-        assertInstanceOf(DevDataOutcome.Finished.class, run(request(1_000, 3), DevDataListener.NONE));
-        long after = System.currentTimeMillis();
-
-        for (StoredEvent event : of(NODE)) {
-            // Ids sit on the one-second grid, so an event may be stored up to a second before its time.
-            assertTrue(event.epochMillis() >= before - 3 * DAY_MILLIS - 1_000, event.toString());
-            assertTrue(event.epochMillis() <= after - 60_000, event.toString());
         }
     }
 

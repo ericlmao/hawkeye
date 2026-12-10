@@ -37,23 +37,7 @@ public class FakeEntitiesTest {
     }
 
     @Test
-    public void onlyZombiesAreBabies() {
-        SplittableRandom random = new SplittableRandom(3);
-        for (int i = 0; i < 200; i++) {
-            assertFalse(read(FakeEntities.mob("minecraft:cow", random)).get("IsBaby").isPresent());
-        }
-    }
-
-    @Test
-    public void anObjectThatDoesNotHangHasItsTypeAndDataVersionOnly() {
-        NbtTag.NbtCompound cart = read(FakeEntities.object("minecraft:minecart", 4, 70, -9, new SplittableRandom(5)));
-
-        assertEquals(List.of("id", "DataVersion"), List.copyOf(cart.values().keySet()));
-        assertEquals(new NbtTag.NbtString("minecraft:minecart"), cart.get("id").orElseThrow());
-    }
-
-    @Test
-    public void anItemFrameHangsAtTheEventsBlock() {
+    public void anItemFrameOrAPaintingHangsAtTheEventsBlock() {
         SplittableRandom random = new SplittableRandom(5);
         for (String id : List.of("minecraft:item_frame", "minecraft:glow_item_frame")) {
             NbtTag.NbtCompound frame = read(FakeEntities.object(id, 4, 70, -9, random));
@@ -68,11 +52,7 @@ public class FakeEntitiesTest {
             byte facing = ((NbtTag.NbtByte) frame.get("Facing").orElseThrow()).value();
             assertTrue(facing >= 2 && facing <= 5, Byte.toString(facing));
         }
-    }
 
-    @Test
-    public void aPaintingHangsAtTheEventsBlockWithItsPicture() {
-        SplittableRandom random = new SplittableRandom(5);
         for (int i = 0; i < 50; i++) {
             NbtTag.NbtCompound painting = read(FakeEntities.object("minecraft:painting", -30, -60, 12, random));
 

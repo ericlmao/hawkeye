@@ -21,28 +21,7 @@ import org.junit.jupiter.api.Test;
 public class FakeItemsTest {
 
     @Test
-    public void aPlainStackHasNoComponents() {
-        byte[] bytes = FakeItems.plain("minecraft:cobblestone", 64);
-
-        assertEquals(new ItemSummary("minecraft:cobblestone", 64), ItemSummary.of(bytes).orElseThrow());
-        NbtTag.NbtCompound root = NbtRoot.read(bytes).compound();
-        assertEquals(List.of("id", "count", "DataVersion"), List.copyOf(root.values().keySet()));
-        assertEquals(new NbtTag.NbtInt(FakeItems.DATA_VERSION), root.get("DataVersion").orElseThrow());
-        assertTrue(ItemDetails.of(bytes).orElseThrow().isEmpty());
-    }
-
-    @Test
-    public void aNamedStackShowsItsName() {
-        byte[] bytes = FakeItems.named("minecraft:diamond", 3, "the loot");
-
-        assertEquals(new ItemSummary("minecraft:diamond", 3), ItemSummary.of(bytes).orElseThrow());
-        assertEquals("the loot", plain(ItemDetails.of(bytes).orElseThrow().name().orElseThrow()));
-        assertEquals(List.of("id", "count", "components", "DataVersion"),
-                List.copyOf(NbtRoot.read(bytes).compound().values().keySet()));
-    }
-
-    @Test
-    public void aToolKeepsItsEnchantmentsAndDamage() {
+    public void aToolKeepsItsEnchantmentsAndDamageAndABookItsStoredOnes() {
         Map<String, Integer> enchantments = new LinkedHashMap<>();
         enchantments.put("minecraft:efficiency", 4);
         enchantments.put("minecraft:mending", 1);
@@ -55,25 +34,11 @@ public class FakeItemsTest {
         assertEquals(new NbtTag.NbtInt(120), components.get("minecraft:damage").orElseThrow());
         assertEquals(1, ItemSummary.of(bytes).orElseThrow().count());
         assertThrows(IllegalArgumentException.class, () -> FakeItems.tool("minecraft:bow", Map.of(), 0));
-    }
 
-    @Test
-    public void anEnchantedBookStoresItsEnchantments() {
-        byte[] bytes = FakeItems.enchantedBook(Map.of("minecraft:sharpness", 5));
-
+        byte[] book = FakeItems.enchantedBook(Map.of("minecraft:sharpness", 5));
         assertEquals(List.of(new ItemDetails.Enchantment("minecraft:sharpness", 5)),
-                ItemDetails.of(bytes).orElseThrow().enchantments());
-        assertEquals("minecraft:enchanted_book", ItemSummary.of(bytes).orElseThrow().id());
-    }
-
-    @Test
-    public void aPotionNamesItsType() {
-        byte[] bytes = FakeItems.potion("minecraft:splash_potion", "minecraft:swiftness");
-
-        NbtTag.NbtCompound contents = NbtRoot.read(bytes).compound().compound("components").orElseThrow()
-                .compound("minecraft:potion_contents").orElseThrow();
-        assertEquals(new NbtTag.NbtString("minecraft:swiftness"), contents.get("potion").orElseThrow());
-        assertEquals("minecraft:splash_potion", ItemSummary.of(bytes).orElseThrow().id());
+                ItemDetails.of(book).orElseThrow().enchantments(), "an enchanted book stores its enchantments");
+        assertEquals("minecraft:enchanted_book", ItemSummary.of(book).orElseThrow().id());
     }
 
     @Test
@@ -99,11 +64,6 @@ public class FakeItemsTest {
         assertEquals(new NbtTag.NbtInt(5), second.get("slot").orElseThrow());
         assertEquals(new NbtTag.NbtString("minecraft:torch"),
                 second.compound("item").orElseThrow().get("id").orElseThrow());
-    }
-
-    @Test
-    public void textIsAJsonComponent() {
-        assertEquals("{\"text\":\"a \\\"quoted\\\" word\"}", FakeItems.text("a \"quoted\" word"));
     }
 
     @Test

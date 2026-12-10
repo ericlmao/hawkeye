@@ -25,36 +25,27 @@ public class RowEstimateTest {
     }, "clickhouse default@ch:8123/default");
 
     @Test
-    public void aFailureBeforeTheFirstCountEstimatesNothing() {
+    public void aFailureKeepsThePreviousEstimateAndATableFailingHalfwayCountsNothing() {
         failing.set(true);
-
-        assertEquals(0, estimate.refresh(TABLES, table -> SourceCursor.START));
+        assertEquals(0, estimate.refresh(TABLES, table -> SourceCursor.START), "nothing before the first count");
         assertEquals(0, estimate.last());
-    }
 
-    @Test
-    public void aFailureKeepsThePreviousEstimate() {
+        failing.set(false);
         assertEquals(10, estimate.refresh(TABLES, table -> SourceCursor.START));
-
         failing.set(true);
         perTable.set(1);
         assertEquals(10, estimate.refresh(TABLES, table -> SourceCursor.START));
         assertEquals(10, estimate.refresh(TABLES, table -> SourceCursor.START), "every failure, not only the first");
-
         failing.set(false);
         assertEquals(2, estimate.refresh(TABLES, table -> SourceCursor.START));
         assertEquals(2, estimate.last());
-    }
 
-    @Test
-    public void aTableFailingHalfwayDoesNotCountTheOthersAlone() {
         RowEstimate partial = new RowEstimate((table, after) -> {
             if (table == SourceTable.CHAT) {
                 throw new SQLException("chat cannot be counted");
             }
             return 7;
         }, "test");
-
-        assertEquals(0, partial.refresh(TABLES, table -> SourceCursor.START));
+        assertEquals(0, partial.refresh(TABLES, table -> SourceCursor.START), "not the other tables alone");
     }
 }

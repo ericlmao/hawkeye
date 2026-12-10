@@ -33,15 +33,12 @@ public class BlockHalvesTest {
     }
 
     @Test
-    public void aDoorHalfFindsTheOtherHalf() {
+    public void aDoorHalfOrABedPartFindsTheOtherAlongItsFacing() {
         Block bottom = door(0, Bisected.Half.BOTTOM);
         Block top = door(1, Bisected.Half.TOP);
         assertEquals(top, BlockHalves.otherHalf(bottom).orElseThrow());
         assertEquals(bottom, BlockHalves.otherHalf(top).orElseThrow());
-    }
 
-    @Test
-    public void aBedPartFindsTheOtherPartAlongItsFacing() {
         Block foot = bed(0, Bed.Part.FOOT);
         Block head = bed(1, Bed.Part.HEAD);
         assertEquals(head, BlockHalves.otherHalf(foot).orElseThrow());

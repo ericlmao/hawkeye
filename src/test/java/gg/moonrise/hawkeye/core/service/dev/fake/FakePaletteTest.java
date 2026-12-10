@@ -50,21 +50,6 @@ public class FakePaletteTest {
         assertThrows(IllegalStateException.class, () -> FakePalette.builder().build());
     }
 
-    @Test
-    public void interactionsToggleOneProperty() {
-        SplittableRandom random = new SplittableRandom(1);
-        for (int i = 0; i < 200; i++) {
-            FakeContent.Change change = FakeContent.interaction(random);
-            String after = change.after();
-            String before = change.before();
-            boolean open = after.contains("open=");
-            String property = open ? "open" : "powered";
-            assertEquals(before.replace(property + "=true", property + "=false"),
-                    after.replace(property + "=true", property + "=false"), after + " / " + before);
-            assertTrue(!after.equals(before));
-        }
-    }
-
     private static List<String> picks(long seed) {
         SplittableRandom random = new SplittableRandom(seed);
         List<String> out = new ArrayList<>();

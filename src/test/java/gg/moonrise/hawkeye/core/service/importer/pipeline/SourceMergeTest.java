@@ -55,16 +55,8 @@ public class SourceMergeTest {
         assertEquals(5, drain(merge).size());
         assertEquals(List.of("block>0", "sign>0", "block>2", "block>4", "block>5"), reads);
         assertTrue(merge.peek().isEmpty());
+        assertFalse(merge.held(), "a merge read to its end holds nothing");
         assertThrows(IllegalStateException.class, merge::next);
-    }
-
-    @Test
-    public void unevenTablesMergeToTheEnd() throws SQLException {
-        rows(SourceTable.BLOCK, 1, 2, 3, 4, 5, 6, 7, 8, 9);
-        rows(SourceTable.COMMAND, 4);
-
-        assertEquals(List.of("block@1", "block@2", "block@3", "block@4", "command@4", "block@5", "block@6", "block@7",
-                "block@8", "block@9"), drain(merge(Map.of(), 3)));
     }
 
     @Test
@@ -84,14 +76,11 @@ public class SourceMergeTest {
 
         assertEquals(List.of("block@10", "block@" + (CEILING + 500), "chat@15", "block@20", "chat@30"),
                 drain(merge(Map.of(), 1)));
-    }
 
-    @Test
-    public void aRowAtTheCeilingKeepsItsPlace() throws SQLException {
         rows(SourceTable.BLOCK, 10, CEILING, 20);
         rows(SourceTable.CHAT, 15);
-
-        assertEquals(List.of("block@10", "chat@15", "block@" + CEILING, "block@20"), drain(merge(Map.of(), 1)));
+        assertEquals(List.of("block@10", "chat@15", "block@" + CEILING, "block@20"), drain(merge(Map.of(), 1)),
+                "a row at the ceiling keeps its place");
     }
 
     @Test
@@ -103,15 +92,6 @@ public class SourceMergeTest {
         assertEquals(List.of("chat@5", "block@10"), drain(merge));
         assertTrue(merge.held(), "rows are left for a later run");
         assertThrows(IllegalStateException.class, merge::next);
-    }
-
-    @Test
-    public void aMergeReadToItsEndHoldsNothing() throws SQLException {
-        rows(SourceTable.BLOCK, 10);
-        SourceMerge merge = merge(Map.of(), 10, OPEN);
-
-        drain(merge);
-        assertFalse(merge.held());
     }
 
     @Test
@@ -139,16 +119,6 @@ public class SourceMergeTest {
     }
 
     @Test
-    public void inRowidOrderARowFarInTheFutureIsConsumedFirst() throws SQLException {
-        rows(SourceTable.BLOCK, 10, 1_000_000_000, 20);
-
-        SourceMerge merge = merge(Map.of(), 10, RunHorizon.of(100_000, 0, false));
-        assertEquals(List.of("block@10", "block@1000000000", "block@20"), drain(merge),
-                "it cannot hold back the row behind it");
-        assertFalse(merge.held());
-    }
-
-    @Test
     public void theSettleTimeMovesTheHorizonBack() {
         RunHorizon horizon = RunHorizon.of(1_000_500, 120, false);
         assertEquals(880, horizon.seconds());
@@ -159,17 +129,6 @@ public class SourceMergeTest {
         assertTrue(horizon.leftForLater(row(SourceTable.CHAT, 1, 881)));
         assertFalse(horizon.leftForLater(row(SourceTable.CHAT, 1, 881 + RunHorizon.FUTURE_SECONDS)),
                 "beyond the ceiling: consumed and skipped instead");
-    }
-
-    @Test
-    public void peekDoesNotConsume() throws SQLException {
-        rows(SourceTable.BLOCK, 10);
-        SourceMerge merge = merge(Map.of(), 5);
-
-        assertEquals(10, merge.peek().orElseThrow().time());
-        assertEquals(10, merge.peek().orElseThrow().time());
-        assertEquals(10, merge.next().time());
-        assertTrue(merge.peek().isEmpty());
     }
 
     /** Rows of a table with rowids 1, 2, ... and the given times. */

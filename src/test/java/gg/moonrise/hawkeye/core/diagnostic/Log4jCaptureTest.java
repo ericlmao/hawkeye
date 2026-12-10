@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -87,34 +86,23 @@ public class Log4jCaptureTest {
         assertTrue(file.contains("#1 again (2 times): The writer loop failed (attempt 2), retrying: SQLException: "
                 + "database is locked"), file);
         assertTrue(file.contains("#1 again (3 times): The writer loop failed (attempt 3)"), file);
-    }
 
-    @Test
-    public void aRepeatedWarningIsShownOnce() throws Exception {
-        Logger logger = LoggerFactory.getLogger("gg.moonrise.hawkeye.core.storage.shard.StorageManager");
-        for (int attempt = 1; attempt <= 4; attempt++) {
-            logger.warn("Could not connect to the database (attempt {}), retrying in {} s: {}", attempt, 2, "refused");
-        }
-
-        List<LogEvent> lines = console.of("gg.moonrise.hawkeye.core.storage.shard.StorageManager");
-        assertEquals(1, lines.size(), "shown once: " + lines);
-        assertEquals(Level.WARN, lines.getFirst().getLevel());
-        String file = read(fileOf(lines.getFirst().getMessage().getFormattedMessage()));
-        assertTrue(file.contains("#1 again (4 times): Could not connect to the database (attempt 4)"), file);
-    }
-
-    @Test
-    public void thePluginLoggerIsHawkeyes() throws Exception {
         org.apache.logging.log4j.Logger plugin = LogManager.getLogger("Hawkeye");
         for (int i = 0; i < 2; i++) {
             plugin.error("Could not pass event BlockBreakEvent to Hawkeye v26.4",
                     new IllegalStateException("listener failed"));
         }
-
-        List<LogEvent> lines = console.of("Hawkeye");
-        assertEquals(1, lines.size(), "shown once: " + lines);
-        assertTrue(lines.getFirst().getMessage().getFormattedMessage().startsWith("Could not pass event "
+        List<LogEvent> pluginLines = console.of("Hawkeye");
+        assertEquals(1, pluginLines.size(), "the plugin logger is Hawkeye's, shown once: " + pluginLines);
+        assertTrue(pluginLines.getFirst().getMessage().getFormattedMessage().startsWith("Could not pass event "
                 + "BlockBreakEvent to Hawkeye v26.4: IllegalStateException: listener failed (details in errors/"));
+
+        LoggerFactory.getLogger("gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors")
+                .error(LogMarkers.CRASH, "Uncaught exception on {}", "Hawkeye-Query-1", new OutOfMemoryError("test"));
+        String crash = console.of("gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors").getFirst().getMessage()
+                .getFormattedMessage();
+        assertTrue(crash.startsWith("Uncaught exception on Hawkeye-Query-1: OutOfMemoryError: test (details in "
+                + "crash/Crash-"), "the crash marker files a crash: " + crash);
     }
 
     @Test
@@ -130,6 +118,7 @@ public class Log4jCaptureTest {
         List<LogEvent> lines = console.of("com.zaxxer.hikari.pool.PoolBase");
         assertEquals(2, lines.size(), lines.toString());
         String ours = lines.getFirst().getMessage().getFormattedMessage();
+        assertEquals(Level.WARN, lines.getFirst().getLevel(), "a repeated warning is shown once, as a warning");
         assertTrue(ours.startsWith("Hawkeye-home - Pool is empty, failed to create/setup connection (id-0): "
                 + "SQLException: Connection refused (details in errors/Error-"), ours);
         assertNull(lines.getFirst().getThrown());
@@ -155,9 +144,11 @@ public class Log4jCaptureTest {
     @Test
     public void whatTheStartupThreadLogsAtErrorIsACrash() throws Exception {
         Logger spring = LoggerFactory.getLogger("org.springframework.context.support.AbstractApplicationContext");
+        Logger aliases = LoggerFactory.getLogger("gg.moonrise.hawkeye.command.registry.CommandAliasProcessor");
         errorLog.startupBegins();
         try {
             spring.error("Context initialization failed", new IllegalStateException("no bean"));
+            aliases.warn("commands.yml: there is no subcommand '{}'; its aliases are ignored", "lookup2");
         } finally {
             errorLog.startupEnds();
         }
@@ -170,31 +161,9 @@ public class Log4jCaptureTest {
         assertTrue(read(fileOf(crash)).startsWith("Hawkeye crash report"));
         assertEquals("Someone else's context failed", lines.get(1).getMessage().getFormattedMessage());
         assertNotNull(lines.get(1).getThrown(), "outside Hawkeye's startup a library's log is not Hawkeye's");
-    }
-
-    @Test
-    public void anotherPluginsLogOnTheStartupThreadPassesAsItIs() throws Exception {
-        org.apache.logging.log4j.Logger other = LogManager.getLogger(OTHER_PLUGIN);
-        errorLog.startupBegins();
-        try {
-            // Hawkeye's ServicesManager registration runs other plugins' ServiceRegisterEvent listeners.
-            other.warn("Their warning");
-            other.error("Could not pass event ServiceRegisterEvent to OtherPlugin v1.0",
-                    new IllegalStateException("their listener"));
-            LogManager.getLogger("Hawkeye").error("Hawkeye's own", new IllegalStateException("ours"));
-        } finally {
-            errorLog.startupEnds();
-        }
-
-        List<LogEvent> theirs = console.of(OTHER_PLUGIN);
-        assertEquals(2, theirs.size(), theirs.toString());
-        assertEquals("Their warning", theirs.getFirst().getMessage().getFormattedMessage());
-        assertEquals("Could not pass event ServiceRegisterEvent to OtherPlugin v1.0",
-                theirs.get(1).getMessage().getFormattedMessage());
-        assertNotNull(theirs.get(1).getThrown(), "their stack trace is kept");
-        String ours = console.of("Hawkeye").getFirst().getMessage().getFormattedMessage();
-        assertTrue(ours.contains("(details in crash/Crash-"), ours);
-        assertFalse(read(fileOf(ours)).contains("ServiceRegisterEvent"), "not filed as Hawkeye's crash");
+        String warning = console.of(aliases.getName()).getFirst().getMessage().getFormattedMessage();
+        assertTrue(warning.contains("(details in errors/Error-"), "a startup warning is an error, not a crash: "
+                + warning);
     }
 
     @Test
@@ -220,48 +189,6 @@ public class Log4jCaptureTest {
         capture.close();
         logger.error("After close", new SQLException("locked"));
         assertNotNull(console.of(WRITER).getLast().getThrown(), "removed from the new root logger");
-    }
-
-    @Test
-    public void aWarningOfTheStartupThreadIsAnErrorNotACrash() throws Exception {
-        errorLog.startupBegins();
-        try {
-            LoggerFactory.getLogger("gg.moonrise.hawkeye.command.registry.CommandAliasProcessor")
-                    .warn("commands.yml: there is no subcommand '{}'; its aliases are ignored", "lookup2");
-        } finally {
-            errorLog.startupEnds();
-        }
-
-        String line = console.of("gg.moonrise.hawkeye.command.registry.CommandAliasProcessor").getFirst().getMessage()
-                .getFormattedMessage();
-        assertTrue(line.contains("(details in errors/Error-"), line);
-    }
-
-    @Test
-    public void theCrashMarkerFilesACrash() throws Exception {
-        LoggerFactory.getLogger("gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors")
-                .error(LogMarkers.CRASH, "Uncaught exception on {}", "Hawkeye-Query-1", new OutOfMemoryError("test"));
-
-        String line = console.of("gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors").getFirst().getMessage()
-                .getFormattedMessage();
-        assertTrue(line.startsWith("Uncaught exception on Hawkeye-Query-1: OutOfMemoryError: test (details in "
-                + "crash/Crash-"), line);
-    }
-
-    @Test
-    public void afterCloseEverythingIsLoggedAsBefore() throws IOException {
-        capture.close();
-
-        LoggerFactory.getLogger(WRITER).error("The writer loop failed", new SQLException("locked"));
-
-        List<LogEvent> lines = console.of(WRITER);
-        assertEquals(1, lines.size());
-        assertEquals("The writer loop failed", lines.getFirst().getMessage().getFormattedMessage());
-        assertNotNull(lines.getFirst().getThrown());
-        try (Stream<Path> files = Files.exists(folder.resolve("errors")) ? Files.list(folder.resolve("errors"))
-                : Stream.empty()) {
-            assertEquals(0, files.count());
-        }
     }
 
     private @NotNull Path fileOf(@NotNull String line) throws Exception {

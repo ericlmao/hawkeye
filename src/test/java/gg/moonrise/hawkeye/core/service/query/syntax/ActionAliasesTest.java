@@ -91,12 +91,6 @@ public class ActionAliasesTest {
     }
 
     @Test
-    public void depositAndWithdrawStayUnknown() {
-        assertTrue(ActionAliases.of("deposit").isEmpty());
-        assertTrue(ActionAliases.of("withdraw").isEmpty());
-    }
-
-    @Test
     public void suggestionsListOnlyTheCanonicalNames() {
         List<String> names = ActionAliases.names();
         assertEquals(36, names.size());

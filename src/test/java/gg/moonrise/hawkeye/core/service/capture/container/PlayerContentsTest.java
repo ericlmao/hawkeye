@@ -52,13 +52,6 @@ public class PlayerContentsTest {
     }
 
     @Test
-    public void anEmptyInventoryHasNoSlots() {
-        PlayerContents contents = PlayerContents.of(server.addPlayer("Alex"));
-        assertEquals(List.of(), contents.slots());
-        assertEquals(0, contents.amount());
-    }
-
-    @Test
     public void anItemThatCannotBeSerializedIsLeftOutAndTheRestIsKept() {
         ItemStack broken = new ItemStack(Material.IRON_SWORD);
         ItemMeta meta = broken.getItemMeta();

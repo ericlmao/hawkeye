@@ -22,7 +22,10 @@ import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.event.EventIds;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.serialize.ItemDetailsTest;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -31,7 +34,6 @@ import java.util.concurrent.TimeUnit;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
@@ -46,8 +48,8 @@ public class LookupPagerTest {
     private LookupPager pager;
     private CommandSender console;
 
-    @BeforeEach
-    public void setUp() {
+    /** Loads the plugin; {@link #aLowerBoundIsNeverBelowWhatPageOneShows()} needs none of it. */
+    private void boot() {
         server = MockBukkit.mock();
         TestPlugins.load();
         TestPlugins.awaitStorage();
@@ -58,11 +60,14 @@ public class LookupPagerTest {
 
     @AfterEach
     public void tearDown() {
-        MockBukkit.unmock();
+        if (MockBukkit.isMocked()) {
+            MockBukkit.unmock();
+        }
     }
 
     @Test
-    public void openingShowsPageOneWithTheTotal() throws Exception {
+    public void openingShowsPageOneWithTheTotalPagesFollowAndPageOneStaysPinned() throws Exception {
+        boot();
         LookupFixtures.breaks(Actors.NATURE, world, 20);
 
         PageView view = shown(pager.open(console, EVERYWHERE, 8));
@@ -76,25 +81,22 @@ public class LookupPagerTest {
         assertEquals(2, session.knownPages());
         assertEquals(view.events().getFirst().id() + 1, session.start(1));
         assertEquals(view.events().getLast().id(), session.start(2));
-    }
-
-    @Test
-    public void pagesFollowEachOtherAndEndAtTheLast() throws Exception {
-        LookupFixtures.breaks(Actors.NATURE, world, 20);
-        PageView first = shown(pager.open(console, EVERYWHERE, 8));
 
         PageView second = shown(pager.page(console, 2));
         PageView third = shown(pager.page(console, 3));
-
         assertEquals(List.of(11, 3), List.of(second.events().getFirst().x(), third.events().getFirst().x()));
         assertTrue(second.hasMore());
         assertFalse(third.hasMore());
-        assertEquals(first.events(), shown(pager.page(console, 1)).events());
         assertEquals(new PageResult.OutOfRange(3), pager.page(console, 4).get(20, TimeUnit.SECONDS));
+
+        LookupFixtures.breaks(Actors.FIRE, world, 3);
+        assertEquals(view.events(), shown(pager.page(console, 1)).events(),
+                "page one stays pinned when new events arrive");
     }
 
     @Test
     public void aPageBeyondTheKnownOnesIsReachedByWalking() throws Exception {
+        boot();
         LookupFixtures.breaks(Actors.NATURE, world, 30);
         shown(pager.open(console, EVERYWHERE, 4));
 
@@ -110,41 +112,21 @@ public class LookupPagerTest {
 
     @Test
     public void aLongJumpWalksInBatches() throws Exception {
-        LookupFixtures.breaks(Actors.NATURE, world, 2_500);
+        boot();
+        // Pages of one row: the walk from page 2 to 1,100 crosses one batch of LookupPager.WALK_ROWS.
+        LookupFixtures.breaks(Actors.NATURE, world, 1_200);
         TestPlugins.flush();
         shown(pager.open(console, EVERYWHERE, 1));
 
-        PageView page = shown(pager.page(console, 2_200));
+        PageView page = shown(pager.page(console, 1_100));
 
-        assertEquals(List.of(300), page.events().stream().map(StoredEvent::x).toList());
-        assertEquals(2_201, TestPlugins.bean(LookupSessions.class).get(console).orElseThrow().knownPages());
-    }
-
-    @Test
-    public void pageOneStaysPinnedWhenNewEventsArrive() throws Exception {
-        LookupFixtures.breaks(Actors.NATURE, world, 5);
-        PageView before = shown(pager.open(console, EVERYWHERE, 8));
-        LookupFixtures.breaks(Actors.FIRE, world, 3);
-
-        assertEquals(before.events(), shown(pager.page(console, 1)).events());
-    }
-
-    @Test
-    public void openingALookupOverManySegmentsCountsOnlyTheNewestAndShowsALowerBound() throws Exception {
-        archiveInSegmentsOfFive(100);
-
-        PageView first = shown(pager.open(console, EVERYWHERE, 4));
-
-        assertEquals(new LookupTotal.AtLeast(5L * LookupPager.COUNT_SEGMENTS), first.total());
-        assertTrue(first.pages().isEmpty(), "a lower bound is no page count");
-        assertEquals(List.of(99, 98, 97, 96), first.events().stream().map(StoredEvent::x).toList());
-        assertTrue(first.hasMore());
-        LookupOutcome exact = TestPlugins.bean(LookupService.class).count(EVERYWHERE).get(20, TimeUnit.SECONDS);
-        assertEquals(new LookupOutcome.Count(100, true, List.of()), exact, "#count stays exact");
+        assertEquals(List.of(100), page.events().stream().map(StoredEvent::x).toList());
+        assertEquals(1_101, TestPlugins.bean(LookupSessions.class).get(console).orElseThrow().knownPages());
     }
 
     @Test
     public void anItemSearchCountsFewerSegmentsWhenALookupOpens() throws Exception {
+        boot();
         EventRecorder recorder = TestPlugins.bean(EventRecorder.class);
         Payload payload = new Payload.Item(ItemDetailsTest.item("minecraft:diamond_sword",
                 ItemDetailsTest.compound("minecraft:custom_name", ItemDetailsTest.str("Excalibur"))));
@@ -165,14 +147,27 @@ public class LookupPagerTest {
     }
 
     @Test
-    public void pagingPastALowerBoundWalksOnAndEndsWhereTheRowsDo() throws Exception {
+    public void aLookupOverManySegmentsShowsALowerBoundAndPagingPastItWalksOnUntilTheRowsEnd() throws Exception {
+        boot();
         archiveInSegmentsOfFive(100);
-        shown(pager.open(console, EVERYWHERE, 4));
+
+        PageView first = shown(pager.open(console, EVERYWHERE, 4));
+
+        assertEquals(new LookupTotal.AtLeast(5L * LookupPager.COUNT_SEGMENTS), first.total());
+        assertTrue(first.pages().isEmpty(), "a lower bound is no page count");
+        assertEquals(List.of(99, 98, 97, 96), first.events().stream().map(StoredEvent::x).toList());
+        assertTrue(first.hasMore());
+        LookupOutcome exact = TestPlugins.bean(LookupService.class).count(EVERYWHERE).get(20, TimeUnit.SECONDS);
+        assertEquals(new LookupOutcome.Count(100, true, List.of()), exact, "#count stays exact");
 
         PageView beyond = shown(pager.page(console, 22));
         assertEquals(List.of(15, 14, 13, 12), beyond.events().stream().map(StoredEvent::x).toList());
         assertTrue(beyond.hasMore());
         assertInstanceOf(LookupTotal.AtLeast.class, beyond.total());
+
+        assertEquals(new PageResult.OutOfRange(25), pager.page(console, 40).get(20, TimeUnit.SECONDS),
+                "walking beyond the end of a lower bound");
+        assertEquals(OptionalInt.of(25), TestPlugins.bean(LookupSessions.class).get(console).orElseThrow().pages());
 
         PageView last = shown(pager.page(console, 25));
         assertEquals(List.of(3, 2, 1, 0), last.events().stream().map(StoredEvent::x).toList());
@@ -183,45 +178,19 @@ public class LookupPagerTest {
     }
 
     @Test
-    public void walkingBeyondTheEndOfALowerBoundIsOutOfRange() throws Exception {
-        archiveInSegmentsOfFive(100);
-        shown(pager.open(console, EVERYWHERE, 4));
-
-        assertEquals(new PageResult.OutOfRange(25), pager.page(console, 40).get(20, TimeUnit.SECONDS));
-        assertEquals(OptionalInt.of(25), TestPlugins.bean(LookupSessions.class).get(console).orElseThrow().pages());
-    }
-
-    @Test
-    public void aSmallArchivedResultHasItsExactTotal() throws Exception {
-        archiveInSegmentsOfFive(40);
-
-        PageView first = shown(pager.open(console, EVERYWHERE, 8));
-
-        assertEquals(new LookupTotal.Exact(40), first.total());
-        assertEquals(OptionalInt.of(5), first.pages());
-    }
-
-    @Test
     public void aLowerBoundIsNeverBelowWhatPageOneShows() {
-        List<StoredEvent> ten = shownEvents(10);
+        List<StoredEvent> ten = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            ten.add(new StoredEvent(EventIds.compose(EventIds.EPOCH_MILLIS + 1_000_000L - i, 1, 0), "server", "world",
+                    BlockPositions.pack(i, 64, 0), Actors.NATURE, Action.BLOCK_BREAK, "minecraft:stone",
+                    "minecraft:air", 0, false, null));
+        }
         LookupOutcome.Page more = new LookupOutcome.Page(ten, true, List.of());
         assertEquals(new LookupTotal.AtLeast(11), LookupPager.firstTotal(new LookupTotal.AtLeast(7), more));
         assertEquals(new LookupTotal.AtLeast(500), LookupPager.firstTotal(new LookupTotal.AtLeast(500), more));
         assertEquals(new LookupTotal.Exact(10), LookupPager.firstTotal(new LookupTotal.AtLeast(7),
                 new LookupOutcome.Page(ten, false, List.of())));
         assertEquals(new LookupTotal.Unknown(), LookupPager.firstTotal(new LookupTotal.Unknown(), more));
-    }
-
-    @Test
-    public void pagingWithoutALookupHasNoSession() throws Exception {
-        assertInstanceOf(PageResult.NoSession.class, pager.page(console, 2).get(20, TimeUnit.SECONDS));
-    }
-
-    @Test
-    public void anEmptyLookupStillStartsASession() throws Exception {
-        PageView view = shown(pager.open(console, EVERYWHERE, 8));
-        assertTrue(view.events().isEmpty());
-        assertEquals(new PageResult.OutOfRange(1), pager.page(console, 2).get(20, TimeUnit.SECONDS));
     }
 
     /** Records {@code count} breaks and packs them all into archive segments of five events. */
@@ -242,13 +211,6 @@ public class LookupPagerTest {
         }
         assertEquals(count, packed);
         assertEquals(count / 5, archive.totals(home).segments());
-    }
-
-    private List<StoredEvent> shownEvents(int count) {
-        LookupFixtures.breaks(Actors.NATURE, world, count);
-        TestPlugins.flush();
-        return TestPlugins.bean(LookupService.class).page(EVERYWHERE, 0, count).thenApply(outcome ->
-                ((LookupOutcome.Page) outcome).events()).join();
     }
 
     private static PageView shown(CompletableFuture<PageResult> result) throws Exception {

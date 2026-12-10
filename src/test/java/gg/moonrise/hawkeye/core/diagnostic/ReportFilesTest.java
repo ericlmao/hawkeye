@@ -28,12 +28,6 @@ public class ReportFilesTest {
     private Path folder;
 
     @Test
-    public void nothingWaitsWithoutFolders() throws IOException {
-        assertTrue(new ReportFiles(folder).pending().isEmpty());
-        assertTrue(new ReportFiles(folder).markReviewed().isEmpty());
-    }
-
-    @Test
     public void filesTheErrorLogWroteWaitWithTheirFirstProblem() throws IOException {
         write(new Problem(AT_14_03, ProblemKind.ERROR, "WARN", "gg.moonrise.hawkeye.core.storage.shard.StorageManager",
                         "Hawkeye-Maintenance-1", "Could not connect (attempt {})", "Could not connect (attempt 1)",
@@ -68,6 +62,8 @@ public class ReportFilesTest {
     public void waitingCountsTheFilesOfEachKindWithoutReadingThem() throws IOException {
         assertEquals(new PendingCount(0, 0), new ReportFiles(folder).waiting());
         assertTrue(new ReportFiles(folder).waiting().isEmpty());
+        assertTrue(new ReportFiles(folder).pending().isEmpty(), "nothing waits without folders");
+        assertTrue(new ReportFiles(folder).markReviewed().isEmpty());
 
         write(new Problem(AT_14_03, ProblemKind.ERROR, "WARN", "gg.moonrise.hawkeye.Test", "main", "A", "A", null),
                 new Problem(AT_14_03 + 120_000, ProblemKind.ERROR, "WARN", "gg.moonrise.hawkeye.Test", "main", "B",
@@ -106,21 +102,23 @@ public class ReportFilesTest {
         assertTrue(Files.isRegularFile(folder.resolve("crash").resolve(ReportFiles.REVIEWED)
                 .resolve("Crash-2026-11-25-14-03.txt")));
         assertFalse(Files.exists(folder.resolve("crash").resolve("Crash-2026-11-25-14-03.txt")));
-    }
 
-    @Test
-    public void aFolderWithNothingWaitingGetsNoReviewedFolder() throws IOException {
-        write(new Problem(AT_14_03, ProblemKind.ERROR, "WARN", "gg.moonrise.hawkeye.Test", "main", "A", "A", null));
-        Files.createDirectories(folder.resolve("crash"));
-
-        assertEquals(1, new ReportFiles(folder).markReviewed().size());
-
-        assertTrue(Files.isDirectory(folder.resolve("errors").resolve(ReportFiles.REVIEWED)));
-        assertFalse(Files.exists(folder.resolve("crash").resolve(ReportFiles.REVIEWED)));
+        Path errorsOnly = folder.resolve("errors-only");
+        writeTo(errorsOnly,
+                new Problem(AT_14_03, ProblemKind.ERROR, "WARN", "gg.moonrise.hawkeye.Test", "main", "A", "A", null));
+        Files.createDirectories(errorsOnly.resolve("crash"));
+        assertEquals(1, new ReportFiles(errorsOnly).markReviewed().size());
+        assertTrue(Files.isDirectory(errorsOnly.resolve("errors").resolve(ReportFiles.REVIEWED)));
+        assertFalse(Files.exists(errorsOnly.resolve("crash").resolve(ReportFiles.REVIEWED)),
+                "a folder with nothing waiting gets no reviewed folder");
     }
 
     private void write(@NotNull Problem... problems) {
-        ErrorLog errorLog = new ErrorLog(folder, Clock.fixed(Instant.ofEpochMilli(AT_14_03), ZoneOffset.UTC),
+        writeTo(folder, problems);
+    }
+
+    private static void writeTo(@NotNull Path root, @NotNull Problem... problems) {
+        ErrorLog errorLog = new ErrorLog(root, Clock.fixed(Instant.ofEpochMilli(AT_14_03), ZoneOffset.UTC),
                 () -> new ServerSnapshot("1.21.1", "Paper", "Paper", "test", "21", "test", "26.4", List.of()),
                 ReportListener.NONE);
         errorLog.start();

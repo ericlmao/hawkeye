@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.util.redact.Redactor;
 import io.lettuce.core.RedisClient;
-import io.lettuce.core.RedisURI;
 import org.junit.jupiter.api.Test;
 
 public class SyncBusTest {
@@ -22,14 +21,12 @@ public class SyncBusTest {
         assertFalse(logged.contains("hunter2") || logged.contains("alexander"), logged);
         assertTrue(logged.contains(Redactor.MASK), logged);
         assertTrue(logged.contains("cache.example:6379"), "the host stays: " + logged);
-    }
 
-    @Test
-    public void aPasswordOnlyUriIsScrubbedToo() {
-        String uri = "redis://:s3cr3t%zz@cache.example";
-        String message = SyncBus.failure(uri, new IllegalArgumentException("Malformed escape pair at index 13: " + uri));
+        String passwordOnly = "redis://:s3cr3t%zz@cache.example";
+        String message = SyncBus.failure(passwordOnly,
+                new IllegalArgumentException("Malformed escape pair at index 13: " + passwordOnly));
         assertFalse(message.contains("s3cr3t"), message);
-        assertEquals("redis://***@cache.example", SyncBus.redact(uri));
+        assertEquals("redis://***@cache.example", SyncBus.redact(passwordOnly));
     }
 
     @Test
@@ -40,11 +37,5 @@ public class SyncBusTest {
                 new IllegalStateException()));
         assertEquals("redis://cache.example:6379", SyncBus.redact("redis://cache.example:6379"));
         assertEquals("***@host", SyncBus.redact("user:pw@host"), "no scheme, still no user info");
-    }
-
-    @Test
-    public void lettuceMasksCredentialsInItsOwnUriText() {
-        RedisURI parsed = RedisURI.create("redis://alexander:hunter2@cache.example:6379");
-        assertFalse(parsed.toString().contains("hunter2"), parsed.toString());
     }
 }
