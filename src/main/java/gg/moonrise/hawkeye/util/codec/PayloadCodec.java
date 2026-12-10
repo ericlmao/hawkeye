@@ -11,22 +11,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.zip.DataFormatException;
-import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 import org.jetbrains.annotations.NotNull;
 
 /**
  * Encodes {@link Payload}s for the {@code data} column. The first byte is the tag (the payload type
- * in the low bits, {@link #DEFLATED} when the body is deflated); the body follows. Text and sign
- * bodies of at least {@link #COMPRESS_THRESHOLD} bytes are deflated when that makes them smaller.
- * Item and entity bytes (raw NBT, or Paper's gzip NBT in rows from earlier builds), inventories, player
- * inventory snapshots and virtual container items included, are stored as they are handed over: compressing each one alone
- * would hide the repetition between snapshots from the archive, which compresses many rows together. The format is a data contract: tags are never reused.
+ * in the low bits, {@link #DEFLATED} when the body is deflated); the body follows. Every body is stored as it is:
+ * the archive compresses many rows together and finds what repeats between them (texts, signs, item and entity
+ * NBT), which a body compressed alone would hide. Rows from earlier builds may carry text and sign bodies of at
+ * least 128 bytes deflated; they read the same. Item and entity bytes (raw NBT, or Paper's gzip NBT in rows from
+ * earlier builds), inventories, player inventory snapshots and virtual container items included, are stored as
+ * they are handed over. The format is a data contract: tags are never reused.
  */
 public final class PayloadCodec {
-
-    /** Bodies shorter than this are never compressed. */
-    public static final int COMPRESS_THRESHOLD = 128;
 
     /** Decoding refuses bodies that inflate beyond this (a corrupt or hostile row). */
     public static final int MAX_INFLATED_BYTES = 4 * 1024 * 1024;
@@ -54,12 +51,12 @@ public final class PayloadCodec {
      */
     public static byte @NotNull [] encode(@NotNull Payload payload) {
         return switch (payload) {
-            case Payload.Text text -> compressible(TEXT, text.text().getBytes(StandardCharsets.UTF_8));
+            case Payload.Text text -> tagged(TEXT, text.text().getBytes(StandardCharsets.UTF_8));
             case Payload.Sign sign -> {
                 ByteWriter body = new ByteWriter(128);
                 writeSides(body, sign.before());
                 writeSides(body, sign.after());
-                yield compressible(SIGN, body.toByteArray());
+                yield tagged(SIGN, body.toByteArray());
             }
             case Payload.Item item -> tagged(ITEM, item.bytes());
             case Payload.Inventory inventory -> {
@@ -261,37 +258,11 @@ public final class PayloadCodec {
         return lines;
     }
 
-    private static byte @NotNull [] compressible(int type, byte @NotNull [] body) {
-        if (body.length >= COMPRESS_THRESHOLD) {
-            byte[] deflated = deflate(body);
-            if (deflated.length < body.length) {
-                return tagged(type | DEFLATED, deflated);
-            }
-        }
-        return tagged(type, body);
-    }
-
     private static byte @NotNull [] tagged(int tag, byte @NotNull [] body) {
         byte[] out = new byte[body.length + 1];
         out[0] = (byte) tag;
         System.arraycopy(body, 0, out, 1, body.length);
         return out;
-    }
-
-    private static byte @NotNull [] deflate(byte @NotNull [] body) {
-        Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
-        try {
-            deflater.setInput(body);
-            deflater.finish();
-            ByteArrayOutputStream out = new ByteArrayOutputStream(body.length / 2 + 16);
-            byte[] buffer = new byte[1024];
-            while (!deflater.finished()) {
-                out.write(buffer, 0, deflater.deflate(buffer));
-            }
-            return out.toByteArray();
-        } finally {
-            deflater.end();
-        }
     }
 
     private static byte @NotNull [] inflate(byte @NotNull [] body) {

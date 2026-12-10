@@ -78,7 +78,7 @@ All tables carry the configured prefix (default `hawkeye_`).
 | `job` | network jobs (see below) | PK `id`, index `(target, status)` |
 | `lease` | `name`, `holder`, `expires` | PK `name` |
 | `segment` | `id` (auto-increment, never reused), `first_id BIGINT`, `last_id BIGINT`, `events INT`, `header` (small blob), `body` (SQLite `BLOB`, MySQL `LONGBLOB`, PostgreSQL `BYTEA` stored `EXTERNAL`) | PK `id`, indexes `(last_id, id, first_id)` (reading order, and covering for every segment's id range) and `(first_id)` |
-| `segment_flag` | `segment`, `ordinals` (blob: ascending ordinals of the rolled-back rows, delta varints) | PK `segment` |
+| `segment_flag` | `segment`, `ordinals` (blob: ascending ordinals of the rolled-back rows as delta varints, or, when smaller, a 0 byte and then runs: `core.repository.archive.FlagOrdinals`) | PK `segment` |
 | `region_segment` | `world INT`, `region BIGINT`, `newest BIGINT`, `body` (a compressed frame) | PK `(world, region)`, index `(newest)` |
 | `block_segment` | `world INT`, `chunk BIGINT`, `newest BIGINT`, `body` (a compressed frame) | PK `(world, chunk)`, index `(newest)` |
 | `actor_segment` | `actor INT`, `newest BIGINT`, `body` (raw `IdRuns` bytes) | PK `actor`, index `(newest)` |
@@ -125,7 +125,9 @@ All tables carry the configured prefix (default `hawkeye_`).
   which compresses many rows together, finds what repeats between snapshots; rows in Paper's own gzip
   form (from earlier builds) read the same. Entity snapshots are normalized first
   (`util.serialize.EntitySnapshots`): what a respawn resets, re-rolls or takes from the event row is stripped.
-  Large text and sign payloads are deflated; nothing else is compressed per row.
+  No payload is compressed by itself: the archive compresses many rows together, which finds what repeats
+  between texts and signs too. Rows of earlier builds may hold text and sign bodies of 128 bytes or more
+  deflated (tag bit `0x80`); they read the same.
 
 ### Archive
 
@@ -175,7 +177,8 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   (a world or area that reaches none of those regions skips them). The byte layout is in the
   `SegmentHeader` Javadoc.
 - **Body.** Frames (`util.codec.binary.Compression`: stored, zstd level 19, or deflate level 9 when zstd's
-  native library does not load). First the shared frames: per row the slot delta, the node index (with
+  native library does not load; a zstd frame leaves out its optional content-size field, since the frame
+  header states the raw length and every reader decompresses into a buffer of that length). First the shared frames: per row the slot delta, the node index (with
   several nodes), the rank difference from the expected rank (omitted when all are 0, the normal case
   for ids the writer issued), and the actor and type palettes. Then per unit a scalar frame (world,
   chunk x/z deltas, local x/z byte, y delta, actor, action, subject, secondary, amount, data length)
@@ -687,5 +690,12 @@ opens it before the Spring context (so a context that fails to start is a crash 
   `NetworkSettings.redisUri`). MySQL/MariaDB and PostgreSQL pools get a `core.sql.RedactingDataSource`:
   the user, password and parameters are its driver properties only, and every driver exception passes
   through `util.redact.Redactor` (`util.redact.RedactedErrors` rebuilds a graph that names a credential).
+- **Mixed builds.** Every server sharing a database must run a build that reads what the others write. A
+  build refuses a database whose schema version is newer than its own (`MigrationResult.DatabaseAhead`: it logs
+  an error and writes nothing until it is updated), and a change to what is stored that an older build cannot
+  read takes a new schema version for that reason, even without a table change. Schema version 9 is such a
+  version: archive format 3 segments and rolled-back ordinals stored as runs. A server already running an older
+  build checks the version only when it starts: until it is updated, its reads of newer segments fail with an
+  error (nothing is misread or overwritten).
 - **Leases.** Maintenance that must run once per shard (auto-purge, archiving) takes the `lease`
   row; the holder renews it, and another server takes over when it expires.

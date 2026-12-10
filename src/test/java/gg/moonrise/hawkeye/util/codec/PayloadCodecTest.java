@@ -8,8 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.zip.Deflater;
 import org.junit.jupiter.api.Test;
 
 public class PayloadCodecTest {
@@ -41,12 +44,25 @@ public class PayloadCodecTest {
     }
 
     @Test
-    public void longTextIsDeflatedAndShortTextStoredAsItIs() {
+    public void textIsStoredAsItIsAndDeflatedRowsOfEarlierBuildsStillRead() {
         String text = "/give @a minecraft:diamond 64 ".repeat(40);
+        byte[] body = text.getBytes(StandardCharsets.UTF_8);
         byte[] encoded = PayloadCodec.encode(new Payload.Text(text));
-        assertTrue(encoded.length < text.length() / 4, "deflated to " + encoded.length + " bytes");
-        assertEquals(new Payload.Text(text), PayloadCodec.decode(encoded));
+        assertEquals(1, encoded[0]);
+        assertArrayEquals(body, Arrays.copyOfRange(encoded, 1, encoded.length));
         assertArrayEquals(new byte[] {1, 'h', 'i'}, PayloadCodec.encode(new Payload.Text("hi")));
+
+        // Earlier builds deflated text and sign bodies of 128 bytes or more (tag | 0x80).
+        Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+        deflater.setInput(body);
+        deflater.finish();
+        byte[] deflated = new byte[body.length];
+        int length = deflater.deflate(deflated);
+        deflater.end();
+        byte[] old = new byte[length + 1];
+        old[0] = (byte) 0x81;
+        System.arraycopy(deflated, 0, old, 1, length);
+        assertEquals(new Payload.Text(text), PayloadCodec.decode(old));
     }
 
     @Test

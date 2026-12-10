@@ -97,6 +97,15 @@ second release in a quarter).
   262,144 events takes about a third less time. Segments, segment index rows and payloads are byte for byte what
   earlier builds wrote.
 
+- Smaller archive: zstd frames no longer repeat their length inside the frame, rolled-back flags of archived
+  events are stored as runs where that is smaller (a rolled-back crater of 50,000 rows takes a few bytes instead
+  of 50,000), and chat, command and sign text is no longer deflated row by row (the archive compresses it better
+  together with the other rows). Rows written by earlier builds read as before.
+- Breaking for networks: schema version 9 (no table changes) marks data that builds before it cannot read. Every
+  server sharing a database must run this build or a newer one; an older build refuses the database when it
+  starts (it logs an error and writes nothing), and one still running reads the newer archive data with errors
+  until it is updated. Update all servers of a database together.
+
 ### Fixed
 
 - Planning a rollback or restore no longer stops early when a page of the events it reads holds an event of an
