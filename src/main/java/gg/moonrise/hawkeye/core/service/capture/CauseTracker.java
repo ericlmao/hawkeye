@@ -6,8 +6,11 @@ import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -38,7 +41,18 @@ public final class CauseTracker {
     /** How many blocks above a removed block inherit its cause (sugar cane, cactus, bamboo, scaffolding). */
     public static final int COLUMN = 24;
 
-    private final Cache<Key, Actor> neighbours = Caffeine.newBuilder().maximumSize(200_000)
+    /**
+     * Where a removed block's cause reaches, as offsets from the asking block to the removed one: the block
+     * itself, then the removed block above it and on each side (the asking block is below or beside it),
+     * then the removed blocks below it, up to {@link #COLUMN} (the asking block is in their column).
+     */
+    private static final int[][] REMOVED_FROM = removedFrom();
+
+    /** Orders remembered causes across both maps and every thread: the highest number was written last. */
+    private final AtomicLong written = new AtomicLong();
+    private final Cache<Key, Cause> blocks = Caffeine.newBuilder().maximumSize(200_000)
+            .expireAfterWrite(NEIGHBOUR_TTL).build();
+    private final Cache<Key, Cause> removals = Caffeine.newBuilder().maximumSize(200_000)
             .expireAfterWrite(NEIGHBOUR_TTL).build();
     private final Cache<Key, Actor> fluids = Caffeine.newBuilder().maximumSize(200_000)
             .expireAfterWrite(FLUID_TTL).build();
@@ -49,30 +63,59 @@ public final class CauseTracker {
 
     /**
      * Remembers that an actor changed a block, for the blocks that may fall off because of it: the block
-     * itself, its six neighbours and the column above it.
+     * itself, its neighbours to the sides and below, and the column above it. Called for every recorded
+     * removal, so it writes one entry at the block; {@link #recentCause} looks the other way.
      *
      * @param block the changed block
      * @param actor who changed it
      */
     public void rememberAround(@NotNull Block block, @NotNull Actor actor) {
-        put(neighbours, block, actor);
-        for (BlockFace face : new BlockFace[] {BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST,
-                BlockFace.DOWN}) {
-            put(neighbours, block.getRelative(face), actor);
+        Cause cause = new Cause(actor, written.incrementAndGet());
+        if (inRange(block)) {
+            removals.put(key(block), cause);
+            return;
         }
-        for (int up = 1; up <= COLUMN && block.getY() + up <= BlockPositions.MAX_Y; up++) {
-            put(neighbours, block.getRelative(0, up, 0), actor);
+        // A block outside the packable range has no key, but its neighbours inside it are still reached.
+        UUID world = block.getWorld().getUID();
+        for (int[] offset : REMOVED_FROM) {
+            int x = block.getX() - offset[0];
+            int y = block.getY() - offset[1];
+            int z = block.getZ() - offset[2];
+            if (BlockPositions.contains(x, y, z)) {
+                blocks.put(new Key(world, BlockPositions.pack(x, y, z)), cause);
+            }
         }
     }
 
     /**
-     * Who recently changed a block or its support.
+     * Who recently changed a block or its support: the newest of what {@link #remember} wrote for the
+     * block and what {@link #rememberAround} wrote for it, a block beside or above it, or one up to
+     * {@link #COLUMN} blocks below it.
      *
      * @param block the block
      * @return the actor, or empty when nobody is remembered
      */
     public @NotNull Optional<Actor> recentCause(@NotNull Block block) {
-        return get(neighbours, block);
+        int x = block.getX();
+        int y = block.getY();
+        int z = block.getZ();
+        if (!BlockPositions.contains(x, y, z)) {
+            return Optional.empty();
+        }
+        UUID world = block.getWorld().getUID();
+        Cause newest = blocks.getIfPresent(new Key(world, BlockPositions.pack(x, y, z)));
+        for (int[] offset : REMOVED_FROM) {
+            int fromX = x + offset[0];
+            int fromY = y + offset[1];
+            int fromZ = z + offset[2];
+            if (BlockPositions.contains(fromX, fromY, fromZ)) {
+                Cause cause = removals.getIfPresent(new Key(world, BlockPositions.pack(fromX, fromY, fromZ)));
+                if (cause != null && (newest == null || cause.written() > newest.written())) {
+                    newest = cause;
+                }
+            }
+        }
+        return newest == null ? Optional.empty() : Optional.of(newest.actor());
     }
 
     /**
@@ -82,7 +125,9 @@ public final class CauseTracker {
      * @param actor the actor
      */
     public void remember(@NotNull Block block, @NotNull Actor actor) {
-        put(neighbours, block, actor);
+        if (inRange(block)) {
+            blocks.put(key(block), new Cause(actor, written.incrementAndGet()));
+        }
     }
 
     /**
@@ -169,6 +214,24 @@ public final class CauseTracker {
         return new Key(block.getWorld().getUID(), BlockPositions.pack(block.getX(), block.getY(), block.getZ()));
     }
 
+    private static int @NotNull [] @NotNull [] removedFrom() {
+        List<int[]> offsets = new ArrayList<>();
+        offsets.add(new int[] {0, 0, 0});
+        for (BlockFace face : new BlockFace[] {BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST,
+                BlockFace.DOWN}) {
+            // The asking block lies on this face of the removed one.
+            offsets.add(new int[] {-face.getModX(), -face.getModY(), -face.getModZ()});
+        }
+        for (int down = 1; down <= COLUMN; down++) {
+            offsets.add(new int[] {0, -down, 0});
+        }
+        return offsets.toArray(int[][]::new);
+    }
+
     private record Key(@NotNull UUID world, long position) {
+    }
+
+    /** A remembered actor and when it was written, relative to every other. */
+    private record Cause(@NotNull Actor actor, long written) {
     }
 }
