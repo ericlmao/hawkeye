@@ -132,8 +132,11 @@ All tables carry the configured prefix (default `hawkeye_`).
 ### Archive
 
 The `event` table is the hot tier: every row individually indexed, cheap to insert and to flag. The
-cold tier is `segment`: immutable segments of archive format 2 (`core.storage.segment`), written
-by `core.storage.archive.Archive` under the `archive` lease (one server per shard).
+cold tier is `segment`: immutable segments of archive format 3 (`core.storage.segment`), written
+by `core.storage.archive.Archive` under the `archive` lease (one server per shard). Segments of format 2,
+written by builds before schema version 9, stay as they are and are read forever: the header's first byte
+names the format, and every decoder keeps both layouts. Nothing converts them; a purge or a kill-victim
+rewrite of one writes format 3.
 
 - **Packing.** Every `archive.interval-minutes` (1) a run packs the `archive.segment-events` (262,144)
   oldest hot events that are older than `archive.settle-seconds` (60) into one segment and deletes
@@ -167,9 +170,10 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   position, id); the world order is the worlds by (scope, name), the order the writer ranks in. Rows
   are numbered 0..n-1 in this order (*ordinals*) and cut into *units* of 16,384 rows; unplaced and
   placed rows never share a unit.
-- **Header** (uncompressed, about 1-2 KB for a full segment, cached parsed by segment id): version
-  (2), counts, base slot, the world, node and actor lists, an action mask, every distinct chunk of
-  the placed rows, every distinct region (32 x 32 chunks, `chunk >> 5`) of the unplaced rows as
+- **Header** (cached parsed by segment id): version (3), then one compressed frame (zstd level 9; format 2
+  headers are not compressed) holding counts, base slot, the world, node and actor lists, an action mask, every
+  distinct chunk of the placed rows (grouped by world: per world its chunk count, then each chunk's x step and
+  z step from the previous one), every distinct region (32 x 32 chunks, `chunk >> 5`) of the unplaced rows as
   sorted, delta-coded (world index, region x, region z) entries, the lengths of the shared frames
   and, per unit, its row count, first key, frame lengths, actors, action mask and slot range. From it
   a reader decides whether the segment and which units can match an `EventFilter`, and where their
@@ -178,11 +182,23 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   `SegmentHeader` Javadoc.
 - **Body.** Frames (`util.codec.binary.Compression`: stored, zstd level 19, or deflate level 9 when zstd's
   native library does not load; a zstd frame leaves out its optional content-size field, since the frame
-  header states the raw length and every reader decompresses into a buffer of that length). First the shared frames: per row the slot delta, the node index (with
-  several nodes), the rank difference from the expected rank (omitted when all are 0, the normal case
-  for ids the writer issued), and the actor and type palettes. Then per unit a scalar frame (world,
-  chunk x/z deltas, local x/z byte, y delta, actor, action, subject, secondary, amount, data length)
-  and a payload frame.
+  header states the raw length and every reader decompresses into a buffer of that length). First the shared
+  frames: the time column (`TimeColumn`: per row its slot, either as steps from the previous row's slot with
+  the steps back kept apart, or, when fewer than a fifth of the rows repeat the slot before them, as offsets
+  from the base slot in byte planes), the node index (with several nodes), the rank difference from the
+  expected rank (omitted when all are 0, the normal case for ids the writer issued), and the actor and type
+  palettes. Then per unit a scalar frame and a payload frame (`UnitColumns`). The scalar frame starts with a
+  mode byte with two choices, each made per unit when it pays: the place columns (world, chunk x/z deltas,
+  local x/z byte, y) are written once per run of rows at the same place (hopper lines, farms and pistons repeat
+  one block thousands of times; a run-length column follows), and within a chunk of a placed unit the local
+  and y are written as increases, since rows are sorted by position; and the rest of a row (actor, action,
+  subject, secondary, amount) is either five columns or an index into a table of the unit's distinct
+  (actor, action, subject, secondary, amount 0 / 1 / other) tuples, most frequent first, with the other
+  amounts apart. The data length column ends the frame. The payload frame holds the rows' payloads grouped by
+  (action, subject), stored order within a group (`PayloadOrder`): payloads of one kind sit together, where
+  zstd finds what they share, and a reader works their offsets out from the columns it already has.
+  Format 2 has the plain time deltas, eleven columns per unit (one value a row each) and payloads in row
+  order.
 - **Reading.** Candidates are found by id range on `last_id` (header and flags, never the body), in
   reading order (`last_id DESC` or `first_id ASC`, keyset paged). Each header selects the units that
   can match; a read then has two steps. (1) One statement fetches the selected units by `substr` on the

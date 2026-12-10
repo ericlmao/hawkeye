@@ -44,7 +44,8 @@ public final class SharedColumns {
         at += header.frameLength(SharedFrame.NODE);
         byte[] rank = frame(bytes, at, header.frameLength(SharedFrame.RANK));
         at += header.frameLength(SharedFrame.RANK);
-        if (time.length < events || node.length > 0 && node.length < events || rank.length > 0 && rank.length < events) {
+        if (header.version() == SegmentHeader.FORMAT_2 && time.length < events
+                || node.length > 0 && node.length < events || rank.length > 0 && rank.length < events) {
             throw new CodecException("a shared column is shorter than the " + events + " rows");
         }
         long[] ids = readIds(header, time, node, rank);
@@ -93,9 +94,9 @@ public final class SharedColumns {
     }
 
     /**
-     * Every row's id from the time, node and rank columns in one pass: the slot from the time deltas, the node
-     * from its index (node 0 when the column is empty), the rank from the expected rank plus the stored
-     * difference (none when the column is empty).
+     * Every row's id from the time, node and rank columns in one pass: the slot from the time column (format 2:
+     * zig-zag deltas read here; format 3: {@link TimeColumn}), the node from its index (node 0 when the column is
+     * empty), the rank from the expected rank plus the stored difference (none when the column is empty).
      */
     private static long @NotNull [] readIds(@NotNull SegmentHeader header, byte @NotNull [] time,
             byte @NotNull [] node, byte @NotNull [] rank) {
@@ -104,18 +105,24 @@ public final class SharedColumns {
         long base = header.baseSlot();
         long last = base + header.slotSpan();
         int events = header.events();
-        ByteReader times = new ByteReader(time);
+        long[] slots = header.version() == SegmentHeader.FORMAT_2 ? null
+                : TimeColumn.decode(time, events, base, header.slotSpan());
+        ByteReader times = slots == null ? new ByteReader(time) : null;
         ByteReader nodeIndexes = node.length > 0 ? new ByteReader(node) : null;
         ByteReader ranks = rank.length > 0 ? new ByteReader(rank) : null;
         RankExpectation expectation = new RankExpectation(header.slotSpan(), nodeCount, events);
         long[] ids = new long[events];
         long slot = base;
         for (int i = 0; i < events; i++) {
-            long delta = times.readZigZag();
-            if (delta > last - slot || delta < base - slot) {
-                throw new CodecException("slot outside the segment's slot range");
+            if (slots != null) {
+                slot = slots[i];
+            } else {
+                long delta = times.readZigZag();
+                if (delta > last - slot || delta < base - slot) {
+                    throw new CodecException("slot outside the segment's slot range");
+                }
+                slot += delta;
             }
-            slot += delta;
             int nodeIndex = 0;
             if (nodeIndexes != null) {
                 long index = nodeIndexes.readVarLong();
@@ -131,7 +138,9 @@ public final class SharedColumns {
             }
             ids[i] = EventIds.fromSlot(slot, nodes[nodeIndex], (int) value);
         }
-        finish(times, "time");
+        if (times != null) {
+            finish(times, "time");
+        }
         if (nodeIndexes != null) {
             finish(nodeIndexes, "node");
         }

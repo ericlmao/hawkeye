@@ -101,7 +101,12 @@ second release in a quarter).
   events are stored as runs where that is smaller (a rolled-back crater of 50,000 rows takes a few bytes instead
   of 50,000), and chat, command and sign text is no longer deflated row by row (the archive compresses it better
   together with the other rows). Rows written by earlier builds read as before.
-- Breaking for networks: schema version 9 (no table changes) marks data that builds before it cannot read. Every
+- Archive format 3 for new segments: a busy block's repeated rows store their place once, rows that repeat
+  what happened (the same hopper moving the same item) store it once per unit, payloads of one kind are stored
+  next to each other, timestamps and segment headers are stored more compactly. Segments written by earlier
+  builds (format 2) are read as they are and never converted; a purge that rewrites one writes format 3.
+- Breaking for networks: schema version 9 (no table changes) marks data that builds before it cannot read
+  (archive format 3 segments, rolled-back flags stored as runs). Every
   server sharing a database must run this build or a newer one; an older build refuses the database when it
   starts (it logs an error and writes nothing), and one still running reads the newer archive data with errors
   until it is updated. Update all servers of a database together.

@@ -5,26 +5,32 @@ import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.codec.binary.ByteReader;
 import gg.moonrise.hawkeye.util.codec.binary.ByteWriter;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
+import gg.moonrise.hawkeye.util.codec.binary.Compression;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * The uncompressed header of a format 2 segment: enough to decide which units a query needs and where
- * their bytes are, without touching the body. Varints throughout:
+ * The header of a segment: enough to decide which units a query needs and where their bytes are, without
+ * touching the body. Format 3 (written now) is a version byte, then the rest as one compressed frame
+ * ({@link Compression}, zstd level 9); format 2 (written by earlier builds, read forever) is uncompressed. After
+ * the version byte both hold, in varints throughout:
  * <pre>
- *   byte    version (2)
+ *   byte    version (3, or 2)
  *   varint  events, unplaced rows, base slot (the smallest slot), slot span (largest slot - base slot)
  *   varint  world count, world ids (in the packer's world order, only those present)
  *   varint  node count, nodes (ascending: the first, then deltas)
  *   varint  actor count, actors (ascending: the first, then deltas)
  *   long    action mask (bit min(code, 63), 8 bytes big-endian)
- *   varint  chunk count, then per chunk of the placed rows, sorted by (world index, chunk x, chunk z):
- *           varint world index delta; zig-zag chunk x (delta when the world is unchanged, else absolute);
- *           zig-zag chunk z (delta when world and chunk x are unchanged, else absolute)
+ *   varint  chunk count, then the chunks of the placed rows, sorted by (world index, chunk x, chunk z):
+ *           format 3: per world holding some, varint world index delta (the first absolute), varint chunk
+ *           count, then per chunk zig-zag chunk x and zig-zag chunk z for the first; after it varint
+ *           x delta and, when that is 0, varint z delta - 1, else zig-zag z delta;
+ *           format 2: per chunk, varint world index delta; zig-zag chunk x (delta when the world is
+ *           unchanged, else absolute); zig-zag chunk z (delta when world and chunk x are unchanged, else absolute)
  *   varint  region count, then per region holding an unplaced row (32 x 32 chunks: chunk &gt;&gt; 5),
- *           sorted by (world index, region x, region z), coded like the chunks
+ *           sorted by (world index, region x, region z), coded like the chunks of format 2
  *   varint  byte lengths of the time, node, rank and palette frames (0 for an absent one)
  *   varint  unit count, then per unit:
  *           varint rows; byte placed (0 or 1); placed only: varint world index, long first position;
@@ -32,15 +38,22 @@ import org.jetbrains.annotations.NotNull;
  *           varint scalar frame length, varint payload frame length;
  *           varint actor count, actor indexes (ascending: the first, then deltas); long action mask
  * </pre>
- * The per-unit and per-segment slot ranges are not required by the format contract; they let an id
- * range skip units and segments, and cost a few bytes per unit. The region list lets a world or area
- * filter skip the unplaced units (chat, commands, sessions), which the chunk list and the unit keys
- * do not describe: a few dozen entries, as those rows come from a few hundred players at most.
+ * The version also says how the body's frames are laid out ({@link SharedColumns}, {@link UnitColumns}). The
+ * per-unit and per-segment slot ranges are not required by the format contract; they let an id range skip units
+ * and segments, and cost a few bytes per unit. The region list lets a world or area filter skip the unplaced
+ * units (chat, commands, sessions), which the chunk list and the unit keys do not describe: a few dozen
+ * entries, as those rows come from a few hundred players at most.
  */
 public final class SegmentHeader {
 
-    /** The format version byte. */
-    public static final int VERSION = 2;
+    /** The format version this build writes. */
+    public static final int VERSION = 3;
+
+    /** The format version of earlier builds' segments, read but no longer written. */
+    public static final int FORMAT_2 = 2;
+
+    /** The zstd level of a format 3 header frame: headers are small, and read far more often than written. */
+    private static final int HEADER_LEVEL = 9;
 
     /** The most events a segment may hold. */
     public static final int MAX_EVENTS = 4 * 1024 * 1024;
@@ -57,6 +70,7 @@ public final class SegmentHeader {
     private static final int MAX_CHUNK = (1 << 21) - 1;
     private static final int MAX_REGION = MAX_CHUNK >> REGION_SHIFT;
 
+    private final int version;
     private final int events;
     private final int unplaced;
     private final long baseSlot;
@@ -74,10 +88,14 @@ public final class SegmentHeader {
     private final int[] unitOffsets;
     private final int bodyLength;
 
-    private SegmentHeader(int events, int unplaced, long baseSlot, long slotSpan, int @NotNull [] worlds,
+    private SegmentHeader(int version, int events, int unplaced, long baseSlot, long slotSpan, int @NotNull [] worlds,
             int @NotNull [] nodes, int @NotNull [] actors, long actionMask, int @NotNull [] chunkWorlds,
             long @NotNull [] chunkBases, @NotNull Regions regions, int @NotNull [] sharedLengths,
             @NotNull List<SegmentUnit> units) {
+        if (version != VERSION && version != FORMAT_2) {
+            throw new CodecException("unknown segment header version " + version);
+        }
+        this.version = version;
         this.events = events;
         this.unplaced = unplaced;
         this.baseSlot = baseSlot;
@@ -114,6 +132,7 @@ public final class SegmentHeader {
     /**
      * Assembles a header (the encoder's side); validates it like {@link #parse}.
      *
+     * @param version       the format version ({@link #VERSION}, or {@link #FORMAT_2} for a reader's tests)
      * @param events        the event count
      * @param unplaced      the unplaced row count
      * @param baseSlot      the smallest slot
@@ -131,12 +150,12 @@ public final class SegmentHeader {
      * @return the header
      * @throws CodecException when the parts are inconsistent
      */
-    public static @NotNull SegmentHeader of(int events, int unplaced, long baseSlot, long slotSpan,
+    public static @NotNull SegmentHeader of(int version, int events, int unplaced, long baseSlot, long slotSpan,
             int @NotNull [] worlds, int @NotNull [] nodes, int @NotNull [] actors, long actionMask,
             int @NotNull [] chunkWorlds, long @NotNull [] chunkBases, @NotNull Regions regions,
             int @NotNull [] sharedLengths, @NotNull List<SegmentUnit> units) {
-        return new SegmentHeader(events, unplaced, baseSlot, slotSpan, worlds.clone(), nodes.clone(), actors.clone(),
-                actionMask, chunkWorlds.clone(), chunkBases.clone(), regions, sharedLengths.clone(), units);
+        return new SegmentHeader(version, events, unplaced, baseSlot, slotSpan, worlds.clone(), nodes.clone(),
+                actors.clone(), actionMask, chunkWorlds.clone(), chunkBases.clone(), regions, sharedLengths.clone(), units);
     }
 
     /**
@@ -147,11 +166,15 @@ public final class SegmentHeader {
      * @throws CodecException when the bytes are corrupt
      */
     public static @NotNull SegmentHeader parse(byte @NotNull [] header) {
-        ByteReader in = new ByteReader(header);
-        int version = in.readByte();
-        if (version != VERSION) {
-            throw new CodecException("unknown segment header version " + version);
+        if (header.length == 0) {
+            throw new CodecException("empty segment header");
         }
+        int version = header[0] & 0xFF;
+        ByteReader in = switch (version) {
+            case VERSION -> new ByteReader(Compression.decompress(header, 1, header.length - 1));
+            case FORMAT_2 -> new ByteReader(header, 1, header.length - 1);
+            default -> throw new CodecException("unknown segment header version " + version);
+        };
         int events = in.readVarInt();
         int unplaced = in.readVarInt();
         long baseSlot = in.readVarLong();
@@ -160,10 +183,14 @@ public final class SegmentHeader {
         int[] nodes = readInts(in, true);
         int[] actors = readInts(in, true);
         long actionMask = in.readLong();
-        int chunks = count(in, 3);
+        int chunks = count(in, version == FORMAT_2 ? 3 : 2);
         int[] chunkWorlds = new int[chunks];
         long[] chunkBases = new long[chunks];
-        readChunks(in, chunkWorlds, chunkBases);
+        if (version == FORMAT_2) {
+            readChunks(in, chunkWorlds, chunkBases);
+        } else {
+            readGroupedChunks(in, chunkWorlds, chunkBases);
+        }
         Regions regions = readRegions(in);
         int[] sharedLengths = new int[SharedFrame.values().length];
         for (int i = 0; i < sharedLengths.length; i++) {
@@ -177,7 +204,7 @@ public final class SegmentHeader {
         if (in.hasRemaining()) {
             throw new CodecException(in.remaining() + " unread byte(s) after the segment header");
         }
-        return new SegmentHeader(events, unplaced, baseSlot, slotSpan, worlds, nodes, actors, actionMask,
+        return new SegmentHeader(version, events, unplaced, baseSlot, slotSpan, worlds, nodes, actors, actionMask,
                 chunkWorlds, chunkBases, regions, sharedLengths, units);
     }
 
@@ -188,13 +215,19 @@ public final class SegmentHeader {
      */
     public byte @NotNull [] toBytes() {
         ByteWriter out = new ByteWriter(256 + units.size() * 32 + chunkBases.length * 3);
-        out.writeByte(VERSION).writeVarLong(events).writeVarLong(unplaced).writeVarLong(baseSlot)
-                .writeVarLong(slotSpan);
+        if (version == FORMAT_2) {
+            out.writeByte(FORMAT_2);
+        }
+        out.writeVarLong(events).writeVarLong(unplaced).writeVarLong(baseSlot).writeVarLong(slotSpan);
         writeInts(out, worlds, false);
         writeInts(out, nodes, true);
         writeInts(out, actors, true);
         out.writeLong(actionMask);
-        writeChunks(out);
+        if (version == FORMAT_2) {
+            writeChunks(out);
+        } else {
+            writeGroupedChunks(out);
+        }
         writeRegions(out);
         for (int length : sharedLengths) {
             out.writeVarLong(length);
@@ -210,7 +243,23 @@ public final class SegmentHeader {
             writeInts(out, unit.actors(), true);
             out.writeLong(unit.actionMask());
         }
-        return out.toByteArray();
+        if (version == FORMAT_2) {
+            return out.toByteArray();
+        }
+        byte[] frame = Compression.compressAt(out.toByteArray(), HEADER_LEVEL);
+        byte[] header = new byte[frame.length + 1];
+        header[0] = (byte) VERSION;
+        System.arraycopy(frame, 0, header, 1, frame.length);
+        return header;
+    }
+
+    /**
+     * The format version: how the body's frames are laid out.
+     *
+     * @return {@link #VERSION} or {@link #FORMAT_2}
+     */
+    public int version() {
+        return version;
     }
 
     /**
@@ -650,6 +699,67 @@ public final class SegmentHeader {
             world = chunkWorlds[i];
             chunkX = x;
             chunkZ = z;
+        }
+    }
+
+    private static void readGroupedChunks(@NotNull ByteReader in, int @NotNull [] chunkWorlds,
+            long @NotNull [] chunkBases) {
+        long world = 0;
+        int i = 0;
+        while (i < chunkWorlds.length) {
+            long worldDelta = in.readVarLong();
+            long count = in.readVarLong();
+            world += worldDelta;
+            if (i > 0 && worldDelta == 0 || count < 1 || count > chunkWorlds.length - i || world > Integer.MAX_VALUE) {
+                throw new CodecException("corrupt chunk group of " + count + " in world " + world);
+            }
+            long chunkX = 0;
+            long chunkZ = 0;
+            for (long k = 0; k < count; k++, i++) {
+                if (k == 0) {
+                    chunkX = in.readZigZag();
+                    chunkZ = in.readZigZag();
+                } else {
+                    long x = in.readVarLong();
+                    chunkX += x;
+                    chunkZ = x == 0 ? chunkZ + in.readVarLong() + 1 : chunkZ + in.readZigZag();
+                }
+                if (chunkX < -MAX_CHUNK - 1L || chunkX > MAX_CHUNK || chunkZ < -MAX_CHUNK - 1L || chunkZ > MAX_CHUNK) {
+                    throw new CodecException("chunk " + chunkX + ", " + chunkZ + " out of range");
+                }
+                chunkWorlds[i] = (int) world;
+                chunkBases[i] = chunkBase((int) chunkX, (int) chunkZ);
+            }
+        }
+    }
+
+    private void writeGroupedChunks(@NotNull ByteWriter out) {
+        out.writeVarLong(chunkBases.length);
+        int i = 0;
+        int world = 0;
+        while (i < chunkBases.length) {
+            int end = i + 1;
+            while (end < chunkBases.length && chunkWorlds[end] == chunkWorlds[i]) {
+                end++;
+            }
+            out.writeVarLong(i == 0 ? chunkWorlds[i] : chunkWorlds[i] - world).writeVarLong(end - i);
+            world = chunkWorlds[i];
+            int chunkX = 0;
+            int chunkZ = 0;
+            for (int k = i; k < end; k++) {
+                int x = (int) (chunkBases[k] >> 42);
+                int z = chunkZOf(chunkBases[k]);
+                if (k == i) {
+                    out.writeZigZag(x).writeZigZag(z);
+                } else if (x == chunkX) {
+                    out.writeVarLong(0).writeVarLong((long) z - chunkZ - 1);
+                } else {
+                    out.writeVarLong((long) x - chunkX).writeZigZag((long) z - chunkZ);
+                }
+                chunkX = x;
+                chunkZ = z;
+            }
+            i = end;
         }
     }
 
