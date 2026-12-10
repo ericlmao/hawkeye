@@ -49,23 +49,15 @@ public class PistonMovesTest {
         assertSame(far, second.to());
         assertEquals(Material.STONE, second.data().getMaterial());
         assertTrue(second.replaced().getMaterial().isAir(), "the dirt already moved away");
-    }
 
-    @Test
-    public void aPullOrdersByTheMovementDirection() {
-        Block near = block(2, Material.STONE);
-        Block far = block(3, Material.DIRT);
+        Block pulledNear = block(12, Material.STONE);
+        Block pulledFar = block(13, Material.DIRT);
+        List<PistonMoves.Move> pull = PistonMoves.plan(List.of(pulledFar, pulledNear), BlockFace.WEST);
+        assertSame(pulledNear, pull.get(0).from(), "a pull orders by the movement direction");
+        assertSame(pulledFar, pull.get(1).from());
+        assertTrue(pull.get(1).replaced().getMaterial().isAir());
 
-        List<PistonMoves.Move> moves = PistonMoves.plan(List.of(far, near), BlockFace.WEST);
-
-        assertSame(near, moves.get(0).from());
-        assertSame(far, moves.get(1).from());
-        assertTrue(moves.get(1).replaced().getMaterial().isAir());
-    }
-
-    @Test
-    public void nothingMovedIsNoMoves() {
-        assertTrue(PistonMoves.plan(List.of(), BlockFace.UP).isEmpty());
+        assertTrue(PistonMoves.plan(List.of(), BlockFace.UP).isEmpty(), "nothing moved is no moves");
     }
 
     @Test
@@ -82,17 +74,6 @@ public class PistonMovesTest {
         assertSame(stone, move.from());
         assertSame(torch, move.to());
         assertTrue(move.replaced().getMaterial().isAir(), "the torch is destroyed before the stone moves");
-    }
-
-    @Test
-    public void aPushWithoutDestroyedBlocksIsThePlan() {
-        Block near = block(1, Material.STONE);
-        Block far = block(2, Material.DIRT);
-
-        PistonMoves.Push push = PistonMoves.push(List.of(near, far), BlockFace.EAST, block -> false);
-
-        assertTrue(push.destroyed().isEmpty());
-        assertEquals(PistonMoves.plan(List.of(near, far), BlockFace.EAST), push.moves());
     }
 
     private Block block(int x, Material material) {

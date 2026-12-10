@@ -37,31 +37,21 @@ public class KillCausesTest {
     }
 
     @Test
-    public void thePlayerCreditedWithTheKillComesFirst() {
-        PlayerMock player = server.addPlayer("Alex");
-        zombie.simulateDamage(1, creeper);
-        zombie.setKiller(player);
-        assertEquals("Alex", KillCauses.killer(zombie, fall()).name());
-    }
-
-    @Test
-    public void elseWhateverDealtTheLastDamage() {
-        zombie.simulateDamage(1, creeper);
-        assertEquals("#creeper", KillCauses.killer(zombie, fall()).name());
-    }
-
-    @Test
-    public void elseTheCauseOfTheLastDamage() {
-        zombie.simulateDamage(1, fall());
-        assertEquals("#custom", KillCauses.killer(zombie, fall()).name());
-    }
-
-    @Test
-    public void withoutAnyDamageTheDeathsOwnSourceDecides() {
+    public void theKillerIsThePlayerCreditedElseTheLastDamageElseTheDeathsOwnSource() {
         DamageSource byCreeper = DamageSource.builder(DamageType.MOB_ATTACK).withCausingEntity(creeper)
                 .withDirectEntity(creeper).build();
-        assertEquals("#creeper", KillCauses.killer(zombie, byCreeper).name());
+        assertEquals("#creeper", KillCauses.killer(zombie, byCreeper).name(), "without any damage, the death's source");
         assertEquals("#fall", KillCauses.killer(zombie, fall()).name());
+
+        zombie.simulateDamage(1, fall());
+        assertEquals("#custom", KillCauses.killer(zombie, fall()).name(), "else the cause of the last damage");
+
+        zombie.simulateDamage(1, creeper);
+        assertEquals("#creeper", KillCauses.killer(zombie, fall()).name(), "else whatever dealt the last damage");
+
+        PlayerMock player = server.addPlayer("Alex");
+        zombie.setKiller(player);
+        assertEquals("Alex", KillCauses.killer(zombie, fall()).name(), "the player credited with the kill first");
     }
 
     private static DamageSource fall() {

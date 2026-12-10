@@ -25,28 +25,17 @@ public class CropGrowthTest {
     }
 
     @Test
-    public void aRipeCropIsRecordedAndAnIntermediateStageIsNot() {
-        assertTrue(CropGrowth.recorded(wheat(6), wheat(7), false));
-        assertFalse(CropGrowth.recorded(wheat(2), wheat(3), false));
-    }
+    public void aNewBlockOrARipeCropIsRecordedAndEveryStageOnlyWhenAskedFor() {
+        assertTrue(CropGrowth.recorded(wheat(6), wheat(7), false), "a ripe crop");
+        assertFalse(CropGrowth.recorded(wheat(2), wheat(3), false), "an intermediate stage");
+        assertTrue(CropGrowth.recorded(wheat(2), wheat(3), true), "every stage when stages are on");
+        assertFalse(CropGrowth.recorded(wheat(7), wheat(7), true), "an unchanged state never");
 
-    @Test
-    public void aNewBlockIsRecorded() {
         BlockData air = Material.AIR.createBlockData();
         assertTrue(CropGrowth.recorded(air, Material.MELON.createBlockData(), false));
         assertTrue(CropGrowth.recorded(air, Material.SUGAR_CANE.createBlockData(), false));
         assertTrue(CropGrowth.recorded(Material.SMALL_AMETHYST_BUD.createBlockData(),
                 Material.MEDIUM_AMETHYST_BUD.createBlockData(), false));
-    }
-
-    @Test
-    public void everyStageIsRecordedWhenStagesAreOn() {
-        assertTrue(CropGrowth.recorded(wheat(2), wheat(3), true));
-    }
-
-    @Test
-    public void anUnchangedStateIsNeverRecorded() {
-        assertFalse(CropGrowth.recorded(wheat(7), wheat(7), true));
     }
 
     @Test

@@ -43,50 +43,33 @@ public class VirtualContainersTest {
     }
 
     @Test
-    public void anEnderChestIsNamedAfterItsOwnerWhenSomeoneElseLooks() {
+    public void virtualInventoriesAreLabelledByTheirOwnerOrTitle() {
         assertEquals(Optional.of("ender_chest"), label(HeldInventories.typed(alex, InventoryType.ENDER_CHEST)));
         assertEquals(Optional.of("ender_chest (Steve)"),
-                label(HeldInventories.typed(steve, InventoryType.ENDER_CHEST)));
-    }
-
-    @Test
-    public void anotherPlayersInventoryIsVirtualButTheViewersOwnIsNot() {
+                label(HeldInventories.typed(steve, InventoryType.ENDER_CHEST)), "named after its owner");
         assertEquals(Optional.of("inventory (Steve)"), label(HeldInventories.typed(steve, InventoryType.PLAYER)));
-        assertEquals(Optional.empty(), label(HeldInventories.typed(alex, InventoryType.PLAYER)));
-    }
+        assertEquals(Optional.empty(), label(HeldInventories.typed(alex, InventoryType.PLAYER)),
+                "the viewer's own inventory is not virtual");
 
-    @Test
-    public void aPluginInventoryIsLabelledByItsTitleOnOneLine() {
         assertEquals(Optional.of("Vault #1"), label(HeldInventories.chest(null, Component.text("Vault #1"))));
         assertEquals(Optional.of("Backpack of Alex"), label(HeldInventories.chest(new PluginHolder(),
-                Component.text("Backpack\nof ").append(Component.text("Alex")))));
+                Component.text("Backpack\nof ").append(Component.text("Alex")))), "a title on one line");
         assertEquals(VirtualContainers.MAX_TITLE,
                 label(HeldInventories.chest(null, Component.text("x".repeat(100)))).orElseThrow().length());
-    }
-
-    @Test
-    public void aBlankTitleIsTheTypeName() {
-        assertEquals(Optional.of("chest"), label(HeldInventories.chest(null, Component.text(" "))));
+        assertEquals(Optional.of("chest"), label(HeldInventories.chest(null, Component.text(" "))),
+                "a blank title is the type name");
         Inventory barrel = HeldInventories.typed(null, InventoryType.BARREL);
         ((InventoryMock) barrel).setCustomTitle(Component.empty());
         assertEquals(Optional.of("barrel"), label(barrel));
     }
 
     @Test
-    public void aContainerInTheWorldIsNotVirtual() {
+    public void containersInTheWorldEntitiesAndInventoriesThatKeepNothingAreNotVirtual() {
         Block block = world.getBlockAt(2, 64, -3);
         block.setType(Material.CHEST);
         assertEquals(Optional.empty(), label(HeldInventories.chest((InventoryHolder) block.getState())));
-    }
-
-    @Test
-    public void anEntitysInventoryIsNotVirtual() {
         Villager villager = world.spawn(new Location(world, 0, 64, 0), Villager.class);
         assertEquals(Optional.empty(), label(HeldInventories.chest(villager, Component.text("Villager"))));
-    }
-
-    @Test
-    public void inventoriesThatKeepNothingAreNotVirtual() {
         assertEquals(Optional.empty(), label(HeldInventories.typed(null, InventoryType.WORKBENCH)));
         assertEquals(Optional.empty(), label(HeldInventories.typed(null, InventoryType.ANVIL)));
         assertEquals(Optional.empty(), label(HeldInventories.typed(null, InventoryType.FURNACE)));

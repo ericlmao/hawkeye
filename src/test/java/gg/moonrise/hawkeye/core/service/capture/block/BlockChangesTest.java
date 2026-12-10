@@ -28,17 +28,14 @@ public class BlockChangesTest {
     }
 
     @Test
-    public void aChangeToAirIsABreakOfTheOldState() {
+    public void aChangeIsABreakAPlaceAChangeInPlaceOrNothing() {
         BlockData dirt = Material.DIRT.createBlockData();
         BlockData air = Material.AIR.createBlockData();
-        BlockChange change = BlockChanges.classify(dirt, air).orElseThrow();
-        assertEquals(Action.BLOCK_BREAK, change.action());
-        assertSame(dirt, change.subject());
-        assertSame(air, change.secondary());
-    }
+        BlockChange broken = BlockChanges.classify(dirt, air).orElseThrow();
+        assertEquals(Action.BLOCK_BREAK, broken.action(), "a change to air is a break of the old state");
+        assertSame(dirt, broken.subject());
+        assertSame(air, broken.secondary());
 
-    @Test
-    public void aChangeFromAirOrAReplaceableIsAPlaceOfTheNewState() {
         BlockData sand = Material.SAND.createBlockData();
         for (Material empty : new Material[] {Material.AIR, Material.WATER, Material.LAVA, Material.SHORT_GRASS,
                 Material.SNOW}) {
@@ -48,21 +45,21 @@ public class BlockChangesTest {
             assertSame(sand, change.subject());
             assertSame(before, change.secondary());
         }
-    }
 
-    @Test
-    public void anyOtherChangeIsAChangeInPlace() {
         BlockData grass = Material.GRASS_BLOCK.createBlockData();
-        BlockData dirt = Material.DIRT.createBlockData();
-        BlockChange change = BlockChanges.classify(grass, dirt).orElseThrow();
-        assertEquals(Action.BLOCK_CHANGE, change.action());
-        assertSame(dirt, change.subject());
-        assertSame(grass, change.secondary());
+        BlockChange inPlace = BlockChanges.classify(grass, dirt).orElseThrow();
+        assertEquals(Action.BLOCK_CHANGE, inPlace.action());
+        assertSame(dirt, inPlace.subject());
+        assertSame(grass, inPlace.secondary());
+
+        assertTrue(BlockChanges.classify(Material.STONE.createBlockData(), Material.STONE.createBlockData()).isEmpty());
+        assertTrue(BlockChanges.classify(Material.CAVE_AIR.createBlockData(), air).isEmpty());
     }
 
     @Test
-    public void aWaterloggedOrUnderwaterBlockThatBecomesWaterIsABreak() {
+    public void aWaterloggedOrUnderwaterBlockThatBecomesWaterIsABreakAndLeavesWater() {
         Stairs stairs = (Stairs) Material.OAK_STAIRS.createBlockData();
+        assertEquals(EventRecorder.AIR, BlockChanges.remains(stairs));
         stairs.setWaterlogged(true);
         BlockData water = Material.WATER.createBlockData();
         assertEquals(Action.BLOCK_BREAK, BlockChanges.classify(stairs, water).orElseThrow().action());
@@ -70,27 +67,11 @@ public class BlockChangesTest {
                 .orElseThrow().action());
         assertEquals(Action.BLOCK_PLACE, BlockChanges.classify(Material.SHORT_GRASS.createBlockData(), water)
                 .orElseThrow().action(), "a dry plant flooded is water placed");
-    }
 
-    @Test
-    public void anUnchangedStateOrAirToAirIsNothing() {
-        assertTrue(BlockChanges.classify(Material.STONE.createBlockData(), Material.STONE.createBlockData()).isEmpty());
-        assertTrue(BlockChanges.classify(Material.CAVE_AIR.createBlockData(), Material.AIR.createBlockData())
-                .isEmpty());
-    }
-
-    @Test
-    public void aWaterloggedOrUnderwaterBlockLeavesWater() {
-        Stairs stairs = (Stairs) Material.OAK_STAIRS.createBlockData();
-        assertEquals(EventRecorder.AIR, BlockChanges.remains(stairs));
-        stairs.setWaterlogged(true);
         assertEquals(BlockChanges.WATER, BlockChanges.remains(stairs));
         assertEquals(BlockChanges.WATER, BlockChanges.remains(Material.KELP_PLANT.createBlockData()));
         assertEquals(EventRecorder.AIR, BlockChanges.remains(Material.STONE.createBlockData()));
-    }
 
-    @Test
-    public void fluidFormsAreWaterAndLavaMakingStone() {
         assertTrue(BlockChanges.isFluidForm(Material.LAVA, Material.OBSIDIAN));
         assertTrue(BlockChanges.isFluidForm(Material.LAVA, Material.COBBLESTONE));
         assertTrue(BlockChanges.isFluidForm(Material.WATER, Material.STONE));

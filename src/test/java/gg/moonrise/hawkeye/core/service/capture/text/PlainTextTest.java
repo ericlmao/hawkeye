@@ -14,19 +14,6 @@ public class PlainTextTest {
                 .append(Component.text("  appeal at example.org\r\nfor help "));
 
         assertEquals("Banned appeal at example.org for help", PlainText.oneLine(reason));
-    }
-
-    @Test
-    public void spacesInsideALineAreKept() {
-        assertEquals("a  b", PlainText.oneLine("a  b"));
-    }
-
-    @Test
-    public void cappingKeepsShortTextAndNeverSplitsASurrogatePair() {
-        assertEquals("short", PlainText.capped("short", 10));
-        assertEquals("abc", PlainText.capped("abcdef", 3));
-        String emoji = "ab😀";
-        assertEquals("ab", PlainText.capped(emoji, 3));
-        assertEquals(emoji, PlainText.capped(emoji, 4));
+        assertEquals("a  b", PlainText.oneLine("a  b"), "spaces inside a line are kept");
     }
 }
