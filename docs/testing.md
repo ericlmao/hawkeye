@@ -53,7 +53,7 @@ Each kind below was removed in the purge (the ledger code is in brackets; the co
 - **Share expensive fixtures.** Pack an 80-segment database once per class and copy the file for each test
   (`SqliteFiles.copy`). Start each read with fresh caches, so a "reads only N segments" assertion cannot pass on a
   warm cache.
-- **No fixed sleeps.** Wait for a condition: `AwaitReplies.quiet`/`settled`, or a tick loop with a timeout.
+- **No fixed sleeps.** Wait for a condition: `AwaitReplies.quiet`, or a tick loop with a timeout.
 - **Small data that still crosses the boundary.** Use the fewest rows that still cross `UNIT_ROWS`,
   `MASKED_UNITS`, `WALK_ROWS`, `EXACT_SEGMENTS` and the like. Read the constant and assert the fixture still crosses
   it (for example "3 units, 2 placed").

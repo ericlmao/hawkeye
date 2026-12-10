@@ -14,6 +14,7 @@ import org.mockbukkit.mockbukkit.ServerMock;
 /**
  * Waits for replies that arrive asynchronously: lookups run on the query pool and reply through a
  * scheduled task on the sender's thread, so the test ticks the mocked scheduler until they arrive.
+ * {@link #quiet} checks that nothing arrives without a fixed wait.
  */
 public final class AwaitReplies {
 

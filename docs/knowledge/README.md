@@ -969,6 +969,27 @@ update them in the same change when you learn something durable or an entry stop
   `paperOldest` (same module) and bumped `paperOldest` 1.21.1 to `26.3.build.263-stable` (ericlmao/hawkeye#32),
   which would drop every server below 26.3. Move both Paper versions by hand.
 - `processResources` expands `${version}` in `paper-plugin.yml`; `release.yml` passes `-Pversion=<tag>`.
+- Test speed (verified 2026-12-10, 6-core host shared with other builds): a test worker JVM peaks at 0.9-1.1 GiB
+  resident with the 512 MiB heap (class metadata, code cache, native SQLite and zstd), and pays about 15 s of
+  cold MockBukkit and Spring start once. `maxParallelForks` is half the cores, at most 4, at most one per
+  1.5 GiB of memory beyond 3 GiB (`HAWKEYE_TEST_FORKS` overrides it); `forkEvery` stays 0. Gradle also caps
+  forks at `--max-workers`: the agent host's `~/.gradle/gradle.properties` sets `org.gradle.workers.max=2`, so
+  tests run in 2 workers there. The build performance audit measured `-XX:TieredStopAtLevel=1` making the segment
+  codec decoding about 15x slower, so the test JVMs keep the default compilers.
+- `support.TestHawkeyePlugin` scans `gg.moonrise.hawkeye` on the first plugin load in a JVM and registers the
+  classes found (133 components) on every later one: the same bean definitions in the same order (checked
+  definition by definition on 2026-12-10). A component class added at run time would not be picked up.
+- `ArchitectureTest` and `ApiConditionTest` import the main and newerApi class directories
+  (`support.PluginClasses`, system property `hawkeye.plugin.classes`) with
+  `resolveMissingDependenciesFromClassPath=false` (`src/test/resources/archunit.properties`): the same 788
+  classes as `importPackages` with `DO_NOT_INCLUDE_TESTS`, and the same violations for rules on our own
+  packages. A rule on outside classes still sees the dependency, but an unresolved interface prints as
+  "extends class" instead of "implements interface".
+- The test task passes paths through `CommandLineArgumentProvider`s (inputs by content), so its build cache key
+  does not depend on the checkout's location. `@TempDir` folders go under `build/tmp/test`
+  (`java.io.tmpdir`): `/tmp` is tmpfs on the agent host, where fsync is free and memory is shared.
+  `SqliteHarness` opens SQLite with `synchronous=OFF` (otherwise the production pool): on disk the five
+  SQLite-heavy store test classes took 62 s instead of 80 s.
 - CI pins `gradle/actions/setup-gradle@v5` on purpose. v6 (2026-03) moved caching into the closed-source
   `gradle-actions-caching` component; using v6 accepts the Gradle Terms of Use. Dependabot ignores
   `gradle/actions >= 6` until the owner decides to accept them.

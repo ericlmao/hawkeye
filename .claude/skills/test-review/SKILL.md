@@ -30,7 +30,7 @@ Then write it as cheaply as the bug allows:
   fixture (plugin boot, packed database);
 - if a new method is needed, put it in the class that already boots what it needs; in a listener or command class, a
   new case is a step at its own position or with its own actor, not a new boot;
-- no fixed sleeps: wait on a condition (`AwaitReplies.quiet`/`settled`, a tick loop with a timeout);
+- no fixed sleeps: wait on a condition (`AwaitReplies.quiet`, a tick loop with a timeout);
 - use the smallest data that still crosses the boundary under test, and assert that it does;
 - a bug fix's regression test must fail on the commit before the fix: run it there once.
 
