@@ -26,7 +26,7 @@ JAVA=${JAVA_HOME:+$JAVA_HOME/bin/}java
 # The same system properties the test task sets (build.gradle.kts); PIT's --jvmArgs splits on commas.
 LIBS=$(sed -n 's/^\(hikari\|sqlite\|mariadb\|postgresql\|caffeine\|lettuce\|zstd\) = "\(.*\)"/\1 \2/p' gradle/libs.versions.toml \
   | while read -r name version; do sed -n "s/^$name = { module = \"\([^\"]*\)\".*/\1:$version/p" gradle/libs.versions.toml; done | paste -sd,)
-export JAVA_TOOL_OPTIONS="-Djdk.net.hosts.file=$REPO/src/test/hosts -Dhawkeye.runtime.libraries=$LIBS -Dhawkeye.newerApi.classes=$REPO/build/classes/java/newerApi"
+export JAVA_TOOL_OPTIONS="-Djdk.net.hosts.file=$REPO/src/test/hosts -Dhawkeye.runtime.libraries=$LIBS -Dhawkeye.newerApi.classes=$REPO/build/classes/java/newerApi -Dhawkeye.plugin.classes=$REPO/build/classes/java/main:$REPO/build/classes/java/newerApi"
 exec "$JAVA" -cp "$(ls "$LIB"/*.jar | paste -sd:):$CP" org.pitest.mutationtest.commandline.MutationCoverageReport \
   --reportDir "$OUT" --targetClasses "$CLASSES" --targetTests "$TESTS" --threads "$THREADS" \
   --sourceDirs src/main/java,src/newerApi/java \
