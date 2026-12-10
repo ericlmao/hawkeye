@@ -271,6 +271,11 @@ update them in the same change when you learn something durable or an entry stop
   Paper's default (the legacy title deserialized).
 - `Recorded.events()` in listener tests includes the JOIN and the (empty) SNAPSHOT_JOIN that
   `server.addPlayer` records; tests that count every event turn `sessions` and `join-snapshots` off.
+- A plugin boot is the cost of a listener or command test (verified 2026-12-10), so a test class runs
+  its cases as steps of one or a few tests: each case at its own x, read back with `Recorded.at`/`onlyAt`,
+  logging switches and cancelled events checked as steps after a reload. A check that no reply arrives
+  uses `AwaitReplies.quiet` (waits until Hawkeye's query pool stays idle across two ticks), never a
+  fixed sleep. `CommandPermissionsTest` holds the permission of every `@Command`; a new command needs a row.
 - MockBukkit 4.120 `PlayerMock#teleport` fires `PlayerTeleportEvent` (cause `PLUGIN` unless given) and,
   for another world, `PlayerChangedWorldEvent` after the move; `setLocation` fires nothing. It never fires
   `PlayerPortalEvent`. `setItemOnCursor`/`getItemOnCursor` work and `getContents()` has 41 slots.
