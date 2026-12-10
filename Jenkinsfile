@@ -40,6 +40,9 @@ pipeline {
         // Jenkins sets BUILD_NUMBER, so build.gradle.kts versions the jar year.quarter.B<build> (26.4.B25):
         // paper-plugin.yml, /he help and the startup line show it.
         // The jar is built and archived first, without tests, so it is available within seconds.
+        // Build and Test share one Gradle daemon instead of each starting a cold one (gradle.properties sets JVM
+        // arguments, so --no-daemon started a single-use daemon per stage anyway); it stops itself after two idle
+        // minutes, so nothing outlives the job for long.
         // No `clean`: Gradle's up-to-date checks, the build cache and the configuration cache
         // (gradle.properties) keep incremental builds correct and skip work that did not change.
         // The jar is named after its version (Hawkeye-26.4.B12.jar). Every jar already in build/libs is deleted
@@ -52,7 +55,7 @@ pipeline {
                     if [ -d build/libs ]; then
                         find build/libs -maxdepth 1 -type f -name '*.jar' -print -delete
                     fi
-                    ./gradlew --no-daemon --console=plain shadowJar
+                    ./gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 shadowJar
                 '''
                 archiveArtifacts artifacts: 'build/libs/Hawkeye-*.jar', fingerprint: true
             }
@@ -62,7 +65,7 @@ pipeline {
         // A failure here fails the run.
         stage('Test') {
             steps {
-                sh './gradlew --no-daemon --console=plain build'
+                sh './gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 build'
             }
         }
     }
