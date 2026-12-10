@@ -661,10 +661,15 @@ public final class Archive {
     /**
      * The first step of a read: the rows of a segment whose columns pass the filter's column rules.
      * Fetches only the units the header selects (and the palette frame, when the filter needs it and
-     * it is not cached), in one statement; computes no ids and builds no rows.
+     * it is not cached), in one statement; computes no ids and builds no rows. Throws once the thread is
+     * interrupted, so a cancelled read stops at the next segment.
      */
     private @NotNull SegmentMatch match(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull SegmentRow segment, @NotNull EventFilter filter, long unitMask) throws SQLException {
+        if (Thread.currentThread().isInterrupted()) {
+            // A lookup past its timeout is cancelled by interrupting its thread: stop before the next segment.
+            throw new SQLException("cancelled: the reading thread was interrupted", "70100");
+        }
         SegmentHeader header = header(shard, segment);
         int[] units = units(header, filter, unitMask);
         if (units.length == 0) {

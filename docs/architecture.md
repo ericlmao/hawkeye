@@ -647,7 +647,7 @@ segments, dictionary rows and one `server` row per run.
 | Capturing an event (block state strings, item bytes) | The event's own thread (the owning region on Folia); never blocks |
 | Queueing | Lock-free `EventQueue` (bounded; overflow is counted and reported, never blocks the game) |
 | Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
-| Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor |
+| Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |
@@ -671,7 +671,8 @@ opens it before the Spring context (so a context that fails to start is a crash 
   the newest-first pages are merged by id.
 - **Network jobs.** A server can only change its own worlds. `rollback`/`restore` with a server
   filter becomes one `job` row per target server, in the target's shard. The target claims the row
-  atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result; the issuer
+  atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result (on the
+  `Hawkeye-Maintenance` thread, never on the region thread that finished applying it); the issuer
   reports progress and the result to the sender.
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every

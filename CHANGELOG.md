@@ -85,6 +85,12 @@ second release in a quarter).
 
 ### Fixed
 
+- A lookup that ran past `lookup.timeout-seconds` kept reading the archive to the end after it was reported as timed
+  out, holding a query thread and a database connection; it now stops at the next segment.
+- The result of a network rollback or restore is recorded on Hawkeye's maintenance thread; it could be written from
+  the server (region) thread that finished applying it.
+- Shutdown no longer hangs when the error log's queue is full and its writer is stuck on a slow disk: closing waits
+  at most its usual 5 s.
 - Purges and the segment index catch-up no longer keep the database's write lock while they read, decode and
   re-encode segments. On SQLite a world purge held it for 15 s and more per batch, so events failed to write with
   `SQLITE_BUSY` and lookups waited for the writer; now the writer waits at most about half a second during a purge
