@@ -72,6 +72,13 @@ second release in a quarter).
 
 ### Changed
 
+- Less work on the server thread while recording: a break remembers its cause once instead of for 30 blocks
+  around it, a player's break rereads only thin neighbours (rails, redstone, torches) a tick later instead of
+  every solid one, breaking a block that can hold nothing no longer reads its block state, a recorded hopper
+  move serializes its item once, a hopper move no longer scans every open container, item and entity NBT is
+  inflated and parsed without stream wrappers, and a rollback parses each distinct block state once. What is
+  recorded and stored is unchanged.
+
 - `/hawkeye status` shows a stalled archive: on SQLite the database file's size and how much of it is free pages,
   the age of the oldest event still waiting to be archived and when this server's last archiving run succeeded,
   and, when runs fail, how many failed in a row with the last error. New `messages.yml` keys under `status`

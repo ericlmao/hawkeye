@@ -650,6 +650,9 @@ segments, dictionary rows and one `server` row per run.
 | Hawkeye's warnings, errors and crashes (`core.diagnostic`) | Sorted on the logging thread by a log4j filter on the root logger (no I/O, never blocks); one `Hawkeye-ErrorLog` thread writes `errors/` and `crash/`; one `Hawkeye-Webhook` thread posts first times to Discord (50 waiting at most) |
 | Files waiting for review (`/he errors`, the notice on join) | Listed (and for `/he errors` read) on the `Hawkeye-Query` executor; the join notice only counts the folder listings. Marked reviewed (moved) on the `Hawkeye-ErrorLog` thread between two writes, or on `Hawkeye-Query` when the error log is not running; replies on the receiver's thread |
 
+Capture inflates Paper's gzip item and entity NBT on the event's thread with one `Inflater` per thread
+(`util.nbt.NbtGzip`), kept for the thread's life.
+
 Every executor is owned by a bean with a `Disableable` shutdown path, except the error log: `HawkeyePlugin`
 opens it before the Spring context (so a context that fails to start is a crash file) and closes it last in
 `onDisable`, after the context. Shutdown flushes the queue
