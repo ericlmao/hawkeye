@@ -105,8 +105,8 @@ public final class SharedColumns {
         long base = header.baseSlot();
         long last = base + header.slotSpan();
         int events = header.events();
-        long[] slots = header.version() == SegmentHeader.FORMAT_2 ? null
-                : TimeColumn.decode(time, events, base, header.slotSpan());
+        TimeColumn.Slots slots = header.version() == SegmentHeader.FORMAT_2 ? null
+                : TimeColumn.slots(time, events, base, header.slotSpan());
         ByteReader times = slots == null ? new ByteReader(time) : null;
         ByteReader nodeIndexes = node.length > 0 ? new ByteReader(node) : null;
         ByteReader ranks = rank.length > 0 ? new ByteReader(rank) : null;
@@ -115,7 +115,7 @@ public final class SharedColumns {
         long slot = base;
         for (int i = 0; i < events; i++) {
             if (slots != null) {
-                slot = slots[i];
+                slot = slots.next();
             } else {
                 long delta = times.readZigZag();
                 if (delta > last - slot || delta < base - slot) {
@@ -140,6 +140,8 @@ public final class SharedColumns {
         }
         if (times != null) {
             finish(times, "time");
+        } else {
+            slots.finish();
         }
         if (nodeIndexes != null) {
             finish(nodeIndexes, "node");

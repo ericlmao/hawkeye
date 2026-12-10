@@ -610,6 +610,9 @@ public final class UnitScan {
                 offset += present[i] ? lengths[i] : 0;
             }
             starts[rows] = offset;
+        } else if (tupleColumn >= 0) {
+            starts = PayloadOrder.startsByTuple(tupleIds(), tableColumn(actorColumn + 1, Integer.MAX_VALUE, "action"),
+                    tableColumn(actorColumn + 2, Integer.MAX_VALUE, "subject"), lengths);
         } else {
             starts = PayloadOrder.starts(actions(), subjects(), lengths);
         }

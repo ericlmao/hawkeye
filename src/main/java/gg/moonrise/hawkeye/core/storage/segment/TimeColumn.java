@@ -5,6 +5,7 @@ import gg.moonrise.hawkeye.util.codec.binary.ByteWriter;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.util.Arrays;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The raw time frame of a format 3 segment ({@link SharedFrame#TIME}): every row's slot, in stored order, in one of
@@ -87,16 +88,16 @@ final class TimeColumn {
     }
 
     /**
-     * Decodes slots.
+     * Reads slots one row at a time, without an array of them.
      *
      * @param raw      the raw frame
      * @param rows     how many rows the segment holds
      * @param baseSlot the smallest slot
      * @param slotSpan the largest slot minus the smallest
-     * @return per row its slot, in stored order, each checked to lie in the segment's slot range
-     * @throws CodecException when the frame is corrupt
+     * @return the reader, at the first row
+     * @throws CodecException when the frame's head is corrupt
      */
-    static long @NotNull [] decode(byte @NotNull [] raw, int rows, long baseSlot, long slotSpan) {
+    static @NotNull Slots slots(byte @NotNull [] raw, int rows, long baseSlot, long slotSpan) {
         if (raw.length < 2) {
             throw new CodecException("the time column is " + raw.length + " bytes");
         }
@@ -108,59 +109,95 @@ final class TimeColumn {
                     throw new CodecException("the time column holds " + raw.length + " bytes, " + rows
                             + " rows of " + width + " need " + (2 + (long) rows * width));
                 }
-                long[] slots = new long[rows];
-                for (int i = 0; i < rows; i++) {
-                    long offset = offset(raw, 2, rows, i, width);
-                    if (offset > slotSpan) {
-                        throw new CodecException("slot outside the segment's slot range");
-                    }
-                    slots[i] = baseSlot + offset;
-                }
-                yield slots;
+                yield new Slots(raw, false, null, 2, rows, width, baseSlot, slotSpan);
             }
-            case STEPS -> steps(raw, rows, baseSlot, slotSpan);
+            case STEPS -> {
+                ByteReader head = new ByteReader(raw, 1, raw.length - 1);
+                int backs = head.readVarInt();
+                int width = checkedWidth(head.readByte(), slotSpan);
+                int stepsStart = raw.length - head.remaining();
+                long planesStart = raw.length - (long) backs * width;
+                if (backs > rows || planesStart < stepsStart) {
+                    throw new CodecException("the time column's " + backs + " steps back do not fit it");
+                }
+                yield new Slots(raw, true, new ByteReader(raw, stepsStart, (int) planesStart - stepsStart),
+                        (int) planesStart, backs, width, baseSlot, slotSpan);
+            }
             default -> throw new CodecException("unknown time column mode " + mode);
         };
     }
 
-    private static long @NotNull [] steps(byte @NotNull [] raw, int rows, long baseSlot, long slotSpan) {
-        ByteReader head = new ByteReader(raw, 1, raw.length - 1);
-        int backs = head.readVarInt();
-        int width = checkedWidth(head.readByte(), slotSpan);
-        int stepsStart = raw.length - head.remaining();
-        long planesStart = raw.length - (long) backs * width;
-        if (backs > rows || planesStart < stepsStart) {
-            throw new CodecException("the time column's " + backs + " steps back do not fit it");
+    /** A time column read row by row ({@link #slots}). Not thread-safe. */
+    static final class Slots {
+
+        private final byte[] raw;
+        private final boolean steps;
+        private final ByteReader stepReader;
+        private final int planes;
+        private final int planeCount;
+        private final int width;
+        private final long baseSlot;
+        private final long slotSpan;
+        private int index;
+        private long slot;
+
+        private Slots(byte @NotNull [] raw, boolean steps, @Nullable ByteReader stepReader, int planes, int planeCount,
+                int width, long baseSlot, long slotSpan) {
+            this.raw = raw;
+            this.steps = steps;
+            this.stepReader = stepReader;
+            this.planes = planes;
+            this.planeCount = planeCount;
+            this.width = width;
+            this.baseSlot = baseSlot;
+            this.slotSpan = slotSpan;
+            this.slot = baseSlot;
         }
-        ByteReader steps = new ByteReader(raw, stepsStart, (int) planesStart - stepsStart);
-        long[] slots = new long[rows];
-        long slot = baseSlot;
-        long last = baseSlot + slotSpan;
-        int back = 0;
-        for (int i = 0; i < rows; i++) {
-            long step = steps.readVarLong();
+
+        /**
+         * The next row's slot, checked to lie in the segment's slot range.
+         *
+         * @return the slot
+         * @throws CodecException when the column is corrupt
+         */
+        long next() {
+            if (!steps) {
+                long offset = offset(raw, planes, planeCount, index++, width);
+                if (offset > slotSpan) {
+                    throw new CodecException("slot outside the segment's slot range");
+                }
+                return baseSlot + offset;
+            }
+            long step = stepReader.readVarLong();
             if (step == BACK) {
-                if (back == backs) {
+                if (index == planeCount) {
                     throw new CodecException("more steps back than the time column holds");
                 }
-                long offset = offset(raw, (int) planesStart, backs, back++, width);
+                long offset = offset(raw, planes, planeCount, index++, width);
                 if (offset > slotSpan || baseSlot + offset >= slot) {
                     throw new CodecException("a step back that does not go back");
                 }
                 slot = baseSlot + offset;
             } else {
                 long forward = step < BACK ? step : step - 1;
-                if (forward > last - slot) {
+                if (forward > baseSlot + slotSpan - slot) {
                     throw new CodecException("slot outside the segment's slot range");
                 }
                 slot += forward;
             }
-            slots[i] = slot;
+            return slot;
         }
-        if (steps.hasRemaining() || back != backs) {
-            throw new CodecException("unread bytes in the time column");
+
+        /**
+         * Checks that every byte was read, after the last row.
+         *
+         * @throws CodecException when bytes are left
+         */
+        void finish() {
+            if (steps && (stepReader.hasRemaining() || index != planeCount)) {
+                throw new CodecException("unread bytes in the time column");
+            }
         }
-        return slots;
     }
 
     /** The fewest bytes that hold a slot span, at least 1. */
