@@ -461,8 +461,39 @@ update them in the same change when you learn something durable or an entry stop
   index 4.50 s, `deleteIds` 1.17 s. A pass now holds the write lock (SQLite) or the row locks only for the
   check, the insert, the index update and the delete; encoding runs before. `archive.segment-events` may be
   up to 1,048,576, so a lock held over the encoding could outlast the 15 s busy timeout of a waiting writer.
-- `Archive.purge` still re-encodes a straddling or partly purged segment inside its transaction, so on SQLite
-  it holds the write lock for one re-encode of up to `archive.segment-events` rows per rewritten segment.
+- `Archive.purge` re-encodes a straddling or partly purged segment before its own short swap transaction, and the
+  segment index catch-up reads and decodes each batch before its transaction (as `TextIndex.catchUp` does).
+  Before that a purge batch held the write lock for up to 8 re-encodes and a catch-up batch for reading and
+  decoding 64 segments; see "Concurrency facts" for the measured stalls.
+
+## Concurrency facts (verified 2026-12-10)
+
+- The writer's two sleeps are different waits on `EventQueue`: `awaitWork` (ends at a full batch, a wake or the
+  flush interval) and `pause` (ends at a wake or the delay only). A pause must never end on a full batch: the
+  queue is not drained while the database is unreachable, so it stays full and the old code (back-off through
+  `awaitWork`) spun. `WriterOutageBenchmark` (opt-in, `HAWKEYE_BENCH_WRITER=<report file>`), three alternating runs
+  per side at load 6-11, medians: not ready 909 -> 0.5 ms writer CPU per second; inserts failing 927 -> 0.8 ms
+  CPU per second and 14,233 -> 0.5 attempts per second; `offer` while not ready 258 -> 62 ns (contended lock).
+  `EventWriterOutageTest` guards both.
+- Lettuce 7.9: every `RedisClient.create` owns its Netty threads (`lettuce-nioEventLoop-*`, `lettuce-timer-*`);
+  a client whose `connectPubSub` threw keeps them until `shutdown()`. `shutdown()` is already `shutdown(0, 2,
+  SECONDS)` (no quiet period, at most 2 s), so the bus's close needs no shorter bound. `SyncBusReconnectTest`
+  connects to port 1 and counts those threads (2 left per failed attempt before the fix, 0 after).
+- `ArchiveLockBenchmark` (opt-in, `HAWKEYE_BENCH_LOCKS=<folder on disk>`; builds a template of 64 segments of
+  65,536 synthetic events once, then a writer thread writes 100 hot events every 10 ms during each pass), three
+  alternating runs per side at load 4-19, medians. Index catch-up from empty: the writer's longest write 4,404 ->
+  1,464 ms (what is left is `PlaceIndex.apply` re-encoding index rows inside the transaction), its 99th
+  percentile = longest -> 85 ms, the catch-up 5.9 -> 7.3 s (the writer gets about 3x as many writes in). Purging
+  one of three worlds from all 64 segments: longest write 15,464 -> 508 ms, 99th percentile 15,464 -> 134 ms,
+  writes failing with `SQLITE_BUSY` 2-8 a run -> 0, the purge 84 -> 86 s. The SHA-256 of every archive and index
+  row after each pass is the same before and after. `ArchiveWriteLockTest` probes the write lock (busy timeout 0)
+  from another connection at every segment read of a purge and a catch-up.
+- SQLite pool size: `DatabaseFactory.SQLITE_MAX_POOL` (8) caps `storage.pool-size` (default 6), which gives the
+  writer, the four `Hawkeye-Query` threads and `Hawkeye-Maintenance` a connection each; WAL readers do not block
+  each other or the writer. The cap was 4, so four query tasks (two lookups: page and count each) held every
+  connection and the writer waited in HikariCP although SQLite's write lock was free. `ArchiveLockBenchmark`'s
+  `lookups` pass (four exact counts side by side for 8 s, `HAWKEYE_BENCH_LOCKS_PASSES=lookups`), three alternating
+  runs per side at load 5-16, medians: the writer's longest write 3,990 -> 247 ms, writes done 10 -> 223.
 
 ## Item searches (verified 2026-12-08)
 

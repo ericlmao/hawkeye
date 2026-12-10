@@ -36,6 +36,13 @@ public final class DatabaseFactory {
      */
     public static final String POOL_PREFIX = "Hawkeye-";
 
+    /**
+     * The most pooled connections to a SQLite file. Readers in WAL mode do not block each other or the writer, so
+     * the default {@code pool-size} (6) is kept: the writer, four query threads and the maintenance thread each
+     * get one, and a page and count scanning side by side never leave the writer waiting for a connection.
+     */
+    public static final int SQLITE_MAX_POOL = 8;
+
     /** SQLite's {@code journal_size_limit}: the bytes a checkpointed write-ahead log keeps on disk (64 MiB). */
     public static final long JOURNAL_SIZE_LIMIT = 64L * 1024 * 1024;
 
@@ -70,8 +77,8 @@ public final class DatabaseFactory {
             @NotNull Path dataFolder) {
         HikariConfig config = new HikariConfig();
         config.setPoolName(POOL_PREFIX + shard);
-        config.setMaximumPoolSize(settings.type() == StorageType.SQLITE ? Math.min(settings.poolSize(), 4)
-                : settings.poolSize());
+        config.setMaximumPoolSize(settings.type() == StorageType.SQLITE
+                ? Math.min(settings.poolSize(), SQLITE_MAX_POOL) : settings.poolSize());
         config.setMinimumIdle(1);
         config.setConnectionTimeout(settings.connectionTimeoutMillis());
         config.setValidationTimeout(Math.min(5_000, settings.connectionTimeoutMillis()));

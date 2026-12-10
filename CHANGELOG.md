@@ -78,7 +78,9 @@ second release in a quarter).
   move serializes its item once, a hopper move no longer scans every open container, item and entity NBT is
   inflated and parsed without stream wrappers, and a rollback parses each distinct block state once. What is
   recorded and stored is unchanged.
-
+- SQLite pools now get `storage.pool-size` connections up to 8 (6 by default) instead of at most 4. With 4, two
+  players opening a lookup (page and count side by side) took every connection and the event writer waited for one
+  for seconds; measured with four counts running, its longest wait fell from about 4 s to 0.25 s.
 - `/hawkeye status` shows a stalled archive: on SQLite the database file's size and how much of it is free pages,
   the age of the oldest event still waiting to be archived and when this server's last archiving run succeeded,
   and, when runs fail, how many failed in a row with the last error. New `messages.yml` keys under `status`
@@ -102,6 +104,22 @@ second release in a quarter).
 - Planning a rollback or restore no longer stops early when a page of the events it reads holds an event of an
   action this build does not know (written by a newer server sharing the database): the rest of the events were
   left out of the plan.
+- A lookup that ran past `lookup.timeout-seconds` kept reading the archive to the end after it was reported as timed
+  out, holding a query thread and a database connection; it now stops at the next segment.
+- The result of a network rollback or restore is recorded on Hawkeye's maintenance thread; it could be written from
+  the server (region) thread that finished applying it.
+- Shutdown no longer hangs when the error log's queue is full and its writer is stuck on a slow disk: closing waits
+  at most its usual 5 s.
+- Purges and the segment index catch-up no longer keep the database's write lock while they read, decode and
+  re-encode segments. On SQLite a world purge held it for 15 s and more per batch, so events failed to write with
+  `SQLITE_BUSY` and lookups waited for the writer; now the writer waits at most about half a second during a purge
+  and 1.5 s during a catch-up (64 segments of 65,536 events).
+- With `network.bus: REDIS` and Redis unreachable, every reconnect attempt (one each 30 s) left two Lettuce threads
+  running for good; a failed attempt now shuts its client down. Connecting also moved off the maintenance thread,
+  so a Redis host that drops packets no longer delays heartbeats and job polls by the connect timeout.
+- The writer no longer spins at a full core while the database is not ready, and really backs off between retries
+  during a database outage: once a full batch was queued it retried a failing batch about 14,000 times a second
+  instead of waiting 0.25 s to 30 s.
 - Right-clicking with a block in hand while inspecting now shows the history of the spot the block would fill;
   it used to do nothing.
 - On SQLite, archiving failed with `SQLITE_BUSY_SNAPSHOT ... database is locked` (or `SQLITE_BUSY`) whenever

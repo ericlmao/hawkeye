@@ -50,7 +50,8 @@ public final class EventStore {
 
     /**
      * Archive segments deleted or rewritten per purge batch. A rewrite decodes and re-encodes up to
-     * {@code archive.segment-events} events, so a batch stays at a few seconds.
+     * {@code archive.segment-events} events before its own short transaction, so a batch stays at a few
+     * seconds and never holds the write lock for an encoding.
      */
     public static final int PURGE_SEGMENTS = 8;
 
@@ -306,8 +307,7 @@ public final class EventStore {
         if (hot >= limit) {
             return hot;
         }
-        return hot + shard.database().transaction(connection -> archive.purge(connection, shard, belowId, worlds,
-                PURGE_SEGMENTS));
+        return hot + archive.purge(shard, belowId, worlds, PURGE_SEGMENTS);
     }
 
     /**

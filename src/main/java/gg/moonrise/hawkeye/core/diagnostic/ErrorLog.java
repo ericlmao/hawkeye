@@ -255,7 +255,10 @@ public final class ErrorLog {
             while (inFlight.get() > 0 && System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
                 LockSupport.parkNanos(IN_FLIGHT_POLL_NANOS);
             }
-            queue.put(new Job.Stop());
+            // A full queue behind a stalled writer (a hung disk) must not hold the server's shutdown.
+            if (!queue.offer(new Job.Stop(), Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
+                throw new TimeoutException("the queue stayed full");
+            }
             stopped.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             writer.shutdown();
         } catch (InterruptedException e) {

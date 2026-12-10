@@ -26,6 +26,7 @@ import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Best-effort notifications between servers: "a job is waiting for you", "your job finished". With
@@ -33,7 +34,10 @@ import org.jetbrains.annotations.NotNull;
  * nothing. Either way the database is the source of truth and every receiver also polls it, so a
  * lost message only costs latency (Lettuce can resubscribe silently after a short drop).
  *
- * <p>Handlers run one at a time on the bus's own dispatch thread and must only hand work off.
+ * <p>Handlers run one at a time on the bus's own dispatch thread and must only hand work off. Connecting runs
+ * there too (no message can arrive before it): a Redis host that drops packets holds it for Lettuce's connect
+ * timeout, which must not stall the maintenance thread's heartbeats and job polls. A failed attempt shuts its
+ * client down, with its Netty threads, before the next one 30 s later.
  *
  * <p>The URI's {@code ${NAME}} references are resolved when connecting. It may carry a password, so it is
  * logged as scheme and host only, and a failure's message is scrubbed of the URI and its user info first.
@@ -58,7 +62,7 @@ public final class SyncBus implements Enableable {
     @Override
     public void onEnable() {
         if (configProvider.get().network().bus() == NetworkSettings.BusType.REDIS) {
-            executors.maintenance().execute(this::connect);
+            connectLater();
         }
     }
 
@@ -121,9 +125,11 @@ public final class SyncBus implements Enableable {
             log.warn("Not connecting to Redis: {}", e.getMessage());
             return;
         }
+        RedisClient redis = null;
+        StatefulRedisPubSubConnection<String, String> pubSub = null;
         try {
-            RedisClient redis = RedisClient.create(uri);
-            StatefulRedisPubSubConnection<String, String> pubSub = redis.connectPubSub();
+            redis = RedisClient.create(uri);
+            pubSub = redis.connectPubSub();
             pubSub.addListener(new RedisPubSubAdapter<>() {
                 @Override
                 public void message(String channel, String message) {
@@ -137,15 +143,33 @@ public final class SyncBus implements Enableable {
             subscriber = pubSub;
             publisher = redis.connect();
             log.info("Connected to the Redis bus at {}", redact(uri));
+            if (closed) {
+                // close() ran while this attempt connected and found nothing to close yet.
+                closeQuietly();
+            }
         } catch (RuntimeException e) {
+            // Connecting can fail before the fields hold this attempt's client, which owns Netty threads.
+            boolean held = redis == client;
             closeQuietly();
+            if (!held) {
+                close(null, pubSub, redis);
+            }
             log.warn("Could not connect to Redis at {} (retrying in {} s; jobs still arrive by polling): {}",
                     redact(uri), RETRY_SECONDS, failure(uri, e));
             try {
-                executors.maintenance().schedule(this::connect, RETRY_SECONDS, TimeUnit.SECONDS);
+                executors.maintenance().schedule(this::connectLater, RETRY_SECONDS, TimeUnit.SECONDS);
             } catch (RejectedExecutionException rejected) {
                 log.debug("Not retrying Redis: shutting down");
             }
+        }
+    }
+
+    /** Hands a connection attempt to the dispatch thread. */
+    private void connectLater() {
+        try {
+            dispatch.execute(this::connect);
+        } catch (RejectedExecutionException e) {
+            log.debug("Not connecting to Redis: shutting down");
         }
     }
 
@@ -174,6 +198,12 @@ public final class SyncBus implements Enableable {
         publisher = null;
         subscriber = null;
         client = null;
+        close(pub, sub, redis);
+    }
+
+    /** Closes connections and shuts a client down (Lettuce waits at most 2 s, with no quiet period). */
+    private static void close(@Nullable StatefulRedisConnection<String, String> pub,
+            @Nullable StatefulRedisPubSubConnection<String, String> sub, @Nullable RedisClient redis) {
         try {
             if (pub != null) {
                 pub.close();
@@ -181,11 +211,15 @@ public final class SyncBus implements Enableable {
             if (sub != null) {
                 sub.close();
             }
+        } catch (RuntimeException e) {
+            log.debug("Closing the Redis bus failed", e);
+        }
+        try {
             if (redis != null) {
                 redis.shutdown();
             }
         } catch (RuntimeException e) {
-            log.debug("Closing the Redis bus failed", e);
+            log.debug("Shutting the Redis client down failed", e);
         }
     }
 

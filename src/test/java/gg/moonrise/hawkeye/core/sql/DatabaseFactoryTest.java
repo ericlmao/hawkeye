@@ -134,7 +134,7 @@ public class DatabaseFactoryTest {
         assertEquals("org.sqlite.JDBC", config.getDriverClassName());
         assertEquals("WAL", config.getDataSourceProperties().getProperty("journal_mode"));
         assertNull(config.getDataSource());
-        assertEquals(4, config.getMaximumPoolSize());
+        assertEquals(6, config.getMaximumPoolSize(), "the default pool-size, below SQLITE_MAX_POOL");
 
         try (Database database = new DatabaseFactory(ENVIRONMENT).open("home",
                 new StorageSettings().withSqliteFile("data/hawkeye.db"), folder)) {

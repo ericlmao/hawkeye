@@ -209,7 +209,12 @@ public final class NetworkJobService implements Enableable {
             log.info("Applying network {} #{} from {} on {}", job.kind(), job.id(), job.issuer(), job.issuerServer());
             run(job).whenComplete((result, error) -> {
                 JobResult outcome = error == null ? result : new JobResult.Failed(reason(error));
-                finish(home, job, outcome);
+                // The run completes on whichever thread ends it, a region thread included: record off it.
+                try {
+                    executors.maintenance().execute(() -> finish(home, job, outcome));
+                } catch (RejectedExecutionException e) {
+                    finish(home, job, outcome);
+                }
             });
         }
     }

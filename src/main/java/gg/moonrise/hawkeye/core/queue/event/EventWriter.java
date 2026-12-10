@@ -58,6 +58,11 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>{@link #flush()} gives read-your-writes: lookups call it first, so they see every event captured
  * before the command.
+ *
+ * <p>While the database is not ready the writer sleeps a flush interval at a time, and after a failed batch
+ * it backs off; neither sleep is cut short by a backed-up queue (only by a flush request, the database
+ * becoming ready or shutdown), so an outage costs no CPU and the retries really slow down. A flush request
+ * is answered as soon as its attempt is over: when that failed, the caller reads what is already stored.
  */
 @Slf4j
 @SpringComponent
@@ -102,6 +107,7 @@ public final class EventWriter implements Enableable, Disableable {
     @Override
     public void onEnable() {
         running = true;
+        storage.ready().thenRun(queue::wake);
         thread.execute(this::run);
     }
 
@@ -176,32 +182,38 @@ public final class EventWriter implements Enableable, Disableable {
      */
     private void writeOnce() throws InterruptedException {
         List<CompletableFuture<Void>> requests = takeRequests();
+        Pass pass;
         try {
-            writeAvailable(!requests.isEmpty());
+            pass = writeAvailable(!requests.isEmpty());
         } catch (RuntimeException e) {
             if (countFailure(Failure.LOOP, e)) {
                 log.error("The writer loop failed (attempt {}), retrying", consecutiveFailures, e);
             }
-            release(requests);
-            backOff();
-            return;
+            pass = Pass.FAILED;
         }
+        // Answered before any sleep: a failed attempt's callers read what is stored, not wait out the outage.
         release(requests);
+        switch (pass) {
+            case DONE -> {
+            }
+            case NOT_READY -> queue.pause(settings().flushIntervalMillis());
+            case FAILED -> backOff();
+        }
     }
 
     /**
      * Writes the spool, then every numbered event, until nothing is ready or a batch fails.
      *
      * @param all {@code true} to number open seconds too (a flush request)
+     * @return how the pass ended
      */
-    private void writeAvailable(boolean all) throws InterruptedException {
+    private @NotNull Pass writeAvailable(boolean all) {
         Optional<StorageState.Ready> ready = storage.readyNow();
         if (ready.isEmpty()) {
-            return;
+            return Pass.NOT_READY;
         }
         if (!floorSet && !establishFloor(ready.get())) {
-            backOff();
-            return;
+            return Pass.FAILED;
         }
         replaySpool(ready.get());
         while (running) {
@@ -210,13 +222,13 @@ public final class EventWriter implements Enableable, Disableable {
                 number(assigner.take(clock.millis(), all || full));
             }
             if (numbered.isEmpty()) {
-                return;
+                return Pass.DONE;
             }
             if (!writeNumbered(ready.get())) {
-                backOff();
-                return;
+                return Pass.FAILED;
             }
         }
+        return Pass.DONE;
     }
 
     /**
@@ -336,12 +348,21 @@ public final class EventWriter implements Enableable, Disableable {
         return changed || consecutiveFailures == 1 || consecutiveFailures % 20 == 0;
     }
 
+    /**
+     * Sleeps before the next attempt. Flush requests that arrived during the failed attempt are answered and
+     * their wakes forgotten (the wake is cleared before they are taken, so none is lost); a later request,
+     * the database becoming ready or shutdown ends the sleep for one attempt at once.
+     */
     private void backOff() throws InterruptedException {
         long max = TimeUnit.SECONDS.toMillis(settings().maxRetryDelaySeconds());
         long delay = Math.min(max, MIN_RETRY_MILLIS << Math.min(consecutiveFailures, 10));
-        // Anyone waiting on a flush reads what is stored rather than waiting out the outage.
+        queue.clearWake();
         release(takeRequests());
-        queue.awaitWork(delay);
+        if (!running) {
+            // onDisable cleared running before its wake, which the line above may have forgotten.
+            return;
+        }
+        queue.pause(delay);
     }
 
     private void shutdownDrain() {
@@ -407,6 +428,16 @@ public final class EventWriter implements Enableable, Disableable {
 
     private @NotNull WriterSettings settings() {
         return configProvider.get().writer();
+    }
+
+    /** How one pass of the loop ended. */
+    private enum Pass {
+        /** Everything ready was written. */
+        DONE,
+        /** The home database is not ready yet (connecting, failed, incompatible). */
+        NOT_READY,
+        /** Reading the floor or writing a batch failed; back off. */
+        FAILED
     }
 
     /** Where an attempt failed; each logs with its own format string. */

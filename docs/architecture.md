@@ -247,7 +247,10 @@ by `core.storage.archive.Archive` under the `archive` lease (one server per shar
   for a flag.
 - **Purging.** A segment entirely older than the bound is deleted with its flags. A segment that
   straddles it, or that holds purged worlds next to others, is decoded with its flags, re-encoded
-  without the purged rows as a new segment and the old one deleted. At most 8 segments per batch.
+  without the purged rows as a new segment and the old one deleted. At most 8 segments per batch. A
+  rewrite reads and encodes without a lock and is swapped in like `Archive.replace` (a short transaction
+  that checks the flags first and reads the segment again when a rollback changed them); the whole
+  segments of the batch are deleted and the index trimmed in one short transaction at its end.
 - **Space on SQLite.** SQLite keeps the pages that deletes free (packed hot rows, purges) inside the file. A
   new database starts with `auto_vacuum=INCREMENTAL` (`core.sql.SqliteSpace.initialize`, before the first
   migration), and the write-ahead log is cut back to 64 MiB at checkpoints (`journal_size_limit`). At the end of
@@ -367,7 +370,7 @@ rows).
   trigrams would mean decoding it): readers ignore ids that no longer exist, and trimming drops them.
 - **Writing.** Storing a new segment (`Archive.store` for compaction and bulk imports, `Archive.purge`'s
   rewrite) updates the index in the transaction that inserts the segment; compaction and imports encode
-  the segment before that transaction begins, a purge rewrite still encodes inside it. Every writer first locks the `segment_index` row (`FOR UPDATE`
+  the segment before that transaction begins, and so does a purge rewrite. Every writer first locks the `segment_index` row (`FOR UPDATE`
   on MySQL and PostgreSQL), so two writers never rewrite a row from the same old version. The region
   rows of the segment's chunks get its id, and so do the actor rows of every actor it holds (the
   distinct actors of the packed rows; the header's actor list when catching up: the same set); a chunk that now crosses `BUSY_SEGMENTS` gets a
@@ -390,7 +393,9 @@ rows).
   more than the largest existing segment id. After its packing passes the archiver spends up to
   `Archiver.CATCH_UP_TIME` (20 s) per run, under its lease, indexing the newest missing segments in
   transactions of `CATCH_UP_BATCH` (64; positions only are decoded) and lowering `indexed_from` in the
-  same transaction (`Archive.catchUpIndex`). Emptying the index tables and resetting `indexed_from`
+  same transaction (`Archive.catchUpIndex`). Each batch is read and decoded on a connection of its own
+  first; its transaction only checks that `indexed_from` and the batch's segment ids are unchanged (else
+  the batch is read again) and writes the rows. Emptying the index tables and resetting `indexed_from`
   (`SegmentIndexRepository.reset`) rebuilds the index the same way; the rows equal the ones packing
   wrote.
 - **Reading.** `SegmentIndex.plan` combines two optional plans. The place plan: a filter with an area
@@ -647,8 +652,8 @@ segments, dictionary rows and one `server` row per run.
 |---|---|
 | Capturing an event (block state strings, item bytes) | The event's own thread (the owning region on Folia); never blocks |
 | Queueing | Lock-free `EventQueue` (bounded; overflow is counted and reported, never blocks the game) |
-| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, resolves dictionaries, writes one transaction per batch, retries with back-off |
-| Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor |
+| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
+| Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |
@@ -675,7 +680,8 @@ opens it before the Spring context (so a context that fails to start is a crash 
   the newest-first pages are merged by id.
 - **Network jobs.** A server can only change its own worlds. `rollback`/`restore` with a server
   filter becomes one `job` row per target server, in the target's shard. The target claims the row
-  atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result; the issuer
+  atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result (on the
+  `Hawkeye-Maintenance` thread, never on the region thread that finished applying it); the issuer
   reports progress and the result to the sender.
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every
