@@ -106,7 +106,7 @@ update them in the same change when you learn something durable or an entry stop
   touched in thousands of segments.
 - Reading 5,337 rows of three longs through sqlite-jdbc costs about 3 ms (every column is a JNI call),
   as much as the rest of a short lookup: a read that names many segments therefore walks the covering
-  index in reading order page by page (`Archive.WalkedPages`, 64 ranges first) instead of reading every
+  index in reading order page by page (`SegmentPages.WalkedPages`, 64 ranges first) instead of reading every
   segment's id range up front. The first statements of a lookup by an active player cost 0.5 ms either
   way (state row 0.07, actor row 0.09, 64 ranges 0.16, 4 headers 0.2; the keyset page of 32 headers
   0.5 plus 1.6 to parse them when they are not cached).

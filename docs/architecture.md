@@ -436,7 +436,7 @@ rows).
   of all its trigrams (one `IN` list); per needle the segments holding all of them (in each, the units every
   masked row allows), any needle of a kind, names and lore intersected; every segment below the text
   part's own `indexed_from` is added. It is intersected with the place or actor plan, and its unit masks
-  narrow the units the header selects (`Archive.match`). A shorter needle has no trigram: it is not
+  narrow the units the header selects (`SegmentReader.match`). A shorter needle has no trigram: it is not
   narrowed and reads every unit with payloads.
 - **Candidate ranges.** How the planned segments are put in reading order depends on how many there
   are. A plan of at most 16 runs and 64 ids reads their id ranges by primary-key ranges
