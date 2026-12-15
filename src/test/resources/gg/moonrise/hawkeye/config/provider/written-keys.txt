@@ -73,6 +73,7 @@ rollback.max-events
 rollback.restore-containers
 rollback.restore-entities
 rollback.preview-minutes
+rollback.confirm-seconds
 purge.retention-days
 purge.player-minimum-days
 purge.batch-size
@@ -193,7 +194,9 @@ rollback.progress
 rollback.finished
 rollback.nothing-to-do
 rollback.too-large
-rollback.area-required
+rollback.default-radius-used
+rollback.confirm-required
+rollback.nothing-to-confirm
 rollback.preview-shown
 rollback.no-preview
 rollback.preview-cancelled

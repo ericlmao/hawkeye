@@ -912,7 +912,7 @@ subpackages; `ArchitectureTest` checks that list:
 | `core.service.query` | root: `QueryBuilder`, `QueryContext`, `QueryTargets`, `BuildResult`; `syntax` (`QuerySyntax`, `QueryParameters`, `QueryFlag`, `QueryError`, `ActionAliases`), `catalog` (`TypeCatalog`) |
 | `command` | root: the `PaperCommand` beans only; `registry` (`HawkeyeCommandRegistry`), `query` (`QueryInput`). Permission nodes are `config.permission.Permissions` (also used by listeners) |
 | `entity.importer` | root: `ImportState`, `CheckpointResult`, `SkipReason`; `source` (the CoreProtect side: `SourceRow`, `SourceTable`, `SourceSettings`, ...) |
-| `core.service.rollback` | root: `RollbackService` and its request, outcome, mode, issuer, listener, previews; `plan` (planning, no server or database), `apply` (writing a plan into the world) |
+| `core.service.rollback` | root: `RollbackService` and its request, outcome, mode, issuer, listener, previews, confirmations; `plan` (planning, no server or database), `apply` (writing a plan into the world) |
 
 A binary format codec is not a repository: it lives with the storage part that owns it
 (`core.storage.segment`, `core.storage.index.place`). Test-only benchmarks live in

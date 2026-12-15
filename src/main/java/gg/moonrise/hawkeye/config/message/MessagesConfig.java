@@ -28,7 +28,7 @@ public final class MessagesConfig {
     @Comment("/hawkeye inspect and inspector clicks.")
     private InspectMessages inspect = new InspectMessages();
 
-    @Comment("/hawkeye rollback, restore, apply, cancel and undo.")
+    @Comment("/hawkeye rollback, restore, confirm, apply, cancel and undo.")
     private RollbackMessages rollback = new RollbackMessages();
 
     @Comment("/hawkeye purge and the automatic purge.")

@@ -46,6 +46,7 @@ public class CommandPermissionsTest {
             entry("hawkeye tp <world> <x> <y> <z>", new Row("hawkeye tp nowhere 0 64 0", Permissions.TELEPORT)),
             entry("hawkeye rollback [parameters]", new Row("hawkeye rollback t:1h r:5", Permissions.ROLLBACK)),
             entry("hawkeye restore [parameters]", new Row("hawkeye restore t:1h r:5", Permissions.ROLLBACK)),
+            entry("hawkeye confirm", new Row("hawkeye confirm", Permissions.ROLLBACK)),
             entry("hawkeye apply", new Row("hawkeye apply", Permissions.ROLLBACK)),
             entry("hawkeye cancel", new Row("hawkeye cancel", Permissions.ROLLBACK)),
             entry("hawkeye undo", new Row("hawkeye undo", Permissions.ROLLBACK)),

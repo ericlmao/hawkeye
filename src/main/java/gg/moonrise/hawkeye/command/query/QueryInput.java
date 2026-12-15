@@ -55,7 +55,7 @@ public final class QueryInput {
      *
      * @param sender        who ran the command
      * @param input         the parameter list
-     * @param defaultRadius the radius without {@code r:}; 0 means every world
+     * @param defaultRadius the radius around the sender without {@code r:} and {@code u:}; 0 means every world
      * @param maxRadius     the largest {@code r:} for players; 0 means no limit (the console is never limited)
      * @return the query, or empty when the sender was told why not
      */
@@ -75,7 +75,7 @@ public final class QueryInput {
      *
      * @param sender        who ran the command
      * @param input         the parameter list
-     * @param defaultRadius the radius without {@code r:}; 0 means every world
+     * @param defaultRadius the radius around the sender without {@code r:} and {@code u:}; 0 means every world
      * @param maxRadius     the largest {@code r:} for players; 0 means no limit (the console is never limited)
      * @return the query, or the first error
      */
@@ -150,7 +150,7 @@ public final class QueryInput {
     }
 
     private @NotNull List<String> radii() {
-        List<String> radii = new ArrayList<>(List.of("5", "10", "25", "50", "#global"));
+        List<String> radii = new ArrayList<>(List.of("5", "10", "25", "50", QuerySyntax.EVERYWHERE, "#global"));
         plugin.getServer().getWorlds().forEach(world -> radii.add("#" + world.getName()));
         return radii;
     }

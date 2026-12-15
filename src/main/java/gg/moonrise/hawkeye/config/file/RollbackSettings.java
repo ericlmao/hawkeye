@@ -20,7 +20,8 @@ import org.jetbrains.annotations.NotNull;
 @Configuration
 public final class RollbackSettings {
 
-    @Comment("Radius when a player gives no r: (the console must always give an area).")
+    @Comment({"Radius around a player whose rollback or restore has neither r: nor u:. 0 means every world, which is",
+            "also what a list that names players (u:), r:all and the console always cover."})
     private int defaultRadius = 10;
 
     @Comment("Largest r: a player may use. 0 means no limit.")
@@ -45,6 +46,10 @@ public final class RollbackSettings {
     @Comment("A #preview is cancelled when not applied within this many minutes.")
     private int previewMinutes = 5;
 
+    @Comment({"A rollback or restore with neither r: nor u: that covers every world (from the console, with s:, or",
+            "with default-radius 0) waits this many seconds for /hawkeye confirm. With r:all it runs at once."})
+    private int confirmSeconds = 60;
+
     /**
      * Validation problems.
      *
@@ -52,8 +57,8 @@ public final class RollbackSettings {
      */
     public @NotNull List<String> problems() {
         List<String> problems = new ArrayList<>();
-        if (defaultRadius < 1) {
-            problems.add("rollback.default-radius must be at least 1");
+        if (defaultRadius < 0) {
+            problems.add("rollback.default-radius must not be negative");
         }
         if (maxRadius < 0) {
             problems.add("rollback.max-radius must not be negative");
@@ -69,6 +74,9 @@ public final class RollbackSettings {
         }
         if (previewMinutes < 1) {
             problems.add("rollback.preview-minutes must be at least 1");
+        }
+        if (confirmSeconds < 1) {
+            problems.add("rollback.confirm-seconds must be at least 1");
         }
         return problems;
     }

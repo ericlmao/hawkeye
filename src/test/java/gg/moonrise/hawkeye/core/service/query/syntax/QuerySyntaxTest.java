@@ -36,6 +36,7 @@ public class QuerySyntaxTest {
         assertEquals(new QueryParameters.RadiusSpec.World("world_nether"), p.radius());
         assertEquals(new QueryParameters.ServerSpec.Network(), p.servers());
         assertEquals(new QueryParameters.RadiusSpec.Global(), parsed("r:#GLOBAL").radius());
+        assertEquals(new QueryParameters.RadiusSpec.Global(), parsed("radius:ALL").radius());
     }
 
     @Test

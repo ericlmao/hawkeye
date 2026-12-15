@@ -173,7 +173,7 @@ public class RollbackCommandTest {
     }
 
     @Test
-    public void aTimeIsRequiredAndTheConsoleNamesAnAreaAndCannotPreview() throws Exception {
+    public void aTimeIsRequiredButNoAreaAndEveryWorldWithoutAPlayerOrAreaWaitsForConfirm() {
         commands.run(alex, "hawkeye rollback u:alex");
         assertEquals(List.of("Add a time, e.g. t:2h."), TestPlugins.drain(alex));
         commands.run(alex, "hawkeye rollback");
@@ -183,17 +183,40 @@ public class RollbackCommandTest {
             commands.run(console, command);
             RollbackTestSupport.tickUntilReply(server, console, "Only players can do that.");
         }
-        Block block = broken(alex, 3, 64, 2, "minecraft:stone");
+        Block near = broken(alex, 3, 64, 2, "minecraft:stone");
+        Block far = broken(alex, 14, 64, 2, "minecraft:stone");
         TestPlugins.flush();
 
-        commands.run(console, "hawkeye rollback u:alex t:1h");
-        List<String> refused = TestPlugins.drain(console);
-        assertEquals(1, refused.size(), refused.toString());
-        assertTrue(refused.getFirst().startsWith("Give an area"), refused.getFirst());
+        // Neither r: nor u:: rollback.default-radius (10) around the player, who is told so.
+        commands.run(alex, "hawkeye rollback t:1h");
+        List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
+        assertTrue(replies.getFirst().startsWith("No r: given: only 10 block(s) around you."), replies.toString());
+        assertEquals(Material.STONE, near.getType());
+        assertEquals(Material.AIR, far.getType());
 
-        commands.run(console, "hawkeye rollback u:alex t:1h r:#world");
+        // The console has no position, so the same list covers every world: it asks first, and a newer
+        // rollback (which names a player, so it runs at once) drops the question.
+        String question = "This rollback has no r: and no u:, so it covers every world. Run /hawkeye confirm "
+                + "within 60s to go ahead.";
+        commands.run(console, "hawkeye rollback t:1h");
+        assertEquals(List.of(question), TestPlugins.drain(console));
+        commands.run(console, "hawkeye rollback u:nobody t:1h");
+        RollbackTestSupport.tickUntilReply(server, console, "Nothing to rollback.");
+        commands.run(console, "hawkeye confirm");
+        assertEquals(List.of("You have no rollback or restore to confirm."), TestPlugins.drain(console));
+        assertEquals(Material.AIR, far.getType());
+
+        commands.run(console, "hawkeye rollback t:1h");
+        assertEquals(List.of(question), TestPlugins.drain(console));
+        commands.run(console, "hawkeye confirm");
         RollbackTestSupport.tickUntilReply(server, console, "Finished the rollback");
-        assertEquals(Material.STONE, block.getType());
+        assertEquals(Material.STONE, far.getType());
+
+        // r:all says every world outright, so it runs at once.
+        commands.run(alex, "hawkeye restore t:1h r:all");
+        replies = RollbackTestSupport.tickUntilReply(server, alex, "Finished the restore");
+        assertEquals(Material.AIR, far.getType());
+        assertTrue(replies.stream().noneMatch(line -> line.startsWith("No r:")), replies.toString());
     }
 
     @Test

@@ -14,6 +14,7 @@ import gg.moonrise.hawkeye.core.service.network.NetworkJobService;
 import gg.moonrise.hawkeye.core.service.query.BuildResult;
 import gg.moonrise.hawkeye.core.service.query.syntax.QueryFlag;
 import gg.moonrise.hawkeye.core.service.query.syntax.QueryParameters;
+import gg.moonrise.hawkeye.core.service.rollback.RollbackConfirmations;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackIssuer;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackListener;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackMode;
@@ -23,6 +24,7 @@ import gg.moonrise.hawkeye.core.service.rollback.RollbackService;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.entity.job.JobKind;
 import gg.moonrise.hawkeye.entity.job.JobResult;
+import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
@@ -34,7 +36,6 @@ import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.incendo.cloud.annotation.specifier.Greedy;
 import org.incendo.cloud.annotations.Argument;
@@ -45,8 +46,13 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * {@code /hawkeye rollback}, {@code restore}, {@code apply}, {@code cancel} and {@code undo}. The work
- * runs off the server thread; replies arrive on the sender's own thread.
+ * {@code /hawkeye rollback}, {@code restore}, {@code confirm}, {@code apply}, {@code cancel} and
+ * {@code undo}. The work runs off the server thread; replies arrive on the sender's own thread.
+ *
+ * <p>A rollback or restore needs a time but never an area: without {@code r:} it covers every world,
+ * except that a player who names no actor either gets {@code rollback.default-radius} around them and
+ * is told so. One with neither {@code r:} nor {@code u:} that covers every world (the console, a
+ * command block, {@code s:}, a default radius of 0) only runs after {@code /hawkeye confirm}.
  *
  * <p>The optional parameter list is a nullable argument rather than {@code @Default("")}: Cloud 2.0.0
  * recurses without end parsing an empty greedy string default.
@@ -58,6 +64,7 @@ public final class RollbackCommand implements PaperCommand {
     private final @NotNull HawkeyeConfigProvider configProvider;
     private final @NotNull QueryInput queryInput;
     private final @NotNull RollbackService rollbackService;
+    private final @NotNull RollbackConfirmations confirmations;
     private final @NotNull ServerThreads threads;
     private final @NotNull NetworkJobService networkJobs;
 
@@ -75,6 +82,19 @@ public final class RollbackCommand implements PaperCommand {
     public void restore(@NotNull CommandSourceStack source,
             @Argument(value = "parameters", suggestions = QueryInput.SUGGESTIONS) @Greedy @Nullable String parameters) {
         start(source.getSender(), RollbackMode.RESTORE, "restore", Objects.requireNonNullElse(parameters, ""));
+    }
+
+    @Command(Permissions.ROOT + " confirm")
+    @CommandDescription("Runs the rollback or restore that waits for your confirmation")
+    @Permission(Permissions.ROLLBACK)
+    public void confirm(@NotNull CommandSourceStack source) {
+        CommandSender sender = source.getSender();
+        Optional<RollbackConfirmations.Pending> waiting = confirmations.take(RollbackIssuer.of(sender).key());
+        if (waiting.isEmpty()) {
+            Message.of(messages().getNothingToConfirm()).send(sender);
+            return;
+        }
+        run(sender, waiting.get().mode(), waiting.get().query(), false);
     }
 
     @Command(Permissions.ROOT + " apply")
@@ -104,6 +124,9 @@ public final class RollbackCommand implements PaperCommand {
     private void start(@NotNull CommandSender sender, @NotNull RollbackMode mode, @NotNull String command,
             @NotNull String parameters) {
         RollbackSettings settings = configProvider.get().rollback();
+        // /hawkeye confirm only ever means the sender's latest rollback or restore.
+        String issuer = RollbackIssuer.of(sender).key();
+        confirmations.drop(issuer);
         Optional<BuildResult.Built> built = queryInput.read(sender, parameters, settings.defaultRadius(),
                 settings.maxRadius());
         if (built.isEmpty()) {
@@ -114,17 +137,32 @@ public final class RollbackCommand implements PaperCommand {
             Message.of(general().getTimeRequired()).send(sender, Placeholder.unparsed("command", command));
             return;
         }
-        if (!(sender instanceof Entity) && given.radius() instanceof QueryParameters.RadiusSpec.Unspecified
-                && given.servers() instanceof QueryParameters.ServerSpec.Local) {
-            Message.of(messages().getAreaRequired()).send(sender);
+        LookupQuery query = built.get().query();
+        boolean preview = given.has(QueryFlag.PREVIEW);
+        boolean unnarrowed = given.radius() instanceof QueryParameters.RadiusSpec.Unspecified
+                && given.actors().isEmpty();
+        if (unnarrowed && query.area() instanceof Area.Box) {
+            Message.of(messages().getDefaultRadiusUsed()).send(sender,
+                    Placeholder.unparsed("radius", Integer.toString(settings.defaultRadius())));
+        }
+        // A preview is its own question: it changes nothing until applied.
+        if (unnarrowed && query.area() instanceof Area.Everywhere && !preview) {
+            confirmations.await(issuer, mode, query, settings.confirmSeconds());
+            Message.of(messages().getConfirmRequired()).send(sender, mode(mode),
+                    Placeholder.unparsed("seconds", Integer.toString(settings.confirmSeconds())));
             return;
         }
-        if (!rollbackService.isLocal(built.get().query().servers())) {
-            dispatch(sender, mode, built.get().query(), given.has(QueryFlag.PREVIEW));
+        run(sender, mode, query, preview);
+    }
+
+    private void run(@NotNull CommandSender sender, @NotNull RollbackMode mode, @NotNull LookupQuery query,
+            boolean preview) {
+        if (!rollbackService.isLocal(query.servers())) {
+            dispatch(sender, mode, query, preview);
             return;
         }
-        RollbackRequest request = new RollbackRequest(mode, built.get().query(), RollbackIssuer.of(sender),
-                given.has(QueryFlag.PREVIEW), new SenderListener(sender));
+        RollbackRequest request = new RollbackRequest(mode, query, RollbackIssuer.of(sender), preview,
+                new SenderListener(sender));
         reply(sender, rollbackService.run(request));
     }
 

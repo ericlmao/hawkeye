@@ -26,9 +26,19 @@ public final class RollbackMessages {
     @Comment("Reply when a rollback would change more than rollback.max-events. Placeholders: <events>, <max>.")
     private String tooLarge = "<red>That would change <events> events (limit <max>); narrow it with t:, r: or u:.";
 
-    @Comment("Reply when the console runs a rollback without an area.")
-    private String areaRequired = "<red>Give an area: r:<radius> needs a player; from the console use r:#<world> or "
-            + "r:#global.";
+    @Comment({"Notice when a rollback or restore has neither r: nor u: and so only covers rollback.default-radius",
+            "around the player. Placeholder: <radius>."})
+    private String defaultRadiusUsed = "<gray>No <white>r:</white> given: only <white><radius></white> block(s) "
+            + "around you. Add <white>r:all</white> for every world.";
+
+    @Comment({"Reply when a rollback or restore has neither r: nor u: and would cover every world: it waits for",
+            "/hawkeye confirm. Placeholders: <mode>, <seconds> (rollback.confirm-seconds)."})
+    private String confirmRequired = "<red>This <mode> has no r: and no u:, so it covers every world.</red> <gray>Run "
+            + "<click:run_command:'/hawkeye confirm'><white>/hawkeye confirm</white></click> within "
+            + "<white><seconds></white>s to go ahead.";
+
+    @Comment("Reply to /hawkeye confirm when no rollback or restore waits for it, or it waited too long.")
+    private String nothingToConfirm = "<red>You have no rollback or restore to confirm.";
 
     @Comment("Reply when a preview is shown. Placeholders: <mode>, <blocks>, <minutes>.")
     private String previewShown = "<gray>Previewing <white><blocks></white> block(s). "
