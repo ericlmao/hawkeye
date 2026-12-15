@@ -47,8 +47,9 @@ public sealed interface ImportOutcome {
     }
 
     /**
-     * The source is a DuckDB file and CoreProtect is enabled on this server: one process cannot open a
-     * DuckDB file twice.
+     * CoreProtect is enabled on this server and the source is a DuckDB file (one process cannot open a
+     * DuckDB file twice) or a SQLite file in the packed layout of the {@code ericlmao/CoreProtect} fork
+     * (read a day at a time in long transactions, in time order, which a writer must not interleave with).
      */
     record CoreProtectRunning() implements ImportOutcome {
     }

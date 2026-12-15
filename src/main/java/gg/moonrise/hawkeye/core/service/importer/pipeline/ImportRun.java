@@ -148,6 +148,11 @@ public final class ImportRun {
     }
 
     private @NotNull ImportOutcome begin(@NotNull CoreProtectSource source) throws SQLException {
+        if (source.packed() && settings.coreProtectEnabled()) {
+            // A day of a table is read in one transaction, which keeps the fork from writing for minutes, and a
+            // row it then logs late for a second already read would never be imported.
+            return new ImportOutcome.CoreProtectRunning();
+        }
         if (source.migrating()) {
             return new ImportOutcome.SourceMigrating();
         }

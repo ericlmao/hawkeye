@@ -59,7 +59,13 @@ public class ImportBenchmark {
         Path folder = Files.createDirectories(Path.of(directory));
 
         Map<String, Object> report = new LinkedHashMap<>();
-        report.put("source", source(source, folder));
+        try {
+            report.put("source", source(source, folder));
+        } catch (SQLException e) {
+            // A copy taken while the server ran can have an unreadable table; the import does not need the survey.
+            log.warn("The source could not be surveyed", e);
+            report.put("source", Map.of("bytes", Files.size(source), "survey", String.valueOf(e.getMessage())));
+        }
 
         MockBukkit.mock();
         TestHawkeyePlugin plugin = TestPlugins.load();

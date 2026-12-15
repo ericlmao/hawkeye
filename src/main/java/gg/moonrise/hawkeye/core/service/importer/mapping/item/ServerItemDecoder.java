@@ -7,6 +7,9 @@ import java.io.ObjectInputFilter;
 import java.io.ObjectInputFilter.FilterInfo;
 import java.io.ObjectInputFilter.Status;
 import java.io.Serializable;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,13 +28,25 @@ import org.jetbrains.annotations.Nullable;
  * further lists hold what CoreProtect took out of it ({@link ItemExtras}). The stream's own objects may only
  * be {@code java.lang}, {@code java.util}, Guava's immutable collections and {@code org.bukkit} classes
  * ({@link #FILTER}), so a blob cannot make the server load or construct anything else; a blob over
- * {@link #MAX_BYTES} is not read. Every failure is logged at DEBUG and counted, never thrown.
+ * {@link #MAX_BYTES} is not read. The {@code ericlmao/CoreProtect} fork writes the same lists in its own
+ * compact binary form instead of an object stream ({@link CompactItemData}); both are read. Every failure is
+ * logged at DEBUG and counted, never thrown.
+ *
+ * <p>The same items pass through containers again and again, so the outcome of the most recent
+ * {@link #CACHED} distinct blobs is remembered: rebuilding an item on the server costs far more than
+ * comparing its blob.
  */
 @Slf4j
 public final class ServerItemDecoder implements ItemDecoder {
 
     /** The largest blob decoded. */
     public static final int MAX_BYTES = 4 * 1024 * 1024;
+
+    /** How many distinct blobs' outcomes are remembered. */
+    public static final int CACHED = 8192;
+
+    /** The largest blob whose outcome is remembered. */
+    private static final int CACHED_BYTES = 16 * 1024;
 
     /** How deep, many and large the object stream may get. */
     private static final ObjectInputFilter LIMITS = ObjectInputFilter.Config.createFilter("maxdepth=32;"
@@ -52,9 +67,37 @@ public final class ServerItemDecoder implements ItemDecoder {
     public static final ObjectInputFilter FILTER = ServerItemDecoder::check;
 
     private final AtomicLong failures = new AtomicLong();
+    private final Map<Blob, Outcome> recent = Collections.synchronizedMap(
+            new LinkedHashMap<>(CACHED * 2, 0.75f, true) {
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Blob, Outcome> eldest) {
+                    return size() > CACHED;
+                }
+            });
 
     @Override
     public @NotNull Optional<byte[]> decode(@NotNull String material, byte @NotNull [] metadata) {
+        if (metadata.length > CACHED_BYTES) {
+            return decodeNow(material, metadata);
+        }
+        Blob key = new Blob(material, metadata);
+        Outcome known = recent.get(key);
+        if (known == null) {
+            long before = failures.get();
+            Optional<byte[]> item = decodeNow(material, metadata);
+            recent.put(key, new Outcome(item.orElse(null), failures.get() != before));
+            return item;
+        }
+        if (known.failed()) {
+            // A blob that does not decode is counted every time it is met, as without the memory.
+            failures.incrementAndGet();
+        }
+        return Optional.ofNullable(known.item());
+    }
+
+    private @NotNull Optional<byte[]> decodeNow(@NotNull String material, byte @NotNull [] metadata) {
         Optional<ItemStack> item = rebuild(material, metadata);
         if (item.isEmpty() || item.get().isSimilar(new ItemStack(item.get().getType()))) {
             return Optional.empty();
@@ -110,7 +153,10 @@ public final class ServerItemDecoder implements ItemDecoder {
     }
 
     @SuppressWarnings("deprecation")
-    private static @NotNull Object read(byte @NotNull [] metadata) throws IOException, ClassNotFoundException {
+    private static @Nullable Object read(byte @NotNull [] metadata) throws IOException, ClassNotFoundException {
+        if (CompactItemData.encoded(metadata)) {
+            return CompactItemData.decode(metadata);
+        }
         try (BukkitObjectInputStream in = new BukkitObjectInputStream(new ByteArrayInputStream(metadata))) {
             in.setObjectInputFilter(FILTER);
             return in.readObject();
@@ -122,5 +168,29 @@ public final class ServerItemDecoder implements ItemDecoder {
         failures.incrementAndGet();
         log.debug("Could not decode the CoreProtect metadata of a {} item: {}", material, reason, error);
         return Optional.empty();
+    }
+
+    /**
+     * What a blob decoded to.
+     *
+     * @param item   the item's bytes, or {@code null} for a plain item or a blob that does not decode
+     * @param failed whether the blob did not decode
+     */
+    private record Outcome(byte @Nullable [] item, boolean failed) {
+    }
+
+    /** A blob and the material it belongs to, compared by content. */
+    private record Blob(@NotNull String material, byte @NotNull [] metadata) {
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Blob blob && material.equals(blob.material)
+                    && Arrays.equals(metadata, blob.metadata);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * material.hashCode() + Arrays.hashCode(metadata);
+        }
     }
 }

@@ -1,6 +1,8 @@
 package gg.moonrise.hawkeye.core.repository.coreprotect.source;
 
 import gg.moonrise.hawkeye.core.repository.coreprotect.driver.SourceDrivers;
+import gg.moonrise.hawkeye.core.repository.coreprotect.packed.PackedScan;
+import gg.moonrise.hawkeye.core.repository.coreprotect.packed.PackedStore;
 import gg.moonrise.hawkeye.core.repository.coreprotect.reader.RowidScan;
 import gg.moonrise.hawkeye.core.repository.coreprotect.reader.SourceNamesReader;
 import gg.moonrise.hawkeye.core.repository.coreprotect.reader.SourceRowMapper;
@@ -17,6 +19,7 @@ import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
 import gg.moonrise.hawkeye.entity.importer.source.SourceType;
 import gg.moonrise.hawkeye.util.redact.RedactedErrors;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
@@ -35,14 +38,19 @@ import org.jetbrains.annotations.NotNull;
  * One open CoreProtect database: a single read-only JDBC connection (not a pool) and the readers over
  * it. Each table is walked in the engine's cheap physical order ({@link #order()}): rowid windows on
  * SQLite, MySQL and DuckDB ({@link RowidScan}), {@code (time, rowid)} keyset pages on ClickHouse
- * ({@link TimeScan}). Columns and optional tables an older CoreProtect lacks read as NULL or as absent.
- * Used by one thread at a time; close it when done.
+ * ({@link TimeScan}). A SQLite database in the packed layout of the {@code ericlmao/CoreProtect} fork
+ * (activity packed into compressed segments, {@link PackedStore}) is read in time order instead, a day
+ * of a table at a time ({@link PackedScan}). Columns and optional tables an older CoreProtect lacks read
+ * as NULL or as absent. Used by one thread at a time; close it when done.
  */
 @Slf4j
 public final class CoreProtectSource implements AutoCloseable {
 
     /** CoreProtect's {@code database_lock.status} while a migration is incomplete. */
     public static final int MIGRATING = 2;
+
+    /** The folder below the JVM's temporary folder a packed source spools into when none is given. */
+    public static final String SPOOL_FOLDER = "hawkeye-import-spool";
 
     /** The tables every CoreProtect database has; without them it is something else. */
     public static final List<String> REQUIRED_TABLES = List.of("block", "user", "world");
@@ -51,19 +59,26 @@ public final class CoreProtectSource implements AutoCloseable {
     private final @NotNull Connection connection;
     private final @NotNull SourceSchema schema;
     private final @NotNull TableScan scan;
+    private final boolean packed;
     private final @NotNull SpawnUuids spawns;
     private final @NotNull SourceNamesReader names;
 
-    private CoreProtectSource(@NotNull SourceSettings settings, @NotNull Connection connection) {
+    private CoreProtectSource(@NotNull SourceSettings settings, @NotNull Connection connection,
+            @NotNull Path spoolFolder) throws SQLException {
         SourceDialect dialect = SourceDialect.of(settings.type());
         this.settings = settings;
         this.connection = connection;
         this.schema = new SourceSchema(connection, settings, dialect);
+        this.packed = dialect == SourceDialect.SQLITE && PackedStore.present(schema);
         SourceRowMapper mapper = new SourceRowMapper(schema);
-        this.scan = switch (dialect.order()) {
-            case ROWID -> new RowidScan(connection, schema, mapper);
-            case TIME -> new TimeScan(connection, schema, mapper);
-        };
+        if (packed) {
+            this.scan = new PackedScan(new PackedStore(connection, schema), spoolFolder);
+        } else {
+            this.scan = switch (dialect.order()) {
+                case ROWID -> new RowidScan(connection, schema, mapper);
+                case TIME -> new TimeScan(connection, schema, mapper);
+            };
+        }
         this.spawns = new SpawnUuids(connection, schema);
         this.names = new SourceNamesReader(connection, schema);
     }
@@ -80,6 +95,21 @@ public final class CoreProtectSource implements AutoCloseable {
      */
     public static @NotNull CoreProtectSource open(@NotNull SourceSettings settings, @NotNull Driver driver)
             throws SQLException {
+        return open(settings, driver, Path.of(System.getProperty("java.io.tmpdir"), SPOOL_FOLDER));
+    }
+
+    /**
+     * Opens a source read-only, as {@link #open(SourceSettings, Driver)} does.
+     *
+     * @param settings    the source
+     * @param driver      the engine's driver ({@link SourceDrivers})
+     * @param spoolFolder where a packed source sorts each day of a table on disk ({@link PackedScan}); it
+     *                    can take a few gigabytes and must not be a RAM-backed folder
+     * @return the open source
+     * @throws SQLException as {@link #open(SourceSettings, Driver)}
+     */
+    public static @NotNull CoreProtectSource open(@NotNull SourceSettings settings, @NotNull Driver driver,
+            @NotNull Path spoolFolder) throws SQLException {
         SourceSettings effective = fileEngine(settings.type()) && !settings.prefix().equals(SourceSettings.DEFAULT_PREFIX)
                 ? SourceSettings.ofFile(settings.type(), settings.file()) : settings;
         if (!SourceDialect.validPrefix(effective.prefix())) {
@@ -96,7 +126,7 @@ public final class CoreProtectSource implements AutoCloseable {
         }
         try {
             dialect.prepare(connection);
-            CoreProtectSource source = new CoreProtectSource(effective, connection);
+            CoreProtectSource source = new CoreProtectSource(effective, connection, spoolFolder);
             source.requireTables();
             return source;
         } catch (SQLException | RuntimeException e) {
@@ -117,10 +147,19 @@ public final class CoreProtectSource implements AutoCloseable {
     /**
      * The scan order, as an import's checkpoint stores it.
      *
-     * @return {@code rowid} (SQLite, MySQL, DuckDB) or {@code time} (ClickHouse)
+     * @return {@code rowid} (SQLite, MySQL, DuckDB) or {@code time} (ClickHouse, the packed layout)
      */
     public @NotNull String order() {
-        return SourceDialect.of(settings.type()).order().key();
+        return (packed ? SourceDialect.ScanOrder.TIME : SourceDialect.of(settings.type()).order()).key();
+    }
+
+    /**
+     * Whether the database uses the packed layout of the {@code ericlmao/CoreProtect} fork.
+     *
+     * @return {@code true} when its tables are read through {@link PackedScan}
+     */
+    public boolean packed() {
+        return packed;
     }
 
     /**
@@ -135,12 +174,12 @@ public final class CoreProtectSource implements AutoCloseable {
 
     /**
      * Whether the scan order is by time, so a row's place in it depends on its time
-     * ({@link SourceDialect.ScanOrder#TIME}, ClickHouse).
+     * ({@link SourceDialect.ScanOrder#TIME}: ClickHouse, the packed layout).
      *
      * @return {@code true} in time order
      */
     public boolean timeOrder() {
-        return SourceDialect.of(settings.type()).order() == SourceDialect.ScanOrder.TIME;
+        return packed || SourceDialect.of(settings.type()).order() == SourceDialect.ScanOrder.TIME;
     }
 
     /**
@@ -261,6 +300,9 @@ public final class CoreProtectSource implements AutoCloseable {
 
     @Override
     public void close() {
+        if (scan instanceof PackedScan spooled) {
+            spooled.close();
+        }
         try {
             connection.close();
         } catch (SQLException e) {

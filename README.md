@@ -433,6 +433,9 @@ every 30 seconds; `/he import status` shows it any time.
   ever imported twice.
 - **Import right after installing Hawkeye.** If both plugins logged the same period, it is stored twice.
 - **DuckDB needs CoreProtect disabled.** The other database types can be read while CoreProtect runs.
+- **The `ericlmao/CoreProtect` fork** (SQLite with packed segments) is read too: packed and waiting rows, the
+  rollback state kept beside segments, and its compact item data. It needs CoreProtect disabled, and a few
+  gigabytes of free disk under `plugins/Hawkeye/import-spool` while it runs (one day of one table at a time).
 - **Same Minecraft version.** Import on a server running the version CoreProtect wrote the history on, so
   item data reads back exactly.
 

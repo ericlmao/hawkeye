@@ -547,6 +547,21 @@ one `server` row and one `import_state` row per source.
   on DuckDB); any other failed query is an error, never a missing table. A source without `block`, `user`
   and `world` is refused when it is opened ("not a CoreProtect database"), before the import registers
   anything.
+  **Packed layout** (`packed`, `codec`): a SQLite database of the `ericlmao/CoreProtect` fork keeps only the
+  newest rows in the event tables; the rest lie in `segment` rows, a UTC day and a table at a time, compressed
+  column by column and ordered by place (a compacted day in a few segments that each span the whole day), and a
+  rollback of a packed row is recorded in `cold_flag` instead. Such a source is recognised by its `segment`,
+  `segment_unit` and `segment_dict` tables (`PackedStore.present`) and read in time order, like ClickHouse
+  (`PackedScan`): per table a day at a time, every segment of the day decoded with the fork's own codec (copied
+  into `codec`, read against the table's present columns) together with the day's rows still waiting in the
+  table, inside one read transaction, into a spool file under `<plugin data folder>/import-spool`
+  (`SortSpool`), divided into buckets by time. Buckets are then sorted by `(time, rowid)` one at a time; one
+  over 4 MB is divided again over its own range first, by time and, once its rows share a second (a rollback of
+  millions of blocks), by rowid. Row ids are kept when the fork packs a row, so a `(time, rowid)` cursor names
+  the same row wherever it lies, and a resumed run decodes the cursor's day again and continues after it. An
+  item payload the fork compressed on its own is inflated with the dictionary its Zstandard frame names. A
+  packed source is refused while a plugin named CoreProtect is enabled: the day's transaction would keep the
+  fork from writing for minutes, and a row it logged late for a second already read would be missed.
   SQLite and MySQL/MariaDB use the drivers Hawkeye loads anyway; DuckDB and ClickHouse drivers are fetched
   on first use into `<plugin data folder>/drivers` from Maven Central, checked against a pinned SHA-256 and
   loaded in their own class loader (`SourceDrivers`, `DriverResolver`).
@@ -596,8 +611,11 @@ one `server` row and one `import_state` row per source.
   head's profile is Paper's `CraftPlayerProfile`) passes when its class is `ConfigurationSerializable` and
   not `Serializable`, which the stream cannot construct itself. `ItemExtras` puts back what CoreProtect
   lists beside the meta (colours, effects, patterns, modifiers, firework explosions, and the items inside a
-  bundle or crossbow, each rebuilt the same way). One that does not decode leaves the event without a
-  payload.
+  bundle or crossbow, each rebuilt the same way). The fork writes the same lists in a compact binary form
+  (`'C' 'I'`, a tagged tree with a fixed word list and references to repeated strings) instead of an object
+  stream; `CompactItemData` reads it, letting the server rebuild a configuration-serializable value only as one
+  of its own classes. The outcome of the 8,192 most recent distinct blobs is remembered, since the same items
+  pass through containers again and again. One that does not decode leaves the event without a payload.
 - **Batching.** Mapped events collect into a batch that closes when it holds `archive.segment-events`
   events, when a million rows were consumed without filling one, when every table is read to its end,
   or on cancel. Except at the end it closes only between two seconds of the source (it never splits a

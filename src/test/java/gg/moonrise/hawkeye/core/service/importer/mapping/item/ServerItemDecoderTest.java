@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.importer.mapping.item;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,6 +15,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -98,6 +100,50 @@ public class ServerItemDecoderTest {
         assertEquals(Optional.empty(), decoder.decode("minecraft:stone", blob(new ArrayList<>())),
                 "an item without components has no payload");
         assertEquals(0, decoder.failures());
+    }
+
+    @Test
+    public void theForksCompactPayloadDecodesLikeTheObjectStream() {
+        ItemStack sword = new ItemStack(Material.DIAMOND_SWORD);
+        ItemMeta meta = sword.getItemMeta();
+        meta.displayName(Component.text("Excalibur"));
+        meta.lore(List.of(Component.text("old"), Component.text("old")));
+        meta.addEnchant(Enchantment.SHARPNESS, 5, true);
+        sword.setItemMeta(meta);
+        byte[] compact = CompactItemWriter.payload(lists(List.of(meta.serialize()), List.of(map("slot", 3))));
+        assertEquals(lists(List.of(meta.serialize()), List.of(map("slot", 3))), CompactItemData.decode(compact));
+
+        ItemStack decoded = decoded("minecraft:diamond_sword", compact);
+        assertEquals(sword.getItemMeta(), decoded.getItemMeta());
+        assertArrayEquals(decoder.decode("minecraft:diamond_sword", compact).orElseThrow(),
+                decoder.decode("minecraft:diamond_sword", compact.clone()).orElseThrow(),
+                "a blob met again gives the same item");
+
+        // Every kind of string (a word, a literal, one after minecraft:, references to both), a value the
+        // server rebuilds, enums, and an item inside another.
+        Map<String, Object> tree = new LinkedHashMap<>();
+        tree.put("color", Color.fromARGB(255, 255, 0, 0));
+        tree.put("first", "minecraft:stick");
+        tree.put("second", "minecraft:stick");
+        tree.put("third", "first");
+        tree.put("dye", DyeColor.RED);
+        tree.put("operation", AttributeModifier.Operation.ADD_SCALAR);
+        tree.put("count", -70_000);
+        tree.put("big", 1L << 40);
+        tree.put("real", 0.1);
+        tree.put("inside", new CompactItemWriter.Contained("minecraft:arrow", 3, List.of(List.of(map("k", true)))));
+        Map<String, Object> expected = new LinkedHashMap<>(tree);
+        Map<String, Object> base = new LinkedHashMap<>();
+        base.put("id", "minecraft:arrow");
+        base.put("count", 3);
+        Map<String, Object> inside = new LinkedHashMap<>();
+        inside.put("0", base);
+        inside.put("1", List.of(List.of(map("k", true))));
+        expected.put("inside", inside);
+        assertEquals(expected, CompactItemData.decode(CompactItemWriter.payload(tree)));
+
+        assertEquals(Optional.empty(), decoder.decode("minecraft:stick", Arrays.copyOf(compact, compact.length - 3)));
+        assertEquals(1, decoder.failures(), "a truncated compact payload fails quietly");
     }
 
     @Test

@@ -18,6 +18,9 @@ import org.jetbrains.annotations.Nullable;
 @RequiredArgsConstructor
 public final class CoreProtectSources {
 
+    /** The folder below the plugin's data folder a packed source spools into. */
+    public static final String SPOOL_FOLDER = "import-spool";
+
     private final @NotNull SourceDrivers drivers;
     private final SourceLocator locator = new SourceLocator();
 
@@ -43,6 +46,7 @@ public final class CoreProtectSources {
      * @throws SQLException when the driver cannot be had or the connection fails
      */
     public @NotNull CoreProtectSource open(@NotNull SourceSettings settings) throws SQLException {
-        return CoreProtectSource.open(settings, drivers.driver(settings.type()));
+        return CoreProtectSource.open(settings, drivers.driver(settings.type()),
+                drivers.folder().resolveSibling(SPOOL_FOLDER));
     }
 }

@@ -68,9 +68,9 @@ public final class ImportMessages {
     @Comment("Reply when CoreProtect's config.yml cannot be used. Placeholder: <reason>.")
     private String sourceInvalid = "<red>That CoreProtect configuration cannot be used: <reason>";
 
-    @Comment("Reply when the database is a DuckDB file and CoreProtect runs on this server.")
-    private String coreProtectRunning = "<red>CoreProtect is running on this server and keeps its DuckDB file open. "
-            + "Remove or disable CoreProtect, restart, then import again.";
+    @Comment("Reply when CoreProtect runs on this server and its database is a DuckDB file or a packed SQLite file.")
+    private String coreProtectRunning = "<red>CoreProtect is running on this server and keeps its database file "
+            + "in use. Remove or disable CoreProtect, restart, then import again.";
 
     @Comment("Reply when CoreProtect has not finished migrating the database.")
     private String sourceMigrating = "<red>CoreProtect has not finished migrating this database. Let it finish, "

@@ -8,6 +8,11 @@ second release in a quarter).
 
 ### Added
 
+- `/hawkeye import coreprotect` reads the SQLite databases of the `ericlmao/CoreProtect` fork, whose history is
+  packed into compressed segments: every packed and waiting row, in time order, with the rollback state the fork
+  keeps beside its segments and its compact item data. The fork must not be running on the server, and the import
+  sorts one day of one table at a time on disk under `plugins/Hawkeye/import-spool`. The reply when CoreProtect
+  runs (`importing.core-protect-running` in `messages.yml`) no longer names DuckDB alone.
 - Error and crash files: each of Hawkeye's warnings and errors is shown once in the console, as one line without
   its stack trace that names its file; the stack trace and every repeat are written to
   `plugins/Hawkeye/errors/Error-<year>-<month>-<day>-<hour>-<minute>.txt`. A failure to load or enable (the
