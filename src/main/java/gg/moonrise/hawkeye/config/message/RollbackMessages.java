@@ -31,6 +31,15 @@ public final class RollbackMessages {
     private String defaultRadiusUsed = "<gray>No <white>r:</white> given: only <white><radius></white> block(s) "
             + "around you. Add <white>r:all</white> for every world.";
 
+    @Comment({"Reply when a rollback or restore has neither r: nor u: and would cover every world: it waits for",
+            "/hawkeye confirm. Placeholders: <mode>, <seconds> (rollback.confirm-seconds)."})
+    private String confirmRequired = "<red>This <mode> has no r: and no u:, so it covers every world.</red> <gray>Run "
+            + "<click:run_command:'/hawkeye confirm'><white>/hawkeye confirm</white></click> within "
+            + "<white><seconds></white>s to go ahead.";
+
+    @Comment("Reply to /hawkeye confirm when no rollback or restore waits for it, or it waited too long.")
+    private String nothingToConfirm = "<red>You have no rollback or restore to confirm.";
+
     @Comment("Reply when a preview is shown. Placeholders: <mode>, <blocks>, <minutes>.")
     private String previewShown = "<gray>Previewing <white><blocks></white> block(s). "
             + "<click:run_command:'/hawkeye apply'><green>[apply]</green></click> "

@@ -46,6 +46,10 @@ public final class RollbackSettings {
     @Comment("A #preview is cancelled when not applied within this many minutes.")
     private int previewMinutes = 5;
 
+    @Comment({"A rollback or restore with neither r: nor u: that covers every world (from the console, with s:, or",
+            "with default-radius 0) waits this many seconds for /hawkeye confirm. With r:all it runs at once."})
+    private int confirmSeconds = 60;
+
     /**
      * Validation problems.
      *
@@ -70,6 +74,9 @@ public final class RollbackSettings {
         }
         if (previewMinutes < 1) {
             problems.add("rollback.preview-minutes must be at least 1");
+        }
+        if (confirmSeconds < 1) {
+            problems.add("rollback.confirm-seconds must be at least 1");
         }
         return problems;
     }

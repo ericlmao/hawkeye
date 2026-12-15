@@ -21,6 +21,10 @@ update them in the same change when you learn something durable or an entry stop
   one exception is a player who gives neither `r:` nor `u:`, who gets `rollback.default-radius` around them and
   a notice naming `r:all`. The rule lives in `QueryBuilder` (the default radius applies only when no actor is
   named) and `RollbackCommand` only sends the notice. Do not bring back a "give an area" refusal.
+- A whole-server rollback nobody spelled out is confirmed, not refused (2026-12-15): neither `r:` nor `u:` and
+  an area of every world waits for `/hawkeye confirm` (`RollbackConfirmations`, one per issuer, dropped by the
+  issuer's next rollback or restore, gone after `rollback.confirm-seconds`). `r:all`, a world, `u:` and
+  `#preview` run at once, so scripts that name their area are never asked.
 
 ## Hawkeye facts (verified 2026-11-16)
 

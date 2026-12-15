@@ -24,7 +24,7 @@ public final class Permissions {
     /** {@code /hawkeye tp}. */
     public static final String TELEPORT = "hawkeye.teleport";
 
-    /** {@code /hawkeye rollback}, {@code restore}, {@code apply}, {@code cancel} and {@code undo}. */
+    /** {@code /hawkeye rollback}, {@code restore}, {@code confirm}, {@code apply}, {@code cancel} and {@code undo}. */
     public static final String ROLLBACK = "hawkeye.rollback";
 
     /** {@code /hawkeye purge}. */

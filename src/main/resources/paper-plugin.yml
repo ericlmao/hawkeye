@@ -36,7 +36,7 @@ permissions:
     description: /hawkeye tp (clicking a result location)
     default: op
   hawkeye.rollback:
-    description: /hawkeye rollback, restore, apply, cancel and undo
+    description: /hawkeye rollback, restore, confirm, apply, cancel and undo
     default: op
   hawkeye.purge:
     description: /hawkeye purge

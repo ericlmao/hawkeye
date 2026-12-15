@@ -181,6 +181,7 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he tp <world> <x> <y> <z>` | `hawkeye.teleport` | Teleports to a result (click a location to run it) |
 | `/he rollback <parameters>` (`rb`) | `hawkeye.rollback` | Undoes changes; add `#preview` to see them first |
 | `/he restore <parameters>` (`rs`) | `hawkeye.rollback` | Redoes rolled-back changes |
+| `/he confirm` | `hawkeye.rollback` | Runs a rollback or restore that asked you to confirm it |
 | `/he apply`, `/he cancel` | `hawkeye.rollback` | Applies or cancels your preview |
 | `/he undo` | `hawkeye.rollback` | Reverts your last rollback or restore |
 | `/he purge t:<age> [r:#world]` | `hawkeye.purge` | Deletes data older than the age |
@@ -244,9 +245,12 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
 
 - A lookup without `r:` searches every world of this server.
 - Rollbacks and restores **need a `t:`**, but never an `r:`. Without `r:` they cover every world of this
-  server when you name players (`/he rollback u:Griefer t:1d`) or run them from the console. Only a player
-  who gives neither `r:` nor `u:` gets `rollback.default-radius` (10) around them, and is told so; add
-  `r:all` for everything, or set `rollback.default-radius: 0` to make that the rule.
+  server when you name players (`/he rollback u:Griefer t:1d`). A player who gives neither `r:` nor `u:`
+  gets `rollback.default-radius` (10) around them, and is told so; add `r:all` for everything.
+- A rollback or restore with neither `r:` nor `u:` that would cover every world (from the console or a
+  command block, with `s:`, or with `rollback.default-radius: 0`) asks first and runs on `/he confirm`
+  within `rollback.confirm-seconds` (60). Your next rollback or restore drops the question. With `r:all`
+  or `#preview` there is no question.
 - A purge takes exactly one `t:<age>` and optionally `r:#world`. In game it can only delete data older
   than `purge.player-minimum-days`.
 - Blame follows the cause: TNT a player lit and arrows they shot count as theirs, so
@@ -312,7 +316,7 @@ reply tells you).
 | `writer` | `flush-interval-millis` (500), `batch-size`, `queue-capacity`, `shutdown-timeout-seconds` |
 | `logging` | One switch per category, `crop-growth-stages`, `liquid-tracking`, `attached-blocks`, `disabled-worlds`, `redacted-commands` |
 | `lookup` | `page-size`, `near-radius`, `max-radius`, session and timeout limits |
-| `rollback` | `default-radius`, `max-radius`, `blocks-per-tick`, `concurrent-chunks`, `max-events`, preview expiry |
+| `rollback` | `default-radius`, `max-radius`, `blocks-per-tick`, `concurrent-chunks`, `max-events`, preview expiry, `confirm-seconds` |
 | `purge` | `retention-days` (0 keeps everything), `player-minimum-days` |
 | `network` | `bus` (`NONE` or `REDIS`), `redis-uri`, `poll-interval-seconds`, `shards` |
 | `archive` | `enabled`, `segment-events` (262144), `settle-seconds` (60), `after-hours` (24), `interval-minutes` (1), `reclaim-space` (true: SQLite gives the space of archived events back to the file system) |
