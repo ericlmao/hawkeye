@@ -27,7 +27,7 @@ import org.jetbrains.annotations.NotNull;
  * <pre>
  *   u:Alex,#tnt       who (players by name, sources with #)
  *   t:2h | t:1h-3d    how far back, or between two ages
- *   r:10 | r:10x5 | r:#world_nether | r:#global
+ *   r:10 | r:10x5 | r:#world_nether | r:all (or r:#global)
  *   a:-block,+container
  *   i:diamond_ore     only these blocks, items or entities
  *   e:stone,Steve     except these types or actors
@@ -47,6 +47,9 @@ public final class QuerySyntax {
 
     /** The parameter prefixes, short form first, for suggestions. */
     public static final List<String> PREFIXES = Arrays.stream(QueryPrefix.values()).map(QueryPrefix::token).toList();
+
+    /** The {@code r:} value for every world; CoreProtect's {@code #global} means the same. */
+    public static final String EVERYWHERE = "all";
 
     private static final Pattern PLAYER_NAME = Pattern.compile("[a-z0-9_.]{1,16}");
     private static final Pattern RADIUS = Pattern.compile("(\\d{1,7})(?:x(\\d{1,4}))?");
@@ -152,7 +155,7 @@ public final class QuerySyntax {
         }
 
         private @NotNull Optional<QueryError> radius(@NotNull String value) {
-            if (value.equalsIgnoreCase("#global")) {
+            if (value.equalsIgnoreCase(EVERYWHERE) || value.equalsIgnoreCase("#global")) {
                 radius = new QueryParameters.RadiusSpec.Global();
                 return Optional.empty();
             }

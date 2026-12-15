@@ -9,7 +9,8 @@ import org.jetbrains.annotations.Nullable;
  *
  * @param position       where the sender stands, or {@code null} for the console
  * @param networkAllowed whether the sender may use {@code s:}
- * @param defaultRadius  the radius when {@code r:} is missing; 0 means every world
+ * @param defaultRadius  the radius around the sender when the list has neither {@code r:} nor {@code u:}; 0
+ *                       means every world, as a list that names actors always does
  * @param maxRadius      the largest {@code r:} the sender may use; 0 means no limit
  * @param worldExists    whether this server has a world of a name ({@code r:#world})
  */

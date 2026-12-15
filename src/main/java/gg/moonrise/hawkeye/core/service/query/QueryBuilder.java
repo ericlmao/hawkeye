@@ -15,8 +15,9 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Turns parsed parameters into a {@link LookupQuery} for one sender: a radius becomes a box around
- * them, ages become a time window, {@code s:} is checked against their permission, and the command's
- * default area applies when {@code r:} is missing.
+ * them, ages become a time window, {@code s:} is checked against their permission, and without
+ * {@code r:} the area is every world, or the command's default radius around the sender when the list
+ * names no actor either.
  */
 @SpringComponent
 @RequiredArgsConstructor
@@ -42,7 +43,9 @@ public final class QueryBuilder {
         }
         QueryParameters.RadiusSpec radius = parameters.radius();
         if (radius instanceof QueryParameters.RadiusSpec.Unspecified) {
-            radius = context.defaultRadius() > 0 && servers instanceof ServerScope.Local
+            boolean aroundTheSender = context.defaultRadius() > 0 && servers instanceof ServerScope.Local
+                    && parameters.actors().isEmpty();
+            radius = aroundTheSender
                     ? new QueryParameters.RadiusSpec.Blocks(context.defaultRadius(), -1)
                     : new QueryParameters.RadiusSpec.Global();
         }

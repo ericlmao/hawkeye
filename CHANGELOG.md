@@ -72,6 +72,14 @@ second release in a quarter).
 
 ### Changed
 
+- Rollbacks and restores no longer need an area. Without `r:`, a list that names players or sources (`u:`)
+  covers every world of this server, where it used to cover only `rollback.default-radius` around the player,
+  and the console is no longer refused: it covers every world too. A player who gives neither `r:` nor `u:`
+  still gets `rollback.default-radius` around them and is now told so (new `messages.yml` key
+  `rollback.default-radius-used`); `rollback.default-radius` may be `0`, which makes every rollback without
+  `r:` cover every world. `r:all` is a new spelling of `r:#global`, which keeps working, and tab completion
+  offers it. **Breaking:** `/hawkeye rollback u:<player> t:<age>` now reaches beyond the default radius, the
+  `messages.yml` key `rollback.area-required` is gone, and the default radius messages name `r:all`.
 - Less work on the server thread while recording: a break remembers its cause once instead of for 30 blocks
   around it, a player's break rereads only thin neighbours (rails, redstone, torches) a tick later instead of
   every solid one, breaking a block that can hold nothing no longer reads its block state, a recorded hopper

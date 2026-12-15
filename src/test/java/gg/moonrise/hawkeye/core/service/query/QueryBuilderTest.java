@@ -36,11 +36,12 @@ public class QueryBuilderTest {
     }
 
     @Test
-    public void theCommandDefaultAppliesWithoutARadius() {
+    public void withoutARadiusTheCommandDefaultAppliesOnlyWhenNoActorIsNamed() {
         assertEquals(new Area.Box("world", 90, BlockPositions.MIN_Y, -60, 110, BlockPositions.MAX_Y, -40),
-                built("u:alex", player(10, 0)).area());
-        assertEquals(new Area.Everywhere(), built("u:alex", player(0, 0)).area());
-        assertEquals(new Area.Everywhere(), built("u:alex", console()).area());
+                built("t:1h e:steve", player(10, 0)).area());
+        assertEquals(new Area.Everywhere(), built("u:alex", player(10, 0)).area());
+        assertEquals(new Area.Everywhere(), built("t:1h", player(0, 0)).area());
+        assertEquals(new Area.Everywhere(), built("t:1h", console()).area());
     }
 
     @Test

@@ -214,7 +214,7 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 |---|---|---|
 | `u:` | Players, or sources with `#` | `u:Alex,Steve`, `u:#tnt` |
 | `t:` | How far back, or between two ages | `t:2h`, `t:3d12h`, `t:1h-2d` |
-| `r:` | Radius around you, a world, or everywhere | `r:10`, `r:10x5` (5 up and down), `r:#world_nether`, `r:#global` |
+| `r:` | Radius around you, a world, or everywhere | `r:10`, `r:10x5` (5 up and down), `r:#world_nether`, `r:all` (or `r:#global`) |
 | `a:` | Actions ([list below](#actions)) | `a:-block`, `a:+container`, `a:kill` |
 | `i:` | Only these blocks, items or entities | `i:diamond_ore,chest` |
 | `e:` | Except these types or players | `e:stone,Steve` |
@@ -243,8 +243,10 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
 #### › Good to know
 
 - A lookup without `r:` searches every world of this server.
-- Rollbacks and restores **need a `t:`**. Without `r:` they use `rollback.default-radius` around you; the
-  console must give `r:#world` or `r:#global`.
+- Rollbacks and restores **need a `t:`**, but never an `r:`. Without `r:` they cover every world of this
+  server when you name players (`/he rollback u:Griefer t:1d`) or run them from the console. Only a player
+  who gives neither `r:` nor `u:` gets `rollback.default-radius` (10) around them, and is told so; add
+  `r:all` for everything, or set `rollback.default-radius: 0` to make that the rule.
 - A purge takes exactly one `t:<age>` and optionally `r:#world`. In game it can only delete data older
   than `purge.player-minimum-days`.
 - Blame follows the cause: TNT a player lit and arrows they shot count as theirs, so
@@ -399,7 +401,7 @@ once.
 1. **One shared database.** Point every server's `storage` at the same MySQL, MariaDB or PostgreSQL
    database with the same `table-prefix`, and give each a unique `server.name`. Each server sees the
    others' events within one flush. `/he lookup s:#network u:Alex` searches everywhere;
-   `/he rollback s:#network u:Alex t:1h r:#global` rolls Alex back everywhere.
+   `/he rollback s:#network u:Alex t:1h` rolls Alex back everywhere.
 2. **Shards (optional).** Split a large network over several databases: each server writes to its own
    `storage` and lists the others under `network.shards`. Network lookups read every shard in parallel.
 3. **Redis (optional).** With `network.bus: REDIS`, network rollbacks start at once. Without it, servers

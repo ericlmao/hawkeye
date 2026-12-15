@@ -193,7 +193,7 @@ rollback.progress
 rollback.finished
 rollback.nothing-to-do
 rollback.too-large
-rollback.area-required
+rollback.default-radius-used
 rollback.preview-shown
 rollback.no-preview
 rollback.preview-cancelled

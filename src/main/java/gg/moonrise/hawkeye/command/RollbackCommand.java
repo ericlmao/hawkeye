@@ -23,6 +23,7 @@ import gg.moonrise.hawkeye.core.service.rollback.RollbackService;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.entity.job.JobKind;
 import gg.moonrise.hawkeye.entity.job.JobResult;
+import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
@@ -34,7 +35,6 @@ import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.incendo.cloud.annotation.specifier.Greedy;
 import org.incendo.cloud.annotations.Argument;
@@ -47,6 +47,10 @@ import org.jetbrains.annotations.Nullable;
 /**
  * {@code /hawkeye rollback}, {@code restore}, {@code apply}, {@code cancel} and {@code undo}. The work
  * runs off the server thread; replies arrive on the sender's own thread.
+ *
+ * <p>A rollback or restore needs a time but never an area: without {@code r:} it covers every world,
+ * except that a player who names no actor either gets {@code rollback.default-radius} around them and
+ * is told so.
  *
  * <p>The optional parameter list is a nullable argument rather than {@code @Default("")}: Cloud 2.0.0
  * recurses without end parsing an empty greedy string default.
@@ -114,10 +118,10 @@ public final class RollbackCommand implements PaperCommand {
             Message.of(general().getTimeRequired()).send(sender, Placeholder.unparsed("command", command));
             return;
         }
-        if (!(sender instanceof Entity) && given.radius() instanceof QueryParameters.RadiusSpec.Unspecified
-                && given.servers() instanceof QueryParameters.ServerSpec.Local) {
-            Message.of(messages().getAreaRequired()).send(sender);
-            return;
+        if (given.radius() instanceof QueryParameters.RadiusSpec.Unspecified
+                && built.get().query().area() instanceof Area.Box) {
+            Message.of(messages().getDefaultRadiusUsed()).send(sender,
+                    Placeholder.unparsed("radius", Integer.toString(settings.defaultRadius())));
         }
         if (!rollbackService.isLocal(built.get().query().servers())) {
             dispatch(sender, mode, built.get().query(), given.has(QueryFlag.PREVIEW));

@@ -98,7 +98,7 @@ public record QueryParameters(
     /** {@code r:}: where. */
     public sealed interface RadiusSpec {
 
-        /** No {@code r:}: the command's default. */
+        /** No {@code r:}: the command's default area. */
         record Unspecified() implements RadiusSpec {
         }
 
@@ -119,7 +119,7 @@ public record QueryParameters(
         record World(@NotNull String world) implements RadiusSpec {
         }
 
-        /** {@code r:#global}: every world. */
+        /** {@code r:all} or {@code r:#global}: every world. */
         record Global() implements RadiusSpec {
         }
     }

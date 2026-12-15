@@ -16,7 +16,7 @@ public final class QueryMessages {
     private String invalidTime = "<red><white><value></white> is not a time; use e.g. <white>t:2h</white>, "
             + "<white>t:3d12h</white> or <white>t:1h-2d</white>.";
     private String invalidRadius = "<red><white><value></white> is not a radius; use e.g. <white>r:10</white>, "
-            + "<white>r:10x5</white>, <white>r:#world</white> or <white>r:#global</white>.";
+            + "<white>r:10x5</white>, <white>r:#world</white> or <white>r:all</white>.";
     private String unknownAction = "<red><white><value></white> is not an action; try block, +block, -block, "
             + "container, item, kill, entity, grow, craft, throw, trade, chat, command, book, session, sign or click.";
     private String unknownType = "<red>There is no block, item or entity called <white><value></white>.";
@@ -24,9 +24,9 @@ public final class QueryMessages {
     private String emptyValue = "<red><white><value></white> needs a value.";
     private String radiusTooLarge = "<red>The largest radius you may use is <white><value></white>.";
     private String radiusNeedsPosition = "<red>A radius needs a position; from the console use r:#<world> or "
-            + "r:#global.";
+            + "r:all.";
     private String unknownWorld = "<red>This server has no world called <white><value></white>.";
     private String networkNotAllowed = "<red>You may not read or change other servers (s:).";
-    private String areaWithServers = "<red>A radius only works on this server; use r:#<world> or r:#global with "
+    private String areaWithServers = "<red>A radius only works on this server; use r:#<world> or r:all with "
             + "s:.";
 }
