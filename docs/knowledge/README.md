@@ -1052,6 +1052,54 @@ update them in the same change when you learn something durable or an entry stop
   owner's choice on 2026-11-26). The engine shaded into the jar and Moss are MIT (their Maven Central
   POMs). Other Moonrise repositories carry no license file unless the owner adds one.
 
+## CoreProtect fork import facts (verified 2026-12-16)
+
+The branch `t3/coreprotect-fork-converter` is a one-off for the owner's move off `ericlmao/CoreProtect`; it is
+not meant to be merged.
+
+- The fork's SQLite layout (fork commit `3ad67ab`, `schema_version` 2, segment codec 4): the nine event tables
+  hold only rows waiting to be packed; `co_segment` (one row per segment: `table_id` 0 block, 1 container,
+  2 entity_container, 3 entity_interaction, 4 item, 5 sign, 6 chat, 7 command, 8 session; `min_time`/`max_time`
+  always within one UTC day; `scalars` a directory, `payload` the blob bytes or NULL), `co_segment_unit` (the
+  unit bodies, and for a compacted segment each unit's share of the payload), `co_segment_dict` (Zstandard
+  dictionaries, by `dict_id`) and `co_cold_flag` (`rolled_back` of packed rows). `journal_mode` is `delete`, so a
+  reader's transaction blocks the fork's writes.
+- Rows inside a segment are ordered by place, and a compacted day is a few segments that each span the whole
+  day: the reference database has days of up to 91,385,894 `block` rows (349 segments) and 27,690,682
+  `container` rows. Nothing smaller than a day can be read in time order, hence `SortSpool`.
+- Item payloads: `'C' 'I' 0x01` and a tagged tree (`CompactItemData`), stored raw inside segments; a row still
+  waiting in its table may hold it as a Zstandard frame whose header names a dictionary (frame header byte
+  `0x23`/`0x63`: a four-byte dictionary id) from `co_segment_dict`, found by `Zstd.getDictIdFromDict`. No object
+  streams (`AC ED`) occur in the reference database. `block.meta` uses the sibling `'C' 'B'` form and is not
+  imported, as with upstream.
+- A frame stored with `size == length` and no Zstandard magic is plain (it did not shrink); anything else is
+  inflated to the recorded size, with the segment's dictionary when `dict_id > 0` (the fork's
+  `SegmentDictionary.decompress`).
+- The reference copy (`~/.cache/hawkeye-bench/coreprotect-ref/db/database.db`) was taken while the server ran and
+  lacks its last page: `co_entity` is unreadable and `COUNT(*)` on `co_item` answers 43,780 from an index where
+  the table holds 43,757. Count waiting rows with `NOT INDEXED`.
+- `PackedSourceBenchmark` (`HAWKEYE_BENCH_PACKED=<database.db> HAWKEYE_BENCH_DIR=<folder>`, optional
+  `HAWKEYE_BENCH_PACKED_DAYS=<first>-<last>` and `HAWKEYE_BENCH_PACKED_TABLES`) reads tables through
+  `CoreProtectSource` and checks strict `(time, rowid)` order and the row count; its lines go to
+  `packed-report.txt`. On the reference database, one thread, 1 GB heap: the busiest day (`block`, 20756) gave
+  91,385,894 rows of 91,385,894 in 317 s (289,000 rows/s) with a spool of 4.6 GB at its peak;
+  `entity_container` 18,552,322 of 18,552,322 in 35 s (538,000 rows/s); `item` 4,337,849 (all the table and
+  segments hold); `sign` 27,998.
+- Real server (Paper 26.3 build 253, `-Xmx3G`, `~/.cache/hawkeye-ref/fork-smoke`, driven by
+  `~/.cache/hawkeye-ref/fork-driver/drive.py`), a copy of the reference database cut down to days 20714, 20715
+  and 20773 (33,214,292 packed rows, 181,431 waiting): 33,395,723 rows read, 33,356,422 events imported,
+  248 folded and 39,053 without an equivalent action skipped, 0 displaced, in 251 s (133,000 rows/s); the
+  second run imported nothing; `hawkeye.db` 34.1 MB in 128 segments. 87 item blobs did not decode on that
+  server, none because of the format: the items carry enchantments of the production server's own datapack
+  (`rpg:extension`, `rpg:telekinesis`, ...) which the test server's registry lacks, and decorated pots whose
+  `minecraft:pot_decorations` is a list where 26.3 wants a map (written on an older version). Import on the
+  production server, with its datapacks, on the version that wrote the history.
+- MockBukkit cannot rebuild the items of a real server (`meta-type` maps of real metas, `CustomModelData`,
+  `Equippable`, `PlayerProfile` aliases it does not register): each failure logs a stack trace through
+  `java.util.logging`, about half the import's time, and 33 million rows produced over 700 MB of captured test
+  output, which ran the Gradle daemon out of memory. Do not run `ImportBenchmark` on a database of the fork;
+  use the real server.
+
 ## Environment facts (verified 2026-11-12)
 
 - Checkouts under `~/Documents` live in an iCloud Drive file-provider domain. iCloud can write

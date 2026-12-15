@@ -146,6 +146,7 @@ HAWKEYE_BENCH_CAPTURE=build/capture.txt ./gradlew test --tests '*CaptureBenchmar
 | `ArchiveLockBenchmark` | `HAWKEYE_BENCH_LOCKS=<folder>` | event writes during a purge, an index catch-up and lookups |
 | `ItemTextBenchmark`, `ItemSearchBenchmark` | `HAWKEYE_BENCH_DIR`, `HAWKEYE_BENCH_ITEM_DB` | item name and lore searches |
 | `ImportBenchmark` | `HAWKEYE_BENCH_COREPROTECT=<database.db>` | a CoreProtect import |
+| `PackedSourceBenchmark` | `HAWKEYE_BENCH_PACKED=<database.db>` | reading a database of the `ericlmao/CoreProtect` fork in time order |
 
 Each benchmark's setup, and every result with the conditions it was measured under, is in
 [docs/knowledge/README.md](docs/knowledge/README.md).
