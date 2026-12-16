@@ -1106,6 +1106,11 @@ not meant to be merged.
   in the checkpoint (411 in the last 126,716,598 rows). On that archive, after a restart, the first page of a
   `t:120d r:#world` lookup of containers, kills or items came within 4 s, and `#count` over the world
   (1,141,381,626 events) within 23 s.
+- `auto-import` (`AutoImport`), same server, the three-day copy, no command typed
+  (`~/.cache/hawkeye-ref/fork-driver/drive-auto.py` starts the server and waits for a log line): the first
+  start was stopped at 3,147,116 events, the second resumed and finished at 33,356,422 in all (the figure of
+  the commanded import), the third imported nothing in 4 s. The refusal while the fork is enabled was not
+  tried on a real server: no build of the fork was installed there.
 - A background shell command of the harness lives two hours at most: drive a longer import as several runs
   of `drive.py`, each resuming the last, and copy `logs/latest.log` aside first (`drive.py` rewrites
   `smoke.log`).
