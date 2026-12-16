@@ -1094,6 +1094,21 @@ not meant to be merged.
   (`rpg:extension`, `rpg:telekinesis`, ...) which the test server's registry lacks, and decorated pots whose
   `minecraft:pot_decorations` is a list where 26.3 wants a map (written on an older version). Import on the
   production server, with its datapacks, on the version that wrote the history.
+- Same server, the whole reference database (1,398,675,414 packed rows and 181,431 waiting, 1,398,856,845 in
+  all), on a host busy with other work: 1,397,569,995 events imported and 1,286,850 rows skipped (1,271,657
+  without an equivalent action, 14,913 folded sign snapshots, 280 with an unknown reference), which is every
+  row; 0 displaced; about 4 h 30 min of importing (97,000 events/s over the first half, 80,000 over the
+  second). The run was stopped twice by the harness's two-hour limit on a background command (at 697,895,500
+  and at 1,271,006,484 events) and resumed from its checkpoint each time, with no row lost or imported twice;
+  a further run imported nothing in 3 s. `hawkeye.db` 1.1 GB in 5,308 segments; `-Xmx3G` was enough (the
+  spool's peak was not measured in this run). The final cursors equal the highest row ids of the source (`sign` 27,998,
+  `entity_container` 18,552,322, `item` 4,337,849). The count of undecodable item blobs is kept per run, not
+  in the checkpoint (411 in the last 126,716,598 rows). On that archive, after a restart, the first page of a
+  `t:120d r:#world` lookup of containers, kills or items came within 4 s, and `#count` over the world
+  (1,141,381,626 events) within 23 s.
+- A background shell command of the harness lives two hours at most: drive a longer import as several runs
+  of `drive.py`, each resuming the last, and copy `logs/latest.log` aside first (`drive.py` rewrites
+  `smoke.log`).
 - MockBukkit cannot rebuild the items of a real server (`meta-type` maps of real metas, `CustomModelData`,
   `Equippable`, `PlayerProfile` aliases it does not register): each failure logs a stack trace through
   `java.util.logging`, about half the import's time, and 33 million rows produced over 700 MB of captured test
