@@ -65,6 +65,9 @@ public final class HawkeyeConfig {
             "real server, for any purpose. Leave it off. Takes effect on /hawkeye reload."})
     private DevModeSettings devMode = new DevModeSettings();
 
+    @Comment("The CoreProtect import, started by the server itself. Read when the server starts.")
+    private AutoImportSettings autoImport = new AutoImportSettings();
+
     /**
      * Problems that make this configuration unusable, an unset environment variable among them.
      *

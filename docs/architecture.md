@@ -565,6 +565,10 @@ one `server` row and one `import_state` row per source.
   SQLite and MySQL/MariaDB use the drivers Hawkeye loads anyway; DuckDB and ClickHouse drivers are fetched
   on first use into `<plugin data folder>/drivers` from Maven Central, checked against a pinned SHA-256 and
   loaded in their own class loader (`SourceDrivers`, `DriverResolver`).
+- **Automatic import.** `AutoImport` (`config.yml: auto-import.enabled`, `auto-import.source`) starts the same
+  import without a command, once per server start: on the first tick, when every plugin is enabled and the
+  check for a running CoreProtect is true, and after storage is ready. It logs the progress and the outcome
+  instead of replying to a sender. A run a restart interrupted continues from its checkpoint.
 - **Segments.** Events go straight into the archive (`EventStore.writeImported`, one segment of
   `archive.segment-events` per transaction), numbered by a private `IdAssigner` fed in time order.
 - **Checkpoint.** Schema version 6 adds `import_state`: per source (`coreprotect:<scope>:<fingerprint>`)

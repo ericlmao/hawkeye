@@ -13,6 +13,9 @@ second release in a quarter).
   keeps beside its segments and its compact item data. The fork must not be running on the server, and the import
   sorts one day of one table at a time on disk under `plugins/Hawkeye/import-spool`. The reply when CoreProtect
   runs (`importing.core-protect-running` in `messages.yml`) no longer names DuckDB alone.
+- Automatic import: a new `config.yml` section `auto-import` with `enabled` (off by default) and `source`. When it
+  is on, the CoreProtect import starts by itself on the server's first tick and continues after every restart
+  until it is complete; its progress and result go to the console. It is read when the server starts.
 - Error and crash files: each of Hawkeye's warnings and errors is shown once in the console, as one line without
   its stack trace that names its file; the stack trace and every repeat are written to
   `plugins/Hawkeye/errors/Error-<year>-<month>-<day>-<hour>-<minute>.txt`. A failure to load or enable (the

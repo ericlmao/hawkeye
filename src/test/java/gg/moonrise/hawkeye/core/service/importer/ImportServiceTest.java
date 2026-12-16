@@ -22,6 +22,7 @@ import gg.moonrise.hawkeye.entity.importer.SkipReason;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
@@ -58,13 +59,14 @@ public class ImportServiceTest {
     @TempDir
     private Path folder;
 
+    private TestHawkeyePlugin plugin;
     private ImportService service;
     private StorageState.Ready ready;
 
     @BeforeEach
     public void setUp() {
         MockBukkit.mock();
-        TestPlugins.load();
+        plugin = TestPlugins.load();
         ready = TestPlugins.awaitStorage();
         service = TestPlugins.bean(ImportService.class);
         service.tune(0, ImportService.PROGRESS_INTERVAL.toMillis());
@@ -412,6 +414,24 @@ public class ImportServiceTest {
     }
 
     /** A folder holding the scenario as {@code database.db}. */
+    @Test
+    public void theAutomaticImportRunsOnlyWhenSwitchedOnAndReadsItsConfiguredSource() throws Exception {
+        Path source = scenario("auto", "25.0");
+        AutoImport autoImport = TestPlugins.bean(AutoImport.class);
+
+        assertEquals(new AutoImportResult.Disabled(), autoImport.runOnce().get(30, TimeUnit.SECONDS));
+        assertEquals(0, ImportScenario.all().size(), "switched off, it imports nothing");
+
+        TestPlugins.writeConfig(plugin, "auto-import:\n  enabled: true\n  source: '" + source + "'\n");
+        TestPlugins.reload();
+        AutoImportResult.Ran ran = assertInstanceOf(AutoImportResult.Ran.class,
+                autoImport.runOnce().get(30, TimeUnit.SECONDS));
+
+        assertEquals(ImportScenario.EVENTS,
+                assertInstanceOf(ImportOutcome.Finished.class, ran.outcome()).totals().imported());
+        assertEquals(ImportScenario.EVENTS, ImportScenario.all().size());
+    }
+
     private @NotNull Path scenario(@NotNull String name, @NotNull String version) throws Exception {
         Path dir = Files.createDirectories(folder.resolve(name));
         try (CoreProtectFixture db = CoreProtectFixture.sqlite(dir.resolve("database.db"), Layout.CURRENT)) {

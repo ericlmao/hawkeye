@@ -324,6 +324,7 @@ reply tells you).
 | `error-reports` | `webhook-url` (a Discord webhook, empty for none), `webhook-errors`, `webhook-crashes`, `join-notice` |
 | `experimental` | `dialog-lookup`: lookups as a dialog (off by default) |
 | `dev-mode` | `enabled`: for developing Hawkeye only, off by default; see [Dev mode](#dev-mode) |
+| `auto-import` | `enabled`: starts the CoreProtect import by itself once the server has started and continues it after every restart, with progress in the console (off by default); `source`: what to import, empty for `plugins/CoreProtect` |
 
 Every player-facing message is a MiniMessage template in `messages.yml`.
 
@@ -439,6 +440,9 @@ every 30 seconds; `/he import status` shows it any time.
   gigabytes of free disk under `plugins/Hawkeye/import-spool` while it runs (one day of one table at a time).
 - **Same Minecraft version.** Import on a server running the version CoreProtect wrote the history on, so
   item data reads back exactly.
+- **Unattended.** With `auto-import.enabled: true` in `config.yml` the import starts by itself once the server
+  has started and continues after every restart until it is complete, reporting to the console.
+  `auto-import.source` names what to import (empty for `plugins/CoreProtect`). Turn it off when it is done.
 
 <details>
 <summary>What comes over and what doesn't</summary>

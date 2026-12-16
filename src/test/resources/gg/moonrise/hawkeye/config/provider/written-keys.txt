@@ -96,6 +96,8 @@ error-reports.webhook-crashes
 error-reports.join-notice
 experimental.dialog-lookup
 dev-mode.enabled
+auto-import.enabled
+auto-import.source
 # messages.yml
 general.info
 general.help
