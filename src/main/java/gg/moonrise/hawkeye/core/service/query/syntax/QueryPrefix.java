@@ -25,7 +25,9 @@ public enum QueryPrefix {
     /** {@code name:}: items whose name contains one of these texts. */
     NAME("name", "n", "itemname"),
     /** {@code lore:}: items with a lore line containing one of these texts. */
-    LORE("lore", "l");
+    LORE("lore", "l"),
+    /** {@code w:}: only these worlds. */
+    WORLD("w", "world", "worlds");
 
     private final @NotNull List<String> names;
 

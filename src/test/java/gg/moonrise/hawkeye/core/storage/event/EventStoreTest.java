@@ -149,6 +149,10 @@ public class EventStoreTest {
         long inWideBox = wide.stream().filter(event -> wideBox.contains(BlockPositions.x(event.position()),
                 BlockPositions.y(event.position()), BlockPositions.z(event.position()))).count();
         assertEquals(inWideBox, store.count(harness.shard(), LookupQuery.at(wideBox), all()));
+
+        // Several worlds read every one of them; a name the shard never saw only adds nothing.
+        assertEquals(1 + wide.size(), store.count(harness.shard(),
+                LookupQuery.at(new Area.Worlds(Set.of("nether", "wide", "nowhere"))), all()));
     }
 
     @Test

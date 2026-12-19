@@ -32,11 +32,13 @@ public record QueryError(@NotNull Kind kind, @NotNull String value) {
         RADIUS_TOO_LARGE,
         /** A radius from a sender with no position (the console). */
         RADIUS_NEEDS_POSITION,
-        /** {@code r:#world} naming a world this server does not have. */
+        /** {@code r:#world} or {@code w:} naming a world this server does not have. */
         UNKNOWN_WORLD,
         /** {@code s:} without the network permission. */
         NETWORK_NOT_ALLOWED,
         /** An area ({@code r:}) combined with other servers ({@code s:}). */
-        AREA_WITH_SERVERS
+        AREA_WITH_SERVERS,
+        /** A radius or {@code r:#world} in a world {@code w:} leaves out; the value is that world. */
+        AREA_OUTSIDE_WORLDS
     }
 }

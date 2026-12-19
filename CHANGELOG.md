@@ -69,6 +69,15 @@ second release in a quarter).
   `messages.yml` keys `lookup-dialog.item-name`, `lookup-dialog.lore`), and the default help and unknown
   parameter messages list `name:` and `lore:`. API: `LookupQuery` has a new last component `items`
   (`ItemSearch`); its previous constructor remains, and `HawkeyeApi#parse` reads `name:` and `lore:`.
+- World filter `w:` (also `world:`, `worlds:`): `w:world_nether,world_the_end` keeps lookups, `#count`, rollbacks,
+  restores and purges to those worlds, combined with every other parameter. Alone it searches those whole worlds
+  (no default radius, no `/hawkeye confirm`); `r:10` or `r:#<world>` outside every listed world is refused (new
+  `messages.yml` key `query.area-outside-worlds`), and a world this server lacks is refused as with `r:#`. `w:`
+  tab-completes this server's worlds, and the lookup dialog's Filters form has a Worlds field (new key
+  `lookup-dialog.worlds`). The default help and unknown parameter messages list `w:`. A network job over several
+  worlds is stored as `area=worlds:...`, which a server built before it refuses instead of misreading. API: `Area`
+  has a new variant `Area.Worlds` (two or more worlds), so an exhaustive `switch` over `Area` needs a new case;
+  `HawkeyeApi#parse` reads `w:`.
 
 ### Changed
 

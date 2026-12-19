@@ -81,6 +81,12 @@ public final class QueryResolver {
                     return Optional.empty();
                 }
             }
+            case Area.Worlds several -> {
+                several.worlds().forEach(world -> worldIds.addAll(named(worlds, world)));
+                if (worldIds.isEmpty()) {
+                    return Optional.empty();
+                }
+            }
             case Area.Box box -> {
                 Set<Integer> ids = named(worlds, box.world());
                 if (ids.isEmpty()) {

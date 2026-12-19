@@ -20,7 +20,8 @@ public class QueryPrefixTest {
             QueryPrefix.EXCLUDE, List.of("e", "exclude"),
             QueryPrefix.SERVER, List.of("s", "server", "servers"),
             QueryPrefix.NAME, List.of("name", "n", "itemname"),
-            QueryPrefix.LORE, List.of("lore", "l"));
+            QueryPrefix.LORE, List.of("lore", "l"),
+            QueryPrefix.WORLD, List.of("w", "world", "worlds"));
 
     @Test
     public void everyAliasResolvesInAnyCaseAndAnUnknownNameIsEmpty() {

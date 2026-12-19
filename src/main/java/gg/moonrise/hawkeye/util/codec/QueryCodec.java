@@ -25,7 +25,8 @@ import org.jetbrains.annotations.NotNull;
  * URL-encoded. Absolute times are kept, so the target applies exactly the window the issuer asked for.
  * The server scope is not stored: a job always runs on its target server. Versioned: {@code v=1}, or
  * {@code v=2} when the query has an item search ({@code n=}, {@code l=}), so a server built before item
- * searches refuses the job instead of running it without the search (a rollback of everything).
+ * searches refuses the job instead of running it without the search (a rollback of everything). Several worlds
+ * ({@code area=worlds:a,b}) need no new version: a server built before them refuses the unknown area.
  */
 public final class QueryCodec {
 
@@ -100,6 +101,7 @@ public final class QueryCodec {
         return switch (area) {
             case Area.Everywhere everywhere -> "everywhere";
             case Area.World world -> "world:" + escape(world.world());
+            case Area.Worlds worlds -> "worlds:" + list(worlds.worlds());
             case Area.Box box -> "box:" + escape(box.world()) + ":" + box.minX() + ":" + box.minY() + ":" + box.minZ()
                     + ":" + box.maxX() + ":" + box.maxY() + ":" + box.maxZ();
             case Area.Block block -> "block:" + escape(block.world()) + ":" + block.x() + ":" + block.y() + ":"
@@ -112,6 +114,7 @@ public final class QueryCodec {
         return switch (parts[0]) {
             case "everywhere" -> new Area.Everywhere();
             case "world" -> new Area.World(unescape(parts, 1));
+            case "worlds" -> new Area.Worlds(set(parts.length > 1 ? parts[1] : ""));
             case "box" -> new Area.Box(unescape(parts, 1), integer(parts, 2), integer(parts, 3), integer(parts, 4),
                     integer(parts, 5), integer(parts, 6), integer(parts, 7));
             case "block" -> new Area.Block(unescape(parts, 1), integer(parts, 2), integer(parts, 3), integer(parts, 4));

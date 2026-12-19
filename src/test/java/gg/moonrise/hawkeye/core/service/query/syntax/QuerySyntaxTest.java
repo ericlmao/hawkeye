@@ -17,7 +17,7 @@ public class QuerySyntaxTest {
     @Test
     public void readsEveryParameter() {
         QueryParameters p = parsed("u:Alex,#TNT t:2h r:10x5 a:-block,+container i:stone e:diamond_ore,Steve "
-                + "s:Survival #preview");
+                + "s:Survival w:world,#World_Nether worlds:end #preview");
         assertEquals(Set.of("alex", "#tnt"), p.actors());
         assertEquals(new QueryParameters.TimeSpec.Within(7_200_000), p.time());
         assertEquals(new QueryParameters.RadiusSpec.Blocks(10, 5), p.radius());
@@ -26,6 +26,7 @@ public class QuerySyntaxTest {
         assertEquals(Set.of("minecraft:diamond_ore"), p.excludedTypes());
         assertEquals(Set.of("steve"), p.excludedActors());
         assertEquals(new QueryParameters.ServerSpec.Named(Set.of("survival")), p.servers());
+        assertEquals(Set.of("world", "World_Nether", "end"), p.worlds(), "case kept, # dropped, repeats add up");
         assertTrue(p.has(QueryFlag.PREVIEW));
     }
 
@@ -57,6 +58,7 @@ public class QuerySyntaxTest {
         assertError("a:dance", QueryError.Kind.UNKNOWN_ACTION, "dance");
         assertError("i:stonee", QueryError.Kind.UNKNOWN_TYPE, "stonee");
         assertError("u:", QueryError.Kind.EMPTY_VALUE, "u:");
+        assertError("w:world,#", QueryError.Kind.EMPTY_VALUE, "#");
         assertError("s:Not!Valid", QueryError.Kind.INVALID_SERVER, "Not!Valid");
     }
 

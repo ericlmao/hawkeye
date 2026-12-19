@@ -7,13 +7,14 @@ import java.util.Set;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * A parsed parameter list ({@code u:Alex t:2h r:10 a:-block i:diamond_ore}), before the sender's
+ * A parsed parameter list ({@code u:Alex t:2h r:10 w:world a:-block i:diamond_ore}), before the sender's
  * position and the command's defaults turn it into a {@code LookupQuery} ({@link QueryBuilder}).
  *
  * @param actors         {@code u:} player names and {@code #sources}, lower case
  * @param excludedActors {@code e:} entries that are not types, lower case
  * @param time           {@code t:}
  * @param radius         {@code r:}
+ * @param worlds         {@code w:} world names as written, without a leading {@code #}; empty for no filter
  * @param actions        {@code a:}
  * @param includedTypes  {@code i:} namespaced keys
  * @param excludedTypes  {@code e:} entries that are types, namespaced keys
@@ -26,6 +27,7 @@ public record QueryParameters(
         @NotNull Set<String> excludedActors,
         @NotNull TimeSpec time,
         @NotNull RadiusSpec radius,
+        @NotNull Set<String> worlds,
         @NotNull Set<Action> actions,
         @NotNull Set<String> includedTypes,
         @NotNull Set<String> excludedTypes,
@@ -35,7 +37,8 @@ public record QueryParameters(
 
     /** No parameters at all. */
     public static final QueryParameters NONE = new QueryParameters(Set.of(), Set.of(), new TimeSpec.Any(),
-            new RadiusSpec.Unspecified(), Set.of(), Set.of(), Set.of(), new ServerSpec.Local(), Set.of(), ItemSearch.NONE);
+            new RadiusSpec.Unspecified(), Set.of(), Set.of(), Set.of(), Set.of(), new ServerSpec.Local(), Set.of(),
+            ItemSearch.NONE);
 
     /**
      * Copies the sets.
@@ -44,6 +47,7 @@ public record QueryParameters(
      * @param excludedActors excluded players and sources
      * @param time           the time
      * @param radius         the radius
+     * @param worlds         the worlds
      * @param actions        the actions
      * @param includedTypes  included types
      * @param excludedTypes  excluded types
@@ -54,6 +58,7 @@ public record QueryParameters(
     public QueryParameters {
         actors = Set.copyOf(actors);
         excludedActors = Set.copyOf(excludedActors);
+        worlds = Set.copyOf(worlds);
         actions = Set.copyOf(actions);
         includedTypes = Set.copyOf(includedTypes);
         excludedTypes = Set.copyOf(excludedTypes);

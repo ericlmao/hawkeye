@@ -187,7 +187,7 @@ The root command is `/hawkeye`, with the alias `/he`. You can change every alias
 | `/he restore <parameters>` (`rs`) | `hawkeye.rollback` | Redoes rolled-back changes |
 | `/he apply`, `/he cancel` | `hawkeye.rollback` | Applies or cancels your preview |
 | `/he undo` | `hawkeye.rollback` | Reverts your last rollback or restore |
-| `/he purge t:<age> [r:#world]` | `hawkeye.purge` | Deletes data older than the age |
+| `/he purge t:<age> [r:#world] [w:<worlds>]` | `hawkeye.purge` | Deletes data older than the age |
 | `/he import coreprotect [source]` | `hawkeye.import` | Imports a CoreProtect database |
 | `/he import status`, `/he import cancel` | `hawkeye.import` | Shows or stops the running import |
 | `/he status` | `hawkeye.admin` | Shows queue, writer and database health |
@@ -214,6 +214,7 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 | `u:` | Players, or sources with `#` | `u:Alex,Steve`, `u:#tnt` |
 | `t:` | How far back, or between two ages | `t:2h`, `t:3d12h`, `t:1h-2d` |
 | `r:` | Radius around you, a world, or everywhere | `r:10`, `r:10x5`, `r:#world_nether`, `r:#global` |
+| `w:` | Only these worlds | `w:world_nether`, `w:world,world_the_end` |
 | `a:` | Actions | `block`, `-block`, `+container`, `kill`, `chat`, `command`, `session`, `snapshot` |
 | `i:` | Only these blocks, items or entities | `i:diamond_ore,chest` |
 | `e:` | Except these types or players | `e:stone,Steve` |

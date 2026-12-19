@@ -68,4 +68,7 @@ public final class LookupDialogMessages {
 
     @Comment("Button that runs the lookup with the form's fields.")
     private String search = "<#7dd3fc>Search";
+
+    @Comment("Label of the worlds field.")
+    private String worlds = "<gray>Worlds (w:)";
 }

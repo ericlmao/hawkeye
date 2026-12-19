@@ -28,6 +28,7 @@ import org.jetbrains.annotations.NotNull;
  *   u:Alex,#tnt       who (players by name, sources with #)
  *   t:2h | t:1h-3d    how far back, or between two ages
  *   r:10 | r:10x5 | r:#world_nether | r:all (or r:#global)
+ *   w:world,world_nether   only these worlds
  *   a:-block,+container
  *   i:diamond_ore     only these blocks, items or entities
  *   e:stone,Steve     except these types or actors
@@ -37,7 +38,7 @@ import org.jetbrains.annotations.NotNull;
  *   #preview #count
  * </pre>
  * Prefixes are case-insensitive and have long forms ({@code user:}, {@code time:}, {@code radius:},
- * {@code action:}, {@code include:}, {@code exclude:}, {@code server:}). Double quotes keep spaces and
+ * {@code action:}, {@code include:}, {@code exclude:}, {@code server:}, {@code world:}). Double quotes keep spaces and
  * commas inside one {@code name:} or {@code lore:} value ({@code name:"king's blade"}); outside quotes a
  * comma separates values, any of which may match.
  */
@@ -86,6 +87,7 @@ public final class QuerySyntax {
         private final Set<QueryFlag> flags = EnumSet.noneOf(QueryFlag.class);
         private final Set<String> names = new HashSet<>();
         private final Set<String> lore = new HashSet<>();
+        private final Set<String> worlds = new HashSet<>();
         private QueryParameters.TimeSpec time = new QueryParameters.TimeSpec.Any();
         private QueryParameters.RadiusSpec radius = new QueryParameters.RadiusSpec.Unspecified();
         private QueryParameters.ServerSpec servers = new QueryParameters.ServerSpec.Local();
@@ -119,6 +121,7 @@ public final class QuerySyntax {
                 case SERVER -> servers(values);
                 case NAME -> texts(value, names);
                 case LORE -> texts(value, lore);
+                case WORLD -> worlds(values);
             };
         }
 
@@ -220,6 +223,18 @@ public final class QuerySyntax {
             return Optional.empty();
         }
 
+        /** World names keep their case, as {@code r:#world} does; a leading {@code #} is CoreProtect's habit. */
+        private @NotNull Optional<QueryError> worlds(@NotNull List<String> values) {
+            for (String value : values) {
+                String world = value.startsWith("#") ? value.substring(1) : value;
+                if (world.isEmpty()) {
+                    return error(QueryError.Kind.EMPTY_VALUE, value);
+                }
+                worlds.add(world);
+            }
+            return Optional.empty();
+        }
+
         private @NotNull Optional<QueryError> servers(@NotNull List<String> values) {
             if (values.stream().anyMatch(value -> value.equalsIgnoreCase("#network")
                     || value.equalsIgnoreCase("#all"))) {
@@ -239,8 +254,8 @@ public final class QuerySyntax {
         }
 
         private @NotNull QueryParameters build() {
-            return new QueryParameters(actors, excludedActors, time, radius, actions, includedTypes, excludedTypes,
-                    servers, flags, new ItemSearch(names, lore));
+            return new QueryParameters(actors, excludedActors, time, radius, worlds, actions, includedTypes,
+                    excludedTypes, servers, flags, new ItemSearch(names, lore));
         }
     }
 
