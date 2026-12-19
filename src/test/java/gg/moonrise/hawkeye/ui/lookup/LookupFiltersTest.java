@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Test;
 
 public class LookupFiltersTest {
 
-    private static final LookupFilters FILLED = new LookupFilters("Alex,Steve", "1h-3d", "10x5", "-block,kill",
-            "stone,dirt", "#tnt", "survival", true);
+    private static final LookupFilters FILLED = new LookupFilters("Alex,Steve", "1h-3d", "10x5", "world,nether",
+            "-block,kill", "stone,dirt", "#tnt", "survival", true, "", "");
 
     @Test
     public void listFieldsAreJoinedByCommasAndTimeAndRadiusLoseTheirSpaces() {
@@ -44,10 +44,10 @@ public class LookupFiltersTest {
 
         DialogAnswers answers = new DialogAnswers(Map.of(LookupFilters.PLAYERS, "alex steve",
                 LookupFilters.TIME, "1h", LookupFilters.RADIUS, "5", LookupFilters.ACTIONS, "kill",
-                LookupFilters.INCLUDE, "zombie", LookupFilters.EXCLUDE, "#fire", LookupFilters.SERVERS, "#network"),
-                Map.of(LookupFilters.COUNT, true));
-        assertEquals(new LookupFilters("alex,steve", "1h", "5", "kill", "zombie", "#fire", "#network", true),
-                LookupFilters.of(answers));
+                LookupFilters.INCLUDE, "zombie", LookupFilters.EXCLUDE, "#fire", LookupFilters.SERVERS, "#network",
+                LookupFilters.WORLDS, " world  nether"), Map.of(LookupFilters.COUNT, true));
+        assertEquals(new LookupFilters("alex,steve", "1h", "5", "world,nether", "kill", "zombie", "#fire", "#network",
+                true, "", ""), LookupFilters.of(answers));
         assertEquals(LookupFilters.NONE, LookupFilters.of(new DialogAnswers(Map.of(), Map.of())));
     }
 
@@ -63,7 +63,7 @@ public class LookupFiltersTest {
         assertEquals(FILLED, LookupFilters.of(FILLED.parameters()));
         assertEquals(LookupFilters.NONE, LookupFilters.of(LookupFilters.NONE.parameters()));
 
-        assertEquals("u:Alex,Steve t:1h-3d r:10x5 a:-block,kill i:stone,dirt e:#tnt s:survival #count",
+        assertEquals("u:Alex,Steve t:1h-3d r:10x5 w:world,nether a:-block,kill i:stone,dirt e:#tnt s:survival #count",
                 FILLED.parameters());
 
         assertEquals("t:3d", new LookupFilters("", "3d", " ", "", "", "", "", false).parameters());
@@ -77,9 +77,9 @@ public class LookupFiltersTest {
         assertEquals("\"King's Blade\",excalibur,frost", typed.name());
         assertEquals("soulbound", typed.lore());
         assertEquals(typed, LookupFilters.of(typed.parameters()));
-        LookupFilters form = new LookupFilters("", "", "", "", "", "", "", false, " King's Blade ", "a \"b\" c");
+        LookupFilters form = new LookupFilters("", "", "", "", "", "", "", "", false, " King's Blade ", "a \"b\" c");
         assertEquals("name:\"King's Blade\" lore:\"a b c\"", form.parameters());
-        LookupFilters sneaky = new LookupFilters("", "", "", "", "", "", "", false, "x\" u:steve", "");
+        LookupFilters sneaky = new LookupFilters("", "", "", "", "", "", "", "", false, "x\" u:steve", "");
         assertEquals("name:\"x u:steve\"", sneaky.parameters(), "an unbalanced quote cannot open a second token");
     }
 }

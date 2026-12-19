@@ -33,7 +33,7 @@ import org.incendo.cloud.annotations.Permission;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * {@code /hawkeye purge t:<age> [r:#<world>]}: deletes events older than the age from the home
+ * {@code /hawkeye purge t:<age> [r:#<world>] [w:<worlds>]}: deletes events older than the age from the home
  * database, optionally only in some of this server's worlds. Players may only purge data older than
  * {@code purge.player-minimum-days}; the console has no limit.
  */
@@ -76,7 +76,10 @@ public final class PurgeCommand implements PaperCommand {
                 });
     }
 
-    /** The purge the parameters ask for: one age, optionally one world, nothing else. */
+    /**
+     * The purge the parameters ask for: one age, optionally worlds ({@code r:#world} or {@code w:}), nothing
+     * else.
+     */
     private static @NotNull Optional<PurgeRequest> request(@NotNull QueryParameters given, boolean player) {
         if (!(given.time() instanceof QueryParameters.TimeSpec.Within within)
                 || !(given.servers() instanceof QueryParameters.ServerSpec.Local)
@@ -86,9 +89,10 @@ public final class PurgeCommand implements PaperCommand {
             return Optional.empty();
         }
         Optional<Set<String>> worlds = switch (given.radius()) {
+            // QueryBuilder already refused r:#world outside w:, so the world is the intersection.
             case QueryParameters.RadiusSpec.World world -> Optional.of(Set.of(world.world()));
-            case QueryParameters.RadiusSpec.Global global -> Optional.of(Set.of());
-            case QueryParameters.RadiusSpec.Unspecified unspecified -> Optional.of(Set.of());
+            case QueryParameters.RadiusSpec.Global global -> Optional.of(given.worlds());
+            case QueryParameters.RadiusSpec.Unspecified unspecified -> Optional.of(given.worlds());
             case QueryParameters.RadiusSpec.Blocks blocks -> Optional.empty();
         };
         return worlds.map(names -> new PurgeRequest(Duration.ofMillis(within.millis()), names, player));

@@ -25,6 +25,10 @@ update them in the same change when you learn something durable or an entry stop
   an area of every world waits for `/hawkeye confirm` (`RollbackConfirmations`, one per issuer, dropped by the
   issuer's next rollback or restore, gone after `rollback.confirm-seconds`). `r:all`, a world, `u:` and
   `#preview` run at once, so scripts that name their area are never asked.
+- Worlds are filtered with their own list parameter `w:` (2026-12-19), not by stretching `r:#world`: `w:` narrows
+  whatever area `r:` gives (alone: those whole worlds), and an `r:` area outside every listed world is refused
+  (`AREA_OUTSIDE_WORLDS`) instead of silently matching nothing. One world builds `Area.World`, several
+  `Area.Worlds`, so a single-world job stays readable by older servers.
 
 ## Hawkeye facts (verified 2026-11-16)
 

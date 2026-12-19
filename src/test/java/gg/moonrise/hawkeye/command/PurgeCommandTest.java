@@ -23,8 +23,8 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 public class PurgeCommandTest {
 
-    private static final String UNSUPPORTED = "Purge takes one age, e.g. t:30d, and optionally r:#<world>; nothing "
-            + "else.";
+    private static final String UNSUPPORTED = "Purge takes one age, e.g. t:30d, and optionally r:#<world> or "
+            + "w:<worlds>; nothing else.";
 
     private ServerMock server;
     private TestHawkeyePlugin plugin;
@@ -60,6 +60,10 @@ public class PurgeCommandTest {
 
         commands.run(console, "hawkeye purge t:30d r:#nether");
         RollbackTestSupport.tickUntilReply(server, console, "Purge done: 2 event(s)");
+        assertEquals(5, PurgeEvents.count(new Area.Everywhere()));
+        PurgeEvents.write(Duration.ofDays(40), "nether", 1);
+        commands.run(console, "hawkeye purge t:30d w:nether");
+        RollbackTestSupport.tickUntilReply(server, console, "Purge done: 1 event(s)");
         assertEquals(5, PurgeEvents.count(new Area.Everywhere()));
 
         commands.run(console, "hawkeye purge t:30d");

@@ -23,6 +23,7 @@ import org.jetbrains.annotations.NotNull;
  * @param players {@code u:} values, comma separated
  * @param time    the {@code t:} value
  * @param radius  the {@code r:} value
+ * @param worlds  {@code w:} values, comma separated
  * @param actions {@code a:} values, comma separated
  * @param include {@code i:} values, comma separated
  * @param exclude {@code e:} values, comma separated
@@ -32,8 +33,8 @@ import org.jetbrains.annotations.NotNull;
  * @param lore    the {@code lore:} value as written
  */
 public record LookupFilters(@NotNull String players, @NotNull String time, @NotNull String radius,
-        @NotNull String actions, @NotNull String include, @NotNull String exclude, @NotNull String servers,
-        boolean count, @NotNull String name, @NotNull String lore) {
+        @NotNull String worlds, @NotNull String actions, @NotNull String include, @NotNull String exclude,
+        @NotNull String servers, boolean count, @NotNull String name, @NotNull String lore) {
 
     /** The dialog field key of {@link #players()}. */
     public static final String PLAYERS = "players";
@@ -41,6 +42,8 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
     public static final String TIME = "time";
     /** The dialog field key of {@link #radius()}. */
     public static final String RADIUS = "radius";
+    /** The dialog field key of {@link #worlds()}. */
+    public static final String WORLDS = "worlds";
     /** The dialog field key of {@link #actions()}. */
     public static final String ACTIONS = "actions";
     /** The dialog field key of {@link #include()}. */
@@ -69,6 +72,7 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         players = list(players);
         time = compact(time);
         radius = compact(radius);
+        worlds = list(worlds);
         actions = list(actions);
         include = list(include);
         exclude = list(exclude);
@@ -78,7 +82,7 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
     }
 
     /**
-     * Fields without an item search.
+     * Fields without a world filter or an item search.
      *
      * @param players {@code u:} values
      * @param time    the {@code t:} value
@@ -92,11 +96,11 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
     public LookupFilters(@NotNull String players, @NotNull String time, @NotNull String radius,
             @NotNull String actions, @NotNull String include, @NotNull String exclude, @NotNull String servers,
             boolean count) {
-        this(players, time, radius, actions, include, exclude, servers, count, "", "");
+        this(players, time, radius, "", actions, include, exclude, servers, count, "", "");
     }
 
     /**
-     * The fields of a typed parameter list. Repeated {@code u:}, {@code a:}, {@code i:}, {@code e:},
+     * The fields of a typed parameter list. Repeated {@code u:}, {@code w:}, {@code a:}, {@code i:}, {@code e:},
      * {@code name:} and {@code lore:} add up;
      * for {@code t:}, {@code r:} and {@code s:} the last one counts, as in the query syntax. Flags other than
      * {@code #count} and tokens that are no parameter are left out.
@@ -120,8 +124,8 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
      */
     public static @NotNull LookupFilters of(@NotNull DialogAnswers answers) {
         return new LookupFilters(answers.text(PLAYERS), answers.text(TIME), answers.text(RADIUS),
-                answers.text(ACTIONS), answers.text(INCLUDE), answers.text(EXCLUDE), answers.text(SERVERS),
-                answers.toggle(COUNT), answers.text(NAME), answers.text(LORE));
+                answers.text(WORLDS), answers.text(ACTIONS), answers.text(INCLUDE), answers.text(EXCLUDE),
+                answers.text(SERVERS), answers.toggle(COUNT), answers.text(NAME), answers.text(LORE));
     }
 
     /**
@@ -135,6 +139,7 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         add(tokens, QueryPrefix.USER, players);
         add(tokens, QueryPrefix.TIME, time);
         add(tokens, QueryPrefix.RADIUS, radius);
+        add(tokens, QueryPrefix.WORLD, worlds);
         add(tokens, QueryPrefix.ACTION, actions);
         add(tokens, QueryPrefix.INCLUDE, include);
         add(tokens, QueryPrefix.EXCLUDE, exclude);
@@ -194,6 +199,7 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         private String players = "";
         private String time = "";
         private String radius = "";
+        private String worlds = "";
         private String actions = "";
         private String include = "";
         private String exclude = "";
@@ -227,6 +233,7 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
                 case SERVER -> servers = value;
                 case NAME -> name = join(name, value);
                 case LORE -> lore = join(lore, value);
+                case WORLD -> worlds = join(worlds, value);
             }
         }
 
@@ -235,7 +242,8 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         }
 
         private @NotNull LookupFilters build() {
-            return new LookupFilters(players, time, radius, actions, include, exclude, servers, count, name, lore);
+            return new LookupFilters(players, time, radius, worlds, actions, include, exclude, servers, count, name,
+                    lore);
         }
     }
 }
