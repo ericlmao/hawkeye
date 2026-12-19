@@ -212,6 +212,13 @@ update them in the same change when you learn something durable or an entry stop
   `pg_ctl`) and MariaDB from `ch.vorburger.mariaDB4j:mariaDB4j-db-linux64` (`scripts/mariadb-install-db`
   and `bin/mariadbd`), unpacked under `~/.cache` and started on local ports. Verified 2026-11-16 on
   MariaDB 11.4.5 and PostgreSQL 18.6.
+- Player-side real-server check (2026-12-19): `scripts/smoke/give-player.js` joins a mineflayer bot (npm
+  `mineflayer` 4, installed in a scratch folder; it speaks 1.21.1 to 26.1, not 26.3) to an offline-mode Paper
+  server and plays `/hawkeye give` through: it passed on Paper 1.21.1 (drop, lookup, the button's `run_command`,
+  the sword back with `custom_name` and `sharpness` 5, refusals for an unknown id, the console and a player
+  without `hawkeye.give`). The bot logs a `PartialReadError` while it reads registries; that is the client's.
+  On 26.3 only the console side ran (`hawkeye give 5` answers "Only players can do that."). Server folder
+  `~/.cache/hawkeye-ref/give-e2e` (may be cleared).
 - `scripts/smoke/run.py <server-dir> <scenario> [java]` boots a real Paper server from the console, runs a
   scenario (`command => expected output`) and fails on a missing reply or a Hawkeye error in the log. The next
   command follows after 3 s, or once the expected text has come, for which it waits up to 60 s (a rollback, a
