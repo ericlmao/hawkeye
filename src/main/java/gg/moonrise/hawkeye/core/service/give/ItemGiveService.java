@@ -25,12 +25,16 @@ import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Gives a player the item an event moved ({@code /hawkeye give}): the stack a drop, pickup or container
  * transaction recorded, built again from the event's material, amount and item data. The event is read by
- * its id on the query pool, on whichever server recorded it; the item is built and handed over on the
- * player's own thread.
+ * its id on the query pool; the item is built and handed over on the player's own thread.
+ *
+ * <p>An id is unique in its shard only (the node id is a server's registration number there), so an event of
+ * another server is addressed by id and server name: the read then covers that server's shard and world scope
+ * instead of this server's, and only an event that server recorded is given.
  */
 @Slf4j
 @SpringComponent
@@ -49,30 +53,34 @@ public final class ItemGiveService {
     /**
      * Gives a player the item of an event.
      *
-     * @param player who gets it
-     * @param id     the event's id
+     * @param player  who gets it
+     * @param id      the event's id
+     * @param server  the name of the server that recorded the event, or {@code null} for whichever server's
+     *                event this server's own world scope holds under that id
+     * @param network whether the player may read other servers ({@code hawkeye.network}); without it only
+     *                this server's world scope is read, which also holds its imported history
      * @return the outcome; never completed when the player leaves before the item is handed over
      */
-    public @NotNull CompletableFuture<GiveResult> give(@NotNull Player player, long id) {
+    public @NotNull CompletableFuture<GiveResult> give(@NotNull Player player, long id, @Nullable String server,
+            boolean network) {
         if (id <= 0 || id == Long.MAX_VALUE) {
             return CompletableFuture.completedFuture(new GiveResult.NoItem());
         }
+        ServerScope scope = server != null && network ? new ServerScope.Named(Set.of(server))
+                : new ServerScope.Local();
         CompletableFuture<GiveResult> result = new CompletableFuture<>();
         // The newest event below id + 1 is the event itself, when it exists.
-        lookupService.page(at(id), id + 1, 1).whenComplete((outcome, error) -> {
+        lookupService.page(at(id, scope), id + 1, 1).whenComplete((outcome, error) -> {
             if (error != null) {
                 log.error("Could not read event {} to give its item", id, error);
-                result.complete(new GiveResult.Unavailable(new LookupOutcome.Failed(
-                        Objects.requireNonNullElse(error.getMessage(), error.getClass().getSimpleName()))));
+                result.complete(failed(reason(error)));
                 return;
             }
             switch (outcome) {
                 case LookupOutcome.Page page -> page.events().stream()
-                        .filter(event -> event.id() == id && event.hasItem())
+                        .filter(event -> event.id() == id && (server == null || event.server().equals(server)))
                         .findFirst()
-                        .ifPresentOrElse(
-                                event -> threads.runFor(player, () -> result.complete(hand(player, event))),
-                                () -> result.complete(new GiveResult.NoItem()));
+                        .ifPresentOrElse(event -> hand(player, event, result), () -> result.complete(missing(page)));
                 case LookupOutcome.Count count -> result.complete(new GiveResult.NoItem());
                 case LookupOutcome.Problem problem -> result.complete(new GiveResult.Unavailable(problem));
             }
@@ -80,11 +88,42 @@ public final class ItemGiveService {
         return result;
     }
 
-    /** Every server's events in the millisecond the id was made in. */
-    private static @NotNull LookupQuery at(long id) {
+    /** The scope's events in the millisecond the id was made in. */
+    private static @NotNull LookupQuery at(long id, @NotNull ServerScope scope) {
         long millis = EventIds.epochMillis(id);
-        return new LookupQuery(new ServerScope.Network(), new Area.Everywhere(), new TimeWindow(millis, millis),
-                Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
+        return new LookupQuery(scope, new Area.Everywhere(), new TimeWindow(millis, millis), Set.of(), Set.of(),
+                Set.of(), Set.of(), Set.of(), RollbackState.ANY);
+    }
+
+    /** No event matched: there is none, unless a shard that may hold it could not be read. */
+    private static @NotNull GiveResult missing(@NotNull LookupOutcome.Page page) {
+        return page.warnings().stream().findFirst()
+                .map(warning -> failed(warning.shard() + ": " + warning.reason()))
+                .orElseGet(GiveResult.NoItem::new);
+    }
+
+    /** Hands the event's item over on the player's thread and completes the result there. */
+    private void hand(@NotNull Player player, @NotNull StoredEvent event, @NotNull CompletableFuture<GiveResult> result) {
+        if (!event.hasItem()) {
+            result.complete(new GiveResult.NoItem());
+            return;
+        }
+        threads.runFor(player, () -> {
+            try {
+                result.complete(hand(player, event));
+            } catch (RuntimeException e) {
+                log.error("Could not give {} the item of event {}", player.getName(), event.id(), e);
+                result.complete(failed(reason(e)));
+            }
+        });
+    }
+
+    private static @NotNull GiveResult failed(@NotNull String reason) {
+        return new GiveResult.Unavailable(new LookupOutcome.Failed(reason));
+    }
+
+    private static @NotNull String reason(@NotNull Throwable error) {
+        return Objects.requireNonNullElse(error.getMessage(), error.getClass().getSimpleName());
     }
 
     /** Builds the event's stacks and hands them over; on the player's thread. */

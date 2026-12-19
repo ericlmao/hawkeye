@@ -100,8 +100,8 @@ async function main() {
     check('lookup lists the dropped fences with a give button', !!fence && fence.text.includes('3x spruce_fence [give]'), fence && fence.text);
     const swordGive = clicks(sword.json).find(c => c && c.startsWith('/hawkeye give '));
     const fenceGive = clicks(fence.json).find(c => c && c.startsWith('/hawkeye give '));
-    check('the sword button is a run_command click', /^\/hawkeye give \d+$/.test(swordGive || ''), swordGive);
-    check('the fence button is a run_command click', /^\/hawkeye give \d+$/.test(fenceGive || ''), fenceGive);
+    check('the sword button is a run_command click', /^\/hawkeye give \d+ \S+$/.test(swordGive || ''), swordGive);
+    check('the fence button is a run_command click', /^\/hawkeye give \d+ \S+$/.test(fenceGive || ''), fenceGive);
     check('each line gives its own event', swordGive !== fenceGive);
 
     // 3. Clicking (running the click's command) gives the items back, components included.

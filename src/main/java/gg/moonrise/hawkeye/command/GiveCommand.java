@@ -13,7 +13,6 @@ import gg.moonrise.hawkeye.ui.lookup.LookupReplies;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import org.bukkit.command.CommandSender;
@@ -23,13 +22,14 @@ import org.incendo.cloud.annotations.Command;
 import org.incendo.cloud.annotations.CommandDescription;
 import org.incendo.cloud.annotations.Permission;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
- * {@code /hawkeye give <event>}: gives the player the item an event moved (what was dropped, picked up or
- * put into a container), so staff can hand back what a lookup shows. The give button on a result line runs
- * it with the line's event id.
+ * {@code /hawkeye give <event> [server]}: gives the player the item an event moved (what was dropped, picked
+ * up or put into a container), so staff can hand back what a lookup shows. The give button on a result line
+ * runs it with the line's event id and the server that recorded it; another server's event needs
+ * {@code hawkeye.network} as well, like every other read of another server.
  */
-@Slf4j
 @SpringComponent
 @RequiredArgsConstructor
 public final class GiveCommand implements PaperCommand {
@@ -39,22 +39,18 @@ public final class GiveCommand implements PaperCommand {
     private final @NotNull LookupReplies replies;
     private final @NotNull ServerThreads threads;
 
-    @Command(Permissions.ROOT + " give <event>")
+    @Command(Permissions.ROOT + " give <event> [server]")
     @CommandDescription("Gives you the item of a lookup result")
     @Permission(Permissions.GIVE)
-    public void give(@NotNull CommandSourceStack source, @Argument("event") long event) {
+    public void give(@NotNull CommandSourceStack source, @Argument("event") long event,
+            @Argument("server") @Nullable String server) {
         CommandSender sender = source.getSender();
         if (!(sender instanceof Player player)) {
             Message.of(configProvider.messages().getGeneral().getPlayersOnly()).send(sender);
             return;
         }
-        giveService.give(player, event).whenComplete((result, error) -> {
-            if (error != null) {
-                log.error("Could not give {} the item of event {}", player.getName(), event, error);
-                return;
-            }
-            threads.runFor(player, () -> player.sendMessage(reply(player, result)));
-        });
+        giveService.give(player, event, server, player.hasPermission(Permissions.NETWORK))
+                .thenAccept(result -> threads.runFor(player, () -> player.sendMessage(reply(player, result))));
     }
 
     private @NotNull Component reply(@NotNull Player player, @NotNull GiveResult result) {

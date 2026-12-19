@@ -148,7 +148,7 @@ public class EventLinesTest {
 
         Component dropped = giving.action(drop);
         assertEquals("dropped 1x spruce_fence [give]", plain(dropped));
-        assertEquals(List.of("/hawkeye give " + drop.id()), commands(dropped));
+        assertEquals(List.of("/hawkeye give " + drop.id() + " survival"), commands(dropped));
         assertEquals(1, commands(giving.action(event(Action.CONTAINER_WITHDRAW, "minecraft:iron_ingot", 2, null)))
                 .size(), "a container transaction moved an item too");
         assertTrue(commands(giving.action(event(Action.BLOCK_BREAK, "minecraft:stone", 0, null))).isEmpty());

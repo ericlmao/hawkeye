@@ -184,7 +184,7 @@ The root command is `/hawkeye`, with the alias `/he`. You can change every alias
 | `/he near [radius]` | `hawkeye.lookup` | Shows what happened around you |
 | `/he page <page>` | `hawkeye.lookup` | Shows another page of the last lookup |
 | `/he tp <world> <x> <y> <z>` | `hawkeye.teleport` | Teleports to a result |
-| `/he give <event>` | `hawkeye.give` | Gives you the item of a result (its `[give]` button runs it) |
+| `/he give <event> [server]` | `hawkeye.give` | Gives you the item of a result (its `[give]` button runs it) |
 | `/he rollback <parameters>` (`rb`) | `hawkeye.rollback` | Undoes changes |
 | `/he restore <parameters>` (`rs`) | `hawkeye.rollback` | Redoes rolled-back changes |
 | `/he apply`, `/he cancel` | `hawkeye.rollback` | Applies or cancels your preview |

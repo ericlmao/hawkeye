@@ -96,7 +96,11 @@ public class GiveCommandTest {
         assertEquals(List.of("That item cannot be created on this server."), AwaitReplies.reply(server, alex));
         assertTrue(alex.getInventory().isEmpty());
 
-        commands.run(alex, "hawkeye give " + events.get("minecraft:spruce_fence").id());
+        StoredEvent fences = events.get("minecraft:spruce_fence");
+        commands.run(alex, "hawkeye give " + fences.id() + " elsewhere");
+        assertEquals(List.of("There is no item to give for that event."), AwaitReplies.reply(server, alex),
+                "an id is one server's: another server's event with it is another event");
+        commands.run(alex, "hawkeye give " + fences.id() + " " + fences.server());
         assertEquals(List.of("Gave you 3x spruce_fence."), AwaitReplies.reply(server, alex));
         assertEquals(new ItemStack(Material.SPRUCE_FENCE, 3), alex.getInventory().getItem(0));
 
@@ -127,6 +131,11 @@ public class GiveCommandTest {
         TestPlugins.drain(steve);
         commands.run(steve, "hawkeye lookup a:drop");
         assertFalse(AwaitReplies.reply(server, steve).toString().contains("[give]"), "a player without hawkeye.give");
+
+        // Without hawkeye.network the button's server is only checked: this server's own events still come.
+        steve.addAttachment(plugin, Permissions.GIVE, true);
+        commands.run(steve, "hawkeye give " + fences.id() + " " + fences.server());
+        assertEquals(List.of("Gave you 3x spruce_fence."), AwaitReplies.reply(server, steve));
     }
 
     /** Every recorded event by its subject. */

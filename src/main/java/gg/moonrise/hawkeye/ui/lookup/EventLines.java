@@ -129,14 +129,14 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
 
     /**
      * {@code <target>} followed by the give button ({@code lookup.item-give}, which runs {@code /hawkeye give}
-     * with the event's id) when the viewer may give themselves items and the event moved one.
+     * with the event's id and server) when the viewer may give themselves items and the event moved one.
      */
     private @NotNull Component withGive(@NotNull Component target, @NotNull StoredEvent event) {
         if (!give || !event.hasItem() || lookup.getItemGive().isBlank()) {
             return target;
         }
         return Component.textOfChildren(target, Component.space(), Message.of(lookup.getItemGive()).asComponent(
-                literal("id", Long.toString(event.id()))));
+                literal("id", Long.toString(event.id())), literal("server", event.server())));
     }
 
     /**

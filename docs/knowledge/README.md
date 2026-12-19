@@ -217,7 +217,8 @@ update them in the same change when you learn something durable or an entry stop
   server and plays `/hawkeye give` through: it passed on Paper 1.21.1 (drop, lookup, the button's `run_command`,
   the sword back with `custom_name` and `sharpness` 5, refusals for an unknown id, the console and a player
   without `hawkeye.give`). The bot logs a `PartialReadError` while it reads registries; that is the client's.
-  On 26.3 only the console side ran (`hawkeye give 5` answers "Only players can do that."). Server folder
+  The button and the command carry the event's server because an event id is unique in its shard only (two
+  shards both have a node 1). On 26.3 only the console side ran (`hawkeye give 5` answers "Only players can do that."). Server folder
   `~/.cache/hawkeye-ref/give-e2e` (may be cleared).
 - `scripts/smoke/run.py <server-dir> <scenario> [java]` boots a real Paper server from the console, runs a
   scenario (`command => expected output`) and fails on a missing reply or a Hawkeye error in the log. The next
@@ -301,7 +302,7 @@ update them in the same change when you learn something durable or an entry stop
   (`chest`, `hopper`, `dropper`, `typed(holder, type)`, `chest(holder, title)`) instead. A view's title is the
   inventory's `getTitle()` (its custom title, else the type's default title), and `InventoryView#title()` is
   Paper's default (the legacy title deserialized).
-- MockBukkit 4.120 `InventoryMock#addItem` fills every slot of a player inventory, armour and off hand included
+- MockBukkit 4.122 `InventoryMock#addItem` fills every slot of a player inventory, armour and off hand included
   (a server's `addItem` uses the 36 storage slots), so `GiveCommandTest` fills all 41 slots but two before it
   checks what `/hawkeye give` drops.
 - `Recorded.events()` in listener tests includes the JOIN and the (empty) SNAPSHOT_JOIN that

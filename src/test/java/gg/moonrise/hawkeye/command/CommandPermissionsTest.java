@@ -44,7 +44,7 @@ public class CommandPermissionsTest {
             entry("hawkeye near [radius]", new Row("hawkeye near 3", Permissions.LOOKUP)),
             entry("hawkeye page <page>", new Row("hawkeye page 2", Permissions.LOOKUP)),
             entry("hawkeye tp <world> <x> <y> <z>", new Row("hawkeye tp nowhere 0 64 0", Permissions.TELEPORT)),
-            entry("hawkeye give <event>", new Row("hawkeye give 1", Permissions.GIVE)),
+            entry("hawkeye give <event> [server]", new Row("hawkeye give 1", Permissions.GIVE)),
             entry("hawkeye rollback [parameters]", new Row("hawkeye rollback t:1h r:5", Permissions.ROLLBACK)),
             entry("hawkeye restore [parameters]", new Row("hawkeye restore t:1h r:5", Permissions.ROLLBACK)),
             entry("hawkeye confirm", new Row("hawkeye confirm", Permissions.ROLLBACK)),

@@ -179,7 +179,7 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he near [radius]` | `hawkeye.lookup` | What happened around you |
 | `/he page <page>` | `hawkeye.lookup` | Another page of the last lookup or inspection |
 | `/he tp <world> <x> <y> <z>` | `hawkeye.teleport` | Teleports to a result (click a location to run it) |
-| `/he give <event>` | `hawkeye.give` | Gives you the item of a result (click its `[give]` button to run it) |
+| `/he give <event> [server]` | `hawkeye.give` | Gives you the item of a result (click its `[give]` button to run it) |
 | `/he rollback <parameters>` (`rb`) | `hawkeye.rollback` | Undoes changes; add `#preview` to see them first |
 | `/he restore <parameters>` (`rs`) | `hawkeye.rollback` | Redoes rolled-back changes |
 | `/he confirm` | `hawkeye.rollback` | Runs a rollback or restore that asked you to confirm it |
@@ -260,10 +260,10 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
   large results the first page shows totals like `160+`; page on, or use `#count`, for the exact number.
 - Hover an item in the results to see its name and enchantments, and click a written book to read it.
 - Players with `hawkeye.give` get a `[give]` button after every item a result moved (dropped, picked up, crafted,
-  thrown, broken, traded, put into or taken out of a container). Clicking it runs `/he give <event>` and gives
-  them that stack again, with its name, enchantments and every other component: up to a full inventory, and what
-  does not fit drops at their feet. The event may be any server's. `messages.yml` `lookup.item-give` is the
-  button (empty for none).
+  thrown, broken, traded, put into or taken out of a container). Clicking it runs `/he give <event> <server>` and
+  gives them that stack again, with its name, enchantments and every other component: up to a full inventory,
+  and what does not fit drops at their feet. An event another server recorded also needs `hawkeye.network`.
+  `messages.yml` `lookup.item-give` is the button (empty for none).
 - `name:` and `lore:` match any part of the text, ignoring case, colours, gradients and `§` codes, in the item
   of an item or container event, a broken container's contents, a player inventory snapshot and the items inside
   shulker boxes, bundles and crossbows. Quote a text with spaces or commas; `name:a,b` finds either. With both,
