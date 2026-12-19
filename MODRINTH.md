@@ -89,7 +89,8 @@ who took and added what, and place a block to see what happened at that spot. No
 while you inspect.
 
 Search the whole history with `/he lookup u:Alex t:2h r:10 a:-block`. Click a location in the results to
-teleport there. Hover an item to see its name and enchantments, and click a written book to read it. New
+teleport there. Hover an item to see its name and enchantments, click a written book to read it, and click
+`[give]` after an item (permission `hawkeye.give`) to get that item again. New
 events never shift the pages you're reading, and `#count` gives the exact number of matches.
 
 ### ➥ Rollbacks you can trust
@@ -183,6 +184,7 @@ The root command is `/hawkeye`, with the alias `/he`. You can change every alias
 | `/he near [radius]` | `hawkeye.lookup` | Shows what happened around you |
 | `/he page <page>` | `hawkeye.lookup` | Shows another page of the last lookup |
 | `/he tp <world> <x> <y> <z>` | `hawkeye.teleport` | Teleports to a result |
+| `/he give <event> [server]` | `hawkeye.give` | Gives you the item of a result (its `[give]` button runs it) |
 | `/he rollback <parameters>` (`rb`) | `hawkeye.rollback` | Undoes changes |
 | `/he restore <parameters>` (`rs`) | `hawkeye.rollback` | Redoes rolled-back changes |
 | `/he apply`, `/he cancel` | `hawkeye.rollback` | Applies or cancels your preview |

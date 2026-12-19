@@ -90,6 +90,12 @@ public final class LookupMessages {
     @Comment("Last line of the hover of a book with pages: clicking <target> opens the book.")
     private String itemReadHint = "<#7dd3fc>Click to read";
 
+    @Comment({"The button after <target> on a line that moved an item, for players with hawkeye.give: clicking it",
+            "gives them that item. Leave it empty for no button. Placeholders: <id> (the event), <server> (the",
+            "server that recorded it)."})
+    private String itemGive = "<click:run_command:'/hawkeye give <id> <server>'><hover:show_text:'<gray>Give "
+            + "yourself this item</gray>'><green>[give]</green></hover></click>";
+
     @Comment({"<target> of a player or a named entity (killed, leashed, sheared, ...). Placeholders: <name> (the",
             "player's name or the custom name), <type> (the entity type, e.g. player or zombie). Its hover shows the",
             "full type, then entity-uuid and entity-max-health when the event kept them."})

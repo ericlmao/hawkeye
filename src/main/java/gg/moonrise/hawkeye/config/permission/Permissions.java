@@ -24,6 +24,9 @@ public final class Permissions {
     /** {@code /hawkeye tp}. */
     public static final String TELEPORT = "hawkeye.teleport";
 
+    /** {@code /hawkeye give} and the give button on a result's item. */
+    public static final String GIVE = "hawkeye.give";
+
     /** {@code /hawkeye rollback}, {@code restore}, {@code confirm}, {@code apply}, {@code cancel} and {@code undo}. */
     public static final String ROLLBACK = "hawkeye.rollback";
 
@@ -33,7 +36,7 @@ public final class Permissions {
     /** {@code /hawkeye import coreprotect}, {@code import status} and {@code import cancel}. */
     public static final String IMPORT = "hawkeye.import";
 
-    /** Other servers in parameters ({@code s:}) and {@code /hawkeye network}. */
+    /** Other servers in parameters ({@code s:}) and in {@code /hawkeye give}, and {@code /hawkeye network}. */
     public static final String NETWORK = "hawkeye.network";
 
     /** {@code /hawkeye reload} and {@code /hawkeye status}. */

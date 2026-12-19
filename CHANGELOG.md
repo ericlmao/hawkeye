@@ -8,6 +8,15 @@ second release in a quarter).
 
 ### Added
 
+- Give an item back from a lookup: a result line that moved an item (a drop, pickup, craft, throw, break, trade or
+  container transaction) ends its item with a `[give]` button for players with the new `hawkeye.give` permission
+  (operators by default). Clicking it runs the new `/hawkeye give <event> [server]`, which gives the player that
+  stack again with its name, enchantments and every other component; at most a full inventory, and what does
+  not fit drops at their feet. The button names the server that recorded the event; an event of another server
+  of the network (one outside this server's world scope) also needs `hawkeye.network`, imported history does
+  not. Each give is logged to the console. New `messages.yml`
+  keys `lookup.item-give` (the button; empty for none), `general.gave`, `general.give-no-item` and
+  `general.give-unreadable`.
 - Error and crash files: each of Hawkeye's warnings and errors is shown once in the console, as one line without
   its stack trace that names its file; the stack trace and every repeat are written to
   `plugins/Hawkeye/errors/Error-<year>-<month>-<day>-<hour>-<minute>.txt`. A failure to load or enable (the

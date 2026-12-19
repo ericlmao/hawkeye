@@ -55,7 +55,7 @@ public class LookupDialogLayoutTest {
             messages.getActions(), "survival", NOW, ZoneOffset.UTC, book -> {
                 opened.add(book);
                 return ClickEvent.runCommand("/read");
-            }));
+            }, false));
     private final LookupDialogLayout layout = new LookupDialogLayout(messages.getLookupDialog(), lines);
     private final RecordingActions actions = new RecordingActions();
 

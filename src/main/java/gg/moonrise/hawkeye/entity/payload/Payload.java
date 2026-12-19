@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.entity.payload;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 
@@ -15,6 +16,27 @@ import org.jetbrains.annotations.NotNull;
  * {@code util.codec.PayloadCodec}.
  */
 public sealed interface Payload {
+
+    /**
+     * The NBT of the one item an event moved.
+     *
+     * @return the item's NBT, or empty when it was a plain stack (the material and amount columns describe
+     *         it) or the payload is not one item
+     */
+    default @NotNull Optional<byte[]> itemNbt() {
+        byte[] bytes = switch (this) {
+            case Item item -> item.bytes();
+            case VirtualItem virtual -> virtual.item();
+            case Text text -> new byte[0];
+            case Sign sign -> new byte[0];
+            case Inventory inventory -> new byte[0];
+            case Entity entity -> new byte[0];
+            case EntityRef ref -> new byte[0];
+            case EntityInfo info -> new byte[0];
+            case Snapshot snapshot -> new byte[0];
+        };
+        return bytes.length == 0 ? Optional.empty() : Optional.of(bytes);
+    }
 
     /**
      * A chat message or command line.
