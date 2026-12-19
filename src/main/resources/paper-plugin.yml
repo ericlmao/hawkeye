@@ -16,6 +16,7 @@ permissions:
       hawkeye.inspect: true
       hawkeye.lookup: true
       hawkeye.teleport: true
+      hawkeye.give: true
       hawkeye.rollback: true
       hawkeye.purge: true
       hawkeye.import: true
@@ -34,6 +35,9 @@ permissions:
     default: op
   hawkeye.teleport:
     description: /hawkeye tp (clicking a result location)
+    default: op
+  hawkeye.give:
+    description: /hawkeye give (clicking the give button on a result's item)
     default: op
   hawkeye.rollback:
     description: /hawkeye rollback, restore, confirm, apply, cancel and undo

@@ -24,6 +24,9 @@ public final class Permissions {
     /** {@code /hawkeye tp}. */
     public static final String TELEPORT = "hawkeye.teleport";
 
+    /** {@code /hawkeye give} and the give button on a result's item. */
+    public static final String GIVE = "hawkeye.give";
+
     /** {@code /hawkeye rollback}, {@code restore}, {@code confirm}, {@code apply}, {@code cancel} and {@code undo}. */
     public static final String ROLLBACK = "hawkeye.rollback";
 

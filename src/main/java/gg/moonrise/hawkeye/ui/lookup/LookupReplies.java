@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.ui.lookup;
 
+import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.message.MessagesConfig;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
@@ -16,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -40,7 +42,7 @@ public final class LookupReplies {
     public void page(@NotNull CommandSender sender, @NotNull CompletableFuture<PageResult> result) {
         result.whenComplete((page, error) -> {
             PageResult shown = error == null ? page : new PageResult.Unavailable(failed(error));
-            threads.runFor(sender, () -> send(sender, lines().page(shown)));
+            threads.runFor(sender, () -> send(sender, lines(sender).page(shown)));
         });
     }
 
@@ -53,20 +55,21 @@ public final class LookupReplies {
     public void count(@NotNull CommandSender sender, @NotNull CompletableFuture<LookupOutcome> result) {
         result.whenComplete((count, error) -> {
             LookupOutcome shown = error == null ? count : failed(error);
-            threads.runFor(sender, () -> send(sender, lines().count(shown)));
+            threads.runFor(sender, () -> send(sender, lines(sender).count(shown)));
         });
     }
 
     /**
-     * The renderer for the active messages and the current time.
+     * The renderer for the active messages and the current time. Call it on the viewer's thread.
      *
+     * @param viewer who the lines are for: a player with {@code hawkeye.give} gets the give button on items
      * @return the renderer
      */
-    public @NotNull LookupLines lines() {
+    public @NotNull LookupLines lines(@NotNull CommandSender viewer) {
         MessagesConfig messages = configProvider.messages();
         EventLines events = new EventLines(messages.getLookup(), messages.getActions(),
                 configProvider.get().server().name(), clock.instant(), ZoneId.systemDefault(),
-                EventLines.CALLBACK_BOOKS);
+                EventLines.CALLBACK_BOOKS, viewer instanceof Player && viewer.hasPermission(Permissions.GIVE));
         return new LookupLines(messages, events);
     }
 

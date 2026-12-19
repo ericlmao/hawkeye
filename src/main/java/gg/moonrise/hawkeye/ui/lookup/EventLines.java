@@ -41,7 +41,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Renders one result line per event from {@code messages.yml}: a pure function of the messages, the
  * name of this server (events of other servers get a location that is not clickable), the current
- * time, the server's time zone and how a click opens a book.
+ * time, the server's time zone, how a click opens a book and whether the viewer gets the give button.
  *
  * @param lookup  the {@code lookup} messages
  * @param actions the {@code actions} messages
@@ -49,9 +49,11 @@ import org.jetbrains.annotations.Nullable;
  * @param now     the time ages are measured from
  * @param zone    the zone of {@code <date>}
  * @param books   the click event that opens a book for whoever clicks ({@link #CALLBACK_BOOKS} on a server)
+ * @param give    whether a line that moved an item ends its target with the give button (the viewer is a player
+ *                with {@code hawkeye.give})
  */
 public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages actions, @NotNull String server,
-        @NotNull Instant now, @NotNull ZoneId zone, @NotNull BookOpener books) {
+        @NotNull Instant now, @NotNull ZoneId zone, @NotNull BookOpener books, boolean give) {
 
     /**
      * How long a book in a lookup line stays readable: a page is read within minutes, and a callback that
@@ -103,25 +105,38 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
     }
 
     /**
-     * What happened ({@code <action>}): the action's template with its target, amount, text and
-     * snapshot contents.
+     * What happened ({@code <action>}): the action's template with its target (and the give button after an
+     * item), amount, text and snapshot contents.
      *
      * @param event the event
      * @return the action text
      */
     public @NotNull Component action(@NotNull StoredEvent event) {
         Optional<Payload> payload = payload(event);
+        Component target = payload.flatMap(Payload::itemNbt).flatMap(ItemDetails::of)
+                .filter(details -> !details.isEmpty() && !event.subject().isEmpty())
+                .map(details -> item(event.subject(), details))
+                .orElseGet(() -> event.action().family() == ActionFamily.ENTITY && !event.subject().isEmpty()
+                        ? entity(event.subject(), payload.orElse(null))
+                        : target(event.subject()));
         return Message.of(template(event)).asComponent(
-                Placeholder.component("target", payload.flatMap(EventLines::itemBytes).flatMap(ItemDetails::of)
-                        .filter(details -> !details.isEmpty() && !event.subject().isEmpty())
-                        .map(details -> item(event.subject(), details))
-                        .orElseGet(() -> event.action().family() == ActionFamily.ENTITY && !event.subject().isEmpty()
-                                ? entity(event.subject(), payload.orElse(null))
-                                : target(event.subject()))),
+                Placeholder.component("target", withGive(target, event)),
                 literal("amount", Integer.toString(event.amount())),
                 Placeholder.component("text", payload.flatMap(EventLines::payloadText).orElse(Component.empty())),
                 Placeholder.component("contents", payload.orElse(null) instanceof Payload.Snapshot snapshot
                         ? contents(snapshot, event.amount()) : Component.empty()));
+    }
+
+    /**
+     * {@code <target>} followed by the give button ({@code lookup.item-give}, which runs {@code /hawkeye give}
+     * with the event's id) when the viewer may give themselves items and the event moved one.
+     */
+    private @NotNull Component withGive(@NotNull Component target, @NotNull StoredEvent event) {
+        if (!give || !event.hasItem() || lookup.getItemGive().isBlank()) {
+            return target;
+        }
+        return Component.textOfChildren(target, Component.space(), Message.of(lookup.getItemGive()).asComponent(
+                literal("id", Long.toString(event.id()))));
     }
 
     /**
@@ -303,22 +318,6 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
                     : Optional.of(Component.text(snapshot.detail()));
             case Payload.VirtualItem virtual -> Optional.of(Component.text(virtual.container()));
         };
-    }
-
-    /** The NBT of the item an event moved, or empty when it was a plain stack or the event moved no item. */
-    private static @NotNull Optional<byte[]> itemBytes(@NotNull Payload payload) {
-        byte[] bytes = switch (payload) {
-            case Payload.Item item -> item.bytes();
-            case Payload.VirtualItem virtual -> virtual.item();
-            case Payload.Text text -> new byte[0];
-            case Payload.Sign sign -> new byte[0];
-            case Payload.Inventory inventory -> new byte[0];
-            case Payload.Entity entity -> new byte[0];
-            case Payload.EntityRef ref -> new byte[0];
-            case Payload.EntityInfo info -> new byte[0];
-            case Payload.Snapshot snapshot -> new byte[0];
-        };
-        return bytes.length == 0 ? Optional.empty() : Optional.of(bytes);
     }
 
     /** The event's payload, or empty when it has none or the stored bytes cannot be decoded. */

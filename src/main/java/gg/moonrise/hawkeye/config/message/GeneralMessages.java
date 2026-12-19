@@ -64,4 +64,13 @@ public final class GeneralMessages {
 
     @Comment("Reply to /hawkeye tp for an unknown world. Placeholder: <world>.")
     private String unknownWorld = "<red>There is no world called <world> on this server.";
+
+    @Comment("Reply to /hawkeye give. Placeholders: <amount>, <item>.")
+    private String gave = "<gray>Gave you <white><amount>x <item></white>.";
+
+    @Comment("Reply to /hawkeye give for an id that is no event, or an event that moved no item.")
+    private String giveNoItem = "<red>There is no item to give for that event.";
+
+    @Comment("Reply to /hawkeye give when this server cannot build the item (an unknown material or unreadable data).")
+    private String giveUnreadable = "<red>That item cannot be created on this server.";
 }

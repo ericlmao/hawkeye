@@ -110,6 +110,9 @@ general.time-required
 general.radius-too-large
 general.teleported
 general.unknown-world
+general.gave
+general.give-no-item
+general.give-unreadable
 query.unknown-parameter
 query.invalid-time
 query.invalid-radius
@@ -146,6 +149,7 @@ lookup.item-enchantment
 lookup.item-book
 lookup.item-writable-book
 lookup.item-read-hint
+lookup.item-give
 lookup.named-entity
 lookup.entity-uuid
 lookup.entity-max-health

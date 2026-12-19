@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.entity.event;
 
 import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.action.ActionFamily;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
@@ -81,6 +82,17 @@ public record StoredEvent(
      */
     public @NotNull Optional<Payload> payload() {
         return data == null ? Optional.empty() : Optional.of(PayloadCodec.decode(data));
+    }
+
+    /**
+     * Whether the event moved one kind of item: its subject is the item's material and its amount the count
+     * (container and item actions), so the stack can be built again.
+     *
+     * @return {@code false} for every other action, and for an item event without a material or a count
+     */
+    public boolean hasItem() {
+        ActionFamily family = action.family();
+        return (family == ActionFamily.ITEM || family == ActionFamily.CONTAINER) && amount > 0 && !subject.isEmpty();
     }
 
     /**

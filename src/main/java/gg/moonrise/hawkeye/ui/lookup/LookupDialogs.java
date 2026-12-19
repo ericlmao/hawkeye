@@ -94,19 +94,19 @@ public final class LookupDialogs {
     }
 
     private void showPage(@NotNull Player player, @NotNull PageResult result, @NotNull LookupFilters filters) {
-        LookupDialogLayout layout = layout();
+        LookupDialogLayout layout = layout(player);
         show(player, layout.page(result, filters, network(player), actions(player, filters)),
                 layout.lines().page(result));
     }
 
     private void showCount(@NotNull Player player, @NotNull LookupOutcome outcome, @NotNull LookupFilters filters) {
-        LookupDialogLayout layout = layout();
+        LookupDialogLayout layout = layout(player);
         show(player, layout.count(outcome, filters, network(player), actions(player, filters)),
                 layout.lines().count(outcome));
     }
 
     private void showForm(@NotNull Player player, @NotNull List<Component> notice, @NotNull LookupFilters filters) {
-        show(player, layout().form(notice, filters, network(player), actions(player, filters)), notice);
+        show(player, layout(player).form(notice, filters, network(player), actions(player, filters)), notice);
     }
 
     /** Shows a screen, or sends {@code fallback} to chat when the dialog could not be shown. */
@@ -117,9 +117,9 @@ public final class LookupDialogs {
         }
     }
 
-    /** The layout for the active messages and the current time. */
-    private @NotNull LookupDialogLayout layout() {
-        return new LookupDialogLayout(configProvider.messages().getLookupDialog(), replies.lines());
+    /** The layout for the active messages, the current time and what this player may click. */
+    private @NotNull LookupDialogLayout layout(@NotNull Player player) {
+        return new LookupDialogLayout(configProvider.messages().getLookupDialog(), replies.lines(player));
     }
 
     private @NotNull LookupDialogLayout.Actions actions(@NotNull Player player, @NotNull LookupFilters filters) {

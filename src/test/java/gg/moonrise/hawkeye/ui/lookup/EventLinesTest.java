@@ -45,7 +45,7 @@ public class EventLinesTest {
             ZoneOffset.UTC, book -> {
                 opened.add(book);
                 return ClickEvent.runCommand("/read " + opened.size());
-            });
+            }, false);
 
     @Test
     public void shortNamesDropTheMinecraftNamespaceAndTheState() {
@@ -131,12 +131,34 @@ public class EventLinesTest {
         field.setAccessible(true);
         field.set(messages, "<name> (<type>)");
         EventLines custom = new EventLines(messages, new ActionMessages(), "survival", NOW, ZoneOffset.UTC,
-                book -> ClickEvent.runCommand("/read"));
+                book -> ClickEvent.runCommand("/read"), false);
 
         assertEquals("killed august4496 (player)", plain(custom.action(event(Action.ENTITY_KILL, "minecraft:player",
                 0, new Payload.EntityInfo(new UUID(0, 1), "august4496", 20)))));
         assertEquals("killed <red>x</red> (player)", plain(custom.action(event(Action.ENTITY_KILL,
                 "minecraft:player", 0, new Payload.EntityInfo(new UUID(0, 1), "<red>x</red>", 20)))));
+    }
+
+    @Test
+    public void aViewerWhoMayGiveGetsAButtonAfterEachItemThatGivesThatEvent() throws ReflectiveOperationException {
+        LookupMessages messages = new LookupMessages();
+        EventLines giving = new EventLines(messages, new ActionMessages(), "survival", NOW, ZoneOffset.UTC,
+                book -> ClickEvent.runCommand("/read"), true);
+        StoredEvent drop = event(Action.ITEM_DROP, "minecraft:spruce_fence", 1, null);
+
+        Component dropped = giving.action(drop);
+        assertEquals("dropped 1x spruce_fence [give]", plain(dropped));
+        assertEquals(List.of("/hawkeye give " + drop.id()), commands(dropped));
+        assertEquals(1, commands(giving.action(event(Action.CONTAINER_WITHDRAW, "minecraft:iron_ingot", 2, null)))
+                .size(), "a container transaction moved an item too");
+        assertTrue(commands(giving.action(event(Action.BLOCK_BREAK, "minecraft:stone", 0, null))).isEmpty());
+        assertTrue(commands(giving.action(event(Action.ENTITY_KILL, "minecraft:zombie", 0, null))).isEmpty());
+        assertTrue(commands(lines.action(drop)).isEmpty(), "a viewer who may not give");
+
+        Field field = LookupMessages.class.getDeclaredField("itemGive");
+        field.setAccessible(true);
+        field.set(messages, "");
+        assertEquals("dropped 1x spruce_fence", plain(giving.action(drop)), "an empty template is no button");
     }
 
     @Test

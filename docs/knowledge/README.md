@@ -294,6 +294,9 @@ update them in the same change when you learn something durable or an entry stop
   (`chest`, `hopper`, `dropper`, `typed(holder, type)`, `chest(holder, title)`) instead. A view's title is the
   inventory's `getTitle()` (its custom title, else the type's default title), and `InventoryView#title()` is
   Paper's default (the legacy title deserialized).
+- MockBukkit 4.120 `InventoryMock#addItem` fills every slot of a player inventory, armour and off hand included
+  (a server's `addItem` uses the 36 storage slots), so `GiveCommandTest` fills all 41 slots but two before it
+  checks what `/hawkeye give` drops.
 - `Recorded.events()` in listener tests includes the JOIN and the (empty) SNAPSHOT_JOIN that
   `server.addPlayer` records; tests that count every event turn `sessions` and `join-snapshots` off.
 - A plugin boot is the cost of a listener or command test (verified 2026-12-10), so a test class runs
