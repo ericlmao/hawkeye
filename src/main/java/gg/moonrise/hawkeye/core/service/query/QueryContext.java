@@ -12,7 +12,7 @@ import org.jetbrains.annotations.Nullable;
  * @param defaultRadius  the radius around the sender when the list has neither {@code r:} nor {@code u:}; 0
  *                       means every world, as a list that names actors always does
  * @param maxRadius      the largest {@code r:} the sender may use; 0 means no limit
- * @param worldExists    whether this server has a world of a name ({@code r:#world})
+ * @param worldExists    whether this server has a world of a name ({@code r:#world}, {@code w:})
  */
 public record QueryContext(
         @Nullable SenderPosition position,
