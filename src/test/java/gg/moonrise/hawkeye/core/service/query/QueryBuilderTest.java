@@ -16,6 +16,7 @@ import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 public class QueryBuilderTest {
@@ -42,6 +43,22 @@ public class QueryBuilderTest {
         assertEquals(new Area.Everywhere(), built("u:alex", player(10, 0)).area());
         assertEquals(new Area.Everywhere(), built("t:1h", player(0, 0)).area());
         assertEquals(new Area.Everywhere(), built("t:1h", console()).area());
+        assertEquals(new Area.World("world"), built("w:world", player(10, 0)).area(), "w: names the area");
+    }
+
+    @Test
+    public void worldsNarrowTheArea() {
+        assertEquals(new Area.Worlds(Set.of("world", "nether")), built("w:world,nether", console()).area());
+        assertEquals(new Area.Worlds(Set.of("world", "nether")), built("r:all w:world,nether", console()).area());
+        assertEquals(new Area.World("nether"), built("r:#nether w:world,nether", console()).area());
+        assertEquals(new Area.Box("world", 95, BlockPositions.MIN_Y, -55, 105, BlockPositions.MAX_Y, -45),
+                built("r:5 w:world,nether", network()).area());
+        assertError("r:5 w:nether", network(), QueryError.Kind.AREA_OUTSIDE_WORLDS);
+        assertError("r:#end w:world", console(), QueryError.Kind.AREA_OUTSIDE_WORLDS);
+        assertError("w:world,nowhere", player(0, 0), QueryError.Kind.UNKNOWN_WORLD);
+        assertEquals(new Area.World("elsewhere"),
+                built("s:creative w:elsewhere", new QueryContext(HERE, true, 0, 0, world -> false)).area(),
+                "other servers' worlds are not checked here");
     }
 
     @Test

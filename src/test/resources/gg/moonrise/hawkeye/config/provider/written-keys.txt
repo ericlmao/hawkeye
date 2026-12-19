@@ -125,6 +125,7 @@ query.radius-needs-position
 query.unknown-world
 query.network-not-allowed
 query.area-with-servers
+query.area-outside-worlds
 lookup.header
 lookup.line
 lookup.location
@@ -284,6 +285,7 @@ lookup-dialog.lore
 lookup-dialog.servers
 lookup-dialog.count-only
 lookup-dialog.search
+lookup-dialog.worlds
 dev.disabled
 dev.help
 dev.started

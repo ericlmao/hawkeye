@@ -185,7 +185,7 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he confirm` | `hawkeye.rollback` | Runs a rollback or restore that asked you to confirm it |
 | `/he apply`, `/he cancel` | `hawkeye.rollback` | Applies or cancels your preview |
 | `/he undo` | `hawkeye.rollback` | Reverts your last rollback or restore |
-| `/he purge t:<age> [r:#world]` | `hawkeye.purge` | Deletes data older than the age |
+| `/he purge t:<age> [r:#world] [w:<worlds>]` | `hawkeye.purge` | Deletes data older than the age |
 | `/he import coreprotect [source]` | `hawkeye.import` | Imports a CoreProtect database |
 | `/he import status`, `/he import cancel` | `hawkeye.import` | Shows or stops the running import |
 | `/he dev generate <count> [days]` | `hawkeye.dev` | [Dev mode](#dev-mode) only: writes generated fake history |
@@ -217,6 +217,7 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 | `u:` | Players, or sources with `#` | `u:Alex,Steve`, `u:#tnt` |
 | `t:` | How far back, or between two ages | `t:2h`, `t:3d12h`, `t:1h-2d` |
 | `r:` | Radius around you, a world, or everywhere | `r:10`, `r:10x5` (5 up and down), `r:#world_nether`, `r:all` (or `r:#global`) |
+| `w:` | Only these worlds | `w:world_nether`, `w:world,world_the_end` |
 | `a:` | Actions ([list below](#actions)) | `a:-block`, `a:+container`, `a:kill` |
 | `i:` | Only these blocks, items or entities | `i:diamond_ore,chest` |
 | `e:` | Except these types or players | `e:stone,Steve` |
@@ -245,6 +246,10 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
 #### › Good to know
 
 - A lookup without `r:` searches every world of this server.
+- `w:` narrows any search to its worlds: `/he lookup u:Alex w:world_nether,world_the_end t:1d`. Without `r:` it
+  searches those whole worlds; with `r:10` or `r:#<world>` the area must lie in one of them (`r:10` in another
+  world is refused rather than finding nothing). `w:` names the area, so a rollback with it never uses
+  `rollback.default-radius` and never asks for `/he confirm`.
 - Rollbacks and restores **need a `t:`**, but never an `r:`. Without `r:` they cover every world of this
   server when you name players (`/he rollback u:Griefer t:1d`). A player who gives neither `r:` nor `u:`
   gets `rollback.default-radius` (10) around them, and is told so; add `r:all` for everything.
@@ -252,7 +257,7 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
   command block, with `s:`, or with `rollback.default-radius: 0`) asks first and runs on `/he confirm`
   within `rollback.confirm-seconds` (60). Your next rollback or restore drops the question. With `r:all`
   or `#preview` there is no question.
-- A purge takes exactly one `t:<age>` and optionally `r:#world`. In game it can only delete data older
+- A purge takes exactly one `t:<age>` and optionally `r:#world` or `w:<worlds>`. In game it can only delete data older
   than `purge.player-minimum-days`.
 - Blame follows the cause: TNT a player lit and arrows they shot count as theirs, so
   `/he rollback u:Griefer t:1h` also undoes their TNT damage.
@@ -275,7 +280,7 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
   only slower.
 - Experimental, off by default: with `experimental.dialog-lookup: true`, players get `/he lookup` and `/he near`
   as a dialog with the same lines (hover them, click a location to teleport, click a book to read it), Previous
-  and Next buttons, and a Filters form with one field per parameter (item name and lore included). The console, the inspector and `/he page`
+  and Next buttons, and a Filters form with one field per parameter (worlds, item name and lore included). The console, the inspector and `/he page`
   keep using chat. It needs Paper 1.21.7 or newer and a 1.21.6 or newer client.
 
 ## ► What is recorded

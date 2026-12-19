@@ -21,6 +21,7 @@ public class QueryCodecTest {
     @Test
     public void roundTripsEveryAreaAndFilter() {
         for (Area area : List.of(new Area.Everywhere(), new Area.World("my world:1,2"),
+                new Area.Worlds(Set.of("a,b", "c:d", "nether")),
                 new Area.Box("w", -10, -64, -5, 10, 320, 5), new Area.Block("w", 1, 2, 3))) {
             LookupQuery query = new LookupQuery(new ServerScope.Network(), area, new TimeWindow(1000, 2000),
                     Set.of("alex", "#tnt"), Set.of("steve"), Set.of(Action.BLOCK_BREAK, Action.CONTAINER_DEPOSIT),

@@ -25,6 +25,10 @@ update them in the same change when you learn something durable or an entry stop
   an area of every world waits for `/hawkeye confirm` (`RollbackConfirmations`, one per issuer, dropped by the
   issuer's next rollback or restore, gone after `rollback.confirm-seconds`). `r:all`, a world, `u:` and
   `#preview` run at once, so scripts that name their area are never asked.
+- Worlds are filtered with their own list parameter `w:` (2026-12-19), not by stretching `r:#world`: `w:` narrows
+  whatever area `r:` gives (alone: those whole worlds), and an `r:` area outside every listed world is refused
+  (`AREA_OUTSIDE_WORLDS`) instead of silently matching nothing. One world builds `Area.World`, several
+  `Area.Worlds`, so a single-world job stays readable by older servers.
 
 ## Hawkeye facts (verified 2026-11-16)
 
@@ -232,6 +236,10 @@ update them in the same change when you learn something durable or an entry stop
   `eula.txt` and `plugins/Hawkeye.jar`. Verified 2026-11-16 on Paper 26.3 build 253: the loader
   resolved every library, Cloud registered all command groups through Brigadier, and the scenario
   passed.
+- `scripts/smoke/world-filter.txt` sets off TNT in the overworld and the nether, then checks `w:` counts, narrowing
+  errors, a per-world rollback (no confirmation; the other world untouched) and a per-world purge. Verified
+  2026-12-19 on Paper 26.3 build 253 (Java 25) and 1.21.1 build 133 (Java 21): the per-world counts add up to the
+  unfiltered count. In the nether the newest TNT lines are `netherrack`, not the filled stone.
 - MariaDB Connector/J reports matched rows, not inserted rows, for `ON DUPLICATE KEY UPDATE`, so an
   insert's update count is not "rows inserted" on MySQL; nothing relies on it.
 - Heavy builds on this host go through `rtk proxy t3-build ./gradlew ...` (shared build slots).

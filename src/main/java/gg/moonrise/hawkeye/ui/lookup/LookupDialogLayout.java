@@ -112,6 +112,7 @@ public record LookupDialogLayout(@NotNull LookupDialogMessages messages, @NotNul
         fields.add(text(LookupFilters.PLAYERS, messages.getPlayers(), filters.players(), LIST_LENGTH));
         fields.add(text(LookupFilters.TIME, messages.getTime(), filters.time(), TIME_LENGTH));
         fields.add(text(LookupFilters.RADIUS, messages.getRadius(), filters.radius(), RADIUS_LENGTH));
+        fields.add(text(LookupFilters.WORLDS, messages.getWorlds(), filters.worlds(), LIST_LENGTH));
         fields.add(text(LookupFilters.ACTIONS, messages.getActions(), filters.actions(), LIST_LENGTH));
         fields.add(text(LookupFilters.INCLUDE, messages.getInclude(), filters.include(), LIST_LENGTH));
         fields.add(text(LookupFilters.EXCLUDE, messages.getExclude(), filters.exclude(), LIST_LENGTH));

@@ -24,6 +24,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -139,6 +140,7 @@ public final class QueryInput {
             case "a:" -> ActionAliases.names();
             case "t:" -> List.of("30m", "1h", "6h", "1d", "3d", "1w");
             case "r:" -> radii();
+            case "w:" -> worlds();
             case "i:" -> types.names();
             case "s:" -> sender.hasPermission(Permissions.NETWORK) ? List.of("#network") : List.of();
             default -> List.of();
@@ -153,6 +155,10 @@ public final class QueryInput {
         List<String> radii = new ArrayList<>(List.of("5", "10", "25", "50", QuerySyntax.EVERYWHERE, "#global"));
         plugin.getServer().getWorlds().forEach(world -> radii.add("#" + world.getName()));
         return radii;
+    }
+
+    private @NotNull List<String> worlds() {
+        return plugin.getServer().getWorlds().stream().map(World::getName).toList();
     }
 
     private @NotNull QueryContext context(@NotNull CommandSender sender, int defaultRadius, int maxRadius) {
@@ -186,6 +192,7 @@ public final class QueryInput {
             case UNKNOWN_WORLD -> messages.getUnknownWorld();
             case NETWORK_NOT_ALLOWED -> messages.getNetworkNotAllowed();
             case AREA_WITH_SERVERS -> messages.getAreaWithServers();
+            case AREA_OUTSIDE_WORLDS -> messages.getAreaOutsideWorlds();
         };
     }
 }

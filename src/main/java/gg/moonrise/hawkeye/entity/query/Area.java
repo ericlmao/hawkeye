@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.entity.query;
 
+import java.util.Set;
 import org.jetbrains.annotations.NotNull;
 
 /** Where a lookup, rollback or purge applies. */
@@ -15,6 +16,26 @@ public sealed interface Area {
      * @param world the world name
      */
     record World(@NotNull String world) implements Area {
+    }
+
+    /**
+     * Several whole worlds ({@code w:a,b}); a single world is a {@link World}, so each area has one form.
+     *
+     * @param worlds the world names, at least two
+     */
+    record Worlds(@NotNull Set<String> worlds) implements Area {
+
+        /**
+         * Copies the names.
+         *
+         * @param worlds the world names, at least two
+         */
+        public Worlds {
+            worlds = Set.copyOf(worlds);
+            if (worlds.size() < 2) {
+                throw new IllegalArgumentException("one world is an Area.World");
+            }
+        }
     }
 
     /**
