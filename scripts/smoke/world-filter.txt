@@ -1,0 +1,32 @@
+# w: world filter on a real server: TNT damage in the overworld and the nether, looked up, counted, rolled back
+# and purged per world. Expects a flat overworld (level-type=minecraft:flat), the nether enabled and nobody online.
+hawkeye status => connected
+hawkeye purge t:1s => Purge done
+forceload add 0 0
+execute in minecraft:the_nether run forceload add 0 0
+fill 0 -60 0 6 -57 6 minecraft:stone
+execute in minecraft:the_nether run fill 0 100 0 6 103 6 minecraft:stone
+summon minecraft:tnt 3 -56 3 {fuse:1}
+execute in minecraft:the_nether run summon minecraft:tnt 3 104 3 {fuse:1}
+execute if block 3 -57 3 minecraft:stone => Test failed
+execute in minecraft:the_nether if block 3 103 3 minecraft:stone => Test failed
+hawkeye lookup u:#tnt t:1h #count => Matching events:
+hawkeye lookup u:#tnt t:1h w:world #count => Matching events:
+hawkeye lookup u:#tnt t:1h w:world_nether #count => Matching events:
+hawkeye lookup u:#tnt t:1h worlds:world,#world_nether #count => Matching events:
+hawkeye lookup u:#tnt t:1h w:world_the_end #count => Matching events: 0
+hawkeye lookup u:#tnt t:1h w:world_nether => /world_nether)
+hawkeye lookup u:#tnt t:1h r:all w:world_nether #count => Matching events:
+hawkeye lookup u:#tnt t:1h r:#world_nether w:world,world_nether #count => Matching events:
+hawkeye lookup t:1h r:#world w:world_nether => is not one of the worlds in w:
+hawkeye lookup t:1h w:nowhere => This server has no world called nowhere
+hawkeye lookup t:1h w:# => needs a value
+hawkeye rollback t:1h w:world_nether => Finished the rollback
+execute in minecraft:the_nether if block 3 103 3 minecraft:stone => Test passed
+execute if block 3 -57 3 minecraft:stone => Test failed
+hawkeye rollback t:1h => /hawkeye confirm
+hawkeye purge t:1s w:world_nether => Purge done
+hawkeye lookup u:#tnt t:1h w:world_nether #count => Matching events: 0
+hawkeye lookup u:#tnt t:1h w:world #count => Matching events:
+hawkeye purge t:1s u:alex w:world => Purge takes one age
+hawkeye errors => No error or crash report waits to be reviewed
