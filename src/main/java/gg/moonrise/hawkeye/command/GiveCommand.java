@@ -12,6 +12,7 @@ import gg.moonrise.hawkeye.ui.lookup.EventLines;
 import gg.moonrise.hawkeye.ui.lookup.LookupReplies;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
@@ -49,7 +50,9 @@ public final class GiveCommand implements PaperCommand {
             Message.of(configProvider.messages().getGeneral().getPlayersOnly()).send(sender);
             return;
         }
-        giveService.give(player, event, server, player.hasPermission(Permissions.NETWORK))
+        // Server names are lower case (server.name), as in s:<server>.
+        String recorder = server == null ? null : server.toLowerCase(Locale.ROOT);
+        giveService.give(player, event, recorder, player.hasPermission(Permissions.NETWORK))
                 .thenAccept(result -> threads.runFor(player, () -> player.sendMessage(reply(player, result))));
     }
 

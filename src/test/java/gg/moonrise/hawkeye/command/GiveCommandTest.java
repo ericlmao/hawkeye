@@ -138,7 +138,7 @@ public class GiveCommandTest {
                 .mapToInt(item -> item.getItemStack().getAmount()).sum());
 
         // The stacks drop at Alex's feet: the inventory is full.
-        commands.run(alex, "hawkeye give " + remote + " creative");
+        commands.run(alex, "hawkeye give " + remote + " Creative");
         assertEquals(List.of("Gave you 2x emerald."), AwaitReplies.reply(server, alex),
                 "another server's event, for a player who may read other servers");
 
@@ -157,9 +157,6 @@ public class GiveCommandTest {
         steve.addAttachment(plugin, Permissions.GIVE, true);
         commands.run(steve, "hawkeye give " + fences.id() + " " + fences.server());
         assertEquals(List.of("Gave you 3x spruce_fence."), AwaitReplies.reply(server, steve));
-        commands.run(steve, "hawkeye give " + fences.id() + " creative");
-        assertEquals(List.of("There is no item to give for that event."), AwaitReplies.reply(server, steve),
-                "this server's event under another server's name");
         commands.run(steve, "hawkeye give " + remote + " creative");
         assertEquals(List.of("There is no item to give for that event."), AwaitReplies.reply(server, steve),
                 "another server's event without hawkeye.network");

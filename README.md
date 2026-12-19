@@ -415,6 +415,8 @@ once.
    `/he rollback s:#network u:Alex t:1h` rolls Alex back everywhere.
 2. **Shards (optional).** Split a large network over several databases: each server writes to its own
    `storage` and lists the others under `network.shards`. Network lookups read every shard in parallel.
+   Keep every `server.name` unique across all shards: `s:<server>` and the `[give]` button address a server
+   by its name.
 3. **Redis (optional).** With `network.bus: REDIS`, network rollbacks start at once. Without it, servers
    poll the database every `network.poll-interval-seconds`.
 4. **Shared worlds.** Servers that share world files (MultiPaper) set the same `server.world-scope`.
