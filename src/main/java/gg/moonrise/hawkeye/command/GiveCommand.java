@@ -27,8 +27,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * {@code /hawkeye give <event> [server]}: gives the player the item an event moved (what was dropped, picked
  * up or put into a container), so staff can hand back what a lookup shows. The give button on a result line
- * runs it with the line's event id and the server that recorded it; another server's event needs
- * {@code hawkeye.network} as well, like every other read of another server.
+ * runs it with the line's event id and the server that recorded it; an event outside this server's world
+ * scope needs {@code hawkeye.network} as well, like every other read of another server.
  */
 @SpringComponent
 @RequiredArgsConstructor

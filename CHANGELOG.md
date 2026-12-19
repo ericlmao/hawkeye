@@ -12,8 +12,9 @@ second release in a quarter).
   container transaction) ends its item with a `[give]` button for players with the new `hawkeye.give` permission
   (operators by default). Clicking it runs the new `/hawkeye give <event> [server]`, which gives the player that
   stack again with its name, enchantments and every other component; at most a full inventory, and what does
-  not fit drops at their feet. The button names the server that recorded the event, and an event of another
-  server also needs `hawkeye.network`. Each give is logged to the console. New `messages.yml`
+  not fit drops at their feet. The button names the server that recorded the event; an event of another server
+  of the network (one outside this server's world scope) also needs `hawkeye.network`, imported history does
+  not. Each give is logged to the console. New `messages.yml`
   keys `lookup.item-give` (the button; empty for none), `general.gave`, `general.give-no-item` and
   `general.give-unreadable`.
 - Error and crash files: each of Hawkeye's warnings and errors is shown once in the console, as one line without

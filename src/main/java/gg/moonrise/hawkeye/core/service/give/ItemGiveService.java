@@ -32,9 +32,11 @@ import org.jetbrains.annotations.Nullable;
  * transaction recorded, built again from the event's material, amount and item data. The event is read by
  * its id on the query pool; the item is built and handed over on the player's own thread.
  *
- * <p>An id is unique in its shard only (the node id is a server's registration number there), so an event of
- * another server is addressed by id and server name: the read then covers that server's shard and world scope
- * instead of this server's, and only an event that server recorded is given.
+ * <p>An id is unique in its shard only (the node id is a server's registration number there), so an event is
+ * addressed by id and server name. This server's own world scope is read first: it holds this server's
+ * events and its imported history, and reading it never depends on another shard. Only when the event is
+ * not there, and the player may read other servers, is the named server's shard and scope read; in both
+ * reads only an event that server recorded is given.
  */
 @Slf4j
 @SpringComponent
@@ -58,7 +60,7 @@ public final class ItemGiveService {
      * @param server  the name of the server that recorded the event, or {@code null} for whichever server's
      *                event this server's own world scope holds under that id
      * @param network whether the player may read other servers ({@code hawkeye.network}); without it only
-     *                this server's world scope is read, which also holds its imported history
+     *                this server's world scope is read
      * @return the outcome; never completed when the player leaves before the item is handed over
      */
     public @NotNull CompletableFuture<GiveResult> give(@NotNull Player player, long id, @Nullable String server,
@@ -66,40 +68,44 @@ public final class ItemGiveService {
         if (id <= 0 || id == Long.MAX_VALUE) {
             return CompletableFuture.completedFuture(new GiveResult.NoItem());
         }
-        ServerScope scope = server != null && network ? new ServerScope.Named(Set.of(server))
-                : new ServerScope.Local();
         CompletableFuture<GiveResult> result = new CompletableFuture<>();
-        // The newest event below id + 1 is the event itself, when it exists.
-        lookupService.page(at(id, scope), id + 1, 1).whenComplete((outcome, error) -> {
-            if (error != null) {
-                log.error("Could not read event {} to give its item", id, error);
-                result.complete(failed(reason(error)));
-                return;
-            }
-            switch (outcome) {
-                case LookupOutcome.Page page -> page.events().stream()
-                        .filter(event -> event.id() == id && (server == null || event.server().equals(server)))
-                        .findFirst()
-                        .ifPresentOrElse(event -> hand(player, event, result), () -> result.complete(missing(page)));
-                case LookupOutcome.Count count -> result.complete(new GiveResult.NoItem());
-                case LookupOutcome.Problem problem -> result.complete(new GiveResult.Unavailable(problem));
-            }
-        });
+        read(id, server, new ServerScope.Local())
+                .thenCompose(local -> local instanceof Read.Missing && server != null && network
+                        ? read(id, server, new ServerScope.Named(Set.of(server)))
+                        : CompletableFuture.completedFuture(local))
+                .whenComplete((read, error) -> {
+                    if (error != null) {
+                        log.error("Could not read event {} to give its item", id, error);
+                        result.complete(failed(reason(error)));
+                        return;
+                    }
+                    switch (read) {
+                        case Read.Found found -> hand(player, found.event(), result);
+                        case Read.Missing missing -> result.complete(new GiveResult.NoItem());
+                        case Read.Unavailable unavailable ->
+                                result.complete(new GiveResult.Unavailable(unavailable.problem()));
+                    }
+                });
         return result;
     }
 
-    /** The scope's events in the millisecond the id was made in. */
-    private static @NotNull LookupQuery at(long id, @NotNull ServerScope scope) {
+    /**
+     * Reads the event with that id which that server recorded. The newest event below {@code id + 1} in the
+     * millisecond the id was made in is the event itself, when the scope holds it.
+     */
+    private @NotNull CompletableFuture<Read> read(long id, @Nullable String server, @NotNull ServerScope scope) {
         long millis = EventIds.epochMillis(id);
-        return new LookupQuery(scope, new Area.Everywhere(), new TimeWindow(millis, millis), Set.of(), Set.of(),
-                Set.of(), Set.of(), Set.of(), RollbackState.ANY);
-    }
-
-    /** No event matched: there is none, unless a shard that may hold it could not be read. */
-    private static @NotNull GiveResult missing(@NotNull LookupOutcome.Page page) {
-        return page.warnings().stream().findFirst()
-                .map(warning -> failed(warning.shard() + ": " + warning.reason()))
-                .orElseGet(GiveResult.NoItem::new);
+        LookupQuery query = new LookupQuery(scope, new Area.Everywhere(), new TimeWindow(millis, millis), Set.of(),
+                Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
+        return lookupService.page(query, id + 1, 1).thenApply(outcome -> switch (outcome) {
+            case LookupOutcome.Page page -> page.events().stream()
+                    .filter(event -> event.id() == id && (server == null || event.server().equals(server)))
+                    .findFirst()
+                    .<Read>map(Read.Found::new)
+                    .orElseGet(Read.Missing::new);
+            case LookupOutcome.Count count -> new Read.Missing();
+            case LookupOutcome.Problem problem -> new Read.Unavailable(problem);
+        });
     }
 
     /** Hands the event's item over on the player's thread and completes the result there. */
@@ -161,6 +167,30 @@ public final class ItemGiveService {
         } catch (RuntimeException e) {
             log.debug("Could not build the item of event {} ({})", event.id(), event.subject(), e);
             return Optional.empty();
+        }
+    }
+
+    /** What reading an event by id came to. */
+    private sealed interface Read {
+
+        /**
+         * The event.
+         *
+         * @param event the event
+         */
+        record Found(@NotNull StoredEvent event) implements Read {
+        }
+
+        /** The scope holds no event with that id from that server. */
+        record Missing() implements Read {
+        }
+
+        /**
+         * The scope could not be read.
+         *
+         * @param problem why
+         */
+        record Unavailable(@NotNull LookupOutcome.Problem problem) implements Read {
         }
     }
 }

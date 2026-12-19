@@ -262,7 +262,8 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
 - Players with `hawkeye.give` get a `[give]` button after every item a result moved (dropped, picked up, crafted,
   thrown, broken, traded, put into or taken out of a container). Clicking it runs `/he give <event> <server>` and
   gives them that stack again, with its name, enchantments and every other component: up to a full inventory,
-  and what does not fit drops at their feet. An event another server recorded also needs `hawkeye.network`.
+  and what does not fit drops at their feet. An event of another server of the network (one outside this
+  server's world scope) also needs `hawkeye.network`; imported history does not.
   `messages.yml` `lookup.item-give` is the button (empty for none).
 - `name:` and `lore:` match any part of the text, ignoring case, colours, gradients and `§` codes, in the item
   of an item or container event, a broken container's contents, a player inventory snapshot and the items inside

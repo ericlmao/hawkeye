@@ -149,6 +149,10 @@ public class EventLinesTest {
         Component dropped = giving.action(drop);
         assertEquals("dropped 1x spruce_fence [give]", plain(dropped));
         assertEquals(List.of("/hawkeye give " + drop.id() + " survival"), commands(dropped));
+        StoredEvent elsewhere = new StoredEvent(drop.id(), "creative", "world", drop.position(), ALEX,
+                Action.ITEM_DROP, "minecraft:spruce_fence", null, 1, false, null);
+        assertEquals(List.of("/hawkeye give " + drop.id() + " creative"), commands(giving.action(elsewhere)),
+                "the button names the server that recorded the event, not the one showing it");
         assertEquals(1, commands(giving.action(event(Action.CONTAINER_WITHDRAW, "minecraft:iron_ingot", 2, null)))
                 .size(), "a container transaction moved an item too");
         assertTrue(commands(giving.action(event(Action.BLOCK_BREAK, "minecraft:stone", 0, null))).isEmpty());

@@ -5,20 +5,27 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.permission.Permissions;
+import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.give.ItemGiveService;
 import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
+import gg.moonrise.hawkeye.core.storage.event.EventStore;
+import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.ui.lookup.AwaitReplies;
+import gg.moonrise.hawkeye.util.event.EventIds;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -71,7 +78,7 @@ public class GiveCommandTest {
     }
 
     @Test
-    public void giveHandsAPlayerTheItemOfAnEventAndOnlyThoseWhoMayGiveSeeTheButton() {
+    public void giveHandsAPlayerTheItemOfAnEventAndOnlyThoseWhoMayGiveSeeTheButton() throws Exception {
         commands.run(console, "hawkeye give 5");
         assertEquals(List.of("Only players can do that."), TestPlugins.drain(console));
         commands.run(alex, "hawkeye give 5");
@@ -88,6 +95,15 @@ public class GiveCommandTest {
         recorder.record(Action.ITEM_DROP, Actors.of(alex), world, 3, 64, 0, "oldmod:gone", null, 1, null);
         LookupFixtures.breaks(Actors.of(alex), world, 1);
         Map<String, StoredEvent> events = events();
+        // A second server with its own world scope in the same database: a lookup here does not see its events.
+        Shard home = TestPlugins.awaitStorage().home();
+        ServerNode creative = home.database().read(connection -> new ServerRepository().register(connection,
+                home.database().sql(), "creative", "creative", System.currentTimeMillis()));
+        long stamp = EventIds.stamp(System.currentTimeMillis() - 60_000, 0);
+        TestPlugins.bean(EventStore.class).write(home, creative, "creative", List.of(new PendingEvent(stamp, "world",
+                BlockPositions.pack(0, 64, 0), Actors.of(alex), Action.ITEM_DROP, "minecraft:emerald", null, 2,
+                null)));
+        long remote = EventIds.fromStamp(stamp, creative.node());
 
         commands.run(alex, "hawkeye give " + events.get("minecraft:stone").id());
         assertEquals(List.of("There is no item to give for that event."), AwaitReplies.reply(server, alex),
@@ -121,6 +137,11 @@ public class GiveCommandTest {
         assertEquals(most - 2 * 64, world.getEntitiesByClass(Item.class).stream()
                 .mapToInt(item -> item.getItemStack().getAmount()).sum());
 
+        // The stacks drop at Alex's feet: the inventory is full.
+        commands.run(alex, "hawkeye give " + remote + " creative");
+        assertEquals(List.of("Gave you 2x emerald."), AwaitReplies.reply(server, alex),
+                "another server's event, for a player who may read other servers");
+
         commands.run(alex, "hawkeye lookup a:drop");
         List<String> shown = AwaitReplies.reply(server, alex);
         assertTrue(shown.toString().contains("diamond_sword [give]"), shown.toString());
@@ -132,10 +153,16 @@ public class GiveCommandTest {
         commands.run(steve, "hawkeye lookup a:drop");
         assertFalse(AwaitReplies.reply(server, steve).toString().contains("[give]"), "a player without hawkeye.give");
 
-        // Without hawkeye.network the button's server is only checked: this server's own events still come.
+        // Without hawkeye.network only this server's world scope is read, for the server the button names.
         steve.addAttachment(plugin, Permissions.GIVE, true);
         commands.run(steve, "hawkeye give " + fences.id() + " " + fences.server());
         assertEquals(List.of("Gave you 3x spruce_fence."), AwaitReplies.reply(server, steve));
+        commands.run(steve, "hawkeye give " + fences.id() + " creative");
+        assertEquals(List.of("There is no item to give for that event."), AwaitReplies.reply(server, steve),
+                "this server's event under another server's name");
+        commands.run(steve, "hawkeye give " + remote + " creative");
+        assertEquals(List.of("There is no item to give for that event."), AwaitReplies.reply(server, steve),
+                "another server's event without hawkeye.network");
     }
 
     /** Every recorded event by its subject. */

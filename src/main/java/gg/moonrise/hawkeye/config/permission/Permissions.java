@@ -36,7 +36,7 @@ public final class Permissions {
     /** {@code /hawkeye import coreprotect}, {@code import status} and {@code import cancel}. */
     public static final String IMPORT = "hawkeye.import";
 
-    /** Other servers in parameters ({@code s:}) and {@code /hawkeye network}. */
+    /** Other servers in parameters ({@code s:}) and in {@code /hawkeye give}, and {@code /hawkeye network}. */
     public static final String NETWORK = "hawkeye.network";
 
     /** {@code /hawkeye reload} and {@code /hawkeye status}. */
