@@ -76,6 +76,8 @@ public class LookupSessionsTest {
         sessions.put(alex, newer);
 
         assertEquals(Optional.empty(), sessions.update(alex, SESSION.query(), session -> session.withStart(2, 40L)));
+        assertEquals(Optional.empty(), sessions.update(alex, LookupQuery.at(new Area.World("world")),
+                session -> session.withStart(2, 40L)), "an equal query of another lookup");
         assertEquals(Optional.of(newer), sessions.get(alex));
         LookupSession counted = newer.withTotal(new LookupTotal.Exact(30));
         sessions.put(alex, counted);

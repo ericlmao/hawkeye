@@ -238,7 +238,8 @@ rewrite of one writes format 3.
   never waits for the whole history; the header and footer then show the total and the page count as
   lower bounds (`lookup.at-least`, "160+"). The exact count then runs in the background
   (`LookupPager.countInBackground`, holding at most `lookup.background-counts` query threads, one per shard a
-  count reads; a new lookup by the same sender cancels it, and cancelling a `LookupService` future cancels its
+  count reads (a network lookup over more shards than that keeps its lower bound; disabling the plugin cancels
+  them); a new lookup by the same sender cancels it, and cancelling a `LookupService` future cancels its
   reads) and becomes the session's total, so later pages name the page count. Page walks and that count change
   the session atomically (`LookupSessions.update`, only while it is the same lookup instance), so neither loses
   the other's change. Until it lands, or when it is skipped, fails or misses a shard, the session has no page

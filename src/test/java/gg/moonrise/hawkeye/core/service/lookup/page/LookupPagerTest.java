@@ -32,13 +32,13 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 /** Opening lookups and turning their pages, against real storage. */
 public class LookupPagerTest {
@@ -159,14 +159,14 @@ public class LookupPagerTest {
 
     @Test
     public void aLowerBoundOnPageOneIsCountedExactlyInTheBackgroundForTheNextPages() throws Exception {
-        // One slot: a count that never gave its slot back would leave the second lookup below without one.
+        // One slot: a count that never gave its slot back would leave another player's lookup below without one.
         boot("lookup:\n  background-counts: 1\n");
         archiveInSegmentsOfFive(100);
 
         PageView first = shown(pager.open(console, EVERYWHERE, 4));
         assertEquals(new LookupTotal.AtLeast(5L * LookupPager.COUNT_SEGMENTS), first.total());
         LookupSessions sessions = TestPlugins.bean(LookupSessions.class);
-        awaitExactTotal(sessions);
+        awaitExactTotal(sessions, console);
 
         PageView second = shown(pager.page(console, 2));
         assertEquals(new LookupTotal.Exact(100), second.total(), "page 2 names the page count");
@@ -179,10 +179,11 @@ public class LookupPagerTest {
         assertEquals(new LookupTotal.Exact(100), last.total());
         assertEquals(new PageResult.OutOfRange(25), pager.page(console, 26).get(20, TimeUnit.SECONDS));
 
-        LookupQuery again = LookupQuery.at(new Area.Everywhere());
-        assertInstanceOf(LookupTotal.AtLeast.class, shown(pager.open(console, again, 4)).total());
-        awaitExactTotal(sessions);
-        assertEquals(new LookupTotal.Exact(100), shown(pager.page(console, 2)).total());
+        PlayerMock alex = server.addPlayer("Alex");
+        assertInstanceOf(LookupTotal.AtLeast.class, shown(pager.open(alex, EVERYWHERE, 4)).total());
+        awaitExactTotal(sessions, alex);
+        // Alex's join is recorded too, so the count is past 100.
+        assertInstanceOf(LookupTotal.Exact.class, shown(pager.page(alex, 2)).total());
     }
 
     @Test
@@ -235,12 +236,12 @@ public class LookupPagerTest {
         assertEquals(new LookupTotal.Unknown(), LookupPager.firstTotal(new LookupTotal.Unknown(), more));
     }
 
-    /** Waits until the console's session has an exact total, as a background count gives it. */
-    private static void awaitExactTotal(LookupSessions sessions) {
+    /** Waits until a sender's session has an exact total, as a background count gives it. */
+    private static void awaitExactTotal(LookupSessions sessions, CommandSender sender) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (!(sessions.get(Bukkit.getConsoleSender()).orElseThrow().total() instanceof LookupTotal.Exact)
-                && System.nanoTime() < deadline) {
-            Thread.onSpinWait();
+        while (!(sessions.get(sender).orElseThrow().total() instanceof LookupTotal.Exact)) {
+            assertTrue(System.nanoTime() < deadline, "the background count never gave an exact total");
+            Thread.sleep(5);
         }
     }
 

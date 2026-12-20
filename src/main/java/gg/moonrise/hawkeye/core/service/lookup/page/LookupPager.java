@@ -6,11 +6,12 @@ import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
 import gg.moonrise.hawkeye.core.service.lookup.LookupWarning;
-import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
+import gg.moonrise.hawkeye.core.service.query.QueryTargets;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
-import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.moss.spring.SpringComponent;
+import jakarta.annotation.PreDestroy;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -64,7 +65,7 @@ public final class LookupPager {
     private final @NotNull LookupSessions sessions;
     private final @NotNull KillVictims killVictims;
     private final @NotNull HawkeyeConfigProvider configProvider;
-    private final @NotNull StorageManager storage;
+    private final @NotNull QueryTargets queryTargets;
 
     /** The exact counts running behind opened lookups, by session key; guarded by itself. */
     private final Map<String, BackgroundCount> backgroundCounts = new HashMap<>();
@@ -160,7 +161,7 @@ public final class LookupPager {
     private void countInBackground(@NotNull CommandSender sender, @NotNull LookupQuery query) {
         String key = LookupSessions.key(sender);
         int limit = configProvider.get().lookup().backgroundCounts();
-        int weight = query.servers() instanceof ServerScope.Local ? 1 : Math.max(1, storage.shards().size());
+        int weight = threads(query);
         CompletableFuture<LookupOutcome> count;
         synchronized (backgroundCounts) {
             BackgroundCount previous = backgroundCounts.remove(key);
@@ -191,6 +192,29 @@ public final class LookupPager {
                         error != null ? error.toString() : outcome);
             }
         });
+    }
+
+    /** The query threads a count of the query holds: one per shard it reads (the targets are cached). */
+    private int threads(@NotNull LookupQuery query) {
+        try {
+            return Math.max(1, queryTargets.targets(query.servers()).size());
+        } catch (SQLException | RuntimeException e) {
+            log.debug("Could not resolve the shards of a background count: {}", e.toString());
+            return Integer.MAX_VALUE / 2;
+        }
+    }
+
+    /**
+     * Cancels every background count, so the query pool's shutdown does not wait for one.
+     */
+    @PreDestroy
+    public void cancelBackgroundCounts() {
+        List<BackgroundCount> running;
+        synchronized (backgroundCounts) {
+            running = List.copyOf(backgroundCounts.values());
+            backgroundCounts.clear();
+        }
+        running.forEach(count -> count.count().cancel(false));
     }
 
     /** Cancels the count running behind a sender's last lookup, if any. */
@@ -271,7 +295,7 @@ public final class LookupPager {
 
     /**
      * The total shown with page 1: a lower bound is never below the rows page 1 found (the page and the
-     * count may have read different segments), and it is exact when page 1 is the last.
+     * count may have read different segments), and it is exact when page 1 is the last and read every shard.
      *
      * @param counted what the bounded count gave
      * @param first   page 1
@@ -281,7 +305,8 @@ public final class LookupPager {
         long seen = first.events().size() + (first.hasMore() ? 1 : 0);
         LookupTotal total = counted instanceof LookupTotal.AtLeast atLeast && atLeast.events() < seen
                 ? new LookupTotal.AtLeast(seen) : counted;
-        return ended(total, first.hasMore(), first.events().size());
+        // Rows that end with a shard missing say nothing about the total.
+        return first.warnings().isEmpty() ? ended(total, first.hasMore(), first.events().size()) : total;
     }
 
     /**

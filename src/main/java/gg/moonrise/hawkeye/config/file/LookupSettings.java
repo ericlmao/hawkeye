@@ -41,8 +41,8 @@ public final class LookupSettings {
     @Comment({"A large lookup shows a lower bound on its first page (\"page 1 of 12+\") rather than wait for the whole",
             "count; the exact count then runs in the background and later pages show it (\"page 2 of 31\"). This is",
             "how many query threads such counts may hold at once (one per database a count reads, until it ends or",
-            "times out); a lookup opened while they are taken keeps its lower bound. 0 turns them off; at most 3,",
-            "so lookups always keep a thread."})
+            "times out); a lookup opened while they are taken, or one that reads more databases than this, keeps its",
+            "lower bound. 0 turns them off; at most 3, so lookups always keep a thread."})
     private int backgroundCounts = 2;
 
     /**
