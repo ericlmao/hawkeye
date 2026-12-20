@@ -1,0 +1,7 @@
+name: HopperBench
+version: 1.0.0
+main: gg.moonrise.hawkeye.bench.HopperBench
+api-version: '1.21'
+commands:
+  hopperbench:
+    description: Times recorded hopper moves on the main thread.
