@@ -1,0 +1,18 @@
+package gg.moonrise.hawkeye.entity.event;
+
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * What capture hands to the event queue: a {@link PendingEvent} ready to write, or an event whose payload is
+ * encoded only when the writer takes it, so that work (an item's NBT) leaves the game thread.
+ */
+public interface QueuedEvent {
+
+    /**
+     * The event to write. Called on the writer's thread when it takes the event from the queue; it never
+     * throws: a payload that cannot be encoded is left out.
+     *
+     * @return the event
+     */
+    @NotNull PendingEvent resolve();
+}

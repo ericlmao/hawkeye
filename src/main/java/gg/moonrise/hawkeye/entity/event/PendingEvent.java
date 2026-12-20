@@ -32,7 +32,7 @@ public record PendingEvent(
         @Nullable String secondary,
         int amount,
         byte @Nullable [] data,
-        boolean rolledBack) {
+        boolean rolledBack) implements QueuedEvent {
 
     /**
      * A captured event, not rolled back: what capture and the spool create.
@@ -51,6 +51,16 @@ public record PendingEvent(
             @NotNull Action action, @NotNull String subject, @Nullable String secondary, int amount,
             byte @Nullable [] data) {
         this(stamp, world, position, actor, action, subject, secondary, amount, data, false);
+    }
+
+    /**
+     * This event: its payload is encoded already.
+     *
+     * @return this event
+     */
+    @Override
+    public @NotNull PendingEvent resolve() {
+        return this;
     }
 
     /**

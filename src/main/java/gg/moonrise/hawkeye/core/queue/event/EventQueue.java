@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.queue.event;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedEvent;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,14 +21,15 @@ import org.jetbrains.annotations.NotNull;
  * time) new events are dropped and counted. The writer sleeps in {@link #awaitWork} until a full
  * batch is waiting, the flush interval passes or {@link #wake()} is called, and in {@link #pause} (while
  * the database is unreachable) until {@link #wake()} is called or the delay passes: a backed-up queue
- * does not end a pause, so the writer never spins on a queue it cannot drain.
+ * does not end a pause, so the writer never spins on a queue it cannot drain. An event whose payload is still
+ * to be encoded ({@link QueuedEvent}) is resolved by {@link #drain}, on the writer's thread.
  */
 @SpringComponent
 @RequiredArgsConstructor
 public final class EventQueue {
 
     private final @NotNull HawkeyeConfigProvider configProvider;
-    private final ConcurrentLinkedQueue<PendingEvent> events = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<QueuedEvent> events = new ConcurrentLinkedQueue<>();
     private final AtomicInteger size = new AtomicInteger();
     private final LongAdder accepted = new LongAdder();
     private final LongAdder dropped = new LongAdder();
@@ -41,10 +43,10 @@ public final class EventQueue {
     /**
      * Queues an event for writing.
      *
-     * @param event the event
+     * @param event the event, ready or with its payload still to be encoded
      * @return {@code false} when the queue is full and the event was dropped
      */
-    public boolean offer(@NotNull PendingEvent event) {
+    public boolean offer(@NotNull QueuedEvent event) {
         int capacity = configProvider.get().writer().queueCapacity();
         int queued = size.incrementAndGet();
         if (queued > capacity) {
@@ -61,7 +63,7 @@ public final class EventQueue {
     }
 
     /**
-     * Takes up to {@code max} events, oldest first.
+     * Takes up to {@code max} events, oldest first, encoding the payloads capture left for later.
      *
      * @param max the most events
      * @return the events
@@ -69,12 +71,12 @@ public final class EventQueue {
     public @NotNull List<PendingEvent> drain(int max) {
         List<PendingEvent> batch = new ArrayList<>(Math.min(max, Math.max(16, size.get())));
         while (batch.size() < max) {
-            PendingEvent event = events.poll();
+            QueuedEvent event = events.poll();
             if (event == null) {
                 break;
             }
             size.decrementAndGet();
-            batch.add(event);
+            batch.add(event.resolve());
         }
         return batch;
     }

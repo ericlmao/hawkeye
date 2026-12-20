@@ -14,7 +14,6 @@ import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.serialize.EntityBytes;
-import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.List;
@@ -34,8 +33,9 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * The one entry point listeners record through. Every method runs on the event's own thread, does
- * only cheap in-memory work (state strings, item and entity NBT) and hands the event to the
- * lock-free queue; nothing here touches the database or blocks. The {@code enabled} checks let a
+ * only cheap in-memory work (state strings, entity NBT, copies of moved items) and hands the event to the
+ * lock-free queue; nothing here touches the database or blocks. A moved item's NBT is encoded by the
+ * writer when it takes the event ({@link ItemCopy}). The {@code enabled} checks let a
  * listener skip building an event that would be thrown away.
  */
 @Slf4j
@@ -129,7 +129,7 @@ public final class EventRecorder {
 
     /**
      * Records an automatic transfer between two containers: a withdrawal at the source and a deposit at the
-     * destination, with the item serialized once for both.
+     * destination, sharing one copy of the item, serialized once for both on the writer's thread.
      *
      * @param actor       who moved it (a hopper or dropper)
      * @param source      the source container's location, or {@code null} when it is not recorded
@@ -142,12 +142,12 @@ public final class EventRecorder {
         if (item.isEmpty() || amount <= 0 || (source == null && destination == null)) {
             return;
         }
-        Payload payload = itemPayload(item);
+        ItemCopy copy = copyOf(item);
         if (source != null) {
-            recordItem(Action.CONTAINER_WITHDRAW, actor, source, item, amount, payload);
+            recordItem(Action.CONTAINER_WITHDRAW, actor, source, item, amount, copy);
         }
         if (destination != null) {
-            recordItem(Action.CONTAINER_DEPOSIT, actor, destination, item, amount, payload);
+            recordItem(Action.CONTAINER_DEPOSIT, actor, destination, item, amount, copy);
         }
     }
 
@@ -187,9 +187,12 @@ public final class EventRecorder {
         if (item.isEmpty() || amount <= 0) {
             return;
         }
-        byte[] bytes = item.hasItemMeta() ? ItemBytes.serialize(item.asOne()) : new byte[0];
+        if (item.hasItemMeta()) {
+            offerItem(action, actor, at, item, amount, new ItemCopy(item, container));
+            return;
+        }
         record(action, actor, at.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ(),
-                item.getType().getKey().toString(), null, amount, new Payload.VirtualItem(container, bytes));
+                item.getType().getKey().toString(), null, amount, new Payload.VirtualItem(container, new byte[0]));
     }
 
     /**
@@ -357,21 +360,29 @@ public final class EventRecorder {
      */
     public void record(@NotNull Action action, @NotNull Actor actor, @Nullable World world, int x, int y, int z,
             @NotNull String subject, @Nullable String secondary, int amount, @Nullable Payload payload) {
-        if (world == null || !BlockPositions.contains(x, y, z)) {
-            skipped.increment();
+        if (!accepts(action, world, x, y, z)) {
             return;
         }
+        byte[] data = payload == null ? null : PayloadCodec.encode(payload);
+        queue.offer(new PendingEvent(clock.next(), world.getName(), BlockPositions.pack(x, y, z), actor, action,
+                subject, secondary, amount, data));
+    }
+
+    /** Whether an event there is recorded: refused without a world or outside the packable range (counted). */
+    private boolean accepts(@NotNull Action action, @Nullable World world, int x, int y, int z) {
+        if (world == null || !BlockPositions.contains(x, y, z)) {
+            skipped.increment();
+            return false;
+        }
         if (configProvider.get().logging().worldDisabled(world.getName())) {
-            return;
+            return false;
         }
         if (action.family() == ActionFamily.BLOCK) {
             // Lets a second report of the same change (a piston break the server also reports as a
             // destroyed block) be recognised and skipped.
             causes.markRecorded(world, x, y, z);
         }
-        byte[] data = payload == null ? null : PayloadCodec.encode(payload);
-        queue.offer(new PendingEvent(clock.next(), world.getName(), BlockPositions.pack(x, y, z), actor, action,
-                subject, secondary, amount, data));
+        return true;
     }
 
     /**
@@ -388,18 +399,36 @@ public final class EventRecorder {
         if (item.isEmpty() || amount <= 0) {
             return;
         }
-        recordItem(action, actor, location, item, amount, itemPayload(item));
+        recordItem(action, actor, location, item, amount, copyOf(item));
     }
 
     private void recordItem(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
-            @NotNull ItemStack item, int amount, @Nullable Payload payload) {
+            @NotNull ItemStack item, int amount, @Nullable ItemCopy copy) {
+        if (copy != null) {
+            offerItem(action, actor, location, item, amount, copy);
+            return;
+        }
         record(action, actor, location.getWorld(), location.getBlockX(), location.getBlockY(), location.getBlockZ(),
-                item.getType().getKey().toString(), null, amount, payload);
+                item.getType().getKey().toString(), null, amount, null);
     }
 
-    /** The item's NBT when it has components; a plain stack needs none. */
-    private static @Nullable Payload itemPayload(@NotNull ItemStack item) {
-        return item.hasItemMeta() ? new Payload.Item(ItemBytes.serialize(item.asOne())) : null;
+    /** Queues an item event whose payload the writer encodes from the copy. */
+    private void offerItem(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
+            @NotNull ItemStack item, int amount, @NotNull ItemCopy copy) {
+        World world = location.getWorld();
+        int x = location.getBlockX();
+        int y = location.getBlockY();
+        int z = location.getBlockZ();
+        if (!accepts(action, world, x, y, z)) {
+            return;
+        }
+        queue.offer(new ItemEvent(clock.next(), world.getName(), BlockPositions.pack(x, y, z), actor, action,
+                item.getType().getKey().toString(), amount, copy));
+    }
+
+    /** A copy of one of the stack's items when it has components; a plain stack needs no payload. */
+    private static @Nullable ItemCopy copyOf(@NotNull ItemStack item) {
+        return item.hasItemMeta() ? new ItemCopy(item, null) : null;
     }
 
     private static void requireFamily(@NotNull Action action, @NotNull ActionFamily family) {

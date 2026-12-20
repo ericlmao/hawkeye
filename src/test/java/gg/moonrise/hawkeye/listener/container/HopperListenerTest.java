@@ -1,15 +1,19 @@
 package gg.moonrise.hawkeye.listener.container;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.HeldInventories;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import java.util.List;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -20,6 +24,7 @@ import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,6 +92,41 @@ public class HopperListenerTest {
         pickup(full, 8);
         assertEquals(3, Recorded.onlyAt(30, Action.CONTAINER_DEPOSIT).amount(), "only what fits");
         assertTrue(Recorded.at(31, Action.CONTAINER_DEPOSIT).isEmpty(), "nothing when nothing fits");
+    }
+
+    @Test
+    public void aMovedItemIsCopiedWhenItMovesAndOneThatCannotBeSerializedIsStillRecorded() {
+        enable();
+        ItemStack sword = new ItemStack(Material.DIAMOND_SWORD);
+        sword.editMeta(meta -> meta.displayName(Component.text("Before")));
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(HeldInventories.hopper(holder(1,
+                Material.HOPPER)), sword, chest, true));
+        // The payload is encoded on the writer's thread, after the handler returned and the stack changed.
+        sword.editMeta(meta -> meta.displayName(Component.text("After")));
+        for (StoredEvent event : List.of(Recorded.onlyAt(1, Action.CONTAINER_WITHDRAW),
+                Recorded.onlyAt(0, Action.CONTAINER_DEPOSIT))) {
+            Payload.Item item = assertInstanceOf(Payload.Item.class, event.payload().orElseThrow());
+            assertEquals(Component.text("Before"), ItemBytes.deserialize(item.bytes()).getItemMeta().displayName());
+        }
+
+        ItemStack broken = new ItemStack(Material.DIAMOND_SWORD) {
+            @Override
+            public @NotNull ItemStack asOne() {
+                return this;
+            }
+
+            @Override
+            public byte @NotNull [] serializeAsBytes() {
+                throw new IllegalStateException("unserializable");
+            }
+        };
+        broken.editMeta(meta -> meta.displayName(Component.text("Broken")));
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(HeldInventories.hopper(holder(2,
+                Material.HOPPER)), broken, HeldInventories.chest(holder(3, Material.CHEST)), true));
+        StoredEvent kept = Recorded.onlyAt(2, Action.CONTAINER_WITHDRAW);
+        assertEquals("minecraft:diamond_sword", kept.subject());
+        assertTrue(kept.payload().isEmpty(), "recorded without the item's data");
+        assertEquals(1, Recorded.at(3, Action.CONTAINER_DEPOSIT).size(), "the writer goes on");
     }
 
     private void enable() {

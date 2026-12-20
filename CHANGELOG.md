@@ -96,6 +96,10 @@ second release in a quarter).
   placeholder `<paging>` in `lookup.header` and `inspect.header`. A `messages.yml` that still holds the old
   default of `lookup.header`, `lookup.footer`, `lookup.previous`, `lookup.next` or `inspect.header` gets the new
   one when it is read; an edited value is kept.
+- Moved items cost the server thread less: a hopper, hopper minecart or dropper transfer, a container click, a
+  drop or pickup and a virtual container move now keep a one-item copy of a stack with components and serialize
+  its NBT on the writer thread (once for both ends of a transfer), instead of serializing it in the event
+  handler. Stored data is unchanged.
 - Rollbacks and restores no longer need an area. Without `r:`, a list that names players or sources (`u:`)
   covers every world of this server, where it used to cover only `rollback.default-radius` around the player,
   and the console is no longer refused. A player who gives neither `r:` nor `u:` still gets

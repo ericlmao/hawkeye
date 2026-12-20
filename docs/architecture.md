@@ -673,9 +673,9 @@ segments, dictionary rows and one `server` row per run.
 
 | Work | Thread |
 |---|---|
-| Capturing an event (block state strings, item bytes) | The event's own thread (the owning region on Folia); never blocks |
+| Capturing an event (block state strings, container contents, entity bytes, a one-item copy of a moved item) | The event's own thread (the owning region on Folia); never blocks |
 | Queueing | Lock-free `EventQueue` (bounded; overflow is counted and reported, never blocks the game) |
-| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
+| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, encodes the moved items' NBT (`QueuedEvent.resolve`), resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
@@ -685,7 +685,11 @@ segments, dictionary rows and one `server` row per run.
 | Files waiting for review (`/he errors`, the notice on join) | Listed (and for `/he errors` read) on the `Hawkeye-Query` executor; the join notice only counts the folder listings. Marked reviewed (moved) on the `Hawkeye-ErrorLog` thread between two writes, or on `Hawkeye-Query` when the error log is not running; replies on the receiver's thread |
 
 Capture inflates Paper's gzip item and entity NBT on the event's thread with one `Inflater` per thread
-(`util.nbt.NbtGzip`), kept for the thread's life.
+(`util.nbt.NbtGzip`), kept for the thread's life. A moved item (a hopper or dropper transfer, a container click,
+a drop or pickup, a virtual container move) is the exception: capture keeps a one-item copy of a stack with
+components (`core.service.capture.ItemCopy`; Paper copies a stack's components on write, so the copy is cheap)
+and the writer serializes it when it drains the event, once for both ends of a transfer. A stack that cannot be
+serialized there is logged and its event written without the item's data; the writer goes on.
 
 Every executor is owned by a bean with a `Disableable` shutdown path, except the error log: `HawkeyePlugin`
 opens it before the Spring context (so a context that fails to start is a crash file) and closes it last in
