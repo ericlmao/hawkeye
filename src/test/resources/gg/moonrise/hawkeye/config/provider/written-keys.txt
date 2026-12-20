@@ -65,6 +65,7 @@ lookup.max-radius
 lookup.flush-wait-millis
 lookup.session-minutes
 lookup.timeout-seconds
+lookup.background-counts
 rollback.default-radius
 rollback.max-radius
 rollback.blocks-per-tick
@@ -144,6 +145,8 @@ lookup.timed-out
 lookup.shard-unavailable
 lookup.unknown-total
 lookup.at-least
+lookup.counting-note
+lookup.at-least-note
 lookup.snapshot-contents
 lookup.snapshot-item
 lookup.snapshot-empty

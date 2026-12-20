@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Future;
@@ -61,7 +62,8 @@ public final class LookupService {
     }
 
     /**
-     * Counts the matching events exactly, however many archive segments that reads.
+     * Counts the matching events exactly, however many archive segments that reads. Cancelling the returned
+     * future cancels the reads still running, as a timeout does.
      *
      * @param query the query
      * @return an exact {@link LookupOutcome.Count} or a {@link LookupOutcome.Problem}
@@ -81,20 +83,45 @@ public final class LookupService {
      */
     public @NotNull CompletableFuture<LookupOutcome> count(@NotNull LookupQuery query, int maxSegments) {
         return run(target -> store.count(target.shard(), query, target.scope(), maxSegments), query,
-                LookupMerge::count);
+                LookupMerge::count, false);
+    }
+
+    /**
+     * Counts the matching events exactly for work nobody waits on (the count behind an opened lookup's pages): a
+     * timeout or a full query pool is logged at debug, not as a warning. Cancelling the returned future cancels
+     * the reads still running.
+     *
+     * @param query the query
+     * @return an exact {@link LookupOutcome.Count} or a {@link LookupOutcome.Problem}
+     */
+    public @NotNull CompletableFuture<LookupOutcome> countInBackground(@NotNull LookupQuery query) {
+        return run(target -> store.count(target.shard(), query, target.scope(), Archive.ALL_SEGMENTS), query,
+                LookupMerge::count, true);
     }
 
     private <T> @NotNull CompletableFuture<LookupOutcome> run(@NotNull ShardRead<T> read, @NotNull LookupQuery query,
             @NotNull Function<List<ShardResult<T>>, LookupOutcome> merge) {
+        return run(read, query, merge, false);
+    }
+
+    private <T> @NotNull CompletableFuture<LookupOutcome> run(@NotNull ShardRead<T> read, @NotNull LookupQuery query,
+            @NotNull Function<List<ShardResult<T>>, LookupOutcome> merge, boolean background) {
         if (storage.readyNow().isEmpty()) {
             return CompletableFuture.completedFuture(new LookupOutcome.NotReady());
         }
         LookupSettings settings = configProvider.get().lookup();
-        Run<T> run = new Run<>(read, query, merge);
+        Run<T> run = new Run<>(read, query, merge, background);
         run.result.completeOnTimeout(new LookupOutcome.TimedOut(), settings.timeoutSeconds(), TimeUnit.SECONDS);
         run.result.whenComplete((outcome, error) -> {
             if (outcome instanceof LookupOutcome.TimedOut) {
-                log.warn("A lookup ran past {} s and was cancelled", settings.timeoutSeconds());
+                if (background) {
+                    log.debug("A background count ran past {} s and was cancelled", settings.timeoutSeconds());
+                } else {
+                    log.warn("A lookup ran past {} s and was cancelled", settings.timeoutSeconds());
+                }
+                run.cancel();
+            } else if (error instanceof CancellationException) {
+                // The caller gave up on it (a newer lookup replaced the one a background count was for).
                 run.cancel();
             }
         });
@@ -123,12 +150,16 @@ public final class LookupService {
         private final ShardRead<T> read;
         private final LookupQuery query;
         private final Function<List<ShardResult<T>>, LookupOutcome> merge;
+        private final boolean background;
+        /** Set by {@link #cancel()}; a task submitted after it is cancelled at once. */
+        private volatile boolean cancelled;
 
         private Run(@NotNull ShardRead<T> read, @NotNull LookupQuery query,
-                @NotNull Function<List<ShardResult<T>>, LookupOutcome> merge) {
+                @NotNull Function<List<ShardResult<T>>, LookupOutcome> merge, boolean background) {
             this.read = read;
             this.query = query;
             this.merge = merge;
+            this.background = background;
         }
 
         /** Resolves the targets; reads a single target here, more than one in parallel. */
@@ -189,10 +220,19 @@ public final class LookupService {
                 return false;
             }
             try {
-                tasks.add(executors.query().submit(task));
+                Future<?> submitted = executors.query().submit(task);
+                tasks.add(submitted);
+                if (cancelled) {
+                    // Cancelled between the check above and the add: cancel() missed this task.
+                    submitted.cancel(true);
+                }
                 return true;
             } catch (RejectedExecutionException e) {
-                log.warn("A lookup was refused: the query pool is full");
+                if (background) {
+                    log.debug("A background count was refused: the query pool is full");
+                } else {
+                    log.warn("A lookup was refused: the query pool is full");
+                }
                 result.complete(new LookupOutcome.Failed(BUSY));
                 cancel();
                 return false;
@@ -200,6 +240,7 @@ public final class LookupService {
         }
 
         private void cancel() {
+            cancelled = true;
             tasks.forEach(task -> task.cancel(true));
         }
     }

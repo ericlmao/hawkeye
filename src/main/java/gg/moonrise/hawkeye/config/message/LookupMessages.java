@@ -84,8 +84,20 @@ public final class LookupMessages {
     private String unknownTotal = "?";
 
     @Comment({"<pages> and <total> of a large result when they are lower bounds: opening a lookup counts at most",
-            "16 archive segments; #count gives the exact number. Placeholder: <value>."})
+            "16 archive segments so page 1 is quick; the exact count then runs in the background",
+            "(lookup.background-counts) and later pages show it. #count always gives the exact number.",
+            "Placeholder: <value>."})
     private String atLeast = "<value>+";
+
+    @Comment({"The line under a page whose totals are lower bounds while the exact count runs. Empty for none.",
+            "Keep it in line with at-least, which draws the +."})
+    private String countingNote = "<gray><italic>+ means at least: page 1 does not wait for the full count. It is "
+            + "still counting; the next page shows the exact total.";
+
+    @Comment({"The same line when no exact count runs (lookup.background-counts is 0 or taken, or the count timed",
+            "out). Not shown when a shard could not be read: the shard's own line explains the total. Empty for none."})
+    private String atLeastNote = "<gray><italic>+ means at least: counting stopped early so page 1 is quick. The "
+            + "last page shows the exact total.";
 
     @Comment({"<contents> of an inventory snapshot. Placeholders: <stacks> (occupied slots), <amount> (items in",
             "all of them). Its hover lists the items (snapshot-item, one line each)."})

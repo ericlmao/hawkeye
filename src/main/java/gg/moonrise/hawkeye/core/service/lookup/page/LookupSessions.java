@@ -3,12 +3,14 @@ package gg.moonrise.hawkeye.core.service.lookup.page;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
 import org.jetbrains.annotations.NotNull;
@@ -73,17 +75,20 @@ public final class LookupSessions {
     }
 
     /**
-     * Updates a sender's session only if it is still the one the caller read, so a slow page walk never
-     * overwrites a newer lookup.
+     * Changes a sender's session atomically, only while it is still the lookup of {@code query} (the same
+     * instance, so a newer lookup of the same text is never touched): a page walk and the exact count running
+     * behind it ({@link LookupPager}) both apply their change to the latest state, and neither loses the other's.
      *
-     * @param sender   the sender
-     * @param expected the session the update is based on
-     * @param updated  the new state
-     * @return whether the session was updated
+     * @param sender the sender
+     * @param query  the query of the session to change
+     * @param change the change, given the latest state
+     * @return the changed session, or empty when the sender has no session of that lookup
      */
-    public boolean replace(@NotNull CommandSender sender, @NotNull LookupSession expected,
-            @NotNull LookupSession updated) {
-        return sessions.asMap().replace(key(sender), expected, updated);
+    public @NotNull Optional<LookupSession> update(@NotNull CommandSender sender, @NotNull LookupQuery query,
+            @NotNull UnaryOperator<LookupSession> change) {
+        LookupSession updated = sessions.asMap().computeIfPresent(key(sender),
+                (key, current) -> current.query() == query ? change.apply(current) : current);
+        return updated != null && updated.query() == query ? Optional.of(updated) : Optional.empty();
     }
 
     /**

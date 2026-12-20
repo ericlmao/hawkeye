@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.service.lookup.page;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
@@ -12,6 +13,7 @@ import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
+import gg.moonrise.hawkeye.core.service.lookup.LookupWarning;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
@@ -21,6 +23,7 @@ import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
@@ -30,6 +33,7 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
@@ -37,6 +41,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 /** Opening lookups and turning their pages, against real storage. */
 public class LookupPagerTest {
@@ -50,8 +55,17 @@ public class LookupPagerTest {
 
     /** Loads the plugin; {@link #aLowerBoundIsNeverBelowWhatPageOneShows()} needs none of it. */
     private void boot() {
+        boot("");
+    }
+
+    /** Loads the plugin with a {@code config.yml}. */
+    private void boot(String config) {
         server = MockBukkit.mock();
-        TestPlugins.load();
+        TestHawkeyePlugin plugin = TestPlugins.load();
+        if (!config.isEmpty()) {
+            TestPlugins.writeConfig(plugin, config);
+            TestPlugins.reload();
+        }
         TestPlugins.awaitStorage();
         world = server.addSimpleWorld("world");
         pager = TestPlugins.bean(LookupPager.class);
@@ -147,13 +161,73 @@ public class LookupPagerTest {
     }
 
     @Test
+    public void aLowerBoundOnPageOneIsCountedExactlyInTheBackgroundForTheNextPages() throws Exception {
+        // One slot: a count that never gave its slot back would leave another player's lookup below without one.
+        boot("lookup:\n  background-counts: 1\n");
+        archiveInSegmentsOfFive(100);
+
+        PageView first = shown(pager.open(console, EVERYWHERE, 4));
+        assertEquals(new LookupTotal.AtLeast(5L * LookupPager.COUNT_SEGMENTS), first.total());
+        assertTrue(first.counting(), "page 1 says the exact count is on its way");
+        LookupSessions sessions = TestPlugins.bean(LookupSessions.class);
+        awaitExactTotal(sessions, console);
+
+        PageView second = shown(pager.page(console, 2));
+        assertEquals(new LookupTotal.Exact(100), second.total(), "page 2 names the page count");
+        assertEquals(OptionalInt.of(25), second.pages());
+
+        // A count runs after page 1 was read and may take in newer events; the pages end where the rows do.
+        sessions.update(console, EVERYWHERE, session -> session.withTotal(new LookupTotal.Exact(120)));
+        PageView last = shown(pager.page(console, 25));
+        assertFalse(last.hasMore());
+        assertEquals(new LookupTotal.Exact(100), last.total());
+        assertEquals(new PageResult.OutOfRange(25), pager.page(console, 26).get(20, TimeUnit.SECONDS));
+
+        PlayerMock alex = server.addPlayer("Alex");
+        assertInstanceOf(LookupTotal.AtLeast.class, shown(pager.open(alex, EVERYWHERE, 4)).total());
+        awaitExactTotal(sessions, alex);
+        // Alex's join is recorded too, so the count is past 100.
+        assertInstanceOf(LookupTotal.Exact.class, shown(pager.page(alex, 2)).total());
+
+        // Two lookups by one sender at once: the first pauses after its page 1, the second opens meanwhile. The one
+        // whose page 1 comes last is the session, and its count, not one cancelled by the other, gives its total.
+        LookupQuery paused = LookupQuery.at(new Area.Everywhere());
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        pager.beforeInstall(query -> {
+            if (query == paused) {
+                reached.countDown();
+                awaitLatch(resume);
+            }
+        });
+        CompletableFuture<PageResult> pausedPage = pager.open(console, paused, 4);
+        assertTrue(reached.await(20, TimeUnit.SECONDS), "the first lookup reached its page 1");
+        assertTrue(shown(pager.open(console, EVERYWHERE, 4)).counting());
+        resume.countDown();
+        shown(pausedPage);
+        awaitExactTotal(sessions, console);
+        assertSame(paused, sessions.get(console).orElseThrow().query());
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(20, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
     public void aLookupOverManySegmentsShowsALowerBoundAndPagingPastItWalksOnUntilTheRowsEnd() throws Exception {
-        boot();
+        // Without background counts, the lower bound stays until the walk reaches the end.
+        boot("lookup:\n  background-counts: 0\n");
         archiveInSegmentsOfFive(100);
 
         PageView first = shown(pager.open(console, EVERYWHERE, 4));
 
         assertEquals(new LookupTotal.AtLeast(5L * LookupPager.COUNT_SEGMENTS), first.total());
+        assertFalse(first.counting(), "no count runs, so the + stays until the last page");
         assertTrue(first.pages().isEmpty(), "a lower bound is no page count");
         assertEquals(List.of(99, 98, 97, 96), first.events().stream().map(StoredEvent::x).toList());
         assertTrue(first.hasMore());
@@ -164,6 +238,7 @@ public class LookupPagerTest {
         assertEquals(List.of(15, 14, 13, 12), beyond.events().stream().map(StoredEvent::x).toList());
         assertTrue(beyond.hasMore());
         assertInstanceOf(LookupTotal.AtLeast.class, beyond.total());
+        assertFalse(beyond.counting(), "a walked page with no count running keeps the at-least note");
 
         assertEquals(new PageResult.OutOfRange(25), pager.page(console, 40).get(20, TimeUnit.SECONDS),
                 "walking beyond the end of a lower bound");
@@ -190,7 +265,20 @@ public class LookupPagerTest {
         assertEquals(new LookupTotal.AtLeast(500), LookupPager.firstTotal(new LookupTotal.AtLeast(500), more));
         assertEquals(new LookupTotal.Exact(10), LookupPager.firstTotal(new LookupTotal.AtLeast(7),
                 new LookupOutcome.Page(ten, false, List.of())));
+        assertEquals(new LookupTotal.Exact(10), LookupPager.firstTotal(new LookupTotal.Exact(12),
+                new LookupOutcome.Page(ten, false, List.of())), "a count that took in newer events");
+        assertEquals(new LookupTotal.Exact(12), LookupPager.firstTotal(new LookupTotal.Exact(12),
+                new LookupOutcome.Page(ten, false, List.of(new LookupWarning("east", "down")))), "a shard was missing");
         assertEquals(new LookupTotal.Unknown(), LookupPager.firstTotal(new LookupTotal.Unknown(), more));
+    }
+
+    /** Waits until a sender's session has an exact total, as a background count gives it. */
+    private static void awaitExactTotal(LookupSessions sessions, CommandSender sender) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!(sessions.get(sender).orElseThrow().total() instanceof LookupTotal.Exact)) {
+            assertTrue(System.nanoTime() < deadline, "the background count never gave an exact total");
+            Thread.sleep(5);
+        }
     }
 
     /** Records {@code count} breaks and packs them all into archive segments of five events. */

@@ -65,6 +65,7 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
             if (severalPages(view)) {
                 lines.add(footer(view, paging));
             }
+            lines.addAll(note(view));
         }
         lines.addAll(warnings(view.warnings()));
         return lines;
@@ -154,6 +155,22 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
     /** Whether the result has more than one page: the header names the page and the footer is sent. */
     private static boolean severalPages(@NotNull PageView view) {
         return view.page() > 1 || view.hasMore();
+    }
+
+    /**
+     * The line that says what a lower bound's {@code +} means: {@code lookup.counting-note} while the exact count
+     * runs, {@code lookup.at-least-note} when none does. None for an exact or unknown total, and none when a shard
+     * could not be read: its own line explains the total, and a count that misses it gives no exact total either.
+     *
+     * @param view the page
+     * @return the line, or nothing
+     */
+    public @NotNull List<Component> note(@NotNull PageView view) {
+        if (!(view.total() instanceof LookupTotal.AtLeast) || !view.warnings().isEmpty()) {
+            return List.of();
+        }
+        String note = view.counting() ? messages.getLookup().getCountingNote() : messages.getLookup().getAtLeastNote();
+        return note.isEmpty() ? List.of() : List.of(Message.of(note).asComponent());
     }
 
     /**

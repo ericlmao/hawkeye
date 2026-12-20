@@ -1,33 +1,46 @@
 package gg.moonrise.hawkeye.core.service.lookup.page;
 
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.service.lookup.KillVictims;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
 import gg.moonrise.hawkeye.core.service.lookup.LookupWarning;
+import gg.moonrise.hawkeye.core.service.query.QueryTargets;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.moss.spring.SpringComponent;
+import jakarta.annotation.PreDestroy;
+import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.bukkit.command.CommandSender;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Opens lookups and turns their pages. Opening runs the first page and a bounded count in parallel and
  * starts the sender's session ({@link LookupSessions}): the count reads at most {@link #COUNT_SEGMENTS}
  * ({@link #ITEM_COUNT_SEGMENTS} for an item search)
  * archive segments per shard, so a large result shows a lower bound ({@link LookupTotal.AtLeast})
- * rather than making the first page wait for the whole history. Turning to page {@code n} reads it
+ * rather than making the first page wait for the whole history. The exact count then runs in the background
+ * ({@code lookup.background-counts} at once, the sender's previous one cancelled) and becomes the session's total
+ * when it ends, so the pages after the first name their count. Turning to page {@code n} reads it
  * from its known start, or walks forward from the last known page when {@code n} is further, recording
  * every page start it passes; past a lower bound it keeps walking until the rows end, and once they do
  * the session's total becomes exact. A walk reads up to {@link #WALK_ROWS} rows per query, so a long
@@ -54,6 +67,15 @@ public final class LookupPager {
     private final @NotNull LookupService lookupService;
     private final @NotNull LookupSessions sessions;
     private final @NotNull KillVictims killVictims;
+    private final @NotNull HawkeyeConfigProvider configProvider;
+    private final @NotNull QueryTargets queryTargets;
+
+    /** The exact counts running behind opened lookups, by session key; guarded by itself. */
+    private final Map<String, BackgroundCount> backgroundCounts = new HashMap<>();
+    /** Set when the plugin disables; no count starts after it. Guarded by {@link #backgroundCounts}. */
+    private boolean closed;
+    /** Tests only: see {@link #beforeInstall(Consumer)}. */
+    private volatile @Nullable Consumer<LookupQuery> beforeInstall;
 
     /**
      * Runs a new lookup and shows its first page; the sender's session starts over with it.
@@ -65,6 +87,7 @@ public final class LookupPager {
      */
     public @NotNull CompletableFuture<PageResult> open(@NotNull CommandSender sender, @NotNull LookupQuery query,
             int pageSize) {
+        cancelBackgroundCount(LookupSessions.key(sender));
         CompletableFuture<LookupOutcome> count = lookupService.count(query,
                 query.items().isEmpty() ? COUNT_SEGMENTS : ITEM_COUNT_SEGMENTS);
         return lookupService.page(query, 0, pageSize)
@@ -104,7 +127,7 @@ public final class LookupPager {
         PageView view = shown.view();
         return killVictims.name(view.query().servers(), view.events()).thenApply(events -> events == view.events()
                 ? result : new PageResult.Shown(new PageView(view.query(), view.page(), view.pageSize(), view.total(),
-                events, view.hasMore(), view.warnings())));
+                events, view.hasMore(), view.warnings(), view.counting())));
     }
 
     private @NotNull PageResult opened(@NotNull CommandSender sender, @NotNull LookupQuery query, int pageSize,
@@ -117,17 +140,155 @@ public final class LookupPager {
                 if (first.hasMore()) {
                     starts.add(first.nextCursor());
                 }
-                sessions.put(sender, new LookupSession(query, pageSize, total, starts));
                 List<LookupWarning> warnings = new ArrayList<>(first.warnings());
                 if (count instanceof LookupOutcome.Count counted) {
                     warnings.addAll(counted.warnings());
                 }
+                // With a shard missing, an exact count would miss it too.
+                boolean counting = install(sender, new LookupSession(query, pageSize, total, starts),
+                        total instanceof LookupTotal.AtLeast && warnings.isEmpty());
                 yield new PageResult.Shown(new PageView(query, 1, pageSize, total, first.events(), first.hasMore(),
-                        distinctShards(warnings)));
+                        distinctShards(warnings), counting));
             }
             case LookupOutcome.Problem problem -> new PageResult.Unavailable(problem);
             case LookupOutcome.Count unexpected -> throw new IllegalStateException("a page lookup returned a count");
         };
+    }
+
+    /**
+     * Makes an opened lookup the sender's session and cancels the count behind their previous one, as one step under
+     * the counts' lock: a lookup of theirs opened at the same time comes before or after, never between, so it
+     * cannot cancel the count of the session that stays.
+     *
+     * <p>When {@code countExactly} is set (page 1 showed a lower bound), counts the lookup exactly behind its first
+     * page and makes the count the session's total when it ends; nothing is sent. A count takes one of
+     * {@code lookup.background-counts} per shard it reads (each holds a query thread), and is skipped when they are
+     * taken; a count that fails, times out or misses a shard leaves the lower bound.
+     *
+     * @return whether a count started
+     */
+    private boolean install(@NotNull CommandSender sender, @NotNull LookupSession session, boolean countExactly) {
+        LookupQuery query = session.query();
+        Consumer<LookupQuery> hook = beforeInstall;
+        if (hook != null) {
+            hook.accept(query);
+        }
+        String key = LookupSessions.key(sender);
+        int limit = configProvider.get().lookup().backgroundCounts();
+        int weight = countExactly ? threads(query) : 0;
+        CompletableFuture<LookupOutcome> count;
+        synchronized (backgroundCounts) {
+            sessions.put(sender, session);
+            BackgroundCount previous = backgroundCounts.remove(key);
+            if (previous != null) {
+                previous.count().cancel(false);
+            }
+            if (!countExactly || closed) {
+                return false;
+            }
+            int taken = backgroundCounts.values().stream().mapToInt(BackgroundCount::weight).sum();
+            if (taken + weight > limit) {
+                if (limit > 0) {
+                    log.debug("Background counts take {} of {} slot(s); {} keeps the lower bound", taken, limit,
+                            sender.getName());
+                }
+                return false;
+            }
+            count = lookupService.countInBackground(query);
+            backgroundCounts.put(key, new BackgroundCount(query, count, weight));
+        }
+        count.whenComplete((outcome, error) -> {
+            // The total lands before the entry goes, so a page never sees neither (counting() reads the entry).
+            OptionalLong exact = exactTotal(outcome);
+            if (exact.isPresent()) {
+                sessions.update(sender, query, current -> current.total() instanceof LookupTotal.AtLeast atLeast
+                        && exact.getAsLong() >= atLeast.events()
+                        ? current.withTotal(new LookupTotal.Exact(exact.getAsLong())) : current);
+            } else if (!(error instanceof CancellationException)) {
+                log.debug("The background count for {} ended without an exact total: {}", sender.getName(),
+                        error != null ? error.toString() : outcome);
+            }
+            synchronized (backgroundCounts) {
+                backgroundCounts.computeIfPresent(key, (k, running) -> running.count() == count ? null : running);
+            }
+        });
+        // A count that already ended (the database not ready) gave nothing to wait for.
+        return mayGiveTotal(count);
+    }
+
+    /** Whether a background count still runs, or ended with a total its callback is about to give the session. */
+    private static boolean mayGiveTotal(@NotNull CompletableFuture<LookupOutcome> count) {
+        return !count.isDone() || !count.isCompletedExceptionally() && exactTotal(count.getNow(null)).isPresent();
+    }
+
+    /** The total of a background count that may become the session's: exact, with every shard read. */
+    private static @NotNull OptionalLong exactTotal(@Nullable LookupOutcome outcome) {
+        return outcome instanceof LookupOutcome.Count counted && counted.exact() && counted.warnings().isEmpty()
+                ? OptionalLong.of(counted.total()) : OptionalLong.empty();
+    }
+
+    /** The query threads a count of the query holds: one per shard it reads (the targets are cached). */
+    private int threads(@NotNull LookupQuery query) {
+        try {
+            return Math.max(1, queryTargets.targets(query.servers()).size());
+        } catch (SQLException | RuntimeException e) {
+            log.debug("Could not resolve the shards of a background count: {}", e.toString());
+            return Integer.MAX_VALUE / 2;
+        }
+    }
+
+    /**
+     * Cancels every background count, so the query pool's shutdown does not wait for one.
+     */
+    @PreDestroy
+    public void cancelBackgroundCounts() {
+        List<BackgroundCount> running;
+        synchronized (backgroundCounts) {
+            closed = true;
+            running = List.copyOf(backgroundCounts.values());
+            backgroundCounts.clear();
+        }
+        running.forEach(count -> count.count().cancel(false));
+    }
+
+    /** Whether the exact count of a sender's lookup still runs behind it. */
+    private boolean counting(@NotNull CommandSender sender, @NotNull LookupQuery query) {
+        synchronized (backgroundCounts) {
+            BackgroundCount running = backgroundCounts.get(LookupSessions.key(sender));
+            return running != null && running.query() == query && mayGiveTotal(running.count());
+        }
+    }
+
+    /**
+     * Tests only: runs once a lookup's first page and bounded count are read, on the thread that finished the later
+     * of them (normally a query thread), just before the lookup becomes the sender's session.
+     *
+     * @param hook what to run, given the lookup; {@code null} for nothing
+     */
+    void beforeInstall(@Nullable Consumer<LookupQuery> hook) {
+        beforeInstall = hook;
+    }
+
+    /** Cancels the count running behind a sender's last lookup, if any. */
+    private void cancelBackgroundCount(@NotNull String key) {
+        BackgroundCount running;
+        synchronized (backgroundCounts) {
+            running = backgroundCounts.remove(key);
+        }
+        if (running != null) {
+            running.count().cancel(false);
+        }
+    }
+
+    /**
+     * An exact count running behind an opened lookup.
+     *
+     * @param query  the lookup it counts
+     * @param count  its result
+     * @param weight the query threads it may hold: one per shard it reads
+     */
+    private record BackgroundCount(@NotNull LookupQuery query, @NotNull CompletableFuture<LookupOutcome> count,
+            int weight) {
     }
 
     /**
@@ -152,23 +313,34 @@ public final class LookupPager {
             int from, int target, @NotNull LookupOutcome.Page rows) {
         int pageSize = session.pageSize();
         List<StoredEvent> events = rows.events();
-        LookupSession updated = rows.hasMore() ? session
-                : session.withTotal(ended(session.total(), false, (long) (from - 1) * pageSize + events.size()));
-        // Page from + j starts below the last event of page from + j - 1.
-        for (int j = 1; j * pageSize <= events.size(); j++) {
-            if (j * pageSize < events.size() || rows.hasMore()) {
-                updated = updated.withStart(from + j, events.get(j * pageSize - 1).id());
+        long read = (long) (from - 1) * pageSize + events.size();
+        UnaryOperator<LookupSession> change = current -> {
+            // Rows that end with a shard missing say nothing about the total.
+            LookupSession next = rows.hasMore() || !rows.warnings().isEmpty() ? current
+                    : current.withTotal(ended(current.total(), false, read));
+            // Page from + j starts below the last event of page from + j - 1.
+            for (int j = 1; j * pageSize <= events.size(); j++) {
+                if (j * pageSize < events.size() || rows.hasMore()) {
+                    next = next.withStart(from + j, events.get(j * pageSize - 1).id());
+                }
             }
-        }
-        if (!updated.equals(session) && !sessions.replace(sender, session, updated)) {
+            return next;
+        };
+        // Read before the session: a count gives its total before it leaves, so a lower bound read after this
+        // with no count running is one no count will replace.
+        boolean counting = counting(sender, session.query());
+        // Applied to the latest state, so an exact count that ended meanwhile is kept.
+        LookupSession updated = sessions.update(sender, session.query(), change).orElseGet(() -> {
             log.debug("A newer lookup replaced the session of {} during a page walk", sender.getName());
-        }
+            return change.apply(session);
+        });
         int offset = (target - from) * pageSize;
         if (offset < events.size() || (offset == 0 && target == 1)) {
             int end = Math.min(events.size(), offset + pageSize);
             boolean hasMore = end < events.size() || rows.hasMore();
             return CompletableFuture.completedFuture(new PageResult.Shown(new PageView(session.query(), target,
-                    pageSize, updated.total(), events.subList(offset, end), hasMore, rows.warnings())));
+                    pageSize, updated.total(), events.subList(offset, end), hasMore, rows.warnings(),
+                    updated.total() instanceof LookupTotal.AtLeast && counting)));
         }
         if (!rows.hasMore() || events.isEmpty()) {
             int last = from + Math.max(0, (events.size() + pageSize - 1) / pageSize - 1);
@@ -181,7 +353,7 @@ public final class LookupPager {
 
     /**
      * The total shown with page 1: a lower bound is never below the rows page 1 found (the page and the
-     * count may have read different segments), and it is exact when page 1 is the last.
+     * count may have read different segments), and it is exact when page 1 is the last and read every shard.
      *
      * @param counted what the bounded count gave
      * @param first   page 1
@@ -191,19 +363,22 @@ public final class LookupPager {
         long seen = first.events().size() + (first.hasMore() ? 1 : 0);
         LookupTotal total = counted instanceof LookupTotal.AtLeast atLeast && atLeast.events() < seen
                 ? new LookupTotal.AtLeast(seen) : counted;
-        return ended(total, first.hasMore(), first.events().size());
+        // Rows that end with a shard missing say nothing about the total.
+        return first.warnings().isEmpty() ? ended(total, first.hasMore(), first.events().size()) : total;
     }
 
     /**
      * A lower bound becomes exact once the rows have ended: every event before the last read was on a
-     * full page.
+     * full page. So does an exact count, which may include events newer than page 1 (it ran later), while the
+     * pages never show them.
      *
      * @param total   the total so far
      * @param hasMore whether rows follow the last one read
      * @param read    the events from the newest to the last one read
      */
     private static @NotNull LookupTotal ended(@NotNull LookupTotal total, boolean hasMore, long read) {
-        return total instanceof LookupTotal.AtLeast && !hasMore ? new LookupTotal.Exact(read) : total;
+        return !hasMore && (total instanceof LookupTotal.AtLeast || total instanceof LookupTotal.Exact)
+                ? new LookupTotal.Exact(read) : total;
     }
 
     private static @NotNull List<LookupWarning> distinctShards(@NotNull List<LookupWarning> warnings) {
