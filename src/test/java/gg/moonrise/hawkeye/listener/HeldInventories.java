@@ -1,6 +1,9 @@
 package gg.moonrise.hawkeye.listener;
 
 import net.kyori.adventure.text.Component;
+import org.bukkit.Location;
+import org.bukkit.block.BlockState;
+import org.bukkit.entity.Entity;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -87,6 +90,11 @@ public final class HeldInventories {
         public @Nullable InventoryHolder getHolder(boolean useSnapshot) {
             return getHolder();
         }
+
+        @Override
+        public @Nullable Location getLocation() {
+            return locationOf(getHolder());
+        }
     }
 
     private static final class Typed extends InventoryMock {
@@ -98,6 +106,11 @@ public final class HeldInventories {
         @Override
         public @Nullable InventoryHolder getHolder(boolean useSnapshot) {
             return getHolder();
+        }
+
+        @Override
+        public @Nullable Location getLocation() {
+            return locationOf(getHolder());
         }
     }
 
@@ -111,6 +124,11 @@ public final class HeldInventories {
         public @Nullable InventoryHolder getHolder(boolean useSnapshot) {
             return getHolder();
         }
+
+        @Override
+        public @Nullable Location getLocation() {
+            return locationOf(getHolder());
+        }
     }
 
     private static final class Dropper extends DropperInventoryMock {
@@ -123,5 +141,22 @@ public final class HeldInventories {
         public @Nullable InventoryHolder getHolder(boolean useSnapshot) {
             return getHolder();
         }
+
+        @Override
+        public @Nullable Location getLocation() {
+            return locationOf(getHolder());
+        }
+    }
+
+    /**
+     * Where Paper places an inventory ({@code Container#getLocation}): a block container's block, a container
+     * entity's position, nothing for a virtual inventory. MockBukkit answers the world spawn for a block holder.
+     */
+    private static @Nullable Location locationOf(@Nullable InventoryHolder holder) {
+        return switch (holder) {
+            case BlockState state -> state.getLocation();
+            case Entity entity -> entity.getLocation();
+            case null, default -> null;
+        };
     }
 }

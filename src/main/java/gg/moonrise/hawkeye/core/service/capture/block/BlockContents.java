@@ -1,9 +1,9 @@
 package gg.moonrise.hawkeye.core.service.capture.block;
 
+import gg.moonrise.hawkeye.core.service.capture.DeferredPayload;
 import gg.moonrise.hawkeye.core.service.capture.text.SignText;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
-import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -34,7 +34,7 @@ public final class BlockContents {
      * @param block the block, still in the world
      * @return an inventory or sign payload, or empty for a block without contents
      */
-    public static @NotNull Optional<Payload> of(@NotNull Block block) {
+    public static @NotNull Optional<DeferredPayload> of(@NotNull Block block) {
         return of(block.getState(false));
     }
 
@@ -64,7 +64,7 @@ public final class BlockContents {
      * @param state the block's state before the removal
      * @return an inventory or sign payload, or empty for a block without contents
      */
-    public static @NotNull Optional<Payload> of(@NotNull BlockState state) {
+    public static @NotNull Optional<DeferredPayload> of(@NotNull BlockState state) {
         return switch (state) {
             case Sign sign -> brokenSign(SignText.sides(sign));
             case Chest chest -> inventory(chest.getBlockInventory());
@@ -74,24 +74,27 @@ public final class BlockContents {
     }
 
     /**
-     * The non-empty slots of an inventory.
+     * Copies of the non-empty slots of an inventory, serialized later by the writer ({@link DeferredPayload}); a
+     * slot that cannot be serialized then is left out.
      *
      * @param inventory the inventory
      * @return the slots, or empty when the inventory is empty
      */
-    public static @NotNull Optional<Payload> inventory(@NotNull Inventory inventory) {
-        List<Payload.Slot> slots = new ArrayList<>();
+    public static @NotNull Optional<DeferredPayload> inventory(@NotNull Inventory inventory) {
+        List<DeferredPayload.ItemSlot> slots = new ArrayList<>();
         ItemStack[] contents = inventory.getContents();
         for (int index = 0; index < contents.length; index++) {
             ItemStack item = contents[index];
             if (item != null && !item.isEmpty()) {
-                slots.add(new Payload.Slot(index, ItemBytes.serialize(item)));
+                // The server hands out views of the live slots: the block is about to go, so copy them.
+                slots.add(DeferredPayload.ItemSlot.copy(index, item));
             }
         }
-        return slots.isEmpty() ? Optional.empty() : Optional.of(new Payload.Inventory(slots));
+        return slots.isEmpty() ? Optional.empty() : Optional.of(DeferredPayload.inventory(slots));
     }
 
-    private static @NotNull Optional<Payload> brokenSign(@NotNull SignSides sides) {
-        return sides.isEmpty() ? Optional.empty() : Optional.of(new Payload.Sign(sides, SignSides.EMPTY));
+    private static @NotNull Optional<DeferredPayload> brokenSign(@NotNull SignSides sides) {
+        return sides.isEmpty() ? Optional.empty()
+                : Optional.of(DeferredPayload.ready(new Payload.Sign(sides, SignSides.EMPTY)));
     }
 }

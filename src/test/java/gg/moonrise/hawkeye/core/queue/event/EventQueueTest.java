@@ -1,15 +1,25 @@
 package gg.moonrise.hawkeye.core.queue.event;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedEvent;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,10 +31,14 @@ public class EventQueueTest {
     private EventQueue queue;
 
     @BeforeEach
-    public void setUp() {
+    public void setUp() throws IOException {
         MockBukkit.mock();
-        // The default configuration (writer.batch-size: 2000), without loading the whole plugin.
-        config = new HawkeyeConfigProvider(MockBukkit.createMockPlugin("Hawkeye"), name -> Optional.empty());
+        // The default configuration (writer.batch-size: 2000) with room for one batch, without the whole plugin.
+        JavaPlugin plugin = MockBukkit.createMockPlugin("Hawkeye");
+        Files.createDirectories(plugin.getDataPath());
+        Files.writeString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE),
+                "writer:\n  queue-capacity: 2000\n");
+        config = new HawkeyeConfigProvider(plugin, name -> Optional.empty());
         config.load();
         queue = new EventQueue(config);
     }
@@ -58,5 +72,83 @@ public class EventQueueTest {
 
         writer.join(TimeUnit.SECONDS.toMillis(20));
         assertFalse(writer.isAlive(), "woken by the full batch, not after its one-minute wait");
+
+        // Full: capture drops a whole transfer (both ends) instead of offering a smaller event.
+        assertTrue(queue.dropWhenFull(2));
+        assertEquals(2, queue.dropped());
+        queue.drain(1);
+        assertFalse(queue.dropWhenFull(2), "one free place is room");
+        assertEquals(2, queue.dropped());
+    }
+
+    @Test
+    public void payloadsAreEncodedAheadUntilTheDeadlineOrAWakeAndTheShutdownTakesTheRestWithoutItems()
+            throws InterruptedException {
+        Deferred first = new Deferred(1);
+        Deferred second = new Deferred(2);
+        queue.offer(first);
+        queue.offer(second);
+
+        queue.prepare(System.nanoTime());
+        assertFalse(first.encoded(), "a deadline already passed encodes nothing");
+        queue.wake();
+        queue.prepare(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
+        assertFalse(first.encoded(), "a wake (events to write, or the shutdown) ends the work at once");
+
+        queue.awaitWork(0);
+        queue.prepare(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
+        assertTrue(first.encoded() && second.encoded());
+
+        queue.offer(new Deferred(3));
+        EventQueue.Remaining inTime = queue.drainAll(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
+        assertEquals(0, inTime.withoutItems());
+        assertNotNull(inTime.events().get(2).data(), "before the deadline, the shutdown still encodes");
+
+        Deferred late = new Deferred(4);
+        queue.offer(first);
+        queue.offer(late);
+        EventQueue.Remaining rest = queue.drainAll(System.nanoTime());
+        assertEquals(1, rest.withoutItems());
+        List<PendingEvent> events = rest.events();
+        assertNotNull(events.get(0).data(), "an encoded payload is kept");
+        assertNull(events.get(1).data(), "past the deadline, a payload not encoded yet is left out");
+        assertEquals(0, queue.size());
+    }
+
+    /** An event whose payload is encoded by {@link #prepare} or {@link #resolve}. */
+    private static final class Deferred implements QueuedEvent {
+
+        private final int x;
+        private boolean encoded;
+
+        private Deferred(int x) {
+            this.x = x;
+        }
+
+        @Override
+        public @NotNull PendingEvent resolve() {
+            encoded = true;
+            return event(new byte[] {1});
+        }
+
+        @Override
+        public void prepare() {
+            encoded = true;
+        }
+
+        @Override
+        public boolean encoded() {
+            return encoded;
+        }
+
+        @Override
+        public @NotNull PendingEvent resolveWithoutItems() {
+            return event(null);
+        }
+
+        private @NotNull PendingEvent event(byte @Nullable [] data) {
+            return new PendingEvent(x, "world", BlockPositions.pack(x, 64, 0), Actors.NATURE,
+                    Action.CONTAINER_DEPOSIT, "minecraft:diamond_sword", null, 1, data);
+        }
     }
 }

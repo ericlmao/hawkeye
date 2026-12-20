@@ -394,6 +394,26 @@ update them in the same change when you learn something durable or an entry stop
   block; hopper move with 50 chests open (hoppers not logged) 1,686 -> 122 ns; recorded hopper move of an item with
   meta 67.0 -> 35.0 us; rolled-back block 7.4 -> 1.0 us; kill payload after Paper's serializer 65 -> 56 us; chest
   break payload (27 items) 469 -> 323 us. The payload CRCs are the same on both sides.
+- Item copies, verified 2026-12-20 on Paper 1.21.1 build 133 (`scripts/bench/hopper-bench`: a plugin that fires
+  `InventoryMoveItemEvent`s from a placed hopper into a placed chest, and `BlockBurnEvent`s at a chest of 27 named,
+  enchanted swords, on the main thread; `/hopperbench <plain|sword|shulker|chest|all> [ops]`, 5 warm-up and 11
+  measured rounds a second apart; built by `build.sh` against the cached paper-api jar, run through
+  `scripts/smoke/run.py` with Java 21). Three alternating runs per side against `db95d9e`, load 1.7-5.6, median of
+  the run medians in ns of server-thread time per operation: plain cobblestone move 1,155 -> 728; named, enchanted
+  sword 35,775 -> 800; shulker box of 27 such swords 129,075 -> 656; chest of 27 swords burnt 961,582 -> 18,918.
+  Both sides stored the same events with byte-identical payloads (sha-256 of each subject's distinct payloads).
+  `ItemStack#serializeAsBytes` alone costs 11-23 us for a sword and 100-125 us for the shulker box.
+  `CaptureBenchmark` (MockBukkit) recorded hopper move 11,962 / 11,345 -> 4,471 / 4,438 ns over two pairs. One
+  run of the jar after review fixes (`b8de498`): 684, 878, 652 and 16,511 ns, the same digests, 0 dropped.
+- MockBukkit 4.120's decorated pot state extends `ContainerStateMock`; on Paper `DecoratedPot`, `ChiseledBookshelf`
+  and `Jukebox` are `TileStateInventoryHolder`s, not `Container`s. Test a non-container holder with a `Proxy` of
+  Paper's interface (`ContainerLocationsTest`).
+- Paper 1.21.1's `CraftItemStack#hasItemMeta()` checks the component patch and then builds the whole `ItemMeta`
+  (`CraftItemFactory.equals(getItemMeta(), null)`) for any stack with components; `isSimilar` between two server
+  stacks is `ItemStack.isSameItemSameComponents` and allocates nothing (`ItemTypes`). `CraftInventory#getHolder(false)`
+  of a block container builds a new block state after two chunk lookups; `Inventory#getLocation()` of a block
+  container reads the block entity's position (`ContainerLocations.of(Inventory)`). MockBukkit 4.120's
+  `InventoryMock#getLocation()` answers the world spawn for a block holder, so `HeldInventories` answers Paper's.
 - `CauseTracker` writes one entry per removed block and `recentCause` probes 31 keys (the block's own remember,
   the removal at the block, beside it, above it and up to `COLUMN` below it), newest write wins.
   `CauseTrackerTest` replays random removals against the earlier 30-entry form.

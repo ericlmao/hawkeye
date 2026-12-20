@@ -59,10 +59,11 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
                     : messages.getLookup().getNoResults();
             lines.add(Message.of(empty).asComponent());
         } else {
-            lines.add(header(view));
+            TagResolver.Single[] paging = paging(view);
+            lines.add(header(view, paging));
             view.events().forEach(event -> lines.add(events.line(event)));
-            if (view.page() > 1 || view.hasMore()) {
-                lines.add(footer(view));
+            if (severalPages(view)) {
+                lines.add(footer(view, paging));
             }
         }
         lines.addAll(warnings(view.warnings()));
@@ -111,30 +112,48 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
         };
     }
 
-    private @NotNull Component header(@NotNull PageView view) {
-        TagResolver.Single[] paging = paging(view);
+    private @NotNull Component header(@NotNull PageView view, TagResolver.Single @NotNull [] paging) {
+        Component pagingNote = severalPages(view)
+                ? Message.of(messages.getLookup().getHeaderPaging()).asComponent(paging) : Component.empty();
         if (view.query().area() instanceof Area.Block block) {
             InspectMessages inspect = messages.getInspect();
-            TagResolver.Single[] resolvers = new TagResolver.Single[paging.length + 4];
-            resolvers[0] = Placeholder.unparsed("x", Integer.toString(block.x()));
-            resolvers[1] = Placeholder.unparsed("y", Integer.toString(block.y()));
-            resolvers[2] = Placeholder.unparsed("z", Integer.toString(block.z()));
-            resolvers[3] = Placeholder.unparsed("world", block.world());
-            System.arraycopy(paging, 0, resolvers, 4, paging.length);
-            return Message.of(inspect.getHeader()).asComponent(resolvers);
+            return Message.of(inspect.getHeader()).asComponent(paging[0], paging[1], paging[2],
+                    Placeholder.component("paging", pagingNote),
+                    Placeholder.unparsed("x", Integer.toString(block.x())),
+                    Placeholder.unparsed("y", Integer.toString(block.y())),
+                    Placeholder.unparsed("z", Integer.toString(block.z())),
+                    Placeholder.unparsed("world", block.world()));
         }
-        return Message.of(messages.getLookup().getHeader()).asComponent(paging);
+        return Message.of(messages.getLookup().getHeader()).asComponent(paging[0], paging[1], paging[2],
+                Placeholder.component("paging", pagingNote));
     }
 
-    private @NotNull Component footer(@NotNull PageView view) {
+    private @NotNull Component footer(@NotNull PageView view, TagResolver.Single @NotNull [] paging) {
         LookupMessages lookup = messages.getLookup();
-        Component previous = view.page() > 1 ? Message.of(lookup.getPrevious()).asComponent(
-                Placeholder.parsed("page", Integer.toString(view.page() - 1))) : Component.empty();
-        Component next = view.hasMore() ? Message.of(lookup.getNext()).asComponent(
-                Placeholder.parsed("page", Integer.toString(view.page() + 1))) : Component.empty();
-        TagResolver.Single[] paging = paging(view);
-        return Message.of(lookup.getFooter()).asComponent(paging[0], paging[1], paging[2],
-                Placeholder.component("previous", previous), Placeholder.component("next", next));
+        String footer = lookup.getFooter();
+        Component previous = Component.empty();
+        if (view.page() > 1) {
+            previous = Message.of(lookup.getPrevious()).asComponent(
+                    Placeholder.parsed("page", Integer.toString(view.page() - 1)));
+        } else {
+            // No gap before the next button on the first page.
+            footer = footer.replace("<previous> ", "");
+        }
+        Component next = Component.empty();
+        Component more = Component.empty();
+        if (view.hasMore()) {
+            TagResolver.Single nextPage = Placeholder.parsed("page", Integer.toString(view.page() + 1));
+            next = Message.of(lookup.getNext()).asComponent(nextPage);
+            more = Message.of(lookup.getFooterMore()).asComponent(nextPage);
+        }
+        return Message.of(footer).asComponent(paging[0], paging[1], paging[2],
+                Placeholder.component("previous", previous), Placeholder.component("next", next),
+                Placeholder.component("more", more));
+    }
+
+    /** Whether the result has more than one page: the header names the page and the footer is sent. */
+    private static boolean severalPages(@NotNull PageView view) {
+        return view.page() > 1 || view.hasMore();
     }
 
     /**

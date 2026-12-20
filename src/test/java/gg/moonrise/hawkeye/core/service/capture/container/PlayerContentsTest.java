@@ -3,7 +3,10 @@ package gg.moonrise.hawkeye.core.service.capture.container;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import gg.moonrise.hawkeye.core.service.capture.DeferredPayload;
+import gg.moonrise.hawkeye.core.service.capture.ItemEncoder;
 import gg.moonrise.hawkeye.entity.payload.Payload;
+import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import java.util.List;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -47,24 +50,41 @@ public class PlayerContentsTest {
         PlayerContents contents = PlayerContents.of(player);
 
         assertEquals(List.of(0, 35, 36, 39, 40, Payload.Snapshot.CURSOR),
-                contents.slots().stream().map(Payload.Slot::index).sorted().toList());
+                contents.slots().stream().map(DeferredPayload.ItemSlot::index).sorted().toList());
         assertEquals(64 + 2 + 1 + 1 + 1 + 3, contents.amount());
     }
 
     @Test
     public void anItemThatCannotBeSerializedIsLeftOutAndTheRestIsKept() {
+        ItemStack broken = unserializable();
+        assertThrows(RuntimeException.class, broken::serializeAsBytes);
+
+        PlayerContents contents = PlayerContents.of(new ItemStack[] {new ItemStack(Material.APPLE, 5), broken, null,
+                new ItemStack(Material.AIR)}, null);
+        DeferredPayload payload = DeferredPayload.snapshot("", contents.slots());
+        Payload.Snapshot snapshot = (Payload.Snapshot) PayloadCodec.decode(payload.encoded(new ItemEncoder()));
+
+        assertEquals(List.of(0), snapshot.slots().stream().map(Payload.Slot::index).toList());
+        assertEquals(5, contents.amount() - payload.leftOut(), "the left-out sword is not counted");
+
+        // Out of time at shutdown: the moment and its detail are kept, without the items or their count.
+        DeferredPayload late = DeferredPayload.snapshot("died", contents.slots());
+        Payload.Snapshot bare = (Payload.Snapshot) PayloadCodec.decode(late.encodedWithoutItems());
+        assertEquals(new Payload.Snapshot("died", List.of()), bare);
+        assertEquals(0, contents.amount() - late.leftOut());
+    }
+
+    /**
+     * An item MockBukkit cannot serialize: one with attribute modifiers (AttributeMock is not Serializable).
+     *
+     * @return the item
+     */
+    public static ItemStack unserializable() {
         ItemStack broken = new ItemStack(Material.IRON_SWORD);
         ItemMeta meta = broken.getItemMeta();
         meta.addAttributeModifier(Attribute.ATTACK_DAMAGE, new AttributeModifier(NamespacedKey.minecraft("heavy"),
                 3.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND));
         broken.setItemMeta(meta);
-        // MockBukkit cannot serialize an item with attribute modifiers (AttributeMock is not Serializable).
-        assertThrows(RuntimeException.class, broken::serializeAsBytes);
-
-        PlayerContents contents = PlayerContents.of(new ItemStack[] {new ItemStack(Material.APPLE, 5), broken, null,
-                new ItemStack(Material.AIR)}, null);
-
-        assertEquals(List.of(0), contents.slots().stream().map(Payload.Slot::index).toList());
-        assertEquals(5, contents.amount());
+        return broken;
     }
 }

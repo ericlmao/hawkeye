@@ -75,6 +75,12 @@ public final class EventWriter implements Enableable, Disableable {
     private static final int MIN_HELD = 32_768;
     private static final long SPOOL_RETRY_MILLIS = 30_000;
 
+    /**
+     * How long past the shutdown deadline the queued items may still be serialized; the rest of the five seconds
+     * onDisable waits beyond it is left for numbering and writing the spool.
+     */
+    private static final long ENCODE_GRACE_NANOS = TimeUnit.SECONDS.toNanos(2);
+
     private final @NotNull EventQueue queue;
     private final @NotNull StorageManager storage;
     private final @NotNull EventStore store;
@@ -196,7 +202,7 @@ public final class EventWriter implements Enableable, Disableable {
         switch (pass) {
             case DONE -> {
             }
-            case NOT_READY -> queue.pause(settings().flushIntervalMillis());
+            case NOT_READY -> idle(settings().flushIntervalMillis());
             case FAILED -> backOff();
         }
     }
@@ -362,7 +368,20 @@ public final class EventWriter implements Enableable, Disableable {
             // onDisable cleared running before its wake, which the line above may have forgotten.
             return;
         }
-        queue.pause(delay);
+        idle(delay);
+    }
+
+    /**
+     * Waits like {@link EventQueue#pause} while the events cannot be written, encoding queued payloads meanwhile
+     * ({@link EventQueue#prepare}), so an outage holds bytes rather than item copies; a wake ends both.
+     */
+    private void idle(long delayMillis) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis);
+        queue.prepare(deadline);
+        long left = deadline - System.nanoTime();
+        if (left > 0) {
+            queue.pause(TimeUnit.NANOSECONDS.toMillis(left));
+        }
     }
 
     private void shutdownDrain() {
@@ -385,7 +404,13 @@ public final class EventWriter implements Enableable, Disableable {
             }
             healthy = writeNumbered(ready.get());
         }
-        assigner.add(queue.drain(Integer.MAX_VALUE));
+        // Encoding the rest gets a short grace past the deadline; onDisable waits five seconds more, for the spool.
+        EventQueue.Remaining rest = queue.drainAll(deadline + ENCODE_GRACE_NANOS);
+        if (rest.withoutItems() > 0) {
+            log.warn("Shutdown ran out of time to serialize items; {} event(s) are kept without them",
+                    rest.withoutItems());
+        }
+        assigner.add(rest.events());
         number(assigner.take(clock.millis(), true));
         List<PendingEvent> left = new ArrayList<>(numbered);
         numbered.clear();

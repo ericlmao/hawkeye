@@ -673,9 +673,9 @@ segments, dictionary rows and one `server` row per run.
 
 | Work | Thread |
 |---|---|
-| Capturing an event (block state strings, item bytes) | The event's own thread (the owning region on Folia); never blocks |
+| Capturing an event (block state strings, sign text, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
 | Queueing | Lock-free `EventQueue` (bounded; overflow is counted and reported, never blocks the game) |
-| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
+| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`), resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
@@ -685,7 +685,26 @@ segments, dictionary rows and one `server` row per run.
 | Files waiting for review (`/he errors`, the notice on join) | Listed (and for `/he errors` read) on the `Hawkeye-Query` executor; the join notice only counts the folder listings. Marked reviewed (moved) on the `Hawkeye-ErrorLog` thread between two writes, or on `Hawkeye-Query` when the error log is not running; replies on the receiver's thread |
 
 Capture inflates Paper's gzip item and entity NBT on the event's thread with one `Inflater` per thread
-(`util.nbt.NbtGzip`), kept for the thread's life.
+(`util.nbt.NbtGzip`), kept for the thread's life. Items are the exception: a moved item (a hopper or dropper
+transfer, a container click, a drop or pickup, a virtual container move), a broken container's contents and a
+player's inventory snapshot are copied on the event's thread (`core.service.capture.DeferredPayload`; Paper copies
+a stack's components on write, so a copy is cheap) and serialized by the writer when it drains the event
+(`DeferredEvent`), once for both ends of a transfer. `ItemEncoder` remembers the last 16 items it serialized and
+reuses their bytes for a similar stack of the same amount (a hopper chain moves the same item again and again).
+A stack that cannot be serialized there is left out (a container slot, a snapshot slot and its items) or the event
+is written without the item's data; the writer goes on. While the writer cannot write (the database is not ready,
+a back-off) it serializes queued copies ahead (`EventQueue.prepare`), so an outage holds bytes, not copies, and
+the shutdown spool has little left to serialize. At shutdown the queue's rest is serialized for at most two seconds
+past `writer.shutdown-timeout-seconds` (`EventQueue.drainAll`); later events are spooled without the items still
+unserialized (a snapshot keeps its detail; a broken container's contents are lost, so its rollback places it
+empty) and a warning counts them, so the spool is written before `onDisable` gives up. A full queue drops
+the whole event before anything is copied (`EventQueue.dropWhenFull`), both ends of a transfer counted. Whether a moved stack has components at all is asked with
+`ItemStack#isSimilar` against a plain stack of its type (`ItemTypes`): Paper's `hasItemMeta()` builds and drops the
+whole `ItemMeta`. A copy is as deep as the server makes it: a plugin that changes a stack's custom data in place
+through the server's internals (not the API) would race with the writer. Hopper transfers and pickups name their
+containers from the inventory's own location (`ContainerLocations.of(Inventory)`: a block container's inventory
+sits at whole coordinates), so Paper never builds a block state for them; an entity's inventory, and a decorated
+pot's, chiseled bookshelf's or jukebox's (not `Container`s, not recorded), go through the holder.
 
 Every executor is owned by a bean with a `Disableable` shutdown path, except the error log: `HawkeyePlugin`
 opens it before the Spring context (so a context that fails to start is a crash file) and closes it last in

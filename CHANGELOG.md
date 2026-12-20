@@ -90,6 +90,21 @@ second release in a quarter).
 
 ### Changed
 
+- A lookup or inspection with more than one page says so: the header names the page (`----- Hawkeye results (page 2
+  of 5) -----`) and the footer reads `Page 2 of 5 (40 events) [< Prev] [Next page >] or /hawkeye page 3`, with
+  hovers on both buttons (the first page has no `[< Prev]`, the last no `[Next page >]`). New `messages.yml` keys
+  `lookup.header-paging` and `lookup.footer-more`, and the placeholder `<paging>` in `lookup.header` and
+  `inspect.header`. A `messages.yml` that still holds the old
+  default of `lookup.header`, `lookup.footer`, `lookup.previous`, `lookup.next` or `inspect.header` gets the new
+  one when it is read; an edited value is kept.
+- Items cost the server thread far less: a hopper, hopper minecart or dropper transfer, a container click, a drop
+  or pickup, a virtual container move, a broken container's contents and an inventory snapshot now copy their items
+  and serialize the NBT on the writer thread (once for both ends of a transfer, and once for a run of the same
+  item), instead of in the event handler. A recorded hopper move of a named, enchanted sword on Paper 1.21.1 went
+  from about 36 to about 0.8 microseconds of server-thread time, a full shulker box from about 129 to about 0.7,
+  and a burned chest of 27 such swords from about 960 to about 19. Hopper
+  transfers also no longer make Paper build a block state for each end. A container slot that cannot be
+  serialized is now left out instead of dropping the container's whole contents. Stored data is unchanged.
 - Rollbacks and restores no longer need an area. Without `r:`, a list that names players or sources (`u:`)
   covers every world of this server, where it used to cover only `rollback.default-radius` around the player,
   and the console is no longer refused. A player who gives neither `r:` nor `u:` still gets

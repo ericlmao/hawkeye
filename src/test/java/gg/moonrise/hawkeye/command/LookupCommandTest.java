@@ -87,17 +87,17 @@ public class LookupCommandTest {
         commands.run(console, "hawkeye lookup");
         List<String> first = AwaitReplies.reply(server, console);
         assertEquals(10, first.size(), first.toString());
-        assertEquals("Page 1/3  [next >]", first.getLast());
+        assertEquals("Page 1 of 3 (20 events) [Next page >] or /hawkeye page 2", first.getLast());
 
         commands.run(console, "hawkeye page 2");
         List<String> second = AwaitReplies.reply(server, console);
-        assertEquals("Page 2/3 [< prev] [next >]", second.getLast());
+        assertEquals("Page 2 of 3 (20 events) [< Prev] [Next page >] or /hawkeye page 3", second.getLast());
         assertTrue(second.get(1).endsWith("(11/64/0/world)"), second.get(1));
 
         commands.run(console, "hawkeye page 3");
         List<String> third = AwaitReplies.reply(server, console);
         assertEquals(6, third.size(), third.toString());
-        assertEquals("Page 3/3 [< prev] ", third.getLast());
+        assertEquals("Page 3 of 3 (20 events) [< Prev] ", third.getLast());
 
         commands.run(console, "hawkeye page 9");
         assertEquals(List.of("There are only 3 page(s)."), AwaitReplies.reply(server, console));
