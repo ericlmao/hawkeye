@@ -89,14 +89,15 @@ public final class LookupMessages {
             "Placeholder: <value>."})
     private String atLeast = "<value>+";
 
-    @Comment("The line under a page whose totals are lower bounds while the exact count runs. Empty for none.")
+    @Comment({"The line under a page whose totals are lower bounds while the exact count runs. Empty for none.",
+            "Keep it in line with at-least, which draws the +."})
     private String countingNote = "<gray><italic>+ means at least: page 1 does not wait for the full count. It is "
             + "still counting; the next page shows the exact total.";
 
-    @Comment({"The same line when no exact count runs (lookup.background-counts is 0 or taken, a shard could not",
-            "be read, or the count timed out). Empty for none."})
+    @Comment({"The same line when no exact count runs (lookup.background-counts is 0 or taken, or the count timed",
+            "out). Not shown when a shard could not be read: the shard's own line explains the total. Empty for none."})
     private String atLeastNote = "<gray><italic>+ means at least: counting stopped early so page 1 is quick. The "
-            + "last page, or the lookup again with #count, shows the exact total.";
+            + "last page shows the exact total.";
 
     @Comment({"<contents> of an inventory snapshot. Placeholders: <stacks> (occupied slots), <amount> (items in",
             "all of them). Its hover lists the items (snapshot-item, one line each)."})

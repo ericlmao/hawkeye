@@ -87,6 +87,11 @@ public class LookupDialogLayoutTest {
             assertTrue(EventLinesTest.commands(line).stream().noneMatch(command -> command.startsWith("/hawkeye page")),
                     "pages turn by button, not by command: " + EventLinesTest.commands(line));
         }
+        // A lower bound says what its + means here too, above the warnings.
+        PageView counting = new PageView(EVERYWHERE, 1, 2, new LookupTotal.AtLeast(16), events, true, warnings, true);
+        List<Component> body = layout.results(counting, FILTERS, actions).body();
+        assertEquals(lines.note(counting).getFirst(), body.get(3));
+        assertEquals("Shard east could not be read: down", EventLinesTest.plain(body.get(4)));
     }
 
     @Test

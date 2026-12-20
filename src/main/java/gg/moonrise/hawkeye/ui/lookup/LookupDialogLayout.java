@@ -79,6 +79,7 @@ public record LookupDialogLayout(@NotNull LookupDialogMessages messages, @NotNul
         List<Component> body = new ArrayList<>();
         body.add(summary(view, filters));
         view.events().forEach(event -> body.add(lines.events().line(event)));
+        body.addAll(lines.note(view));
         body.addAll(lines.warnings(view.warnings()));
         List<DialogScreen.Press> buttons = new ArrayList<>();
         if (view.page() > 1) {

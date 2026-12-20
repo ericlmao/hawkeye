@@ -208,6 +208,7 @@ public class LookupPagerTest {
         assertEquals(List.of(15, 14, 13, 12), beyond.events().stream().map(StoredEvent::x).toList());
         assertTrue(beyond.hasMore());
         assertInstanceOf(LookupTotal.AtLeast.class, beyond.total());
+        assertFalse(beyond.counting(), "a walked page with no count running keeps the at-least note");
 
         assertEquals(new PageResult.OutOfRange(25), pager.page(console, 40).get(20, TimeUnit.SECONDS),
                 "walking beyond the end of a lower bound");

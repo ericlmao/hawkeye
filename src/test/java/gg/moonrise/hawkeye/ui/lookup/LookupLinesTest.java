@@ -127,22 +127,37 @@ public class LookupLinesTest {
         assertEquals("----- Hawkeye 4 70 -9 (page 1 of 16+) -----", EventLinesTest.plain(inspected.getFirst()));
         assertEquals("Page 1 of 16+ (160+ events) [Next page >] or /hawkeye page 2",
                 EventLinesTest.plain(inspected.get(inspected.size() - 2)));
-        // A lower bound says what the + means, and whether a later page will show the exact total.
-        assertEquals("+ means at least: counting stopped early so page 1 is quick. The last page, or the lookup "
-                + "again with #count, shows the exact total.", EventLinesTest.plain(inspected.getLast()));
-        List<Component> counting = custom.page(new PageView(BLOCK, 1, 10, new LookupTotal.AtLeast(160), events(10),
-                true, List.of(), true));
-        assertEquals("+ means at least: page 1 does not wait for the full count. It is still counting; the next page "
-                + "shows the exact total.", EventLinesTest.plain(counting.getLast()));
     }
 
-    /** Lines whose lookup message {@code key} (a field of {@link LookupMessages}) is {@code value}. */
-    private static LookupLines linesWith(String key, String value) {
+    @Test
+    public void aLowerBoundSaysWhatThePlusMeansAndWhetherALaterPageWillBeExact() {
+        LookupLines custom = linesWith("countingNote", "counting", "atLeastNote", "stopped");
+        PageView stopped = new PageView(EVERYWHERE, 1, 2, new LookupTotal.AtLeast(16), events(2), true, List.of());
+        assertEquals(List.of("stopped"), plain(custom.note(stopped)));
+        assertEquals("stopped", EventLinesTest.plain(custom.page(stopped).getLast()));
+        assertEquals(List.of("counting"), plain(custom.note(new PageView(EVERYWHERE, 1, 2,
+                new LookupTotal.AtLeast(16), events(2), true, List.of(), true))));
+        // An exact total has no +, and a missing shard's warning already says why the total is low.
+        assertEquals(List.of(), custom.note(new PageView(EVERYWHERE, 1, 2, exact(16), events(2), true, List.of())));
+        List<LookupWarning> down = List.of(new LookupWarning("east", "down"));
+        assertEquals(List.of(), custom.note(new PageView(EVERYWHERE, 1, 2, new LookupTotal.AtLeast(16), events(2),
+                true, down)));
+        assertEquals(List.of("counting"), plain(custom.note(new PageView(EVERYWHERE, 1, 2,
+                new LookupTotal.AtLeast(16), events(2), true, down, true))));
+        // An empty text turns the note off.
+        assertEquals(List.of(), linesWith("atLeastNote", "").note(stopped));
+    }
+
+    /** Lines whose lookup messages are set from {@code keysAndValues}: field names of {@link LookupMessages}, each
+     *  followed by its text. */
+    private static LookupLines linesWith(String... keysAndValues) {
         MessagesConfig custom = new MessagesConfig();
         try {
-            Field field = LookupMessages.class.getDeclaredField(key);
-            field.setAccessible(true);
-            field.set(custom.getLookup(), value);
+            for (int i = 0; i < keysAndValues.length; i += 2) {
+                Field field = LookupMessages.class.getDeclaredField(keysAndValues[i]);
+                field.setAccessible(true);
+                field.set(custom.getLookup(), keysAndValues[i + 1]);
+            }
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
