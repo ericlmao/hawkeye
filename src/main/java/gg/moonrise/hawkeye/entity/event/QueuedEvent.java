@@ -22,4 +22,23 @@ public interface QueuedEvent {
      */
     default void prepare() {
     }
+
+    /**
+     * Whether {@link #resolve} has no encoding left to do.
+     *
+     * @return {@code true} for a ready event or an encoded payload
+     */
+    default boolean encoded() {
+        return true;
+    }
+
+    /**
+     * The event as {@link #resolve} gives it, with the items of a payload not encoded yet left out instead of
+     * serialized (as when they cannot be): the shutdown spool's last resort once its time is up. Never throws.
+     *
+     * @return the event
+     */
+    default @NotNull PendingEvent resolveWithoutItems() {
+        return resolve();
+    }
 }

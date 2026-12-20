@@ -28,14 +28,15 @@ import org.jetbrains.annotations.Nullable;
 public final class ContainerLocations {
 
     /**
-     * Inventory types of the block containers a hopper or dropper reaches: their inventory knows its block, so
-     * the holder (on Paper a new block state, after two chunk lookups) is never needed.
+     * Inventory types of the block containers a hopper or dropper reaches whose block state is a {@link Container}:
+     * their inventory knows its block, so the holder (on Paper a new block state, after two chunk lookups) is never
+     * needed. Decorated pots, chiseled bookshelves and jukeboxes take items from hoppers too, but their states are
+     * not containers and they are not recorded, so they are left to {@link #of(InventoryHolder)}.
      */
     private static final Set<InventoryType> BLOCK_CONTAINERS = EnumSet.of(InventoryType.CHEST, InventoryType.BARREL,
             InventoryType.SHULKER_BOX, InventoryType.HOPPER, InventoryType.DISPENSER, InventoryType.DROPPER,
             InventoryType.FURNACE, InventoryType.BLAST_FURNACE, InventoryType.SMOKER, InventoryType.BREWING,
-            InventoryType.CRAFTER, InventoryType.DECORATED_POT, InventoryType.CHISELED_BOOKSHELF,
-            InventoryType.JUKEBOX);
+            InventoryType.CRAFTER);
 
     private ContainerLocations() {
     }

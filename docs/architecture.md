@@ -694,13 +694,16 @@ reuses their bytes for a similar stack of the same amount (a hopper chain moves 
 A stack that cannot be serialized there is left out (a container slot, a snapshot slot and its items) or the event
 is written without the item's data; the writer goes on. While the writer cannot write (the database is not ready,
 a back-off) it serializes queued copies ahead (`EventQueue.prepare`), so an outage holds bytes, not copies, and
-the shutdown spool has little left to serialize. Whether a moved stack has components at all is asked with
+the shutdown spool has little left to serialize. At shutdown the queue's rest is serialized for at most two seconds
+past `writer.shutdown-timeout-seconds` (`EventQueue.drainAll`); later events are spooled without the items still
+unserialized (a snapshot keeps its detail), so the spool is written before `onDisable` gives up. A full queue drops
+the whole event before anything is copied (`EventQueue.dropWhenFull`), both ends of a transfer counted. Whether a moved stack has components at all is asked with
 `ItemStack#isSimilar` against a plain stack of its type (`ItemTypes`): Paper's `hasItemMeta()` builds and drops the
 whole `ItemMeta`. A copy is as deep as the server makes it: a plugin that changes a stack's custom data in place
 through the server's internals (not the API) would race with the writer. Hopper transfers and pickups name their
 containers from the inventory's own location (`ContainerLocations.of(Inventory)`: a block container's inventory
-sits at whole coordinates), so Paper never builds a block state for them; an entity's inventory goes through its
-holder.
+sits at whole coordinates), so Paper never builds a block state for them; an entity's inventory, and a decorated
+pot's, chiseled bookshelf's or jukebox's (not `Container`s, not recorded), go through the holder.
 
 Every executor is owned by a bean with a `Disableable` shutdown path, except the error log: `HawkeyePlugin`
 opens it before the Spring context (so a context that fails to start is a crash file) and closes it last in

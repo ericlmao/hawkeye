@@ -28,13 +28,26 @@ record DeferredEvent(long stamp, @NotNull String world, long position, @NotNull 
 
     @Override
     public @NotNull PendingEvent resolve() {
-        byte[] data = payload.encoded(items);
-        return new PendingEvent(stamp, world, position, actor, action, subject, secondary,
-                amount - payload.leftOut(), data);
+        return with(payload.encoded(items));
     }
 
     @Override
     public void prepare() {
         payload.encoded(items);
+    }
+
+    @Override
+    public boolean encoded() {
+        return payload.isEncoded();
+    }
+
+    @Override
+    public @NotNull PendingEvent resolveWithoutItems() {
+        return with(payload.encodedWithoutItems());
+    }
+
+    private @NotNull PendingEvent with(byte @Nullable [] data) {
+        return new PendingEvent(stamp, world, position, actor, action, subject, secondary,
+                amount - payload.leftOut(), data);
     }
 }

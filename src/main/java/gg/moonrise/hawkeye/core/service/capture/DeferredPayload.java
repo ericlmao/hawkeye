@@ -92,14 +92,43 @@ public abstract sealed class DeferredPayload {
             Payload payload;
             try {
                 payload = build(items);
-            } catch (RuntimeException | StackOverflowError e) {
+            } catch (Exception | LinkageError | AssertionError | StackOverflowError e) {
+                // A serializer's error must not stop the writer, which would lose the batch it was taking.
                 log.warn("Could not serialize an event's items; it is recorded without them", e);
                 payload = fallback();
             }
-            encoded = payload == null ? null : PayloadCodec.encode(payload);
-            release();
+            finish(payload);
         }
         return encoded;
+    }
+
+    /**
+     * The encoded payload with its items left out when it is not encoded yet, as when they cannot be serialized
+     * (a snapshot keeps its detail and counts its items in {@link #leftOut}); an encoded payload is returned as
+     * it is.
+     *
+     * @return the payload bytes, or {@code null} for none
+     */
+    public final synchronized byte @Nullable [] encodedWithoutItems() {
+        if (!done) {
+            done = true;
+            finish(withoutItems());
+        }
+        return encoded;
+    }
+
+    /**
+     * Whether the payload is encoded already, so {@link #encoded} returns at once.
+     *
+     * @return {@code true} after the first {@link #encoded} or {@link #encodedWithoutItems}
+     */
+    public final synchronized boolean isEncoded() {
+        return done;
+    }
+
+    private void finish(@Nullable Payload payload) {
+        encoded = payload == null ? null : PayloadCodec.encode(payload);
+        release();
     }
 
     /**
@@ -117,6 +146,11 @@ public abstract sealed class DeferredPayload {
     /** What is recorded when {@link #build} fails. */
     @Nullable Payload fallback() {
         return null;
+    }
+
+    /** What is recorded when there is no time left to serialize the items. */
+    @Nullable Payload withoutItems() {
+        return fallback();
     }
 
     /** Drops the copies once the payload is encoded. */
@@ -152,6 +186,11 @@ public abstract sealed class DeferredPayload {
 
         @Override
         @Nullable Payload build(@NotNull ItemEncoder items) {
+            return payload;
+        }
+
+        @Override
+        @Nullable Payload withoutItems() {
             return payload;
         }
 
@@ -204,7 +243,7 @@ public abstract sealed class DeferredPayload {
             for (ItemSlot slot : Objects.requireNonNull(slots)) {
                 try {
                     built.add(new Payload.Slot(slot.index(), items.serialize(slot.item())));
-                } catch (RuntimeException | StackOverflowError e) {
+                } catch (Exception | LinkageError | AssertionError | StackOverflowError e) {
                     log.debug("Could not serialize a {} in slot {}; it is recorded without it", slot.item().getType(),
                             slot.index(), e);
                     if (detail != null) {
@@ -220,12 +259,21 @@ public abstract sealed class DeferredPayload {
         }
 
         @Override
+        @Nullable Payload withoutItems() {
+            if (detail == null) {
+                return null;
+            }
+            Objects.requireNonNull(slots).forEach(slot -> leaveOut(slot.item().getAmount()));
+            return new Payload.Snapshot(detail, List.of());
+        }
+
+        @Override
         void release() {
             slots = null;
         }
     }
 
-    /** Counts items of a slot left out; called by {@link #build} under the lock {@link #encoded} holds. */
+    /** Counts items of a slot left out; called under the lock {@link #encoded} holds. */
     final void leaveOut(int amount) {
         leftOut += amount;
     }

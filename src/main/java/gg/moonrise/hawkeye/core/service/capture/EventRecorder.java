@@ -168,6 +168,9 @@ public final class EventRecorder {
         if (!fromSource && !toDestination) {
             return;
         }
+        if (queue.dropWhenFull((fromSource ? 1 : 0) + (toDestination ? 1 : 0))) {
+            return;
+        }
         String subject = itemTypes.key(item.getType());
         DeferredPayload payload = itemPayload(item);
         if (fromSource) {
@@ -214,14 +217,11 @@ public final class EventRecorder {
         if (item.isEmpty() || amount <= 0 || !accepts(action, at)) {
             return;
         }
-        DeferredPayload payload;
-        if (queue.full()) {
-            payload = null;
-        } else if (itemTypes.hasComponents(item)) {
-            payload = DeferredPayload.virtualItem(container, item);
-        } else {
-            payload = DeferredPayload.ready(new Payload.VirtualItem(container, new byte[0]));
+        if (queue.dropWhenFull(1)) {
+            return;
         }
+        DeferredPayload payload = itemTypes.hasComponents(item) ? DeferredPayload.virtualItem(container, item)
+                : DeferredPayload.ready(new Payload.VirtualItem(container, new byte[0]));
         offer(action, actor, at, itemTypes.key(item.getType()), amount, payload);
     }
 
@@ -372,9 +372,7 @@ public final class EventRecorder {
         if (!accepts(action, at)) {
             return;
         }
-        if (queue.full()) {
-            record(action, Actors.of(player), at.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ(), "", null,
-                    0, null);
+        if (queue.dropWhenFull(1)) {
             return;
         }
         PlayerContents contents = PlayerContents.of(player);
@@ -467,7 +465,7 @@ public final class EventRecorder {
 
     private void recordItem(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
             @NotNull ItemStack item, int amount) {
-        if (item.isEmpty() || amount <= 0 || !accepts(action, location)) {
+        if (item.isEmpty() || amount <= 0 || !accepts(action, location) || queue.dropWhenFull(1)) {
             return;
         }
         offer(action, actor, location, itemTypes.key(item.getType()), amount, itemPayload(item));
@@ -489,11 +487,11 @@ public final class EventRecorder {
     }
 
     /**
-     * A copy of one of the stack's items when it has components and the queue has room; a plain stack needs no
-     * payload, and an event the full queue will drop needs no copy.
+     * A copy of one of the stack's items when it has components; a plain stack needs no payload. Callers first
+     * drop an event the full queue would drop ({@link EventQueue#dropWhenFull}), so it is not copied.
      */
     private @Nullable DeferredPayload itemPayload(@NotNull ItemStack item) {
-        return !queue.full() && itemTypes.hasComponents(item) ? DeferredPayload.item(item) : null;
+        return itemTypes.hasComponents(item) ? DeferredPayload.item(item) : null;
     }
 
     private static void requireFamily(@NotNull Action action, @NotNull ActionFamily family) {

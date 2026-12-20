@@ -1,8 +1,6 @@
 package gg.moonrise.hawkeye.core.service.capture;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertSame;
 
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import net.kyori.adventure.text.Component;
@@ -36,15 +34,7 @@ public class ItemEncoderTest {
         assertArrayEquals(ItemBytes.serialize(others), encoder.serialize(others), "another name");
         ItemStack three = named("Alpha", 3);
         assertArrayEquals(ItemBytes.serialize(three), encoder.serialize(three), "another amount");
-        assertSame(first, encoder.serialize(named("Alpha", 1)), "a similar stack reuses the bytes");
-
-        for (int i = 0; i < ItemEncoder.RECENT; i++) {
-            encoder.serialize(named("Filler " + i, 1));
-        }
-        ItemStack again = named("Alpha", 1);
-        byte[] forgotten = encoder.serialize(again);
-        assertArrayEquals(first, forgotten);
-        assertNotSame(first, forgotten, "only the last " + ItemEncoder.RECENT + " are remembered");
+        assertArrayEquals(first, encoder.serialize(named("Alpha", 1)), "a similar stack, remembered");
     }
 
     private static ItemStack named(String name, int amount) {

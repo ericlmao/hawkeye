@@ -64,13 +64,19 @@ public final class EventQueue {
     }
 
     /**
-     * Whether the queue holds {@code writer.queue-capacity} events, so the next {@link #offer} drops its event:
-     * capture skips copying a payload that would be thrown away.
+     * Drops events when the queue holds {@code writer.queue-capacity} events, counting them as {@link #offer} would:
+     * capture checks it before copying a payload that would be thrown away. A full queue drops the whole event,
+     * never a smaller one, even when the writer makes room before the event is offered.
      *
-     * @return {@code true} when full
+     * @param events how many events capture would offer
+     * @return {@code true} when the queue is full and the events were counted as dropped
      */
-    public boolean full() {
-        return size.get() >= configProvider.get().writer().queueCapacity();
+    public boolean dropWhenFull(int events) {
+        if (size.get() < configProvider.get().writer().queueCapacity()) {
+            return false;
+        }
+        dropped.add(events);
+        return true;
     }
 
     /**
@@ -106,6 +112,38 @@ public final class EventQueue {
             batch.add(event.resolve());
         }
         return batch;
+    }
+
+    /**
+     * Takes every event, for the shutdown spool. Payloads are encoded until the deadline; after it, an event whose
+     * payload is not encoded yet is taken without its items ({@link QueuedEvent#resolveWithoutItems}), so a long
+     * queue of item copies cannot hold the shutdown past its timeout.
+     *
+     * @param encodeByNanos when to stop encoding, in {@link System#nanoTime()}
+     * @return the events, and how many lost their items
+     */
+    public @NotNull Remaining drainAll(long encodeByNanos) {
+        List<PendingEvent> all = new ArrayList<>(Math.max(16, size.get()));
+        int withoutItems = 0;
+        for (QueuedEvent event = events.poll(); event != null; event = events.poll()) {
+            size.decrementAndGet();
+            if (!event.encoded() && System.nanoTime() - encodeByNanos >= 0) {
+                withoutItems++;
+                all.add(event.resolveWithoutItems());
+            } else {
+                all.add(event.resolve());
+            }
+        }
+        return new Remaining(all, withoutItems);
+    }
+
+    /**
+     * What {@link #drainAll} took.
+     *
+     * @param events       the events, oldest first
+     * @param withoutItems how many were taken without their items, the deadline having passed
+     */
+    public record Remaining(@NotNull List<PendingEvent> events, int withoutItems) {
     }
 
     /**

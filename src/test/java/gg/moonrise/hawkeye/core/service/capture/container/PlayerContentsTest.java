@@ -66,6 +66,12 @@ public class PlayerContentsTest {
 
         assertEquals(List.of(0), snapshot.slots().stream().map(Payload.Slot::index).toList());
         assertEquals(5, contents.amount() - payload.leftOut(), "the left-out sword is not counted");
+
+        // Out of time at shutdown: the moment and its detail are kept, without the items or their count.
+        DeferredPayload late = DeferredPayload.snapshot("died", contents.slots());
+        Payload.Snapshot bare = (Payload.Snapshot) PayloadCodec.decode(late.encodedWithoutItems());
+        assertEquals(new Payload.Snapshot("died", List.of()), bare);
+        assertEquals(0, contents.amount() - late.leftOut());
     }
 
     /**

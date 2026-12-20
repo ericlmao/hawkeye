@@ -90,9 +90,9 @@ second release in a quarter).
 
 ### Changed
 
-- A lookup or inspection with more than one page says so: the header names the page (`----- Hawkeye results (page 1
-  of 5) -----`) and the footer reads `Page 1 of 5 (40 events) [< Prev] [Next page >] or /hawkeye page 2`, with
-  hovers on both buttons. New `messages.yml` keys `lookup.header-paging` and `lookup.footer-more`, and the
+- A lookup or inspection with more than one page says so: the header names the page (`----- Hawkeye results (page 2
+  of 5) -----`) and the footer reads `Page 2 of 5 (40 events) [< Prev] [Next page >] or /hawkeye page 3`, with
+  hovers on both buttons (the first page has no `[< Prev]`, the last no `[Next page >]`). New `messages.yml` keys `lookup.header-paging` and `lookup.footer-more`, and the
   placeholder `<paging>` in `lookup.header` and `inspect.header`. A `messages.yml` that still holds the old
   default of `lookup.header`, `lookup.footer`, `lookup.previous`, `lookup.next` or `inspect.header` gets the new
   one when it is read; an edited value is kept.
