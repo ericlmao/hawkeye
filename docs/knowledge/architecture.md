@@ -429,6 +429,17 @@
   connection and the writer waited in HikariCP although SQLite's write lock was free. `ArchiveLockBenchmark`'s
   `lookups` pass (four exact counts side by side for 8 s, `HAWKEYE_BENCH_LOCKS_PASSES=lookups`), three alternating
   runs per side at load 5-16, medians: the writer's longest write 3,990 -> 247 ms, writes done 10 -> 223.
+- Background exact counts (2026-12-20, `LookupPager.countInBackground`): a `LookupService` future cancelled by
+  its caller now cancels its reads, but `SegmentReader` notices the interrupt only between segments and the hot
+  table's SQL statement runs to its end, so a cancelled count frees its slot slightly before its thread. A
+  multi-target `Run` holds one query thread per shard (one target is read inline), hence the per-shard slot
+  weight. Never interrupt a task merely because `result.isDone()`: the task that completed the result may still
+  be running its callbacks (page replies, kill-victim lookups); `Run` uses a `cancelled` flag instead.
+- To see a lower bound end to end without billions of events: `archive.segment-events: 16384`,
+  `settle-seconds: 5`, `logging.hoppers: true` and `scripts/bench/hopper-bench` (`hopperbench plain 5000` and
+  `sword 5000` write 320,000 hopper events in seconds; the next archive run packs 19 segments). Then
+  `/hawkeye lookup u:#hopper` shows `page 1 of 33857+` and, with background counts, `page 2 of 40000`. A
+  `PlayerMock` joining records events too, so a test that adds a player after counting sees a larger total.
 
 ## Item searches (verified 2026-12-08)
 
