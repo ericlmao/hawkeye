@@ -240,7 +240,8 @@ rewrite of one writes format 3.
   (`LookupPager.countInBackground`, holding at most `lookup.background-counts` query threads, one per shard a
   count reads (a network lookup over more shards than that keeps its lower bound; disabling the plugin cancels
   them); a new lookup by the same sender cancels it, and cancelling a `LookupService` future cancels its
-  reads) and becomes the session's total, so later pages name the page count. Page walks and that count change
+  reads) and becomes the session's total, so later pages name the page count. A page with a lower bound ends with
+  `lookup.counting-note` while that count runs (`PageView.counting`) or `lookup.at-least-note` when none does. Page walks and that count change
   the session atomically (`LookupSessions.update`, only while it is the same lookup instance), so neither loses
   the other's change. Until it lands, or when it is skipped, fails or misses a shard, the session has no page
   count: `/hawkeye page n` walks forward until the rows end (reporting "out of range" only there), and once

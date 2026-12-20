@@ -166,6 +166,7 @@ public class LookupPagerTest {
 
         PageView first = shown(pager.open(console, EVERYWHERE, 4));
         assertEquals(new LookupTotal.AtLeast(5L * LookupPager.COUNT_SEGMENTS), first.total());
+        assertTrue(first.counting(), "page 1 says the exact count is on its way");
         LookupSessions sessions = TestPlugins.bean(LookupSessions.class);
         awaitExactTotal(sessions, console);
 
@@ -196,6 +197,7 @@ public class LookupPagerTest {
         PageView first = shown(pager.open(console, EVERYWHERE, 4));
 
         assertEquals(new LookupTotal.AtLeast(5L * LookupPager.COUNT_SEGMENTS), first.total());
+        assertFalse(first.counting(), "no count runs, so the + stays until the last page");
         assertTrue(first.pages().isEmpty(), "a lower bound is no page count");
         assertEquals(List.of(99, 98, 97, 96), first.events().stream().map(StoredEvent::x).toList());
         assertTrue(first.hasMore());

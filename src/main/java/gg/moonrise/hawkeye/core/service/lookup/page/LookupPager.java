@@ -122,7 +122,7 @@ public final class LookupPager {
         PageView view = shown.view();
         return killVictims.name(view.query().servers(), view.events()).thenApply(events -> events == view.events()
                 ? result : new PageResult.Shown(new PageView(view.query(), view.page(), view.pageSize(), view.total(),
-                events, view.hasMore(), view.warnings())));
+                events, view.hasMore(), view.warnings(), view.counting())));
     }
 
     private @NotNull PageResult opened(@NotNull CommandSender sender, @NotNull LookupQuery query, int pageSize,
@@ -142,13 +142,14 @@ public final class LookupPager {
                 }
                 // The session is this lookup's now, also when an older one still in flight started a count. With a
                 // shard missing, an exact count would miss it too.
+                boolean counting = false;
                 if (total instanceof LookupTotal.AtLeast && warnings.isEmpty()) {
-                    countInBackground(sender, query);
+                    counting = countInBackground(sender, query);
                 } else {
                     cancelBackgroundCount(LookupSessions.key(sender));
                 }
                 yield new PageResult.Shown(new PageView(query, 1, pageSize, total, first.events(), first.hasMore(),
-                        distinctShards(warnings)));
+                        distinctShards(warnings), counting));
             }
             case LookupOutcome.Problem problem -> new PageResult.Unavailable(problem);
             case LookupOutcome.Count unexpected -> throw new IllegalStateException("a page lookup returned a count");
@@ -160,8 +161,10 @@ public final class LookupPager {
      * session's total when it ends; nothing is sent. The sender's previous count is cancelled. A count takes one
      * of {@code lookup.background-counts} per shard it reads (each holds a query thread), and is skipped when
      * they are taken; a count that fails, times out or misses a shard leaves the lower bound.
+     *
+     * @return whether the count started
      */
-    private void countInBackground(@NotNull CommandSender sender, @NotNull LookupQuery query) {
+    private boolean countInBackground(@NotNull CommandSender sender, @NotNull LookupQuery query) {
         String key = LookupSessions.key(sender);
         int limit = configProvider.get().lookup().backgroundCounts();
         int weight = threads(query);
@@ -172,7 +175,7 @@ public final class LookupPager {
                 previous.count().cancel(false);
             }
             if (closed) {
-                return;
+                return false;
             }
             int taken = backgroundCounts.values().stream().mapToInt(BackgroundCount::weight).sum();
             if (taken + weight > limit) {
@@ -180,10 +183,10 @@ public final class LookupPager {
                     log.debug("Background counts take {} of {} slot(s); {} keeps the lower bound", taken, limit,
                             sender.getName());
                 }
-                return;
+                return false;
             }
             count = lookupService.countInBackground(query);
-            backgroundCounts.put(key, new BackgroundCount(count, weight));
+            backgroundCounts.put(key, new BackgroundCount(query, count, weight));
         }
         count.whenComplete((outcome, error) -> {
             synchronized (backgroundCounts) {
@@ -198,6 +201,9 @@ public final class LookupPager {
                         error != null ? error.toString() : outcome);
             }
         });
+        // A count that already ended (the database not ready) gave nothing to wait for.
+        return !count.isDone() || !count.isCompletedExceptionally()
+                && count.getNow(null) instanceof LookupOutcome.Count counted && counted.exact();
     }
 
     /** The query threads a count of the query holds: one per shard it reads (the targets are cached). */
@@ -224,6 +230,14 @@ public final class LookupPager {
         running.forEach(count -> count.count().cancel(false));
     }
 
+    /** Whether the exact count of a sender's lookup still runs behind it. */
+    private boolean counting(@NotNull CommandSender sender, @NotNull LookupQuery query) {
+        synchronized (backgroundCounts) {
+            BackgroundCount running = backgroundCounts.get(LookupSessions.key(sender));
+            return running != null && running.query() == query && !running.count().isDone();
+        }
+    }
+
     /** Cancels the count running behind a sender's last lookup, if any. */
     private void cancelBackgroundCount(@NotNull String key) {
         BackgroundCount running;
@@ -238,10 +252,12 @@ public final class LookupPager {
     /**
      * An exact count running behind an opened lookup.
      *
+     * @param query  the lookup it counts
      * @param count  its result
      * @param weight the query threads it may hold: one per shard it reads
      */
-    private record BackgroundCount(@NotNull CompletableFuture<LookupOutcome> count, int weight) {
+    private record BackgroundCount(@NotNull LookupQuery query, @NotNull CompletableFuture<LookupOutcome> count,
+            int weight) {
     }
 
     /**
@@ -289,7 +305,8 @@ public final class LookupPager {
             int end = Math.min(events.size(), offset + pageSize);
             boolean hasMore = end < events.size() || rows.hasMore();
             return CompletableFuture.completedFuture(new PageResult.Shown(new PageView(session.query(), target,
-                    pageSize, updated.total(), events.subList(offset, end), hasMore, rows.warnings())));
+                    pageSize, updated.total(), events.subList(offset, end), hasMore, rows.warnings(),
+                    updated.total() instanceof LookupTotal.AtLeast && counting(sender, session.query()))));
         }
         if (!rows.hasMore() || events.isEmpty()) {
             int last = from + Math.max(0, (events.size() + pageSize - 1) / pageSize - 1);

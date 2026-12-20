@@ -126,7 +126,14 @@ public class LookupLinesTest {
                 true, List.of()));
         assertEquals("----- Hawkeye 4 70 -9 (page 1 of 16+) -----", EventLinesTest.plain(inspected.getFirst()));
         assertEquals("Page 1 of 16+ (160+ events) [Next page >] or /hawkeye page 2",
-                EventLinesTest.plain(inspected.getLast()));
+                EventLinesTest.plain(inspected.get(inspected.size() - 2)));
+        // A lower bound says what the + means, and whether a later page will show the exact total.
+        assertEquals("+ means at least: counting stopped early so page 1 is quick. The last page, or the lookup "
+                + "again with #count, shows the exact total.", EventLinesTest.plain(inspected.getLast()));
+        List<Component> counting = custom.page(new PageView(BLOCK, 1, 10, new LookupTotal.AtLeast(160), events(10),
+                true, List.of(), true));
+        assertEquals("+ means at least: page 1 does not wait for the full count. It is still counting; the next page "
+                + "shows the exact total.", EventLinesTest.plain(counting.getLast()));
     }
 
     /** Lines whose lookup message {@code key} (a field of {@link LookupMessages}) is {@code value}. */

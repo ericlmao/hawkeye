@@ -18,9 +18,10 @@ import org.jetbrains.annotations.NotNull;
  * @param events   the page's events, newest first
  * @param hasMore  whether a next page exists
  * @param warnings shards that could not be read
+ * @param counting whether an exact count runs behind a lower bound, so a later page shows the exact total
  */
 public record PageView(@NotNull LookupQuery query, int page, int pageSize, @NotNull LookupTotal total,
-        @NotNull List<StoredEvent> events, boolean hasMore, @NotNull List<LookupWarning> warnings) {
+        @NotNull List<StoredEvent> events, boolean hasMore, @NotNull List<LookupWarning> warnings, boolean counting) {
 
     /**
      * Copies the lists.
@@ -32,10 +33,27 @@ public record PageView(@NotNull LookupQuery query, int page, int pageSize, @NotN
      * @param events   the events
      * @param hasMore  whether a next page exists
      * @param warnings unreadable shards
+     * @param counting whether an exact count runs behind the total
      */
     public PageView {
         events = List.copyOf(events);
         warnings = List.copyOf(warnings);
+    }
+
+    /**
+     * A page with no exact count running behind it.
+     *
+     * @param query    the query
+     * @param page     the page number
+     * @param pageSize events per page
+     * @param total    the total
+     * @param events   the events
+     * @param hasMore  whether a next page exists
+     * @param warnings unreadable shards
+     */
+    public PageView(@NotNull LookupQuery query, int page, int pageSize, @NotNull LookupTotal total,
+            @NotNull List<StoredEvent> events, boolean hasMore, @NotNull List<LookupWarning> warnings) {
+        this(query, page, pageSize, total, events, hasMore, warnings, false);
     }
 
     /**

@@ -145,6 +145,8 @@ lookup.timed-out
 lookup.shard-unavailable
 lookup.unknown-total
 lookup.at-least
+lookup.counting-note
+lookup.at-least-note
 lookup.snapshot-contents
 lookup.snapshot-item
 lookup.snapshot-empty

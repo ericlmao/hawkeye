@@ -263,7 +263,7 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
   `/he rollback u:Griefer t:1h` also undoes their TNT damage.
 - Pages stay stable while new events arrive, and `/he page` works for `lookup.session-minutes`. On very
   large results the first page shows totals like `160+`; the exact count runs in the background, and the next
-  pages show it.
+  pages show it. A line under such a page says what the `+` means.
 - Hover an item in the results to see its name and enchantments, and click a written book to read it.
 - Players with `hawkeye.give` get a `[give]` button after every item a result moved (dropped, picked up, crafted,
   thrown, broken, traded, put into or taken out of a container). Clicking it runs `/he give <event> <server>` and

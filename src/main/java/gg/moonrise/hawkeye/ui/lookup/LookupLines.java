@@ -65,6 +65,13 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
             if (severalPages(view)) {
                 lines.add(footer(view, paging));
             }
+            if (view.total() instanceof LookupTotal.AtLeast) {
+                String note = view.counting() ? messages.getLookup().getCountingNote()
+                        : messages.getLookup().getAtLeastNote();
+                if (!note.isEmpty()) {
+                    lines.add(Message.of(note).asComponent());
+                }
+            }
         }
         lines.addAll(warnings(view.warnings()));
         return lines;
