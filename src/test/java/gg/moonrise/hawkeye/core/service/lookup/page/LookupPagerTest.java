@@ -21,6 +21,7 @@ import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
@@ -50,8 +51,17 @@ public class LookupPagerTest {
 
     /** Loads the plugin; {@link #aLowerBoundIsNeverBelowWhatPageOneShows()} needs none of it. */
     private void boot() {
+        boot("");
+    }
+
+    /** Loads the plugin with a {@code config.yml}. */
+    private void boot(String config) {
         server = MockBukkit.mock();
-        TestPlugins.load();
+        TestHawkeyePlugin plugin = TestPlugins.load();
+        if (!config.isEmpty()) {
+            TestPlugins.writeConfig(plugin, config);
+            TestPlugins.reload();
+        }
         TestPlugins.awaitStorage();
         world = server.addSimpleWorld("world");
         pager = TestPlugins.bean(LookupPager.class);
@@ -147,8 +157,37 @@ public class LookupPagerTest {
     }
 
     @Test
-    public void aLookupOverManySegmentsShowsALowerBoundAndPagingPastItWalksOnUntilTheRowsEnd() throws Exception {
+    public void aLowerBoundOnPageOneIsCountedExactlyInTheBackgroundForTheNextPages() throws Exception {
         boot();
+        archiveInSegmentsOfFive(100);
+
+        PageView first = shown(pager.open(console, EVERYWHERE, 4));
+        assertEquals(new LookupTotal.AtLeast(5L * LookupPager.COUNT_SEGMENTS), first.total());
+        LookupSessions sessions = TestPlugins.bean(LookupSessions.class);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!(sessions.get(console).orElseThrow().total() instanceof LookupTotal.Exact)
+                && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+
+        PageView second = shown(pager.page(console, 2));
+        assertEquals(new LookupTotal.Exact(100), second.total(), "page 2 names the page count");
+        assertEquals(OptionalInt.of(25), second.pages());
+        assertEquals(new PageResult.OutOfRange(25), pager.page(console, 26).get(20, TimeUnit.SECONDS),
+                "known without walking");
+
+        // A count runs after page 1 was read and may take in newer events; the pages end where the rows do.
+        sessions.update(console, EVERYWHERE, session -> session.withTotal(new LookupTotal.Exact(120)));
+        PageView last = shown(pager.page(console, 25));
+        assertFalse(last.hasMore());
+        assertEquals(new LookupTotal.Exact(100), last.total());
+        assertEquals(new PageResult.OutOfRange(25), pager.page(console, 26).get(20, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void aLookupOverManySegmentsShowsALowerBoundAndPagingPastItWalksOnUntilTheRowsEnd() throws Exception {
+        // Without background counts, the lower bound stays until the walk reaches the end.
+        boot("lookup:\n  background-counts: 0\n");
         archiveInSegmentsOfFive(100);
 
         PageView first = shown(pager.open(console, EVERYWHERE, 4));

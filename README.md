@@ -262,7 +262,8 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
 - Blame follows the cause: TNT a player lit and arrows they shot count as theirs, so
   `/he rollback u:Griefer t:1h` also undoes their TNT damage.
 - Pages stay stable while new events arrive, and `/he page` works for `lookup.session-minutes`. On very
-  large results the first page shows totals like `160+`; page on, or use `#count`, for the exact number.
+  large results the first page shows totals like `160+`; the exact count runs in the background, and the next
+  pages show it.
 - Hover an item in the results to see its name and enchantments, and click a written book to read it.
 - Players with `hawkeye.give` get a `[give]` button after every item a result moved (dropped, picked up, crafted,
   thrown, broken, traded, put into or taken out of a container). Clicking it runs `/he give <event> <server>` and
@@ -327,7 +328,7 @@ reply tells you).
 | `storage` | `type` (`SQLITE`, `MYSQL`, `MARIADB`, `POSTGRESQL`), connection, `parameters`, `table-prefix`, `pool-size` |
 | `writer` | `flush-interval-millis` (500), `batch-size`, `queue-capacity`, `shutdown-timeout-seconds` |
 | `logging` | One switch per category, `crop-growth-stages`, `liquid-tracking`, `attached-blocks`, `disabled-worlds`, `redacted-commands` |
-| `lookup` | `page-size`, `near-radius`, `max-radius`, session and timeout limits |
+| `lookup` | `page-size`, `near-radius`, `max-radius`, session and timeout limits, `background-counts` (2) |
 | `rollback` | `default-radius`, `max-radius`, `blocks-per-tick`, `concurrent-chunks`, `max-events`, preview expiry, `confirm-seconds` |
 | `purge` | `retention-days` (0 keeps everything), `player-minimum-days` |
 | `network` | `bus` (`NONE` or `REDIS`), `redis-uri`, `poll-interval-seconds`, `shards` |

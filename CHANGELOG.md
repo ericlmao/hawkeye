@@ -90,6 +90,10 @@ second release in a quarter).
 
 ### Changed
 
+- A large lookup or inspection now counts its events exactly behind the first page: page 1 still answers at
+  once with a lower bound (`page 1 of 12+`), and the pages after it name the real count (`page 2 of 31`, `Page 2
+  of 31 (245 events)`). New `config.yml` key `lookup.background-counts` (2): how many such counts may run at once,
+  0 to 3, 0 turning them off. A new lookup cancels the sender's previous count.
 - A lookup or inspection with more than one page says so: the header names the page (`----- Hawkeye results (page 2
   of 5) -----`) and the footer reads `Page 2 of 5 (40 events) [< Prev] [Next page >] or /hawkeye page 3`, with
   hovers on both buttons (the first page has no `[< Prev]`, the last no `[Next page >]`). New `messages.yml` keys

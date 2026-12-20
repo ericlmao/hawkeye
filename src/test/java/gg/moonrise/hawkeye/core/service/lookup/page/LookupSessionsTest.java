@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.core.service.lookup.page;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
@@ -76,10 +75,14 @@ public class LookupSessionsTest {
                 List.of(0L));
         sessions.put(alex, newer);
 
-        assertFalse(sessions.replace(alex, SESSION, SESSION.withStart(2, 40L)));
+        assertEquals(Optional.empty(), sessions.update(alex, SESSION.query(), session -> session.withStart(2, 40L)));
         assertEquals(Optional.of(newer), sessions.get(alex));
-        assertTrue(sessions.replace(alex, newer, newer.withStart(2, 2L)));
-        assertEquals(2, sessions.get(alex).orElseThrow().knownPages());
+        LookupSession counted = newer.withTotal(new LookupTotal.Exact(30));
+        sessions.put(alex, counted);
+        assertEquals(2, sessions.update(alex, newer.query(), session -> session.withStart(2, 2L)).orElseThrow()
+                .knownPages());
+        assertEquals(new LookupTotal.Exact(30), sessions.get(alex).orElseThrow().total(),
+                "an update applies to the latest state of the same lookup");
     }
 
     /** A clock tests move by hand. */

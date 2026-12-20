@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Future;
@@ -61,7 +62,8 @@ public final class LookupService {
     }
 
     /**
-     * Counts the matching events exactly, however many archive segments that reads.
+     * Counts the matching events exactly, however many archive segments that reads. Cancelling the returned
+     * future cancels the reads still running, as a timeout does.
      *
      * @param query the query
      * @return an exact {@link LookupOutcome.Count} or a {@link LookupOutcome.Problem}
@@ -95,6 +97,9 @@ public final class LookupService {
         run.result.whenComplete((outcome, error) -> {
             if (outcome instanceof LookupOutcome.TimedOut) {
                 log.warn("A lookup ran past {} s and was cancelled", settings.timeoutSeconds());
+                run.cancel();
+            } else if (error instanceof CancellationException) {
+                // The caller gave up on it (a newer lookup replaced the one a background count was for).
                 run.cancel();
             }
         });
