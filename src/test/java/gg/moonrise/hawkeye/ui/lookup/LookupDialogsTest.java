@@ -113,7 +113,7 @@ public class LookupDialogsTest {
         int shown = alex.dialogCount();
         commands.run(alex, "hawkeye page 2");
         List<String> chat = AwaitReplies.reply(server, alex);
-        assertEquals("Page 2/3 [< prev] [next >]", chat.getLast());
+        assertEquals("Page 2 of 3 (20 events) [< Prev] [Next page >] or /hawkeye page 3", chat.getLast());
         assertEquals(shown, alex.dialogCount());
     }
 
