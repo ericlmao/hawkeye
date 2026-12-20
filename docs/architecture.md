@@ -237,13 +237,14 @@ rewrite of one writes format 3.
   first page and a count with a budget of `LookupPager.COUNT_SEGMENTS` (16) side by side, so the reply
   never waits for the whole history; the header and footer then show the total and the page count as
   lower bounds (`lookup.at-least`, "160+"). The exact count then runs in the background
-  (`LookupPager.countInBackground`, at most `lookup.background-counts` at once; a new lookup by the same sender
-  cancels it, and cancelling a `LookupService` future cancels its reads) and becomes the session's total, so
-  later pages name the page count. Page walks and that count change the session atomically
-  (`LookupSessions.update`, only while it is the same lookup instance), so neither loses the other's change.
-  Until it lands, or when it is skipped, fails or misses a shard, the session has no page count:
-  `/hawkeye page n` walks forward until the rows end (reporting "out of range" only there), and once
-  they have ended the session's total is exact, also over a count that took in events newer than page 1. `#count` and `HawkeyeApi#count` count every segment.
+  (`LookupPager.countInBackground`, holding at most `lookup.background-counts` query threads, one per shard a
+  count reads; a new lookup by the same sender cancels it, and cancelling a `LookupService` future cancels its
+  reads) and becomes the session's total, so later pages name the page count. Page walks and that count change
+  the session atomically (`LookupSessions.update`, only while it is the same lookup instance), so neither loses
+  the other's change. Until it lands, or when it is skipped, fails or misses a shard, the session has no page
+  count: `/hawkeye page n` walks forward until the rows end (reporting "out of range" only there), and once
+  they have ended with every shard read the session's total is exact, also over a count that took in events
+  newer than page 1. `#count` and `HawkeyeApi#count` count every segment.
   On the 1.40 billion event replay database (2026-11-17, warm, load 6) opening the busy block takes
   81 ms against 3.2 s for its exact count (6.1 million events), radius 5 around it 181 ms against
   7.8 s (16.1 million), a block with little history 51-133 ms against 0.2-1.0 s, a block never

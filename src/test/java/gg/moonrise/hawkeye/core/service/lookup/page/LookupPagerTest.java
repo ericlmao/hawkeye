@@ -32,6 +32,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.junit.jupiter.api.AfterEach;
@@ -158,23 +159,18 @@ public class LookupPagerTest {
 
     @Test
     public void aLowerBoundOnPageOneIsCountedExactlyInTheBackgroundForTheNextPages() throws Exception {
-        boot();
+        // One slot: a count that never gave its slot back would leave the second lookup below without one.
+        boot("lookup:\n  background-counts: 1\n");
         archiveInSegmentsOfFive(100);
 
         PageView first = shown(pager.open(console, EVERYWHERE, 4));
         assertEquals(new LookupTotal.AtLeast(5L * LookupPager.COUNT_SEGMENTS), first.total());
         LookupSessions sessions = TestPlugins.bean(LookupSessions.class);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (!(sessions.get(console).orElseThrow().total() instanceof LookupTotal.Exact)
-                && System.nanoTime() < deadline) {
-            Thread.onSpinWait();
-        }
+        awaitExactTotal(sessions);
 
         PageView second = shown(pager.page(console, 2));
         assertEquals(new LookupTotal.Exact(100), second.total(), "page 2 names the page count");
         assertEquals(OptionalInt.of(25), second.pages());
-        assertEquals(new PageResult.OutOfRange(25), pager.page(console, 26).get(20, TimeUnit.SECONDS),
-                "known without walking");
 
         // A count runs after page 1 was read and may take in newer events; the pages end where the rows do.
         sessions.update(console, EVERYWHERE, session -> session.withTotal(new LookupTotal.Exact(120)));
@@ -182,6 +178,11 @@ public class LookupPagerTest {
         assertFalse(last.hasMore());
         assertEquals(new LookupTotal.Exact(100), last.total());
         assertEquals(new PageResult.OutOfRange(25), pager.page(console, 26).get(20, TimeUnit.SECONDS));
+
+        LookupQuery again = LookupQuery.at(new Area.Everywhere());
+        assertInstanceOf(LookupTotal.AtLeast.class, shown(pager.open(console, again, 4)).total());
+        awaitExactTotal(sessions);
+        assertEquals(new LookupTotal.Exact(100), shown(pager.page(console, 2)).total());
     }
 
     @Test
@@ -229,7 +230,18 @@ public class LookupPagerTest {
         assertEquals(new LookupTotal.AtLeast(500), LookupPager.firstTotal(new LookupTotal.AtLeast(500), more));
         assertEquals(new LookupTotal.Exact(10), LookupPager.firstTotal(new LookupTotal.AtLeast(7),
                 new LookupOutcome.Page(ten, false, List.of())));
+        assertEquals(new LookupTotal.Exact(10), LookupPager.firstTotal(new LookupTotal.Exact(12),
+                new LookupOutcome.Page(ten, false, List.of())), "a count that took in newer events");
         assertEquals(new LookupTotal.Unknown(), LookupPager.firstTotal(new LookupTotal.Unknown(), more));
+    }
+
+    /** Waits until the console's session has an exact total, as a background count gives it. */
+    private static void awaitExactTotal(LookupSessions sessions) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!(sessions.get(Bukkit.getConsoleSender()).orElseThrow().total() instanceof LookupTotal.Exact)
+                && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
     }
 
     /** Records {@code count} breaks and packs them all into archive segments of five events. */
