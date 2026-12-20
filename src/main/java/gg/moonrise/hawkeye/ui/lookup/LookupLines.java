@@ -130,8 +130,15 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
 
     private @NotNull Component footer(@NotNull PageView view, TagResolver.Single @NotNull [] paging) {
         LookupMessages lookup = messages.getLookup();
-        Component previous = view.page() > 1 ? Message.of(lookup.getPrevious()).asComponent(
-                Placeholder.parsed("page", Integer.toString(view.page() - 1))) : Component.empty();
+        String footer = lookup.getFooter();
+        Component previous = Component.empty();
+        if (view.page() > 1) {
+            previous = Message.of(lookup.getPrevious()).asComponent(
+                    Placeholder.parsed("page", Integer.toString(view.page() - 1)));
+        } else {
+            // No gap before the next button on the first page.
+            footer = footer.replace("<previous> ", "");
+        }
         Component next = Component.empty();
         Component more = Component.empty();
         if (view.hasMore()) {
@@ -139,7 +146,7 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
             next = Message.of(lookup.getNext()).asComponent(nextPage);
             more = Message.of(lookup.getFooterMore()).asComponent(nextPage);
         }
-        return Message.of(lookup.getFooter()).asComponent(paging[0], paging[1], paging[2],
+        return Message.of(footer).asComponent(paging[0], paging[1], paging[2],
                 Placeholder.component("previous", previous), Placeholder.component("next", next),
                 Placeholder.component("more", more));
     }

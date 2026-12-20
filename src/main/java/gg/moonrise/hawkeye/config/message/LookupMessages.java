@@ -45,18 +45,18 @@ public final class LookupMessages {
     private String rolledBackMarker = "<strikethrough>";
 
     @Comment({"Last line of a page, sent when there is more than one. Placeholders: <page>, <pages>, <total>,",
-            "<previous>, <next> (clickable when they exist), <more> (footer-more when there is a next page)."})
+            "<previous>, <next> (clickable when they exist; on the first page \"<previous> \" is dropped with its",
+            "space), <more> (footer-more when there is a next page)."})
     private String footer = "<gray>Page <white><page></white> of <white><pages></white> (<white><total></white> "
-            + "events)</gray> <previous><next><more>";
+            + "events)</gray> <previous> <next><more>";
 
     @Comment({"<more> in the footer when there is a next page. Placeholder: <page> (the next page's number).",
             "Leave it empty for nothing."})
     private String footerMore = " <gray>or /hawkeye page <page></gray>";
 
-    @Comment({"<previous> when there is a previous page, with the space before <next>. Placeholder: <page> (the page",
-            "it opens)."})
+    @Comment("<previous> when there is a previous page. Placeholder: <page> (the page it opens).")
     private String previous = "<click:run_command:'/hawkeye page <page>'><hover:show_text:'<gray>Show page <page>"
-            + "</gray>'><#7dd3fc>[< Prev]</#7dd3fc></hover></click> ";
+            + "</gray>'><#7dd3fc>[< Prev]</#7dd3fc></hover></click>";
 
     @Comment("<next> when there is a next page. Placeholder: <page> (the page it opens).")
     private String next = "<click:run_command:'/hawkeye page <page>'><hover:show_text:'<gray>Show page <page>"
