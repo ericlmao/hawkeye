@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -73,6 +74,8 @@ public final class LookupPager {
     private final Map<String, BackgroundCount> backgroundCounts = new HashMap<>();
     /** Set when the plugin disables; no count starts after it. Guarded by {@link #backgroundCounts}. */
     private boolean closed;
+    /** Tests only: see {@link #beforeInstall(Consumer)}. */
+    private volatile @Nullable Consumer<LookupQuery> beforeInstall;
 
     /**
      * Runs a new lookup and shows its first page; the sender's session starts over with it.
@@ -137,19 +140,13 @@ public final class LookupPager {
                 if (first.hasMore()) {
                     starts.add(first.nextCursor());
                 }
-                sessions.put(sender, new LookupSession(query, pageSize, total, starts));
                 List<LookupWarning> warnings = new ArrayList<>(first.warnings());
                 if (count instanceof LookupOutcome.Count counted) {
                     warnings.addAll(counted.warnings());
                 }
-                // The session is this lookup's now, also when an older one still in flight started a count. With a
-                // shard missing, an exact count would miss it too.
-                boolean counting = false;
-                if (total instanceof LookupTotal.AtLeast && warnings.isEmpty()) {
-                    counting = countInBackground(sender, query);
-                } else {
-                    cancelBackgroundCount(LookupSessions.key(sender));
-                }
+                // With a shard missing, an exact count would miss it too.
+                boolean counting = install(sender, new LookupSession(query, pageSize, total, starts),
+                        total instanceof LookupTotal.AtLeast && warnings.isEmpty());
                 yield new PageResult.Shown(new PageView(query, 1, pageSize, total, first.events(), first.hasMore(),
                         distinctShards(warnings), counting));
             }
@@ -159,24 +156,34 @@ public final class LookupPager {
     }
 
     /**
-     * Counts an opened lookup exactly behind its first page, which showed a lower bound, and makes the count the
-     * session's total when it ends; nothing is sent. The sender's previous count is cancelled. A count takes one
-     * of {@code lookup.background-counts} per shard it reads (each holds a query thread), and is skipped when
-     * they are taken; a count that fails, times out or misses a shard leaves the lower bound.
+     * Makes an opened lookup the sender's session and cancels the count behind their previous one, as one step under
+     * the counts' lock: a lookup of theirs opened at the same time comes before or after, never between, so it
+     * cannot cancel the count of the session that stays.
      *
-     * @return whether the count started
+     * <p>When {@code countExactly} is set (page 1 showed a lower bound), counts the lookup exactly behind its first
+     * page and makes the count the session's total when it ends; nothing is sent. A count takes one of
+     * {@code lookup.background-counts} per shard it reads (each holds a query thread), and is skipped when they are
+     * taken; a count that fails, times out or misses a shard leaves the lower bound.
+     *
+     * @return whether a count started
      */
-    private boolean countInBackground(@NotNull CommandSender sender, @NotNull LookupQuery query) {
+    private boolean install(@NotNull CommandSender sender, @NotNull LookupSession session, boolean countExactly) {
+        LookupQuery query = session.query();
+        Consumer<LookupQuery> hook = beforeInstall;
+        if (hook != null) {
+            hook.accept(query);
+        }
         String key = LookupSessions.key(sender);
         int limit = configProvider.get().lookup().backgroundCounts();
-        int weight = threads(query);
+        int weight = countExactly ? threads(query) : 0;
         CompletableFuture<LookupOutcome> count;
         synchronized (backgroundCounts) {
+            sessions.put(sender, session);
             BackgroundCount previous = backgroundCounts.remove(key);
             if (previous != null) {
                 previous.count().cancel(false);
             }
-            if (closed) {
+            if (!countExactly || closed) {
                 return false;
             }
             int taken = backgroundCounts.values().stream().mapToInt(BackgroundCount::weight).sum();
@@ -194,9 +201,9 @@ public final class LookupPager {
             // The total lands before the entry goes, so a page never sees neither (counting() reads the entry).
             OptionalLong exact = exactTotal(outcome);
             if (exact.isPresent()) {
-                sessions.update(sender, query, session -> session.total() instanceof LookupTotal.AtLeast atLeast
+                sessions.update(sender, query, current -> current.total() instanceof LookupTotal.AtLeast atLeast
                         && exact.getAsLong() >= atLeast.events()
-                        ? session.withTotal(new LookupTotal.Exact(exact.getAsLong())) : session);
+                        ? current.withTotal(new LookupTotal.Exact(exact.getAsLong())) : current);
             } else if (!(error instanceof CancellationException)) {
                 log.debug("The background count for {} ended without an exact total: {}", sender.getName(),
                         error != null ? error.toString() : outcome);
@@ -206,6 +213,11 @@ public final class LookupPager {
             }
         });
         // A count that already ended (the database not ready) gave nothing to wait for.
+        return mayGiveTotal(count);
+    }
+
+    /** Whether a background count still runs, or ended with a total its callback is about to give the session. */
+    private static boolean mayGiveTotal(@NotNull CompletableFuture<LookupOutcome> count) {
         return !count.isDone() || !count.isCompletedExceptionally() && exactTotal(count.getNow(null)).isPresent();
     }
 
@@ -243,8 +255,18 @@ public final class LookupPager {
     private boolean counting(@NotNull CommandSender sender, @NotNull LookupQuery query) {
         synchronized (backgroundCounts) {
             BackgroundCount running = backgroundCounts.get(LookupSessions.key(sender));
-            return running != null && running.query() == query;
+            return running != null && running.query() == query && mayGiveTotal(running.count());
         }
+    }
+
+    /**
+     * Tests only: runs on the thread that opened a lookup, after its first page was read and before it becomes the
+     * sender's session.
+     *
+     * @param hook what to run, given the lookup; {@code null} for nothing
+     */
+    void beforeInstall(@Nullable Consumer<LookupQuery> hook) {
+        beforeInstall = hook;
     }
 
     /** Cancels the count running behind a sender's last lookup, if any. */

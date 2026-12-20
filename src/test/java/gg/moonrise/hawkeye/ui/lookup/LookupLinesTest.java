@@ -137,13 +137,14 @@ public class LookupLinesTest {
         assertEquals("stopped", EventLinesTest.plain(custom.page(stopped).getLast()));
         assertEquals(List.of("counting"), plain(custom.note(new PageView(EVERYWHERE, 1, 2,
                 new LookupTotal.AtLeast(16), events(2), true, List.of(), true))));
-        // An exact total has no +, and a missing shard's warning already says why the total is low.
+        // An exact total has no +, and a missing shard's warning already says why the total is low (a count that
+        // misses the shard gives no exact total, so no note promises one).
         assertEquals(List.of(), custom.note(new PageView(EVERYWHERE, 1, 2, exact(16), events(2), true, List.of())));
         List<LookupWarning> down = List.of(new LookupWarning("east", "down"));
         assertEquals(List.of(), custom.note(new PageView(EVERYWHERE, 1, 2, new LookupTotal.AtLeast(16), events(2),
                 true, down)));
-        assertEquals(List.of("counting"), plain(custom.note(new PageView(EVERYWHERE, 1, 2,
-                new LookupTotal.AtLeast(16), events(2), true, down, true))));
+        assertEquals(List.of(), custom.note(new PageView(EVERYWHERE, 1, 2, new LookupTotal.AtLeast(16), events(2),
+                true, down, true)));
         // An empty text turns the note off.
         assertEquals(List.of(), linesWith("atLeastNote", "").note(stopped));
     }

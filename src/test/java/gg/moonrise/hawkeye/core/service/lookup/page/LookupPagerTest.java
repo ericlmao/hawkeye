@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.service.lookup.page;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
@@ -186,6 +188,34 @@ public class LookupPagerTest {
         awaitExactTotal(sessions, alex);
         // Alex's join is recorded too, so the count is past 100.
         assertInstanceOf(LookupTotal.Exact.class, shown(pager.page(alex, 2)).total());
+
+        // Two lookups by one sender at once: the first pauses after its page 1, the second opens meanwhile. The one
+        // whose page 1 comes last is the session, and its count, not one cancelled by the other, gives its total.
+        LookupQuery paused = LookupQuery.at(new Area.Everywhere());
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        pager.beforeInstall(query -> {
+            if (query == paused) {
+                reached.countDown();
+                awaitLatch(resume);
+            }
+        });
+        CompletableFuture<PageResult> pausedPage = pager.open(console, paused, 4);
+        assertTrue(reached.await(20, TimeUnit.SECONDS), "the first lookup reached its page 1");
+        assertTrue(shown(pager.open(console, EVERYWHERE, 4)).counting());
+        resume.countDown();
+        shown(pausedPage);
+        awaitExactTotal(sessions, console);
+        assertSame(paused, sessions.get(console).orElseThrow().query());
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(20, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test
