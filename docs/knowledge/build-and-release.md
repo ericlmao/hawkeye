@@ -1,0 +1,119 @@
+# Build & Release Facts
+
+## Build facts (verified 2026-11-12)
+
+- Pinned and resolved: Gradle 9.9.0, Shadow 9.6.1, paper-api `26.3.build.246-stable` (and
+  `1.21.1-R0.1-SNAPSHOT` as `paperOldest` since 2026-11-25), plugin-engine
+  `1.10.2`, moss-paper `1.2.3` (both 2026-11-21), spring-context `6.2.13`, jakarta.annotation-api `3.0.0`, cloud-paper
+  `2.0.1`, cloud-annotations `2.0.0`, configlib-yaml `4.8.1`, Lombok `1.18.48`, JetBrains annotations
+  `26.1.0`, JUnit `6.1.3` with platform launcher `6.1.3`, MockBukkit `mockbukkit-v26.3` `4.120.0`,
+  ArchUnit `1.5.1`.
+- The engine jar is a fat jar whose POM declares no dependencies. Moss, Spring, Jakarta annotations,
+  Cloud and ConfigLib are `compileOnly` (and on the test class path) because the engine
+  `PaperPluginLoader` downloads exactly these versions at server start. When the engine version
+  changes, read the new loader's defaults and move the catalog with it; Dependabot ignores these
+  five for that reason.
+- Engine 1.10.2 `PaperPluginLoader.classloader(builder)` calls `onClassLoaderInit(builder)`, then reads
+  `libraries()` (`group:artifact:version` strings; an entry with the same `group:artifact` as an engine
+  default replaces it), then `addLibraries(resolver)`. It resolves from the Maven Central mirror only
+  (1.10.1 also asked the Moonrise Nexus, and loaded Moss 1.2.2); 1.10.2 changes nothing else.
+- The shadow jar bundles our classes and the engine only (an include filter), relocates
+  `gg.moonrise.engine` to `gg.moonrise.hawkeye.libs.engine` and excludes the engine's
+  `PaperCommandRegistry`, which runs handlers on Cloud's async coordinator; `HawkeyeCommandRegistry`
+  uses `simpleCoordinator` instead. `verifyPluginJar` checks all of it, plus the package directory
+  entry Spring needs to list classes.
+- Moss 1.2.3 (as 1.2.2) `MossPaper.disableComponents` ends with `Bukkit.getScheduler().cancelTasks(this)`, which
+  throws on Folia and skips the Spring context close; `HawkeyePlugin` overrides it with the global
+  region and async schedulers.
+- Moss lifecycle: `Loadable` (after the context refresh in `onLoad`), `Enableable`, `Disableable` and
+  the engine's `Reloadable` (run by `PaperPlugin.reload()`); `@PostConstruct` works. Every `Listener`
+  bean is registered at enable.
+- Dependabot bumps only `gradle/libs.versions.toml`. `HawkeyePluginLoader.LIBRARIES` holds the runtime
+  library coordinates by hand, so a Dependabot pull request that moves HikariCP, sqlite-jdbc, MariaDB,
+  PostgreSQL, Caffeine, Lettuce or zstd-jni fails `HawkeyePluginLoaderTest` until the loader moves with it
+  (verified 2026-11-25 on ericlmao/hawkeye#13).
+- paper-api `26.3.build.256-stable` adds the `minecraft:world_clock` registry; MockBukkit `mockbukkit-v26.3`
+  4.122.0 up to 4.125.0 has no data for it, so `MockBukkit.mock()` throws `InternalDataLoadException`
+  ("Null JSON element while retrieving `minecraft:world_clock`") and every MockBukkit test fails. paper-api
+  stays at build 249 until a MockBukkit release knows the registry (verified 2026-11-25).
+- Dependabot ignores `io.papermc.paper:paper-api` (owner's call, 2026-11-30). It cannot tell `paper` from
+  `paperOldest` (same module) and bumped `paperOldest` 1.21.1 to `26.3.build.263-stable` (ericlmao/hawkeye#32),
+  which would drop every server below 26.3. Move both Paper versions by hand.
+- `processResources` expands `${version}` in `paper-plugin.yml`; `release.yml` passes `-Pversion=<tag>`.
+- Test speed (verified 2026-12-10, 6-core host shared with other builds): a test worker JVM peaks at 0.9-1.1 GiB
+  resident with the 512 MiB heap (class metadata, code cache, native SQLite and zstd), and pays about 15 s of
+  cold MockBukkit and Spring start once. `maxParallelForks` is half the cores, at most 4, at most one per
+  1.5 GiB of memory beyond 3 GiB (`HAWKEYE_TEST_FORKS` overrides it); `forkEvery` stays 0. Gradle also caps
+  forks at `--max-workers`: the agent host's `~/.gradle/gradle.properties` sets `org.gradle.workers.max=2`, so
+  tests run in 2 workers there. The build performance audit measured `-XX:TieredStopAtLevel=1` making the segment
+  codec decoding about 15x slower, so the test JVMs keep the default compilers.
+- `support.TestHawkeyePlugin` scans `gg.moonrise.hawkeye` on the first plugin load in a JVM and registers the
+  classes found (133 components) on every later one: the same bean definitions in the same order (checked
+  definition by definition on 2026-12-10). A component class added at run time would not be picked up.
+- `ArchitectureTest` and `ApiConditionTest` import the main and newerApi class directories
+  (`support.PluginClasses`, system property `hawkeye.plugin.classes`) with
+  `resolveMissingDependenciesFromClassPath=false` (`src/test/resources/archunit.properties`): the same 788
+  classes as `importPackages` with `DO_NOT_INCLUDE_TESTS`, and the same violations for rules on our own
+  packages. A rule on outside classes still sees the dependency, but an unresolved interface prints as
+  "extends class" instead of "implements interface".
+- The test task passes paths through `CommandLineArgumentProvider`s (inputs by content), so its build cache key
+  does not depend on the checkout's location. `@TempDir` folders go under `build/tmp/test`
+  (`java.io.tmpdir`): `/tmp` is tmpfs on the agent host, where fsync is free and memory is shared.
+  `SqliteHarness` opens SQLite with `synchronous=OFF` (otherwise the production pool): on disk the five
+  SQLite-heavy store test classes took 62 s instead of 80 s.
+- Suite size and time after the December 2026 purge (verified 2026-12-10, `./gradlew test --rerun`, three
+  alternating runs each on the shared agent host, load 3-11): pre-purge `5b138d8`, 1,324 test methods, median
+  303 s wall; purged suite, 699 methods (652 kept from the old suite plus later regression and format tests),
+  median 143 s. Coverage went from 89.8% to 90.3% for lines and from 81.3% to 82.1% for branches. The figures and
+  the PIT comparison are in `docs/testing.md`.
+- PIT on this project: pass system properties through `JAVA_TOOL_OPTIONS`, because PIT's `--jvmArgs` splits on
+  commas and breaks a class path. Add commons-text and commons-lang3 to PIT's class path, since
+  pitest-junit5-plugin 1.2.3 needs them. A full-codebase run takes many hours: plugin-boot tests cover most
+  classes, so every surviving mutant re-runs hundreds of tests. Scope runs with `scripts/tests/pit.sh`, or sample
+  with `--features=+CLASSLIMIT(limit[6])`.
+- CI pins `gradle/actions/setup-gradle@v5` on purpose. v6 (2026-03) moved caching into the closed-source
+  `gradle-actions-caching` component; using v6 accepts the Gradle Terms of Use. Dependabot ignores
+  `gradle/actions >= 6` until the owner decides to accept them.
+
+## Release facts
+
+- Versions follow MyCore's scheme and are year.quarter, computed in `build.gradle.kts` (there is no
+  `version` in `gradle.properties`): a stable release is `26.4` (a second one in the same quarter
+  `26.4.1`), a Jenkins build `26.4.B<BUILD_NUMBER>`, anything else `26.4-SNAPSHOT`. The quarter comes from
+  the HEAD commit's date in UTC, so a rebuild of an old commit keeps its version. The build fails on any
+  other version. The jar is `build/libs/Hawkeye-<version>.jar`.
+- Jenkins (`ci.moonrise.gg`, `Jenkinsfile`) builds and tests every push. GitHub Actions runs on releases
+  (`release.yml`, `update-modrinth-description.yml`) and on pushes to main only to upload a Modrinth alpha
+  (`modrinth-dev-build.yml`, which runs `./gradlew build` first).
+- A release is: publish a GitHub release tagged `26.4` (`v26.4` also works). `release.yml` builds
+  `-Pversion=26.4` (jar and `verifyPluginJar`, no tests: Jenkins ran them), attaches `Hawkeye-26.4.jar` and
+  uploads the same jar to Modrinth (`./gradlew modrinth`): a release, or a beta for a GitHub pre-release, with
+  the release notes as changelog, else the `## [26.4]` section of `CHANGELOG.md`, else a link to it. Without the
+  `MODRINTH_TOKEN` secret the upload is skipped with a warning. Nothing to bump afterwards.
+- Without GitHub Actions: build locally with `./gradlew build -Pversion=26.4` and attach
+  `build/libs/Hawkeye-26.4.jar` with `gh release create 26.4 --verify-tag`.
+- `MODRINTH.md` is the Modrinth project description (Modrinth slug `hawkeye`, free on 2026-11-26). Links and
+  images in it are absolute (GitHub, `raw.githubusercontent.com/.../main/assets/banner.png`): Modrinth cannot
+  resolve repository paths.
+- The logo is the hawk (`assets/logo.png`, from the owner's image on 2026-11-26); `assets/icon.png` is it on a
+  256x256 transparent square for the Modrinth project icon. `assets/banner.svg` (the logo embedded as a data
+  URI) is the banner's source and `assets/banner.png` its 1600x480 export, which `MODRINTH.md` (absolute URL) and the top of `README.md` (relative `assets/banner.png`) show: a PNG
+  looks the same everywhere, where an SVG's text depends on the viewer's fonts. `assets/builtbybit-cover.svg` is the same
+  artwork laid out for BuiltByBit's cover image (exactly 1024x512, square corners), exported to
+  `assets/builtbybit-cover.png`. Export either PNG with Playwright's headless shell, which keeps the viewport
+  at the window size (full Chromium's `--headless` shrinks it): `headless_shell --no-sandbox --hide-scrollbars
+  --force-device-scale-factor=1 --window-size=1024,512 --screenshot=<out.png> file://<in.svg>`. `update-modrinth-description.yml` PATCHes it into the project on a published
+  release when it changed since the previous tag (or on the first release), and on every manual run. It needs
+  the repository secret `MODRINTH_TOKEN`, a Modrinth personal access token with "Read projects" (Minotaur resolves
+  the slug, and a draft or unapproved project is invisible without it), "Write projects" (the description) and
+  "Create versions" (the uploads);
+  `MODRINTH_PROJECT_ID` is optional (defaults to `hawkeye`). The Modrinth badges show "not found" until the
+  project exists.
+- Modrinth versions come from Minotaur (`com.modrinth.minotaur` 2.10.0, `modrinth { }` in `build.gradle.kts`),
+  configured through `MODRINTH_*` environment variables; `MODRINTH_DEBUG=true` prints the upload instead of
+  sending it (verified 2026-11-26 for both workflows' steps). Its task reads `Task.project` at execution time, so
+  it is marked `notCompatibleWithConfigurationCache`. A version lists the loaders paper, folia and purpur and the
+  Minecraft versions in `gradle.properties` (`modrinth.gameVersions`, 1.21.1 to 26.3), which move with
+  `paperOldest` and `paper`. Dev builds (`modrinth-dev-build.yml`) are alphas numbered `26.4-SNAPSHOT+<sha7>`
+  (the jar says `26.4-SNAPSHOT`); the repository variable `MODRINTH_DEV_BUILDS=false` turns them off.
+- `.github/release.yml` groups GitHub's generated release notes by pull request label (copied from QuestsPlus).
