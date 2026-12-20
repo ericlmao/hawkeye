@@ -403,7 +403,11 @@ update them in the same change when you learn something durable or an entry stop
   sword 35,775 -> 800; shulker box of 27 such swords 129,075 -> 656; chest of 27 swords burnt 961,582 -> 18,918.
   Both sides stored the same events with byte-identical payloads (sha-256 of each subject's distinct payloads).
   `ItemStack#serializeAsBytes` alone costs 11-23 us for a sword and 100-125 us for the shulker box.
-  `CaptureBenchmark` (MockBukkit) recorded hopper move 11,962 / 11,345 -> 4,471 / 4,438 ns over two pairs.
+  `CaptureBenchmark` (MockBukkit) recorded hopper move 11,962 / 11,345 -> 4,471 / 4,438 ns over two pairs. One
+  run of the jar after review fixes (`b8de498`): 684, 878, 652 and 16,511 ns, the same digests, 0 dropped.
+- MockBukkit 4.120's decorated pot state extends `ContainerStateMock`; on Paper `DecoratedPot`, `ChiseledBookshelf`
+  and `Jukebox` are `TileStateInventoryHolder`s, not `Container`s. Test a non-container holder with a `Proxy` of
+  Paper's interface (`ContainerLocationsTest`).
 - Paper 1.21.1's `CraftItemStack#hasItemMeta()` checks the component patch and then builds the whole `ItemMeta`
   (`CraftItemFactory.equals(getItemMeta(), null)`) for any stack with components; `isSimilar` between two server
   stacks is `ItemStack.isSameItemSameComponents` and allocates nothing (`ItemTypes`). `CraftInventory#getHolder(false)`
