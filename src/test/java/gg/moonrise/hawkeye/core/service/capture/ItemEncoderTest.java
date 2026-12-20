@@ -24,7 +24,7 @@ public class ItemEncoderTest {
     }
 
     @Test
-    public void aRememberedItemIsReusedOnlyForASimilarStackOfTheSameAmount() {
+    public void aStackGetsItsOwnBytesAfterAnotherNameOrAmountAndASimilarOneTheSame() {
         ItemEncoder encoder = new ItemEncoder();
         ItemStack alpha = named("Alpha", 1);
         byte[] first = encoder.serialize(alpha);
@@ -34,7 +34,7 @@ public class ItemEncoderTest {
         assertArrayEquals(ItemBytes.serialize(others), encoder.serialize(others), "another name");
         ItemStack three = named("Alpha", 3);
         assertArrayEquals(ItemBytes.serialize(three), encoder.serialize(three), "another amount");
-        assertArrayEquals(first, encoder.serialize(named("Alpha", 1)), "a similar stack, remembered");
+        assertArrayEquals(first, encoder.serialize(named("Alpha", 1)), "a similar stack");
     }
 
     private static ItemStack named(String name, int amount) {

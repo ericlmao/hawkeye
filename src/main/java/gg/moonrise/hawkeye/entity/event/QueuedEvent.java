@@ -24,9 +24,9 @@ public interface QueuedEvent {
     }
 
     /**
-     * Whether {@link #resolve} has no encoding left to do.
+     * Whether {@link #resolve} has no item left to serialize.
      *
-     * @return {@code true} for a ready event or an encoded payload
+     * @return {@code true} for a ready event, a payload without items or one already encoded
      */
     default boolean encoded() {
         return true;

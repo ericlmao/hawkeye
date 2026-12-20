@@ -99,14 +99,19 @@ public class EventQueueTest {
         queue.prepare(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
         assertTrue(first.encoded() && second.encoded());
 
-        Deferred late = new Deferred(3);
+        queue.offer(new Deferred(3));
+        EventQueue.Remaining inTime = queue.drainAll(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
+        assertEquals(0, inTime.withoutItems());
+        assertNotNull(inTime.events().get(2).data(), "before the deadline, the shutdown still encodes");
+
+        Deferred late = new Deferred(4);
+        queue.offer(first);
         queue.offer(late);
         EventQueue.Remaining rest = queue.drainAll(System.nanoTime());
         assertEquals(1, rest.withoutItems());
         List<PendingEvent> events = rest.events();
         assertNotNull(events.get(0).data(), "an encoded payload is kept");
-        assertNotNull(events.get(1).data());
-        assertNull(events.get(2).data(), "past the deadline, a payload not encoded yet is left out");
+        assertNull(events.get(1).data(), "past the deadline, a payload not encoded yet is left out");
         assertEquals(0, queue.size());
     }
 

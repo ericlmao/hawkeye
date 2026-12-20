@@ -474,7 +474,7 @@ public final class EventRecorder {
     /**
      * Queues an item event at a location {@link #accepts} took, with its payload encoded by the writer.
      *
-     * @param payload the item's copy, or {@code null} for a plain stack (or a full queue, which drops the event)
+     * @param payload the item's copy, or {@code null} for a plain stack
      */
     private void offer(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
             @NotNull String subject, int amount, @Nullable DeferredPayload payload) {

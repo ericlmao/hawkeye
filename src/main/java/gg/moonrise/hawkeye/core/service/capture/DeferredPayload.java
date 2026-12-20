@@ -27,7 +27,7 @@ public abstract sealed class DeferredPayload {
     private int leftOut;
 
     /**
-     * A payload already built (a sign's text): encoded when the event is queued.
+     * A payload already built (a sign's text), with no items to serialize: the writer only encodes it.
      *
      * @param payload the payload
      * @return it, deferred in name only
@@ -81,7 +81,8 @@ public abstract sealed class DeferredPayload {
 
     /**
      * The encoded payload, built on the first call. A slot that cannot be serialized is left out (a snapshot's
-     * items in it are counted in {@link #leftOut}); a payload that cannot be built at all is logged and left out of the event.
+     * items in it are counted in {@link #leftOut}); a payload that cannot be built at all is logged and left out
+     * of the event.
      *
      * @param items the writer's item serializer
      * @return the payload bytes, or {@code null} for none
@@ -118,12 +119,13 @@ public abstract sealed class DeferredPayload {
     }
 
     /**
-     * Whether the payload is encoded already, so {@link #encoded} returns at once.
+     * Whether no item is left to serialize, so {@link #encoded} loses nothing to {@link #encodedWithoutItems}.
      *
-     * @return {@code true} after the first {@link #encoded} or {@link #encodedWithoutItems}
+     * @return {@code true} for a payload built without items, or after the first {@link #encoded} or
+     *         {@link #encodedWithoutItems}
      */
     public final synchronized boolean isEncoded() {
-        return done;
+        return done || this instanceof Ready;
     }
 
     private void finish(@Nullable Payload payload) {
@@ -273,7 +275,9 @@ public abstract sealed class DeferredPayload {
         }
     }
 
-    /** Counts items of a slot left out; called under the lock {@link #encoded} holds. */
+    /**
+     * Counts items of a slot left out; called under the lock {@link #encoded} or {@link #encodedWithoutItems} holds.
+     */
     final void leaveOut(int amount) {
         leftOut += amount;
     }

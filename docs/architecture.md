@@ -696,7 +696,8 @@ is written without the item's data; the writer goes on. While the writer cannot 
 a back-off) it serializes queued copies ahead (`EventQueue.prepare`), so an outage holds bytes, not copies, and
 the shutdown spool has little left to serialize. At shutdown the queue's rest is serialized for at most two seconds
 past `writer.shutdown-timeout-seconds` (`EventQueue.drainAll`); later events are spooled without the items still
-unserialized (a snapshot keeps its detail), so the spool is written before `onDisable` gives up. A full queue drops
+unserialized (a snapshot keeps its detail; a broken container's contents are lost, so its rollback places it
+empty) and a warning counts them, so the spool is written before `onDisable` gives up. A full queue drops
 the whole event before anything is copied (`EventQueue.dropWhenFull`), both ends of a transfer counted. Whether a moved stack has components at all is asked with
 `ItemStack#isSimilar` against a plain stack of its type (`ItemTypes`): Paper's `hasItemMeta()` builds and drops the
 whole `ItemMeta`. A copy is as deep as the server makes it: a plugin that changes a stack's custom data in place

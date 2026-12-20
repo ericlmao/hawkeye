@@ -92,8 +92,9 @@ second release in a quarter).
 
 - A lookup or inspection with more than one page says so: the header names the page (`----- Hawkeye results (page 2
   of 5) -----`) and the footer reads `Page 2 of 5 (40 events) [< Prev] [Next page >] or /hawkeye page 3`, with
-  hovers on both buttons (the first page has no `[< Prev]`, the last no `[Next page >]`). New `messages.yml` keys `lookup.header-paging` and `lookup.footer-more`, and the
-  placeholder `<paging>` in `lookup.header` and `inspect.header`. A `messages.yml` that still holds the old
+  hovers on both buttons (the first page has no `[< Prev]`, the last no `[Next page >]`). New `messages.yml` keys
+  `lookup.header-paging` and `lookup.footer-more`, and the placeholder `<paging>` in `lookup.header` and
+  `inspect.header`. A `messages.yml` that still holds the old
   default of `lookup.header`, `lookup.footer`, `lookup.previous`, `lookup.next` or `inspect.header` gets the new
   one when it is read; an edited value is kept.
 - Items cost the server thread far less: a hopper, hopper minecart or dropper transfer, a container click, a drop

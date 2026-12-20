@@ -17,7 +17,7 @@ public final class ItemEncoder {
     /** How many recent items are remembered. */
     private static final int RECENT = 16;
     /** Larger encodings (a shulker box of written books) are not remembered. */
-    static final int MAX_REMEMBERED_BYTES = 64 * 1024;
+    private static final int MAX_REMEMBERED_BYTES = 64 * 1024;
 
     private final ItemStack[] items = new ItemStack[RECENT];
     private final byte[][] encoded = new byte[RECENT][];
