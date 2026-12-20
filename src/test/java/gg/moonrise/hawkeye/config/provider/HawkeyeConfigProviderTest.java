@@ -12,6 +12,8 @@ import gg.moonrise.hawkeye.config.file.LogCategory;
 import gg.moonrise.hawkeye.config.file.StorageLogin;
 import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.config.file.StorageType;
+import gg.moonrise.hawkeye.config.message.InspectMessages;
+import gg.moonrise.hawkeye.config.message.LookupMessages;
 import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
 import java.io.IOException;
 import java.io.InputStream;
@@ -152,6 +154,31 @@ public class HawkeyeConfigProviderTest {
         assertFalse(written.contains("batch-events"), written);
         assertTrue(written.contains("segment-events: 262144") && written.contains("settle-seconds: 60"), written);
         assertTrue(written.contains("after-hours: 12"), written);
+    }
+
+    @Test
+    public void pagingLinesLeftAtAnOldDefaultGetTheNewOneAndEditedOnesAreKept() throws IOException {
+        write(HawkeyeConfigProvider.MESSAGES_FILE, """
+                lookup:
+                  header: "<#7dd3fc>----- Hawkeye</#7dd3fc> <gray>results</gray> <#7dd3fc>-----"
+                  footer: "<gray>Page <white><page></white>/<white><pages></white></gray> <previous> <next>"
+                  next: "<click:run_command:'/hawkeye page <page>'><#7dd3fc>[next >]</#7dd3fc></click>"
+                  previous: "<red>back"
+                inspect:
+                  header: "<#7dd3fc>----- Hawkeye</#7dd3fc> <gray><x> <y> <z></gray> <#7dd3fc>-----"
+                """);
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+
+        LookupMessages defaults = new LookupMessages();
+        LookupMessages lookup = provider.messages().getLookup();
+        assertEquals(defaults.getHeader(), lookup.getHeader());
+        assertEquals(defaults.getFooter(), lookup.getFooter());
+        assertEquals(defaults.getNext(), lookup.getNext());
+        assertEquals("<red>back", lookup.getPrevious());
+        assertEquals(new InspectMessages().getHeader(), provider.messages().getInspect().getHeader());
+        String written = Files.readString(plugin.getDataPath().resolve(HawkeyeConfigProvider.MESSAGES_FILE));
+        assertTrue(written.contains("(page <page> of <pages>)") && written.contains("[Next page >]"), written);
+        assertTrue(written.contains("previous: <red>back") || written.contains("previous: '<red>back'"), written);
     }
 
     @Test

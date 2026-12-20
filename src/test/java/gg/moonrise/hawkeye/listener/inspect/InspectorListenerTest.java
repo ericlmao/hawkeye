@@ -90,11 +90,11 @@ public class InspectorListenerTest {
         click(org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, null, busy);
         List<String> first = AwaitReplies.reply(server, alex);
         assertEquals(10, first.size(), first.toString());
-        assertEquals("Page 1/2  [next >]", first.getLast());
+        assertEquals("Page 1 of 2 (10 events) [Next page >] or /hawkeye page 2", first.getLast());
         TestCommandManager commands = TestPlugins.commands();
         commands.run(alex, "hawkeye page 2");
         List<String> second = AwaitReplies.reply(server, alex);
-        assertEquals("----- Hawkeye 65 64 5 -----", second.getFirst());
+        assertEquals("----- Hawkeye 65 64 5 (page 2 of 2) -----", second.getFirst());
         assertEquals(4, second.size(), second.toString());
     }
 

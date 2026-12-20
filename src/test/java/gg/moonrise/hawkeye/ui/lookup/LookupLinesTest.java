@@ -40,16 +40,16 @@ public class LookupLinesTest {
         List<Component> page = lines.page(new PageView(EVERYWHERE, 2, 2, exact(6), events(2), true, List.of()));
 
         assertEquals(4, page.size());
-        assertEquals("----- Hawkeye results -----", EventLinesTest.plain(page.getFirst()));
+        assertEquals("----- Hawkeye results (page 2 of 3) -----", EventLinesTest.plain(page.getFirst()));
         assertTrue(EventLinesTest.plain(page.get(1)).contains("broke stone"));
         Component footer = page.getLast();
-        assertEquals("Page 2/3 [< prev] [next >]", EventLinesTest.plain(footer));
+        assertEquals("Page 2 of 3 (6 events) [< Prev] [Next page >] or /hawkeye page 3", EventLinesTest.plain(footer));
         assertEquals(List.of("/hawkeye page 1", "/hawkeye page 3"), EventLinesTest.commands(footer));
 
         List<Component> firstPage = lines.page(new PageView(EVERYWHERE, 1, 2, new LookupTotal.Unknown(), events(2),
                 true, List.of()));
         Component forward = firstPage.getLast();
-        assertEquals("Page 1/? [next >]", EventLinesTest.plain(forward).replaceAll(" +", " ").trim());
+        assertEquals("Page 1 of ? (? events) [Next page >] or /hawkeye page 2", EventLinesTest.plain(forward));
         assertEquals(List.of("/hawkeye page 2"), EventLinesTest.commands(forward));
 
         List<Component> warned = lines.page(new PageView(EVERYWHERE, 1, 8, exact(1), events(1), false,
@@ -58,12 +58,18 @@ public class LookupLinesTest {
     }
 
     @Test
-    public void aPageAboutOneBlockHasTheInspectorHeaderAndASinglePageNoFooter() {
+    public void aPageAboutOneBlockHasTheInspectorHeaderAndOnlyASeveralPageResultNamesItsPage() {
         List<Component> page = lines.page(new PageView(BLOCK, 1, 8, exact(1), events(1), false, List.of()));
         assertEquals("----- Hawkeye 4 70 -9 -----", EventLinesTest.plain(page.getFirst()));
 
         List<Component> single = lines.page(new PageView(EVERYWHERE, 1, 8, exact(2), events(2), false, List.of()));
         assertEquals(3, single.size());
+        assertEquals("----- Hawkeye results -----", EventLinesTest.plain(single.getFirst()));
+
+        List<Component> last = lines.page(new PageView(BLOCK, 3, 2, exact(6), events(2), false, List.of()));
+        assertEquals("----- Hawkeye 4 70 -9 (page 3 of 3) -----", EventLinesTest.plain(last.getFirst()));
+        assertEquals("Page 3 of 3 (6 events) [< Prev]", EventLinesTest.plain(last.getLast()).trim());
+        assertEquals(List.of("/hawkeye page 2"), EventLinesTest.commands(last.getLast()));
     }
 
     @Test
@@ -114,8 +120,9 @@ public class LookupLinesTest {
 
         List<Component> inspected = custom.page(new PageView(BLOCK, 1, 10, new LookupTotal.AtLeast(160), events(10),
                 true, List.of()));
-        assertEquals("----- Hawkeye 4 70 -9 -----", EventLinesTest.plain(inspected.getFirst()));
-        assertEquals("Page 1/16+ [next >]", EventLinesTest.plain(inspected.getLast()).replaceAll(" +", " ").trim());
+        assertEquals("----- Hawkeye 4 70 -9 (page 1 of 16+) -----", EventLinesTest.plain(inspected.getFirst()));
+        assertEquals("Page 1 of 16+ (160+ events) [Next page >] or /hawkeye page 2",
+                EventLinesTest.plain(inspected.getLast()));
     }
 
     /** Lines whose results header is {@code header}. */

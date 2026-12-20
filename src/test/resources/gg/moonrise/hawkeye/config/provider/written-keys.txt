@@ -127,11 +127,13 @@ query.network-not-allowed
 query.area-with-servers
 query.area-outside-worlds
 lookup.header
+lookup.header-paging
 lookup.line
 lookup.location
 lookup.remote-location
 lookup.rolled-back-marker
 lookup.footer
+lookup.footer-more
 lookup.previous
 lookup.next
 lookup.no-results

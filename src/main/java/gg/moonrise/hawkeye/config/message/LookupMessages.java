@@ -9,8 +9,23 @@ import lombok.Getter;
 @Configuration
 public final class LookupMessages {
 
-    @Comment("First line of a results page. Placeholders: <page>, <pages>, <total>.")
-    private String header = "<#7dd3fc>----- Hawkeye</#7dd3fc> <gray>results</gray> <#7dd3fc>-----";
+    // Defaults before 26.4: a file still holding one gets today's default (replaceRetiredDefaults).
+    private static final String RETIRED_HEADER =
+            "<#7dd3fc>----- Hawkeye</#7dd3fc> <gray>results</gray> <#7dd3fc>-----";
+    private static final String RETIRED_FOOTER =
+            "<gray>Page <white><page></white>/<white><pages></white></gray> <previous> <next>";
+    private static final String RETIRED_PREVIOUS =
+            "<click:run_command:'/hawkeye page <page>'><#7dd3fc>[< prev]</#7dd3fc></click>";
+    private static final String RETIRED_NEXT =
+            "<click:run_command:'/hawkeye page <page>'><#7dd3fc>[next >]</#7dd3fc></click>";
+
+    @Comment({"First line of a results page. Placeholders: <page>, <pages>, <total>, <paging> (header-paging when",
+            "there is more than one page, else nothing)."})
+    private String header = "<#7dd3fc>----- Hawkeye</#7dd3fc> <gray>results</gray><paging> <#7dd3fc>-----";
+
+    @Comment({"<paging> in the lookup and inspector headers when the result has more than one page. Placeholders:",
+            "<page>, <pages>, <total>."})
+    private String headerPaging = " <yellow>(page <page> of <pages>)</yellow>";
 
     @Comment({"One result. Placeholders: <time> (e.g. 3h12m), <date> (hover), <actor>, <action> (from the actions",
             "section), <location> (clickable), <server>, <world>, <x>, <y>, <z>, <rolled-back> (the marker below",
@@ -29,14 +44,23 @@ public final class LookupMessages {
     @Comment("<rolled-back> on a line whose change was rolled back.")
     private String rolledBackMarker = "<strikethrough>";
 
-    @Comment("Last line of a page. Placeholders: <page>, <pages>, <previous>, <next> (clickable when they exist).")
-    private String footer = "<gray>Page <white><page></white>/<white><pages></white></gray> <previous> <next>";
+    @Comment({"Last line of a page, sent when there is more than one. Placeholders: <page>, <pages>, <total>,",
+            "<previous>, <next> (clickable when they exist), <more> (footer-more when there is a next page)."})
+    private String footer = "<gray>Page <white><page></white> of <white><pages></white> (<white><total></white> "
+            + "events)</gray> <previous><next><more>";
 
-    @Comment("<previous> when there is a previous page.")
-    private String previous = "<click:run_command:'/hawkeye page <page>'><#7dd3fc>[< prev]</#7dd3fc></click>";
+    @Comment({"<more> in the footer when there is a next page. Placeholder: <page> (the next page's number).",
+            "Leave it empty for nothing."})
+    private String footerMore = " <gray>or /hawkeye page <page></gray>";
 
-    @Comment("<next> when there is a next page.")
-    private String next = "<click:run_command:'/hawkeye page <page>'><#7dd3fc>[next >]</#7dd3fc></click>";
+    @Comment({"<previous> when there is a previous page, with the space before <next>. Placeholder: <page> (the page",
+            "it opens)."})
+    private String previous = "<click:run_command:'/hawkeye page <page>'><hover:show_text:'<gray>Show page <page>"
+            + "</gray>'><#7dd3fc>[< Prev]</#7dd3fc></hover></click> ";
+
+    @Comment("<next> when there is a next page. Placeholder: <page> (the page it opens).")
+    private String next = "<click:run_command:'/hawkeye page <page>'><hover:show_text:'<gray>Show page <page>"
+            + "</gray>'><yellow>[Next page >]</yellow></hover></click>";
 
     @Comment("Reply when nothing matches.")
     private String noResults = "<gray>No results found.";
@@ -107,4 +131,32 @@ public final class LookupMessages {
 
     @Comment("The entity's maximum health in the hover of an entity <target>. Placeholder: <health>.")
     private String entityMaxHealth = "<gray>Max health:</gray> <white><health></white>";
+
+    /**
+     * Replaces the paging lines a file still holds unchanged from before 26.4 with today's defaults, which say
+     * that more pages follow; a value an operator changed is kept.
+     *
+     * @return whether a value was replaced
+     */
+    boolean replaceRetiredDefaults() {
+        LookupMessages fresh = new LookupMessages();
+        boolean changed = false;
+        if (RETIRED_HEADER.equals(header)) {
+            header = fresh.header;
+            changed = true;
+        }
+        if (RETIRED_FOOTER.equals(footer)) {
+            footer = fresh.footer;
+            changed = true;
+        }
+        if (RETIRED_PREVIOUS.equals(previous)) {
+            previous = fresh.previous;
+            changed = true;
+        }
+        if (RETIRED_NEXT.equals(next)) {
+            next = fresh.next;
+            changed = true;
+        }
+        return changed;
+    }
 }

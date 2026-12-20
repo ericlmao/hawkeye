@@ -48,4 +48,15 @@ public final class MessagesConfig {
 
     @Comment("/hawkeye dev generate, status and cancel (config.yml: dev-mode.enabled).")
     private DevMessages dev = new DevMessages();
+
+    /**
+     * Replaces values a file still holds unchanged from an earlier version's default with today's default, so a
+     * changed default reaches servers that never edited it. A value an operator changed is kept.
+     *
+     * @return whether a value was replaced, so the file should be written again
+     */
+    public boolean replaceRetiredDefaults() {
+        boolean lookupChanged = lookup.replaceRetiredDefaults();
+        return inspect.replaceRetiredDefaults() || lookupChanged;
+    }
 }

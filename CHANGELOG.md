@@ -90,6 +90,12 @@ second release in a quarter).
 
 ### Changed
 
+- A lookup or inspection with more than one page says so: the header names the page (`----- Hawkeye results (page 1
+  of 5) -----`) and the footer reads `Page 1 of 5 (40 events) [< Prev] [Next page >] or /hawkeye page 2`, with
+  hovers on both buttons. New `messages.yml` keys `lookup.header-paging` and `lookup.footer-more`, and the
+  placeholder `<paging>` in `lookup.header` and `inspect.header`. A `messages.yml` that still holds the old
+  default of `lookup.header`, `lookup.footer`, `lookup.previous`, `lookup.next` or `inspect.header` gets the new
+  one when it is read; an edited value is kept.
 - Rollbacks and restores no longer need an area. Without `r:`, a list that names players or sources (`u:`)
   covers every world of this server, where it used to cover only `rollback.default-radius` around the player,
   and the console is no longer refused. A player who gives neither `r:` nor `u:` still gets

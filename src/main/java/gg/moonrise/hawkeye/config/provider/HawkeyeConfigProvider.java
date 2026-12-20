@@ -117,8 +117,12 @@ public final class HawkeyeConfigProvider implements Reloadable {
         Path folder = plugin.getDataPath();
         try {
             HawkeyeConfig config = readConfig(folder);
-            MessagesConfig messages = Configuration.config(folder.resolve(MESSAGES_FILE).toFile(),
-                    MessagesConfig.class, builder -> properties(builder, MESSAGES_HEADER)).get();
+            Configuration<MessagesConfig> messagesFile = Configuration.config(folder.resolve(MESSAGES_FILE).toFile(),
+                    MessagesConfig.class, builder -> properties(builder, MESSAGES_HEADER));
+            MessagesConfig messages = messagesFile.get();
+            if (messages.replaceRetiredDefaults()) {
+                messagesFile.save();
+            }
             CommandsConfig commands = Configuration.config(folder.resolve(COMMANDS_FILE).toFile(),
                     CommandsConfig.class, builder -> properties(builder, COMMANDS_HEADER)).get();
             List<String> problems = config.problems(environment);
