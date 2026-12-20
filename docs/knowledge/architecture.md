@@ -437,7 +437,8 @@
   be running its callbacks (page replies, kill-victim lookups); `Run` uses a `cancelled` flag instead.
   `sessions.put` must stay inside the lock that swaps the count: with it outside, a lookup that paused between the
   two cancelled the count of a lookup opened meanwhile, which then kept its `+`. `LookupPager.beforeInstall`
-  (package-private, tests only) pauses a lookup there; `LookupPagerTest` uses it with latches.
+  (package-private, tests only) pauses a lookup just before it is installed; `LookupPagerTest` uses it with
+  latches.
 - To see a lower bound end to end without billions of events: `archive.segment-events: 16384`,
   `settle-seconds: 5`, `logging.hoppers: true` and `scripts/bench/hopper-bench` (`hopperbench plain 5000` and
   `sword 5000` write 320,000 hopper events in seconds; the next archive run packs 19 segments). Then

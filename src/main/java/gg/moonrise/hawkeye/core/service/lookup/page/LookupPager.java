@@ -260,8 +260,8 @@ public final class LookupPager {
     }
 
     /**
-     * Tests only: runs on the thread that opened a lookup, after its first page was read and before it becomes the
-     * sender's session.
+     * Tests only: runs once a lookup's first page and bounded count are read, on the thread that finished the later
+     * of them (normally a query thread), just before the lookup becomes the sender's session.
      *
      * @param hook what to run, given the lookup; {@code null} for nothing
      */
