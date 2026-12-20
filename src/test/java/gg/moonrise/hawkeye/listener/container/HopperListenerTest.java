@@ -68,7 +68,8 @@ public class HopperListenerTest {
             assertEquals(1, event.amount());
         }
 
-        move(HeldInventories.dropper(holder(10, Material.DROPPER)), HeldInventories.hopper(server.addPlayer("Alex")));
+        // A plugin's inventory: no block and no container entity.
+        move(HeldInventories.dropper(holder(10, Material.DROPPER)), HeldInventories.hopper(null));
         assertEquals("#dispenser", Recorded.onlyAt(10, Action.CONTAINER_WITHDRAW).actor().name());
         assertEquals(1, Recorded.events(Action.CONTAINER_DEPOSIT).size(), "an end without a block is skipped");
 

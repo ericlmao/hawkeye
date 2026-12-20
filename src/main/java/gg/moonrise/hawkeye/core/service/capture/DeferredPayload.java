@@ -1,0 +1,232 @@
+package gg.moonrise.hawkeye.core.service.capture;
+
+import gg.moonrise.hawkeye.entity.payload.Payload;
+import gg.moonrise.hawkeye.util.codec.PayloadCodec;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import lombok.extern.slf4j.Slf4j;
+import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * An event's payload as copies taken on the event's thread, encoded later, on the writer's thread, by the first
+ * event that needs it (a transfer's withdrawal and deposit share one). Copying a stack is cheap (Paper copies a
+ * stack's components on write); serializing it (Paper's NBT codec and a gzip round trip) is the costly part and no
+ * longer runs on the game thread. The copies are released once encoded.
+ *
+ * <p>A copy is as deep as the server makes it: components are immutable values except a plugin that changes a
+ * stack's custom data in place through the server's internals, which would race with the writer.
+ */
+@Slf4j
+public abstract sealed class DeferredPayload {
+
+    private boolean done;
+    private byte @Nullable [] encoded;
+    private int leftOut;
+
+    /**
+     * A payload already built (a sign's text): encoded when the event is queued.
+     *
+     * @param payload the payload
+     * @return it, deferred in name only
+     */
+    public static @NotNull DeferredPayload ready(@NotNull Payload payload) {
+        return new Ready(payload);
+    }
+
+    /**
+     * One item of a moved stack ({@link Payload.Item}).
+     *
+     * @param item a stack with components; its amount is ignored
+     * @return the payload
+     */
+    public static @NotNull DeferredPayload item(@NotNull ItemStack item) {
+        return new OneItem(item.asOne(), null);
+    }
+
+    /**
+     * One item of a stack moved in or out of a virtual container ({@link Payload.VirtualItem}). When the item cannot
+     * be serialized the event keeps the container's label without the item.
+     *
+     * @param container the inventory's label
+     * @param item      a stack with components; its amount is ignored
+     * @return the payload
+     */
+    public static @NotNull DeferredPayload virtualItem(@NotNull String container, @NotNull ItemStack item) {
+        return new OneItem(item.asOne(), container);
+    }
+
+    /**
+     * A container's contents ({@link Payload.Inventory}), or nothing when no slot holds an item.
+     *
+     * @param slots copies of the non-empty slots
+     * @return the payload
+     */
+    public static @NotNull DeferredPayload inventory(@NotNull List<ItemSlot> slots) {
+        return new Slots(List.copyOf(slots), null);
+    }
+
+    /**
+     * What a player carried ({@link Payload.Snapshot}).
+     *
+     * @param detail what the moment was, or empty
+     * @param slots  copies of the non-empty slots
+     * @return the payload
+     */
+    public static @NotNull DeferredPayload snapshot(@NotNull String detail, @NotNull List<ItemSlot> slots) {
+        return new Slots(List.copyOf(slots), detail);
+    }
+
+    /**
+     * The encoded payload, built on the first call. A slot that cannot be serialized is left out (a snapshot's
+     * items in it are counted in {@link #leftOut}); a payload that cannot be built at all is logged and left out of the event.
+     *
+     * @param items the writer's item serializer
+     * @return the payload bytes, or {@code null} for none
+     */
+    public final synchronized byte @Nullable [] encoded(@NotNull ItemEncoder items) {
+        if (!done) {
+            done = true;
+            Payload payload;
+            try {
+                payload = build(items);
+            } catch (RuntimeException | StackOverflowError e) {
+                log.warn("Could not serialize an event's items; it is recorded without them", e);
+                payload = fallback();
+            }
+            encoded = payload == null ? null : PayloadCodec.encode(payload);
+            release();
+        }
+        return encoded;
+    }
+
+    /**
+     * Items left out of a snapshot because their slot could not be serialized.
+     *
+     * @return the count, after {@link #encoded}
+     */
+    public final synchronized int leftOut() {
+        return leftOut;
+    }
+
+    /** Builds the payload from the copies. */
+    abstract @Nullable Payload build(@NotNull ItemEncoder items);
+
+    /** What is recorded when {@link #build} fails. */
+    @Nullable Payload fallback() {
+        return null;
+    }
+
+    /** Drops the copies once the payload is encoded. */
+    abstract void release();
+
+    /**
+     * A copy of a non-empty slot.
+     *
+     * @param index the slot index
+     * @param item  a copy of the slot's stack, with its amount
+     */
+    public record ItemSlot(int index, @NotNull ItemStack item) {
+
+        /**
+         * Copies a slot's stack.
+         *
+         * @param index the slot index
+         * @param item  the stack, left as it is
+         * @return the copy
+         */
+        public static @NotNull ItemSlot copy(int index, @NotNull ItemStack item) {
+            return new ItemSlot(index, item.clone());
+        }
+    }
+
+    private static final class Ready extends DeferredPayload {
+
+        private @Nullable Payload payload;
+
+        Ready(@NotNull Payload payload) {
+            this.payload = payload;
+        }
+
+        @Override
+        @Nullable Payload build(@NotNull ItemEncoder items) {
+            return payload;
+        }
+
+        @Override
+        void release() {
+            payload = null;
+        }
+    }
+
+    private static final class OneItem extends DeferredPayload {
+
+        private final @Nullable String container;
+        private @Nullable ItemStack item;
+
+        OneItem(@NotNull ItemStack item, @Nullable String container) {
+            this.item = item;
+            this.container = container;
+        }
+
+        @Override
+        @Nullable Payload build(@NotNull ItemEncoder items) {
+            byte[] bytes = items.serialize(Objects.requireNonNull(item));
+            return container == null ? new Payload.Item(bytes) : new Payload.VirtualItem(container, bytes);
+        }
+
+        @Override
+        @Nullable Payload fallback() {
+            return container == null ? null : new Payload.VirtualItem(container, new byte[0]);
+        }
+
+        @Override
+        void release() {
+            item = null;
+        }
+    }
+
+    private static final class Slots extends DeferredPayload {
+
+        private final @Nullable String detail;
+        private @Nullable List<ItemSlot> slots;
+
+        Slots(@NotNull List<ItemSlot> slots, @Nullable String detail) {
+            this.slots = slots;
+            this.detail = detail;
+        }
+
+        @Override
+        @Nullable Payload build(@NotNull ItemEncoder items) {
+            List<Payload.Slot> built = new ArrayList<>();
+            for (ItemSlot slot : Objects.requireNonNull(slots)) {
+                try {
+                    built.add(new Payload.Slot(slot.index(), items.serialize(slot.item())));
+                } catch (RuntimeException | StackOverflowError e) {
+                    log.debug("Could not serialize a {} in slot {}; it is recorded without it", slot.item().getType(),
+                            slot.index(), e);
+                    if (detail != null) {
+                        // A snapshot's amount counts the items it holds.
+                        leaveOut(slot.item().getAmount());
+                    }
+                }
+            }
+            if (detail != null) {
+                return new Payload.Snapshot(detail, built);
+            }
+            return built.isEmpty() ? null : new Payload.Inventory(built);
+        }
+
+        @Override
+        void release() {
+            slots = null;
+        }
+    }
+
+    /** Counts items of a slot left out; called by {@link #build} under the lock {@link #encoded} holds. */
+    final void leaveOut(int amount) {
+        leftOut += amount;
+    }
+}

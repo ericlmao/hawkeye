@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.queue.event;
 
+import gg.moonrise.hawkeye.config.file.WriterSettings;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.QueuedEvent;
@@ -47,19 +48,45 @@ public final class EventQueue {
      * @return {@code false} when the queue is full and the event was dropped
      */
     public boolean offer(@NotNull QueuedEvent event) {
-        int capacity = configProvider.get().writer().queueCapacity();
+        WriterSettings writer = configProvider.get().writer();
         int queued = size.incrementAndGet();
-        if (queued > capacity) {
+        if (queued > writer.queueCapacity()) {
             size.decrementAndGet();
             dropped.increment();
             return false;
         }
         events.add(event);
         accepted.increment();
-        if (queued % configProvider.get().writer().batchSize() == 0) {
+        if (queued % writer.batchSize() == 0) {
             signalBatch();
         }
         return true;
+    }
+
+    /**
+     * Whether the queue holds {@code writer.queue-capacity} events, so the next {@link #offer} drops its event:
+     * capture skips copying a payload that would be thrown away.
+     *
+     * @return {@code true} when full
+     */
+    public boolean full() {
+        return size.get() >= configProvider.get().writer().queueCapacity();
+    }
+
+    /**
+     * Encodes the payloads of queued events ahead of {@link #drain} ({@link QueuedEvent#prepare}), oldest first,
+     * until the deadline or a {@link #wake()}: the writer calls it while it cannot write, so a long outage holds
+     * bytes, not item copies, and the shutdown spool has little left to encode.
+     *
+     * @param deadlineNanos when to stop, in {@link System#nanoTime()}
+     */
+    public void prepare(long deadlineNanos) {
+        for (QueuedEvent event : events) {
+            if (woken || System.nanoTime() - deadlineNanos >= 0) {
+                return;
+            }
+            event.prepare();
+        }
     }
 
     /**

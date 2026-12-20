@@ -96,10 +96,13 @@ second release in a quarter).
   placeholder `<paging>` in `lookup.header` and `inspect.header`. A `messages.yml` that still holds the old
   default of `lookup.header`, `lookup.footer`, `lookup.previous`, `lookup.next` or `inspect.header` gets the new
   one when it is read; an edited value is kept.
-- Moved items cost the server thread less: a hopper, hopper minecart or dropper transfer, a container click, a
-  drop or pickup and a virtual container move now keep a one-item copy of a stack with components and serialize
-  its NBT on the writer thread (once for both ends of a transfer), instead of serializing it in the event
-  handler. Stored data is unchanged.
+- Items cost the server thread far less: a hopper, hopper minecart or dropper transfer, a container click, a drop
+  or pickup, a virtual container move, a broken container's contents and an inventory snapshot now copy their items
+  and serialize the NBT on the writer thread (once for both ends of a transfer, and once for a run of the same
+  item), instead of in the event handler. A recorded hopper move of a named, enchanted sword on Paper 1.21.1 went
+  from about 29 to about 2 microseconds of server-thread time, a full shulker box from about 133 to about 3. Hopper
+  transfers also no longer make Paper build a block state for each end. A container slot that cannot be
+  serialized is now left out instead of dropping the container's whole contents. Stored data is unchanged.
 - Rollbacks and restores no longer need an area. Without `r:`, a list that names players or sources (`u:`)
   covers every world of this server, where it used to cover only `rollback.default-radius` around the player,
   and the console is no longer refused. A player who gives neither `r:` nor `u:` still gets

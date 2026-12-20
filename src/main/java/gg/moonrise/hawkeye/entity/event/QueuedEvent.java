@@ -15,4 +15,11 @@ public interface QueuedEvent {
      * @return the event
      */
     @NotNull PendingEvent resolve();
+
+    /**
+     * Does the payload work {@link #resolve} would do, ahead of it: the writer calls it on events it cannot write
+     * yet (the database is down), so they wait as bytes, not as item copies. Never throws.
+     */
+    default void prepare() {
+    }
 }

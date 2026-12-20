@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.service.capture.container;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.listener.HeldInventories;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -49,6 +50,13 @@ public class ContainerLocationsTest {
         assertEquals(block, ContainerLocations.of(world.spawn(at, HopperMinecart.class)).orElseThrow());
         assertEquals(block, ContainerLocations.of(world.spawn(at, OakChestBoat.class)).orElseThrow());
         assertEquals(block, ContainerLocations.of(world.spawn(at, Donkey.class)).orElseThrow());
+
+        // From an inventory: a block's inventory names its block, an entity's goes through its holder.
+        assertEquals(barrel.getLocation(), ContainerLocations.of(HeldInventories.chest((Container) barrel.getState()))
+                .orElseThrow());
+        assertEquals(block, ContainerLocations.of(HeldInventories.hopper(world.spawn(at, HopperMinecart.class)))
+                .orElseThrow());
+        assertTrue(ContainerLocations.of(HeldInventories.hopper(null)).isEmpty());
 
         InventoryHolder player = server.addPlayer("Alex");
         assertTrue(ContainerLocations.of(player).isEmpty());

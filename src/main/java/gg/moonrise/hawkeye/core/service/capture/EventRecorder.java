@@ -34,8 +34,9 @@ import org.jetbrains.annotations.Nullable;
 /**
  * The one entry point listeners record through. Every method runs on the event's own thread, does
  * only cheap in-memory work (state strings, entity NBT, copies of moved items) and hands the event to the
- * lock-free queue; nothing here touches the database or blocks. A moved item's NBT is encoded by the
- * writer when it takes the event ({@link ItemCopy}). The {@code enabled} checks let a
+ * lock-free queue; nothing here touches the database or blocks. Item NBT (a moved item, a broken
+ * container's contents, a player's inventory) is encoded by the writer when it takes the event, from copies
+ * taken here ({@link DeferredPayload}). The {@code enabled} checks let a
  * listener skip building an event that would be thrown away.
  */
 @Slf4j
@@ -51,6 +52,8 @@ public final class EventRecorder {
     private final @NotNull HawkeyeConfigProvider configProvider;
     private final @NotNull CauseTracker causes;
     private final @NotNull EntityBytes entityBytes;
+    private final @NotNull ItemTypes itemTypes;
+    private final @NotNull ItemEncoder itemEncoder;
     private final LongAdder skipped = new LongAdder();
 
     /**
@@ -89,12 +92,30 @@ public final class EventRecorder {
      * @param actor  who or what removed it
      * @param before the block's state before the removal
      * @param after  the state left behind (air, or water for a waterlogged block)
-     * @param payload optional contents (container items, sign text) for a rollback to restore
+     * @param contents optional contents (container items, sign text) for a rollback to restore
      */
     public void blockBreak(@NotNull Actor actor, @NotNull BlockState before, @NotNull BlockData after,
-            @Nullable Payload payload) {
-        record(Action.BLOCK_BREAK, actor, before.getWorld(), before.getX(), before.getY(), before.getZ(),
-                before.getBlockData().getAsString(), after.getAsString(), 0, payload);
+            @Nullable DeferredPayload contents) {
+        recordWithContents(Action.BLOCK_BREAK, actor, before.getWorld(), before.getX(), before.getY(), before.getZ(),
+                before.getBlockData().getAsString(), after.getAsString(), 0, contents);
+    }
+
+    /**
+     * Records a block change whose payload is the contents of a block about to be removed (copied now, encoded by
+     * the writer).
+     *
+     * @param action    a block-family action
+     * @param actor     who or what did it
+     * @param block     where
+     * @param subject   the subject state
+     * @param secondary the other side
+     * @param contents  the block's contents ({@code BlockContents}), or {@code null}
+     */
+    public void blockWithContents(@NotNull Action action, @NotNull Actor actor, @NotNull Block block,
+            @NotNull BlockData subject, @NotNull BlockData secondary, @Nullable DeferredPayload contents) {
+        requireFamily(action, ActionFamily.BLOCK);
+        recordWithContents(action, actor, block.getWorld(), block.getX(), block.getY(), block.getZ(),
+                subject.getAsString(), secondary.getAsString(), 0, contents);
     }
 
     /**
@@ -139,15 +160,21 @@ public final class EventRecorder {
      */
     public void transfer(@NotNull Actor actor, @Nullable Location source, @Nullable Location destination,
             @NotNull ItemStack item, int amount) {
-        if (item.isEmpty() || amount <= 0 || (source == null && destination == null)) {
+        if (item.isEmpty() || amount <= 0) {
             return;
         }
-        ItemCopy copy = copyOf(item);
-        if (source != null) {
-            recordItem(Action.CONTAINER_WITHDRAW, actor, source, item, amount, copy);
+        boolean fromSource = source != null && accepts(Action.CONTAINER_WITHDRAW, source);
+        boolean toDestination = destination != null && accepts(Action.CONTAINER_DEPOSIT, destination);
+        if (!fromSource && !toDestination) {
+            return;
         }
-        if (destination != null) {
-            recordItem(Action.CONTAINER_DEPOSIT, actor, destination, item, amount, copy);
+        String subject = itemTypes.key(item.getType());
+        DeferredPayload payload = itemPayload(item);
+        if (fromSource) {
+            offer(Action.CONTAINER_WITHDRAW, actor, source, subject, amount, payload);
+        }
+        if (toDestination) {
+            offer(Action.CONTAINER_DEPOSIT, actor, destination, subject, amount, payload);
         }
     }
 
@@ -184,15 +211,18 @@ public final class EventRecorder {
         if (action != Action.VIRTUAL_DEPOSIT && action != Action.VIRTUAL_WITHDRAW) {
             throw new IllegalArgumentException(action + " is not a virtual container action");
         }
-        if (item.isEmpty() || amount <= 0) {
+        if (item.isEmpty() || amount <= 0 || !accepts(action, at)) {
             return;
         }
-        if (item.hasItemMeta()) {
-            offerItem(action, actor, at, item, amount, new ItemCopy(item, container));
-            return;
+        DeferredPayload payload;
+        if (queue.full()) {
+            payload = null;
+        } else if (itemTypes.hasComponents(item)) {
+            payload = DeferredPayload.virtualItem(container, item);
+        } else {
+            payload = DeferredPayload.ready(new Payload.VirtualItem(container, new byte[0]));
         }
-        record(action, actor, at.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ(),
-                item.getType().getKey().toString(), null, amount, new Payload.VirtualItem(container, new byte[0]));
+        offer(action, actor, at, itemTypes.key(item.getType()), amount, payload);
     }
 
     /**
@@ -339,9 +369,17 @@ public final class EventRecorder {
     public void snapshot(@NotNull Action action, @NotNull Player player, @NotNull Location at,
             @NotNull String detail) {
         requireFamily(action, ActionFamily.SNAPSHOT);
+        if (!accepts(action, at)) {
+            return;
+        }
+        if (queue.full()) {
+            record(action, Actors.of(player), at.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ(), "", null,
+                    0, null);
+            return;
+        }
         PlayerContents contents = PlayerContents.of(player);
-        record(action, Actors.of(player), at.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ(), "", null,
-                contents.amount(), new Payload.Snapshot(detail, contents.slots()));
+        offer(action, Actors.of(player), at, "", contents.amount(),
+                DeferredPayload.snapshot(detail, contents.slots()));
     }
 
     /**
@@ -366,6 +404,39 @@ public final class EventRecorder {
         byte[] data = payload == null ? null : PayloadCodec.encode(payload);
         queue.offer(new PendingEvent(clock.next(), world.getName(), BlockPositions.pack(x, y, z), actor, action,
                 subject, secondary, amount, data));
+    }
+
+    /**
+     * Records an event whose payload is copied now and encoded by the writer ({@code BlockContents}, a
+     * snapshot), as {@link #record} does with a built one.
+     *
+     * @param action    what happened
+     * @param actor     who or what did it
+     * @param world     the world
+     * @param x         block x
+     * @param y         block y
+     * @param z         block z
+     * @param subject   the subject value, or empty
+     * @param secondary the secondary block state, or {@code null}
+     * @param amount    the item count, or 0
+     * @param payload   the payload's copies, or {@code null}
+     */
+    public void recordWithContents(@NotNull Action action, @NotNull Actor actor, @Nullable World world, int x, int y,
+            int z, @NotNull String subject, @Nullable String secondary, int amount, @Nullable DeferredPayload payload) {
+        if (payload == null) {
+            record(action, actor, world, x, y, z, subject, secondary, amount, null);
+            return;
+        }
+        if (!accepts(action, world, x, y, z)) {
+            return;
+        }
+        queue.offer(new DeferredEvent(clock.next(), world.getName(), BlockPositions.pack(x, y, z), actor, action,
+                subject, secondary, amount, payload, itemEncoder));
+    }
+
+    /** {@link #accepts(Action, World, int, int, int)} at a location's block. */
+    private boolean accepts(@NotNull Action action, @NotNull Location location) {
+        return accepts(action, location.getWorld(), location.getBlockX(), location.getBlockY(), location.getBlockZ());
     }
 
     /** Whether an event there is recorded: refused without a world or outside the packable range (counted). */
@@ -396,39 +467,33 @@ public final class EventRecorder {
 
     private void recordItem(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
             @NotNull ItemStack item, int amount) {
-        if (item.isEmpty() || amount <= 0) {
+        if (item.isEmpty() || amount <= 0 || !accepts(action, location)) {
             return;
         }
-        recordItem(action, actor, location, item, amount, copyOf(item));
+        offer(action, actor, location, itemTypes.key(item.getType()), amount, itemPayload(item));
     }
 
-    private void recordItem(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
-            @NotNull ItemStack item, int amount, @Nullable ItemCopy copy) {
-        if (copy != null) {
-            offerItem(action, actor, location, item, amount, copy);
-            return;
-        }
-        record(action, actor, location.getWorld(), location.getBlockX(), location.getBlockY(), location.getBlockZ(),
-                item.getType().getKey().toString(), null, amount, null);
+    /**
+     * Queues an item event at a location {@link #accepts} took, with its payload encoded by the writer.
+     *
+     * @param payload the item's copy, or {@code null} for a plain stack (or a full queue, which drops the event)
+     */
+    private void offer(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
+            @NotNull String subject, int amount, @Nullable DeferredPayload payload) {
+        String world = location.getWorld().getName();
+        long position = BlockPositions.pack(location.getBlockX(), location.getBlockY(), location.getBlockZ());
+        queue.offer(payload == null
+                ? new PendingEvent(clock.next(), world, position, actor, action, subject, null, amount, null)
+                : new DeferredEvent(clock.next(), world, position, actor, action, subject, null, amount, payload,
+                        itemEncoder));
     }
 
-    /** Queues an item event whose payload the writer encodes from the copy. */
-    private void offerItem(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
-            @NotNull ItemStack item, int amount, @NotNull ItemCopy copy) {
-        World world = location.getWorld();
-        int x = location.getBlockX();
-        int y = location.getBlockY();
-        int z = location.getBlockZ();
-        if (!accepts(action, world, x, y, z)) {
-            return;
-        }
-        queue.offer(new ItemEvent(clock.next(), world.getName(), BlockPositions.pack(x, y, z), actor, action,
-                item.getType().getKey().toString(), amount, copy));
-    }
-
-    /** A copy of one of the stack's items when it has components; a plain stack needs no payload. */
-    private static @Nullable ItemCopy copyOf(@NotNull ItemStack item) {
-        return item.hasItemMeta() ? new ItemCopy(item, null) : null;
+    /**
+     * A copy of one of the stack's items when it has components and the queue has room; a plain stack needs no
+     * payload, and an event the full queue will drop needs no copy.
+     */
+    private @Nullable DeferredPayload itemPayload(@NotNull ItemStack item) {
+        return !queue.full() && itemTypes.hasComponents(item) ? DeferredPayload.item(item) : null;
     }
 
     private static void requireFamily(@NotNull Action action, @NotNull ActionFamily family) {

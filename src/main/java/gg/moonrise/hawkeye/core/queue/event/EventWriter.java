@@ -196,7 +196,7 @@ public final class EventWriter implements Enableable, Disableable {
         switch (pass) {
             case DONE -> {
             }
-            case NOT_READY -> queue.pause(settings().flushIntervalMillis());
+            case NOT_READY -> idle(settings().flushIntervalMillis());
             case FAILED -> backOff();
         }
     }
@@ -362,7 +362,20 @@ public final class EventWriter implements Enableable, Disableable {
             // onDisable cleared running before its wake, which the line above may have forgotten.
             return;
         }
-        queue.pause(delay);
+        idle(delay);
+    }
+
+    /**
+     * Waits like {@link EventQueue#pause} while the events cannot be written, encoding queued payloads meanwhile
+     * ({@link EventQueue#prepare}), so an outage holds bytes rather than item copies; a wake ends both.
+     */
+    private void idle(long delayMillis) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis);
+        queue.prepare(deadline);
+        long left = deadline - System.nanoTime();
+        if (left > 0) {
+            queue.pause(TimeUnit.NANOSECONDS.toMillis(left));
+        }
     }
 
     private void shutdownDrain() {

@@ -2,10 +2,11 @@ package gg.moonrise.hawkeye.core.service.capture.block;
 
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.CauseTracker;
+import gg.moonrise.hawkeye.core.service.capture.DeferredPayload;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
-import gg.moonrise.hawkeye.entity.payload.Payload;
+
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -44,8 +45,9 @@ public final class BlockCapture {
         if (before.getMaterial().isAir()) {
             return;
         }
-        recorder.record(Action.BLOCK_BREAK, actor, block.getWorld(), block.getX(), block.getY(), block.getZ(),
-                before.getAsString(), BlockChanges.remains(before), 0, contents(block, before.getMaterial()));
+        recorder.recordWithContents(Action.BLOCK_BREAK, actor, block.getWorld(), block.getX(), block.getY(),
+                block.getZ(), before.getAsString(), BlockChanges.remains(before), 0,
+                contents(block, before.getMaterial()));
         removed(actor, block);
     }
 
@@ -76,8 +78,8 @@ public final class BlockCapture {
     }
 
     private void record(@NotNull Actor actor, @NotNull Block block, @NotNull BlockChange change,
-            @Nullable Payload payload) {
-        recorder.block(change.action(), actor, block, change.subject(), change.secondary(), payload);
+            @Nullable DeferredPayload contents) {
+        recorder.blockWithContents(change.action(), actor, block, change.subject(), change.secondary(), contents);
         if (change.action() == Action.BLOCK_BREAK) {
             removed(actor, block);
         }
@@ -87,7 +89,7 @@ public final class BlockCapture {
      * What a block about to be removed holds. Most broken blocks (stone, dirt, leaves) can hold nothing, so
      * their state is not read at all.
      */
-    private @Nullable Payload contents(@NotNull Block block, @NotNull Material material) {
+    private @Nullable DeferredPayload contents(@NotNull Block block, @NotNull Material material) {
         Boolean holds = holdsContents.get(material);
         if (holds == null) {
             holds = BlockContents.canHoldContents(material);
