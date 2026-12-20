@@ -45,6 +45,10 @@ public class LookupLinesTest {
         Component footer = page.getLast();
         assertEquals("Page 2 of 3 (6 events) [< Prev] [Next page >] or /hawkeye page 3", EventLinesTest.plain(footer));
         assertEquals(List.of("/hawkeye page 1", "/hawkeye page 3"), EventLinesTest.commands(footer));
+        // A server's own previous button, without the old default's trailing space, still stands apart from next.
+        Component custom = linesWith("previous", "<red>[back]</red>").page(new PageView(EVERYWHERE, 2, 2, exact(6),
+                events(2), true, List.of())).getLast();
+        assertEquals("Page 2 of 3 (6 events) [back] [Next page >] or /hawkeye page 3", EventLinesTest.plain(custom));
 
         List<Component> firstPage = lines.page(new PageView(EVERYWHERE, 1, 2, new LookupTotal.Unknown(), events(2),
                 true, List.of()));
@@ -110,7 +114,7 @@ public class LookupLinesTest {
 
     @Test
     public void exactLowerBoundAndUnknownTotalsEachHaveTheirMessage() {
-        LookupLines custom = linesWith("<page>/<pages> of <total>");
+        LookupLines custom = linesWith("header", "<page>/<pages> of <total>");
         assertEquals("1/3 of 6", EventLinesTest.plain(custom.page(new PageView(EVERYWHERE, 1, 2, exact(6), events(2),
                 true, List.of())).getFirst()));
         assertEquals("1/8+ of 16+", EventLinesTest.plain(custom.page(new PageView(EVERYWHERE, 1, 2,
@@ -125,13 +129,13 @@ public class LookupLinesTest {
                 EventLinesTest.plain(inspected.getLast()));
     }
 
-    /** Lines whose results header is {@code header}. */
-    private static LookupLines linesWith(String header) {
+    /** Lines whose lookup message {@code key} (a field of {@link LookupMessages}) is {@code value}. */
+    private static LookupLines linesWith(String key, String value) {
         MessagesConfig custom = new MessagesConfig();
         try {
-            Field field = LookupMessages.class.getDeclaredField("header");
+            Field field = LookupMessages.class.getDeclaredField(key);
             field.setAccessible(true);
-            field.set(custom.getLookup(), header);
+            field.set(custom.getLookup(), value);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
