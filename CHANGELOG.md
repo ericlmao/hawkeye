@@ -100,7 +100,8 @@ second release in a quarter).
   or pickup, a virtual container move, a broken container's contents and an inventory snapshot now copy their items
   and serialize the NBT on the writer thread (once for both ends of a transfer, and once for a run of the same
   item), instead of in the event handler. A recorded hopper move of a named, enchanted sword on Paper 1.21.1 went
-  from about 29 to about 2 microseconds of server-thread time, a full shulker box from about 133 to about 3. Hopper
+  from about 36 to about 0.8 microseconds of server-thread time, a full shulker box from about 129 to about 0.7,
+  and a burned chest of 27 such swords from about 960 to about 19. Hopper
   transfers also no longer make Paper build a block state for each end. A container slot that cannot be
   serialized is now left out instead of dropping the container's whole contents. Stored data is unchanged.
 - Rollbacks and restores no longer need an area. Without `r:`, a list that names players or sources (`u:`)
