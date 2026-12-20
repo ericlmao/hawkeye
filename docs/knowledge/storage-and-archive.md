@@ -1,0 +1,104 @@
+# SQLite Storage, Transactions & Archive Format 3
+
+## SQLite transactions (verified 2026-11-27)
+
+- In WAL mode a deferred transaction (`BEGIN`, which sqlite-jdbc runs for `setAutoCommit(false)`) that has
+  read holds a snapshot; its first write fails at once with `SQLITE_BUSY_SNAPSHOT` when another connection
+  committed since, and with `SQLITE_BUSY` ("The database file is locked") when another connection holds the
+  write lock at that moment. The busy timeout does not apply to that upgrade, and retrying the same
+  transaction cannot succeed. A production server's archiver failed this way on every pass (the event writer
+  commits all the time), and the old code failed `ArchiveConcurrencyTest` with the `SQLITE_BUSY` variant.
+  `Database.transaction` therefore runs `BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK` itself on SQLite: the
+  transaction waits for the write lock under the 15 s busy timeout and reads only once it holds it.
+- sqlite-jdbc 3.54.1.0 (`javap` of `SQLiteConnection` and `DB`): `setAutoCommit(false)` runs the
+  transaction prefix (`begin;` in the default DEFERRED mode) and `setAutoCommit(true)` runs `commit;`;
+  `commit()` runs `commit;` and then the prefix again, `rollback()` runs `rollback;` and then the prefix again.
+  So the `transaction_mode=IMMEDIATE` property would take the write lock again right after every commit and
+  rollback, and could fail with `SQLITE_BUSY` after a commit that succeeded: do not use it. In auto-commit
+  mode, after an update `DB.ensureAutoCommit(true)` steps a cached `begin;` and returns quietly when that
+  fails ("assume we are in a transaction"), so a transaction begun by hand with `BEGIN IMMEDIATE` works on a
+  connection left in auto-commit mode.
+- One `Archive.compact` pass of 262,144 rows (`SyntheticServer` events, SQLite file on disk, host at load
+  about 7) took 9.24 s and 7.61 s before the split: reading the rows 0.42 s, encoding plus segment insert and
+  index 4.50 s, `deleteIds` 1.17 s. A pass now holds the write lock (SQLite) or the row locks only for the
+  check, the insert, the index update and the delete; encoding runs before. `archive.segment-events` may be
+  up to 1,048,576, so a lock held over the encoding could outlast the 15 s busy timeout of a waiting writer.
+- `Archive.purge` re-encodes a straddling or partly purged segment before its own short swap transaction, and the
+  segment index catch-up reads and decodes each batch before its transaction (as `TextIndex.catchUp` does).
+  Before that a purge batch held the write lock for up to 8 re-encodes and a catch-up batch for reading and
+  decoding 64 segments; see "Concurrency facts" for the measured stalls.
+
+## Archive format 3 (verified 2026-12-10)
+
+- `SegmentRepackBenchmark` (opt-in: `HAWKEYE_BENCH_REPACK=<hawkeye.db>`, opened read-only;
+  `HAWKEYE_BENCH_REPACK_SEGMENTS`, 10 by default; `HAWKEYE_BENCH_REPACK_OUT=<folder>`) decodes a stratified
+  sample of a kept database's segments, encodes their rows again with the running build and prints the bytes of
+  every part and the encode, decode and match times. It compiles against the format 2 build too, so two builds
+  compare on the same rows. Re-encoding keeps the stored payload bytes (a deflated text row stays deflated).
+- Measured against commit eb3967c (format 2), 20 of the replay database's 5,337 segments (5,242,880 events) and
+  4 of the 10 million item-event database's 38 (1,048,576 events), bytes exact, times the median of three
+  alternating runs a side at load 3-7:
+
+  | | replay format 2 | replay format 3 | item format 2 | item format 3 |
+  |---|---:|---:|---:|---:|
+  | header | 82,470 | 29,934 | 1,444,879 | 129,709 |
+  | time frame | 1,604,611 | 1,604,606 | 2,548,896 | 2,137,714 |
+  | unit scalars | 2,949,346 | 2,375,191 | 5,288,929 | 4,767,972 |
+  | unit payloads | 1,576,044 | 1,575,602 | 6,525,728 | 6,525,536 |
+  | total (B/event) | 6,230,401 (1.188) | 5,603,189 (1.069) | 15,811,399 (15.08) | 13,563,885 (12.94) |
+  | encode, one thread | 52.2 s | 43.1 s | 257 s | 283 s |
+  | decode every row | 2,372 ms | 2,233 ms | 2,365 ms | 2,179 ms |
+  | shared frames | 96 ms | 96 ms | 54 ms | 39 ms |
+  | match: busy block / chunks around it | 24 / 59 ms | 14 / 33 ms | 8.0 / 7.8 ms | 7.7 / 7.1 ms |
+  | match: actor / action / both | 144 / 136 / 152 ms | 104 / 101 / 90 ms | 56 / 58 / 65 ms | 44 / 44 / 36 ms |
+
+  The item encode is zstd 19 over about 50 MB of payloads a segment (the same bytes in both formats); its run
+  medians moved between 0.93x and 1.10x of format 2 over five sets of runs, so no claim either way.
+  `StorageFootprintTest` (60,000 random block events): archived 4.7 -> 4.4 bytes per event, hot unchanged.
+- Where the bytes went: a busy block's rows repeat their place (77-86% of placed replay rows repeat the row
+  before), so places are stored once per run; units averaging at least eight rows a tuple store (actor, action,
+  subject, secondary, amount 0/1/other) once in a table; scattered rows' times are byte-plane offsets (deltas of
+  random slots compress worse); the header is one zstd 9 frame (item-heavy headers were 9% of that archive).
+- Tried and left out (measured on the same samples): grouping a unit's payloads by (action, subject) saved 3% of
+  replay payload bytes and none on items, and made building rows in stored order 1.3-1.5x slower
+  (`SegmentCodecBenchmark`: the payload frame is read out of order); keeping the time column's steps back apart
+  saved 0.5% of replay time bytes and decoded slower than plain zig-zag deltas; a tuple table for units with up
+  to one tuple per two rows wrote two-byte varint indexes that made matching slower than format 2 (the indexes
+  are now one or two byte planes and the table needs eight rows a tuple). zstd frames without the content size
+  decode at the same speed as with it (0.5 ms for a 280 KB time frame either way) and save 3 bytes a frame.
+- `SegmentCodecBenchmark` (synthetic, 262,144 events, most units without runs or a table) at the same commits:
+  encoding with zstd 4.60 -> 4.46 s, decoding every row 300 -> 293 ms, matching within the noise, except "match
+  and count: busiest block" (a chat position: one unplaced and one placed unit), 2.4 -> 3.5 ms in every set of
+  runs, which a same-JVM comparison of the two formats on those units does not reproduce (1.4-1.7 ms both).
+- `ArchiveReadBenchmark` (8 segments and 100,000 hot rows on SQLite, a database written by each build): every
+  lookup, page and count within the run-to-run noise (0.82-1.18x, single runs up to 2x apart); counts of
+  everything 0.93x, block breaks 0.96-1.01x, name searches 0.99-1.03x.
+- Rolled-back flags as runs: a rollback of 50,000 neighbouring rows is a few bytes instead of 50,000
+  (`FlagOrdinalsTest`).
+
+## SQLite space (verified 2026-12-06, sqlite-jdbc 3.54.1.0)
+
+- SQLite never gives freed pages back with `auto_vacuum=NONE` (the default of a file created without it): a
+  client's archiver stalled (`SQLITE_BUSY_SNAPSHOT`), the hot table grew past 100 GB, and after the backlog was
+  packed the 136 GB file was 101 GB free pages. `PRAGMA auto_vacuum=INCREMENTAL` plus `VACUUM` converts an
+  existing WAL database; `PRAGMA incremental_vacuum` does nothing while the mode is 0.
+- `PRAGMA incremental_vacuum(N)` frees one page per step. sqlite-jdbc: `Statement.execute` steps it once (one
+  page, returns `false`), `executeUpdate` steps it to the end (N pages), `executeQuery` throws "query does not
+  return ResultSet" (`SqliteSpaceTest`).
+- After `VACUUM` the main file shrinks only at a checkpoint no reader blocks; `wal_checkpoint(TRUNCATE)` then
+  also empties the WAL. `Database.exclusive` keeps Hawkeye's own readers out meanwhile.
+- `PRAGMA temp_store_directory` works in sqlite-jdbc 3.54.1.0: `VACUUM`'s temporary file (`etilqs_*`, unlinked
+  at once, visible in `/proc/self/fd`) is created in the folder it names (`SqliteSpaceTest`). It is
+  process-wide for that copy of the native library, so `SqliteSpace.compact` sets it back to `''`.
+- `Statement.cancel()` interrupts a running `VACUUM` (`SQLITE_INTERRUPT`); SQLite rolls it back and
+  `auto_vacuum` stays 0 (`SqliteSpaceTest`).
+- `journal_size_limit` is a sqlite-jdbc connection property (`SQLiteConfig`); a Hikari data source property sets
+  it on every pooled connection (`DatabaseFactoryTest`).
+- Timing on this host: `VACUUM` of a 60 MB file with 6 MB live took 0.6 s; the tests' 25-40 MB files take
+  0.1-0.3 s. `@TempDir` is under the RAM-backed `/tmp` here, so the space tests stay at tens of MB.
+
+- Archiving used to fail the same way on every pass when one batch could not be encoded (each pass reads the
+  same oldest rows again): a zstd exception, a payload frame above `Compression.MAX_RAW_BYTES` (16,384 rows of
+  over 4 KB of `data`), a row failing `SegmentEncoder.validate`. `ArchiveResilienceTest` covers the payload budget
+  and a row poisoned by SQL (`amount = -5`); `CompressionTest` the zstd fallback through the `Compression.zstd`
+  seam. `LENGTH(data)` in the `due` check keeps a young batch that only the budget fills from waiting 24 h.
