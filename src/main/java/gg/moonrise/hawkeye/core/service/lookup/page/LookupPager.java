@@ -69,6 +69,8 @@ public final class LookupPager {
 
     /** The exact counts running behind opened lookups, by session key; guarded by itself. */
     private final Map<String, BackgroundCount> backgroundCounts = new HashMap<>();
+    /** Set when the plugin disables; no count starts after it. Guarded by {@link #backgroundCounts}. */
+    private boolean closed;
 
     /**
      * Runs a new lookup and shows its first page; the sender's session starts over with it.
@@ -134,15 +136,16 @@ public final class LookupPager {
                     starts.add(first.nextCursor());
                 }
                 sessions.put(sender, new LookupSession(query, pageSize, total, starts));
-                // The session is this lookup's now, also when an older one still in flight started a count.
-                if (total instanceof LookupTotal.AtLeast) {
-                    countInBackground(sender, query);
-                } else {
-                    cancelBackgroundCount(LookupSessions.key(sender));
-                }
                 List<LookupWarning> warnings = new ArrayList<>(first.warnings());
                 if (count instanceof LookupOutcome.Count counted) {
                     warnings.addAll(counted.warnings());
+                }
+                // The session is this lookup's now, also when an older one still in flight started a count. With a
+                // shard missing, an exact count would miss it too.
+                if (total instanceof LookupTotal.AtLeast && warnings.isEmpty()) {
+                    countInBackground(sender, query);
+                } else {
+                    cancelBackgroundCount(LookupSessions.key(sender));
                 }
                 yield new PageResult.Shown(new PageView(query, 1, pageSize, total, first.events(), first.hasMore(),
                         distinctShards(warnings)));
@@ -167,6 +170,9 @@ public final class LookupPager {
             BackgroundCount previous = backgroundCounts.remove(key);
             if (previous != null) {
                 previous.count().cancel(false);
+            }
+            if (closed) {
+                return;
             }
             int taken = backgroundCounts.values().stream().mapToInt(BackgroundCount::weight).sum();
             if (taken + weight > limit) {
@@ -211,6 +217,7 @@ public final class LookupPager {
     public void cancelBackgroundCounts() {
         List<BackgroundCount> running;
         synchronized (backgroundCounts) {
+            closed = true;
             running = List.copyOf(backgroundCounts.values());
             backgroundCounts.clear();
         }

@@ -12,6 +12,7 @@ import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
+import gg.moonrise.hawkeye.core.service.lookup.LookupWarning;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
@@ -233,6 +234,8 @@ public class LookupPagerTest {
                 new LookupOutcome.Page(ten, false, List.of())));
         assertEquals(new LookupTotal.Exact(10), LookupPager.firstTotal(new LookupTotal.Exact(12),
                 new LookupOutcome.Page(ten, false, List.of())), "a count that took in newer events");
+        assertEquals(new LookupTotal.Exact(12), LookupPager.firstTotal(new LookupTotal.Exact(12),
+                new LookupOutcome.Page(ten, false, List.of(new LookupWarning("east", "down")))), "a shard was missing");
         assertEquals(new LookupTotal.Unknown(), LookupPager.firstTotal(new LookupTotal.Unknown(), more));
     }
 
