@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 public class StorageSettingsTest {
 
@@ -20,7 +22,10 @@ public class StorageSettingsTest {
     private static final Environment SET = name -> Optional.ofNullable(Map.of(
             StorageSettings.USERNAME_VARIABLE, "alex",
             StorageSettings.PASSWORD_VARIABLE, "s3cr3t",
-            "SSL_KEY_PASSWORD", "k3y").get(name));
+            "SSL_KEY_PASSWORD", "k3y",
+            StorageSettings.HOST_VARIABLE, "db.myserver.com:3306",
+            StorageSettings.PORT_VARIABLE, "3307",
+            "EMPTY_PORT", "").get(name));
 
     @Test
     public void aServerEngineWithTheDefaultsAndNoVariableNamesBoth() {
@@ -57,6 +62,38 @@ public class StorageSettingsTest {
         assertTrue(text.contains("db.example"), text);
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "${HAWKEYE_DB_HOST}  | 0                  | db.myserver.com:3306",
+        "db                  | ${HAWKEYE_DB_PORT} | db:3307",
+        "db                  | ${EMPTY_PORT}      | db:5432",
+        "db:3306             | 3306               | db:3306",
+        "::1                 | 0                  | [::1]:5432",
+        "[::1]:6000          | 0                  | [::1]:6000",
+        "db:3306             | 3307               | storage.host gives port 3306 and storage.port gives 3307; give the port once",
+        "db:x                | 0                  | storage.host: the port after the ':' must be a number from 1 to 65535",
+        "db:0                | 0                  | storage.host: the port after the ':' must be a number from 1 to 65535",
+        "db                  | 70000              | storage.port must be a number from 0 to 65535 (0 for the default)",
+        "[::1]x              | 0                  | storage.host must be <host>, <host>:<port> or [<IPv6 address>]:<port>",
+        "db.example.com:3306: | 0                 | storage.host must be <host>, <host>:<port> or [<IPv6 address>]:<port>",
+        ":3306               | 0                  | storage.host must be set for POSTGRESQL",
+        "${MISSING_HOST}     | 0                  | storage.host: the environment variable MISSING_HOST is not set",
+    })
+    public void theHostMayCarryThePortAndBothMayComeFromTheEnvironment(String host, String port, String expected)
+            throws ReflectiveOperationException {
+        StorageSettings settings = server("user", "pw");
+        set(settings, "host", host);
+        set(settings, "port", port);
+        if (expected.startsWith("storage.")) {
+            assertEquals(List.of(expected), settings.problems("storage", SET));
+            IllegalStateException failure = assertThrows(IllegalStateException.class, () -> settings.address(SET));
+            assertEquals(expected.replace("storage.", ""), failure.getMessage());
+        } else {
+            assertEquals(List.of(), settings.problems("storage", SET));
+            assertEquals(expected, settings.address(SET).authority());
+        }
+    }
+
     private static StorageSettings server(String username, String password) {
         return StorageSettings.server(StorageType.POSTGRESQL, "db.example", 0, "hawkeye", username, password,
                 "hawkeye_");
@@ -64,8 +101,13 @@ public class StorageSettingsTest {
 
     private static void parameters(StorageSettings settings, Map<String, String> parameters)
             throws ReflectiveOperationException {
-        Field field = StorageSettings.class.getDeclaredField("parameters");
+        set(settings, "parameters", parameters);
+    }
+
+    private static void set(StorageSettings settings, String name, Object value)
+            throws ReflectiveOperationException {
+        Field field = StorageSettings.class.getDeclaredField(name);
         field.setAccessible(true);
-        field.set(settings, parameters);
+        field.set(settings, value);
     }
 }

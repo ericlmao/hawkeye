@@ -339,14 +339,21 @@ reply tells you).
 
 Every player-facing message is a MiniMessage template in `messages.yml`.
 
-### ➥ Database credentials
+### ➥ Database address and credentials
 
-Credentials come from environment variables by default: `storage.username` and `storage.password` are
-`${HAWKEYE_DB_USERNAME}` and `${HAWKEYE_DB_PASSWORD}`, so MySQL, MariaDB or PostgreSQL only need those two
-variables set (SQLite needs neither).
+The address and credentials come from environment variables by default: `storage.host`, `storage.username` and
+`storage.password` are `${HAWKEYE_DB_HOST}`, `${HAWKEYE_DB_USERNAME}` and `${HAWKEYE_DB_PASSWORD}`, so MySQL,
+MariaDB or PostgreSQL only need those three variables set (SQLite needs none). Write a host in `storage.host` to
+do without `HAWKEYE_DB_HOST`. Give each shard its own host (`'${HAWKEYE_SHARD_EU_HOST}'`): a shard without one
+reads `HAWKEYE_DB_HOST` as well.
 
-- `${NAME}` works anywhere in `username`, `password`, `parameters` (in `storage` and each shard) and
-  `network.redis-uri`, e.g. `redis://:${HAWKEYE_REDIS_PASSWORD}@localhost:6379`.
+- The host may carry the port: `HAWKEYE_DB_HOST=db.myserver.com:3306` (IPv6: `[::1]:5432`).
+- `storage.port` stays `0` (the port in the host, else 3306 or 5432); set it to a number or to
+  `'${HAWKEYE_DB_PORT}'` to read the port on its own (set but empty means `0`). A port in the host and a
+  different one in `port` is an error.
+- `${NAME}` works anywhere in `host`, `port`, `username`, `password`, `parameters` (in `storage` and each shard)
+  and `network.redis-uri`, e.g. `redis://:${HAWKEYE_REDIS_PASSWORD}@localhost:6379`. Quote it in YAML
+  (`host: '${HAWKEYE_DB_HOST}'`).
 - A value without `${...}` is used as written, so a plain password still works.
 - A variable that isn't set fails the load with its name in the error.
 - Credentials are never logged or shown; driver errors that would quote them show `<redacted>`.

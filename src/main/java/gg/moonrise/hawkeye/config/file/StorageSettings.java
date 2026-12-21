@@ -23,11 +23,12 @@ import org.jetbrains.annotations.Nullable;
 /**
  * A database connection: the home shard ({@code storage}) or a remote shard ({@code network.shards}).
  *
- * <p>The user, the password and the parameter values may hold {@code ${NAME}} references to environment
- * variables ({@link EnvReferences}); the defaults read {@code HAWKEYE_DB_USERNAME} and
- * {@code HAWKEYE_DB_PASSWORD}. The object keeps the text as written: references are resolved only when a
- * connection is opened ({@link #login}), and none of the three is reachable through a getter or shown by
- * {@link #toString()}.
+ * <p>The host, the port, the user, the password and the parameter values may hold {@code ${NAME}} references
+ * to environment variables ({@link EnvReferences}); the defaults read {@code HAWKEYE_DB_HOST},
+ * {@code HAWKEYE_DB_USERNAME} and {@code HAWKEYE_DB_PASSWORD}. The host may carry the port
+ * ({@code db.example.com:3306}). The object keeps the text as written: references are resolved only when a
+ * connection is opened ({@link #address}, {@link #login}). None of the credentials is reachable through a
+ * getter or shown by {@link #toString()}; the host and the port are read through {@link #address}.
  */
 @Getter
 @Accessors(fluent = true)
@@ -35,6 +36,12 @@ import org.jetbrains.annotations.Nullable;
 @ToString
 @Configuration
 public final class StorageSettings {
+
+    /** The environment variable the default {@code host} reads. */
+    public static final String HOST_VARIABLE = "HAWKEYE_DB_HOST";
+
+    /** The environment variable a {@code port} of {@code ${HAWKEYE_DB_PORT}} reads; the default port is 0. */
+    public static final String PORT_VARIABLE = "HAWKEYE_DB_PORT";
 
     /** The environment variable the default {@code username} reads. */
     public static final String USERNAME_VARIABLE = "HAWKEYE_DB_USERNAME";
@@ -44,16 +51,32 @@ public final class StorageSettings {
 
     private static final Pattern PREFIX = Pattern.compile("[a-z0-9_]{0,24}");
 
+    private static final Pattern PORT = Pattern.compile("[0-9]{1,5}");
+
+    /** An IPv6 address written without brackets, with an optional zone ({@code fe80::1%eth0}). */
+    private static final Pattern BARE_IPV6 = Pattern.compile("[0-9A-Fa-f:.]+(%[A-Za-z0-9_.-]+)?");
+
+    private static final int MAX_PORT = 65_535;
+
     @Comment("SQLITE, MYSQL, MARIADB or POSTGRESQL.")
     private StorageType type = StorageType.SQLITE;
 
     @Comment("SQLite only: the database file inside the plugin folder.")
     private String sqliteFile = "hawkeye.db";
 
-    private String host = "localhost";
+    @Comment({"The server's host name or address, with its port if it has one (db.example.com:3306, [::1]:5432).",
+            "${NAME} is replaced by the variable NAME as in the user below. The default reads HAWKEYE_DB_HOST,",
+            "which MYSQL, MARIADB and POSTGRESQL then need set; write a host here to do without it. Give each",
+            "shard its own (e.g. ${HAWKEYE_SHARD_EU_HOST}): a shard without one reads HAWKEYE_DB_HOST too."})
+    @Getter(AccessLevel.NONE)
+    private String host = "${" + HOST_VARIABLE + "}";
 
-    @Comment("0 uses the engine's default port (3306 or 5432).")
-    private int port = 0;
+    @Comment({"0 uses the port in host, else the engine's default (3306 or 5432). ${NAME} works here too",
+            "(port: '${HAWKEYE_DB_PORT}'); an empty value is 0. A port in host and a different one here is an",
+            "error."})
+    @Getter(AccessLevel.NONE)
+    @SerializeWith(serializer = PortValueSerializer.class)
+    private String port = "0";
 
     private String database = "hawkeye";
 
@@ -87,12 +110,20 @@ public final class StorageSettings {
     private long connectionTimeoutMillis = 10_000;
 
     /**
-     * The port to connect to.
+     * Where the server listens, with every {@code ${NAME}} reference resolved. Validation ({@link #problems})
+     * makes sure it resolves for a server engine.
      *
-     * @return the configured port, or the engine's default when it is 0
+     * @param environment where variables are looked up
+     * @return the host and the port: the one in {@code host}, else {@code port}, else the engine's default
+     * @throws IllegalStateException when a referenced variable is not set or the host or the port is not
+     *                               valid; the message names the key
      */
-    public int effectivePort() {
-        return port > 0 ? port : type.defaultPort();
+    public @NotNull StorageAddress address(@NotNull Environment environment) {
+        return switch (resolveAddress("", environment)) {
+            case AddressResult.Resolved resolved -> resolved.address();
+            case AddressResult.Invalid invalid -> throw new IllegalStateException(String.join("; ",
+                    invalid.problems()));
+        };
     }
 
     /**
@@ -122,8 +153,8 @@ public final class StorageSettings {
      * Settings for a MySQL, MariaDB or PostgreSQL server (tests and tools; operators use config.yml).
      *
      * @param type        the engine
-     * @param host        the host
-     * @param port        the port, 0 for the engine's default
+     * @param host        the host, optionally {@code host:port}
+     * @param port        the port, 0 for the one in {@code host} or the engine's default
      * @param database    the database
      * @param username    the user
      * @param password    the password
@@ -136,7 +167,7 @@ public final class StorageSettings {
         StorageSettings settings = new StorageSettings();
         settings.type = type;
         settings.host = host;
-        settings.port = port;
+        settings.port = Integer.toString(port);
         settings.database = database;
         settings.username = username;
         settings.password = password;
@@ -161,8 +192,8 @@ public final class StorageSettings {
     }
 
     /**
-     * Validation problems. A server engine needs every variable its user, password and parameters
-     * reference; a problem names the variable, never a value.
+     * Validation problems. A server engine needs every variable its host, port, user, password and
+     * parameters reference; a problem names the variable, never a value.
      *
      * @param path        the section path for messages
      * @param environment where variables are looked up
@@ -179,18 +210,104 @@ public final class StorageSettings {
         if (type == StorageType.SQLITE && sqliteFile.isBlank()) {
             problems.add(path + ".sqlite-file must not be blank");
         }
-        if (type != StorageType.SQLITE && (host.isBlank() || database.isBlank())) {
-            problems.add(path + ".host and " + path + ".database must be set for " + type);
+        if (type != StorageType.SQLITE && database.isBlank()) {
+            problems.add(path + ".database must be set for " + type);
         }
         if (connectionTimeoutMillis < 250) {
             problems.add(path + ".connection-timeout-millis must be at least 250");
         }
         if (type != StorageType.SQLITE) {
+            if (resolveAddress(path, environment) instanceof AddressResult.Invalid invalid) {
+                problems.addAll(invalid.problems());
+            }
             unset(problems, path + ".username", username, environment);
             unset(problems, path + ".password", password, environment);
             parameters().forEach((key, value) -> unset(problems, path + ".parameters." + key, value, environment));
         }
         return problems;
+    }
+
+    /**
+     * Resolves {@code host} and {@code port} and splits a port off the host: {@code name:port},
+     * {@code [IPv6]:port}; an address with more than one colon and no brackets must be an IPv6 address alone.
+     * An empty port (a variable set to nothing) is 0.
+     *
+     * @param path the section path for messages, empty for none
+     */
+    private @NotNull AddressResult resolveAddress(@NotNull String path, @NotNull Environment environment) {
+        String hostKey = key(path, "host");
+        String portKey = key(path, "port");
+        List<String> problems = new ArrayList<>();
+        unset(problems, hostKey, host, environment);
+        unset(problems, portKey, port, environment);
+        if (!problems.isEmpty()) {
+            return new AddressResult.Invalid(problems);
+        }
+        String name = EnvReferences.require(text(host), environment, hostKey).value().strip();
+        String portText = EnvReferences.require(text(port), environment, portKey).value().strip();
+        String hostPort = null;
+        String malformed = hostKey + " must be <host>, <host>:<port> or [<IPv6 address>]:<port>";
+        if (name.startsWith("[")) {
+            int close = name.indexOf(']');
+            String rest = close < 0 ? "" : name.substring(close + 1);
+            if (close < 0 || !(rest.isEmpty() || rest.startsWith(":"))) {
+                return new AddressResult.Invalid(List.of(malformed));
+            }
+            hostPort = rest.isEmpty() ? null : rest.substring(1);
+            name = name.substring(1, close);
+        } else if (name.indexOf(':') >= 0 && name.indexOf(':') == name.lastIndexOf(':')) {
+            hostPort = name.substring(name.indexOf(':') + 1);
+            name = name.substring(0, name.indexOf(':'));
+        } else if (name.indexOf(':') >= 0 && !BARE_IPV6.matcher(name).matches()) {
+            return new AddressResult.Invalid(List.of(malformed));
+        }
+        if (name.isBlank()) {
+            problems.add(hostKey + " must be set for " + type);
+        }
+        int fromHost = hostPort == null ? 0 : portNumber(hostPort);
+        if (fromHost < 1) {
+            fromHost = 0;
+            if (hostPort != null) {
+                problems.add(hostKey + ": the port after the ':' must be a number from 1 to " + MAX_PORT);
+            }
+        }
+        int configured = portText.isEmpty() ? 0 : portNumber(portText);
+        if (configured < 0) {
+            problems.add(portKey + " must be a number from 0 to " + MAX_PORT + " (0 for the default)");
+        } else if (fromHost > 0 && configured > 0 && fromHost != configured) {
+            problems.add(hostKey + " gives port " + fromHost + " and " + portKey + " gives " + configured
+                    + "; give the port once");
+        }
+        if (!problems.isEmpty()) {
+            return new AddressResult.Invalid(problems);
+        }
+        int effective = fromHost > 0 ? fromHost : configured > 0 ? configured : type.defaultPort();
+        return new AddressResult.Resolved(new StorageAddress(name, effective));
+    }
+
+    /** A port from 0 to 65535, or -1 when the text is not one. */
+    private static int portNumber(@NotNull String text) {
+        if (!PORT.matcher(text).matches()) {
+            return -1;
+        }
+        int value = Integer.parseInt(text);
+        return value <= MAX_PORT ? value : -1;
+    }
+
+    private static @NotNull String key(@NotNull String path, @NotNull String name) {
+        return path.isEmpty() ? name : path + "." + name;
+    }
+
+    /** {@link #resolveAddress}: the address, or every reason it has none. */
+    private sealed interface AddressResult {
+
+        /** @param address the address */
+        record Resolved(@NotNull StorageAddress address) implements AddressResult {
+        }
+
+        /** @param problems one message per problem */
+        record Invalid(@NotNull List<String> problems) implements AddressResult {
+        }
     }
 
     private @NotNull Map<String, String> parameters() {

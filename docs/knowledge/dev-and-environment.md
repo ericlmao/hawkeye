@@ -76,6 +76,9 @@
   quotes the broken line. The credential fields use `TextValueSerializer` (any scalar is text).
 - SnakeYAML writes `${HAWKEYE_DB_USERNAME}` back single-quoted (`username: '${HAWKEYE_DB_USERNAME}'`) and
   reads it back unchanged.
+- `storage.port` is text (`PortValueSerializer`) so it can hold `${HAWKEYE_DB_PORT}`. ConfigLib 4.8.1 refuses an
+  `Integer` from a custom serializer ("The serializer produced an invalid target type"): digits go back as a
+  `Long`, which keeps `port: 0` unquoted (2026-12-21).
 - Bukkit's `YamlConfiguration` (CoreProtect's `config.yml`) throws `InvalidConfigurationException` whose
   message quotes the broken line (`mysql-password: "hunter2...`); `SourceLocator` reports line and column
   only (`MarkedYAMLException#getProblemMark`).

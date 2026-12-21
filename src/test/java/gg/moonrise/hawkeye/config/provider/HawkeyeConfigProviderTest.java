@@ -100,6 +100,8 @@ public class HawkeyeConfigProviderTest {
         // SnakeYAML quotes a value with braces.
         assertTrue(written.contains("username: '${HAWKEYE_DB_USERNAME}'"), written);
         assertTrue(written.contains("password: '${HAWKEYE_DB_PASSWORD}'"), written);
+        assertTrue(written.contains("host: '${HAWKEYE_DB_HOST}'"), written);
+        assertTrue(written.contains("\n  port: 0\n"), "a numeric port is written as a number: " + written);
         assertTrue(written.contains("redis://:${HAWKEYE_REDIS_PASSWORD}@localhost:6379"), "the comment's example");
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertEquals(written, Files.readString(file), "a reload writes the references back unchanged");
@@ -120,7 +122,7 @@ public class HawkeyeConfigProviderTest {
         assertFalse(provider.get().logging().enabled(LogCategory.CHAT));
         assertTrue(provider.get().logging().enabled(LogCategory.BLOCK_BREAK), "missing keys get their defaults");
         assertEquals(StorageType.POSTGRESQL, provider.get().storage().type());
-        assertEquals(5432, provider.get().storage().effectivePort());
+        assertEquals(5432, provider.get().storage().address(NONE).port());
         assertEquals(new HawkeyeConfig().writer(), provider.get().writer());
     }
 
@@ -213,18 +215,24 @@ public class HawkeyeConfigProviderTest {
     }
 
     @Test
-    public void anUnsetVariableFailsTheReloadByName() {
-        write(HawkeyeConfigProvider.CONFIG_FILE, "storage:\n  type: POSTGRESQL\n  host: db\n");
+    public void anUnsetVariableFailsTheReloadByName() throws IOException {
+        write(HawkeyeConfigProvider.CONFIG_FILE, "storage:\n  type: POSTGRESQL\n  host: db\n"
+                + "  port: '${HAWKEYE_DB_PORT}'\n");
         ReloadResult.Failed failed = assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
         assertTrue(failed.reason().contains("storage.username: the environment variable HAWKEYE_DB_USERNAME is not set"),
                 failed.reason());
         assertTrue(failed.reason().contains("storage.password: the environment variable HAWKEYE_DB_PASSWORD is not set"),
                 failed.reason());
+        assertTrue(failed.reason().contains("storage.port: the environment variable HAWKEYE_DB_PORT is not set"),
+                failed.reason());
 
         Environment set = name -> Optional.ofNullable(Map.of(StorageSettings.USERNAME_VARIABLE, "alex",
-                StorageSettings.PASSWORD_VARIABLE, "s3cr3t").get(name));
+                StorageSettings.PASSWORD_VARIABLE, "s3cr3t", StorageSettings.PORT_VARIABLE, "6432").get(name));
         HawkeyeConfigProvider configured = new HawkeyeConfigProvider(plugin, set);
         assertInstanceOf(ReloadResult.Reloaded.class, configured.reloadConfig());
+        assertEquals("db:6432", configured.get().storage().address(set).authority());
+        String written = Files.readString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE));
+        assertTrue(written.contains("port: '${HAWKEYE_DB_PORT}'"), "the reference is written back: " + written);
         StorageLogin login = configured.get().storage().login(set);
         assertEquals("alex", login.username());
         assertEquals("s3cr3t", login.password());
@@ -232,7 +240,7 @@ public class HawkeyeConfigProviderTest {
 
     @Test
     public void aNumericPasswordIsText() {
-        write(HawkeyeConfigProvider.CONFIG_FILE, "storage:\n  type: POSTGRESQL\n  username: 4711\n"
+        write(HawkeyeConfigProvider.CONFIG_FILE, "storage:\n  type: POSTGRESQL\n  host: db\n  username: 4711\n"
                 + "  password: 123456\n  parameters:\n    connectTimeout: 5\n");
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         StorageLogin login = provider.get().storage().login(NONE);
