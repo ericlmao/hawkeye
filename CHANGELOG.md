@@ -8,6 +8,19 @@ second release in a quarter).
 
 ### Added
 
+- Global settings: with the new `config.yml` option `global-settings.enabled` (off by default) and a MySQL,
+  MariaDB or PostgreSQL storage, the `logging`, `lookup`, `rollback`, `purge`, `archive`, `error-reports`,
+  `experimental` and `dev-mode` sections and all of `commands.yml` come from the new database table
+  `<prefix>setting` instead of the files, so every server on the database shares them. The first server fills the
+  table from its files; every server reads it every `global-settings.poll-seconds` (5) and applies a change as
+  `/hawkeye reload` would (command aliases after a restart), and starts from the last values read
+  (`plugins/Hawkeye/global-settings-cache.yml`). The new `/hawkeye settings` (permission `hawkeye.settings`,
+  operators by default) edits them in a dialog (Paper 1.21.7 or newer): checkboxes, sliders for the numbers
+  with a fixed range, one box per list entry and per subcommand (also one with no aliases yet). It
+  refuses a value the file would refuse. New `messages.yml` section `settings` and `general.help` line.
+- Breaking for networks: schema version 10 adds the `setting` table, even with global settings off. Every server
+  sharing a database must run this build or a newer one; an older build refuses the database when it starts (it
+  logs an error and writes nothing). Update all servers of a database together.
 - Search chat and commands with `text:` (aliases `content:`, `message:`, `msg:`): a case-insensitive "contains",
   quoted phrases, several values for any of them, or `text:/regex/` (case-insensitive RE2 syntax, at most 256
   characters, always linear time: no lookaround or backreferences). It reads only `chat` and `command` actions;
@@ -39,7 +52,6 @@ second release in a quarter).
 - Optional `network.zones` assigns world rectangles to servers. Lookups use the owner for CoreProtect history
   already imported and new rows. Named searches, rollbacks and restores respect zone boundaries. Zoned jobs
   require matching maps and a build that understands job query version 3. See [deployment](docs/multi-instance.md).
-
 - Give an item back from a lookup: a result line that moved an item (a drop, pickup, craft, throw, break, trade or
   container transaction) ends its item with a `[give]` button for players with the new `hawkeye.give` permission
   (operators by default). Clicking it runs the new `/hawkeye give <event> [server]`, which gives the player that

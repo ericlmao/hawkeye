@@ -11,14 +11,16 @@ import org.jetbrains.annotations.Nullable;
  *
  * @param texts   the text fields' contents by key
  * @param toggles the checkboxes' states by key
+ * @param numbers the sliders' values by key
  */
-public record FakeDialogResponse(@NotNull Map<String, String> texts, @NotNull Map<String, Boolean> toggles)
-        implements DialogResponseView {
+public record FakeDialogResponse(@NotNull Map<String, String> texts, @NotNull Map<String, Boolean> toggles,
+        @NotNull Map<String, Float> numbers) implements DialogResponseView {
 
     /** Copies the maps. */
     public FakeDialogResponse {
         texts = Map.copyOf(texts);
         toggles = Map.copyOf(toggles);
+        numbers = Map.copyOf(numbers);
     }
 
     @Override
@@ -38,6 +40,6 @@ public record FakeDialogResponse(@NotNull Map<String, String> texts, @NotNull Ma
 
     @Override
     public @Nullable Float getFloat(@NotNull String key) {
-        return null;
+        return numbers.get(key);
     }
 }

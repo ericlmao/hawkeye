@@ -20,6 +20,15 @@ import org.jetbrains.annotations.NotNull;
 @Configuration
 public final class LookupSettings {
 
+    /** The smallest {@code page-size}. */
+    public static final int MIN_PAGE_SIZE = 1;
+
+    /** The largest {@code page-size}. */
+    public static final int MAX_PAGE_SIZE = 100;
+
+    /** The largest {@code background-counts}; the smallest is 0. */
+    public static final int MAX_BACKGROUND_COUNTS = 3;
+
     private int pageSize = 8;
 
     @Comment("Radius of /hawkeye near.")
@@ -63,8 +72,8 @@ public final class LookupSettings {
      */
     public @NotNull List<String> problems() {
         List<String> problems = new ArrayList<>();
-        if (pageSize < 1 || pageSize > 100) {
-            problems.add("lookup.page-size must be between 1 and 100");
+        if (pageSize < MIN_PAGE_SIZE || pageSize > MAX_PAGE_SIZE) {
+            problems.add("lookup.page-size must be between " + MIN_PAGE_SIZE + " and " + MAX_PAGE_SIZE);
         }
         if (nearRadius < 0) {
             problems.add("lookup.near-radius must not be negative");
@@ -81,8 +90,8 @@ public final class LookupSettings {
         if (timeoutSeconds < 1) {
             problems.add("lookup.timeout-seconds must be at least 1");
         }
-        if (backgroundCounts < 0 || backgroundCounts > 3) {
-            problems.add("lookup.background-counts must be between 0 and 3");
+        if (backgroundCounts < 0 || backgroundCounts > MAX_BACKGROUND_COUNTS) {
+            problems.add("lookup.background-counts must be between 0 and " + MAX_BACKGROUND_COUNTS);
         }
         String command = teleportCommand();
         if (!teleportCommand.isBlank() && (!command.matches("[a-zA-Z0-9_.:-]+( .*)?")

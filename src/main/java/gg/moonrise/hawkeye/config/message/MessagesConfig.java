@@ -49,6 +49,9 @@ public final class MessagesConfig {
     @Comment("/hawkeye dev generate, status and cancel (config.yml: dev-mode.enabled).")
     private DevMessages dev = new DevMessages();
 
+    @Comment("/hawkeye settings: the global settings editor (config.yml: global-settings).")
+    private SettingsMessages settings = new SettingsMessages();
+
     /**
      * Replaces values a file still holds unchanged from an earlier version's default with today's default, so a
      * changed default reaches servers that never edited it. A value an operator changed is kept.

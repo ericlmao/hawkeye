@@ -21,6 +21,9 @@ import org.jetbrains.annotations.NotNull;
  */
 public final class ConfigFailures {
 
+    /** How a reason names a value ConfigLib gave no path for. */
+    static final String NO_KEY = "a value";
+
     /** Keys whose values are credentials or may contain them. */
     private static final Set<String> SECRET_KEYS = Set.of("username", "password", "parameters", "redis-uri");
 
@@ -59,7 +62,7 @@ public final class ConfigFailures {
         if (last < 0) {
             return Objects.requireNonNullElse(error.getMessage(), error.getClass().getSimpleName());
         }
-        String key = path.isEmpty() ? "a value" : String.join(".", path);
+        String key = path.isEmpty() ? NO_KEY : String.join(".", path);
         boolean secret = path.stream().anyMatch(SECRET_KEYS::contains);
         StringBuilder reason = new StringBuilder(key).append(": cannot read this value");
         if (found != null) {

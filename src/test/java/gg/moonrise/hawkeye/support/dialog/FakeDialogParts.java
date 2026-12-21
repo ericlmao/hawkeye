@@ -12,6 +12,7 @@ import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.body.PlainMessageDialogBody;
 import io.papermc.paper.registry.data.dialog.input.BooleanDialogInput;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
+import io.papermc.paper.registry.data.dialog.input.NumberRangeDialogInput;
 import io.papermc.paper.registry.data.dialog.input.TextDialogInput;
 import io.papermc.paper.registry.data.dialog.type.ConfirmationType;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
@@ -135,6 +136,23 @@ public final class FakeDialogParts {
      */
     public record FakeTextInput(@NotNull String key, int width, @NotNull Component label, boolean labelVisible,
             @NotNull String initial, int maxLength, @Nullable MultilineOptions multiline) implements TextDialogInput {
+    }
+
+    /**
+     * A slider.
+     *
+     * @param key         its answer's name
+     * @param width       its width
+     * @param label       its label
+     * @param labelFormat how the label and value are drawn
+     * @param start       its smallest value
+     * @param end         its largest value
+     * @param initial     its starting value, null for the middle
+     * @param step        its step, null for any value
+     */
+    public record FakeNumberRangeInput(@NotNull String key, int width, @NotNull Component label,
+            @NotNull String labelFormat, float start, float end, @Nullable Float initial, @Nullable Float step)
+            implements NumberRangeDialogInput {
     }
 
     /**
@@ -369,6 +387,63 @@ public final class FakeDialogParts {
         @Override
         public @NotNull BooleanDialogInput build() {
             return new FakeBooleanInput(key, label, initial, onTrue, onFalse);
+        }
+    }
+
+    /** The slider builder. */
+    public static final class NumberRangeBuilder implements NumberRangeDialogInput.Builder {
+
+        private final @NotNull String key;
+        private final @NotNull Component label;
+        private final float start;
+        private final float end;
+        private int width = 200;
+        private @NotNull String labelFormat = "options.generic_value";
+        private @Nullable Float initial;
+        private @Nullable Float step;
+
+        /**
+         * Starts a slider.
+         *
+         * @param key   its answer's name
+         * @param label its label
+         * @param start its smallest value
+         * @param end   its largest value
+         */
+        public NumberRangeBuilder(@NotNull String key, @NotNull Component label, float start, float end) {
+            this.key = key;
+            this.label = label;
+            this.start = start;
+            this.end = end;
+        }
+
+        @Override
+        public @NotNull NumberRangeDialogInput.Builder width(int width) {
+            this.width = width;
+            return this;
+        }
+
+        @Override
+        public @NotNull NumberRangeDialogInput.Builder labelFormat(@NotNull String labelFormat) {
+            this.labelFormat = labelFormat;
+            return this;
+        }
+
+        @Override
+        public @NotNull NumberRangeDialogInput.Builder initial(@Nullable Float initial) {
+            this.initial = initial;
+            return this;
+        }
+
+        @Override
+        public @NotNull NumberRangeDialogInput.Builder step(@Nullable Float step) {
+            this.step = step;
+            return this;
+        }
+
+        @Override
+        public @NotNull NumberRangeDialogInput build() {
+            return new FakeNumberRangeInput(key, width, label, labelFormat, start, end, initial, step);
         }
     }
 

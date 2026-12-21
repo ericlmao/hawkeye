@@ -13,7 +13,7 @@ update them in the same change when you learn something durable or an entry stop
 | [multi-instance.md](multi-instance.md) | Shared startup, event identity, ownership, routing and multi-instance checks |
 | [coreprotect-import.md](coreprotect-import.md) | CoreProtect import mapping and migration quirks |
 | [versions-and-errors.md](versions-and-errors.md) | MC version support matrix and error-log handling |
-| [dev-and-environment.md](dev-and-environment.md) | Dev mode, credentials, host environment |
+| [dev-and-environment.md](dev-and-environment.md) | Dev mode, credentials, global settings YAML gotchas, host environment |
 | [build-and-release.md](build-and-release.md) | Gradle build (`ai-brief`), test forks, release workflow |
 
 ## Source of truth

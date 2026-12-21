@@ -105,6 +105,38 @@
 - Spring registers a singleton named `systemEnvironment` (the environment map) in every context, so the
   bean that reads environment variables is `config.env.ProcessEnvironment`, not `SystemEnvironment`.
 
+## Global settings facts (verified 2026-12-21)
+
+- `config.provider.GlobalSettingsCodec` moves values between ConfigLib and the `setting` table through YAML text.
+  ConfigLib's loader resolves a plain `${NAME}` scalar to the tag `!ENV_VARIABLE` and then fails the whole read
+  ("The input stream does not contain valid YAML", cause "could not determine a constructor for the tag
+  !ENV_VARIABLE"); its own writer quotes such text. Any YAML Hawkeye dumps for ConfigLib to read registers
+  `EnvScalarConstructor.ENV_TAG` as an implicit resolver so SnakeYAML quotes it too.
+- `DumperOptions.setDereferenceAliases` only exists from SnakeYAML 2.6; Paper 1.21.1 ships 2.2, so main never
+  calls it.
+- A `messages.yml` (or any YAML) key named `off`, `on`, `yes` or `no` loads as a Boolean key in SnakeYAML's
+  YAML 1.1 mode: never name a config field like that (`settings.disabled`, not `settings.off`).
+- `ServerDatabaseIntegrationTest` is opt-in (env variables) and CI skips it, so its pins can go stale unnoticed:
+  run it against the embedded MariaDB and PostgreSQL (architecture.md) after a storage change. Its place index
+  catch-up pin was still 4 after version 8 made catch-up also count item texts (fixed to 4 + 4 on 2026-12-21).
+- `HawkeyeConfigProvider` composes a global-settings snapshot from the last files read (`files`), so whatever a
+  reload keeps from the running config (`HawkeyeConfig.retainTopology`: `server`, `network`) must be kept on
+  those files too, or the next table change publishes the renamed server before the restart.
+- A table problem names the key as the table does (`commands.root-aliases: ...`, `lookup.page-size must ...`):
+  the dialog finds the broken fields by that prefix (`GlobalSettingsCodec.names`). `GlobalSettingsCodec.apply`
+  stops at the first stage that fails (YAML, then config.yml, then commands.yml), so one broken key can hide
+  another: `checkGlobal` puts every untouched broken key back to its active value until the rest reads, or a save
+  could never get past a second broken key. A problem that names no key (`ConfigFailures.NO_KEY`, "a value: ...")
+  still refuses every save: such a table is repaired in the database by hand.
+- The settings dialog picks a widget from the value's YAML shape (`GlobalSettingsCodec.kind`), not from the key: a
+  number gets a slider only when its key is in `SettingsDialogLayout.SLIDERS`, whose ranges come from the config
+  classes' constants (`LookupSettings.MAX_PAGE_SIZE`, ...) and are pinned against the file's validation by
+  `SettingsDialogLayoutTest`. A slider for an open-ended number would refuse valid values above its end.
+- Driving the dialog on the camera client (mc-ai-e2e): `run button` clicks only widgets in view, and a dialog's
+  Save sits below the scroll. A client Groovy script that finds the widget and calls `onPress`, `EditBox.setValue`,
+  or a press and release on a slider at `x + 4 + (width - 8) * fraction` works; arrow keys do not move an unfocused
+  slider.
+
 ## Environment facts (verified 2026-11-12)
 
 - Checkouts under `~/Documents` live in an iCloud Drive file-provider domain. iCloud can write

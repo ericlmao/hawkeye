@@ -82,7 +82,11 @@
   `26.4.1`), a Jenkins build `26.4.B<BUILD_NUMBER>`, anything else `26.4-SNAPSHOT`. The quarter comes from
   the HEAD commit's date in UTC, so a rebuild of an old commit keeps its version. The build fails on any
   other version. The jar is `build/libs/Hawkeye-<version>.jar`.
-- Jenkins (`ci.moonrise.gg`, `Jenkinsfile`) builds and tests every push. GitHub Actions runs on releases
+- Jenkins (`ci.moonrise.gg`, `Jenkinsfile`) builds and tests pushes, with gaps (verified 2026-12-21): the GitHub
+  webhook sends only `push` events, and the multibranch job skips a branch once it has an open pull request. Its
+  `PR-<n>` job only appears at the next timed repository scan, so a push made after the PR opens gets no status
+  until then. "Scan Repository Now" (needs a Jenkins login) or adding `pull_request` to the webhook fixes it;
+  meanwhile run the Jenkinsfile's two Gradle steps (shadowJar, then build) on a clean clone. GitHub Actions runs on releases
   (`release.yml`, `update-modrinth-description.yml`) and on pushes to main only to upload a Modrinth alpha
   (`modrinth-dev-build.yml`, which runs `./gradlew build` first).
 - A release is: publish a GitHub release tagged `26.4` (`v26.4` also works). `release.yml` builds

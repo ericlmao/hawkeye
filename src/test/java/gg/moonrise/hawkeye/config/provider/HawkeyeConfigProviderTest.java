@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -69,7 +70,7 @@ public class HawkeyeConfigProviderTest {
     @BeforeEach
     public void freshFolder() throws IOException {
         for (String file : List.of(HawkeyeConfigProvider.CONFIG_FILE, HawkeyeConfigProvider.MESSAGES_FILE,
-                HawkeyeConfigProvider.COMMANDS_FILE)) {
+                HawkeyeConfigProvider.COMMANDS_FILE, HawkeyeConfigProvider.GLOBAL_CACHE_FILE)) {
             Files.deleteIfExists(plugin.getDataPath().resolve(file));
         }
         provider = new HawkeyeConfigProvider(plugin, NONE);
@@ -227,6 +228,85 @@ public class HawkeyeConfigProviderTest {
         } finally {
             Configurator.setLevel(name, before);
         }
+    }
+
+    @Test
+    public void globalSettingsReplaceTheSharedSectionsAcrossReloadsAndRestartsUntilTurnedOff() {
+        String storage = "storage:\n  type: POSTGRESQL\n  host: db\n  username: u\n  password: p\nlookup:\n"
+                + "  page-size: 20\n";
+        write(HawkeyeConfigProvider.CONFIG_FILE, "global-settings:\n  enabled: true\n");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertInstanceOf(GlobalResult.Rejected.class, provider.applyGlobal(provider.fileGlobalValues()),
+                "SQLite cannot share settings");
+
+        write(HawkeyeConfigProvider.CONFIG_FILE, storage + "global-settings:\n  enabled: true\n");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        Map<String, String> table = new LinkedHashMap<>(provider.fileGlobalValues());
+        table.put("lookup.page-size", "9");
+        table.put("commands.root-aliases", "[he, co]");
+        GlobalResult.Applied applied = assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
+        assertEquals(List.of("lookup.page-size", "commands.root-aliases"), applied.changed());
+        assertEquals(List.of(HawkeyeConfigProvider.COMMANDS_FILE), applied.restartRequired());
+        assertEquals(9, provider.get().lookup().pageSize());
+        assertEquals(StorageType.POSTGRESQL, provider.get().storage().type(), "only the shared sections change");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertEquals(9, provider.get().lookup().pageSize(), "a reload of the files keeps the table's values");
+
+        write(HawkeyeConfigProvider.CONFIG_FILE, storage + "server:\n  name: renamed\nglobal-settings:\n  enabled: true\n");
+        ReloadResult.Reloaded renamed = assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertTrue(renamed.restartRequired().contains("server"), renamed.restartRequired()::toString);
+        assertEquals("server", provider.get().server().name(), "a reload keeps the running server name");
+        table.put("lookup.page-size", "8");
+        assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
+        assertEquals("server", provider.get().server().name(), "a change of the table keeps the running server name");
+        table.put("lookup.page-size", "9");
+        assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
+
+        String renamedOn = storage + "server:\n  name: renamed\nglobal-settings:\n  enabled: true\n";
+        write(HawkeyeConfigProvider.CONFIG_FILE, storage + "server:\n  name: renamed\n");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        write(HawkeyeConfigProvider.CONFIG_FILE, renamedOn);
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertInstanceOf(GlobalResult.Unchanged.class, provider.applyGlobal(table));
+        assertTrue(Files.exists(plugin.getDataPath().resolve(HawkeyeConfigProvider.GLOBAL_CACHE_FILE)),
+                "turned off and on again before a poll, the cache the reload deleted is written again");
+
+        assertEquals(List.of(), provider.checkGlobal(table, Map.of("lookup.page-size", "5")));
+        assertEquals(List.of(), provider.checkGlobal(Map.of("lookup.page-size", "abc", "commands.root-aliases",
+                "[he, he]"), Map.of("logging.chat", "false")), "a broken key the save leaves alone is checked at its "
+                + "active value, in any section");
+        assertEquals(List.of(), provider.checkGlobal(Map.of("lookup.near-radius", "[x", "lookup.page-size", "0"),
+                Map.of("lookup.near-radius", "5")), "also one that the first refusal hid");
+        List<String> stillBad = provider.checkGlobal(Map.of("lookup.page-size", "abc"),
+                Map.of("logging.chat", "[x"));
+        assertTrue(stillBad.stream().anyMatch(problem -> problem.startsWith("logging.chat:")), stillBad::toString);
+
+        table.put("lookup.page-size", "0");
+        table.put("commands.root-aliases", "[he, he]");
+        GlobalResult.Rejected rejected = assertInstanceOf(GlobalResult.Rejected.class, provider.applyGlobal(table));
+        assertTrue(rejected.problems().stream().anyMatch(problem -> problem.startsWith("lookup.page-size ")),
+                rejected.problems()::toString);
+        assertTrue(rejected.problems().stream().anyMatch(problem -> problem.startsWith("commands.root-aliases:")),
+                "a problem names the key as the table does: " + rejected.problems());
+        assertEquals(9, provider.get().lookup().pageSize(), "refused values keep the previous ones");
+
+        HawkeyeConfigProvider restarted = new HawkeyeConfigProvider(plugin, NONE);
+        restarted.load();
+        assertEquals(9, restarted.get().lookup().pageSize(), "a restart starts from the cache");
+        assertEquals(List.of("he", "co"), restarted.commands().rootAliases(), "so the registered aliases are shared");
+
+        write(HawkeyeConfigProvider.CONFIG_FILE, storage);
+        new HawkeyeConfigProvider(plugin, NONE).load();
+        assertFalse(Files.exists(plugin.getDataPath().resolve(HawkeyeConfigProvider.GLOBAL_CACHE_FILE)),
+                "turned off while the server was stopped, the cache goes at start");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertEquals(20, provider.get().lookup().pageSize(), "turned off, the files apply at once");
+        assertInstanceOf(GlobalResult.Applied.class, provider.clearGlobal());
+
+        write(HawkeyeConfigProvider.GLOBAL_CACHE_FILE, "lookup.page-size: '2'\n");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertFalse(Files.exists(plugin.getDataPath().resolve(HawkeyeConfigProvider.GLOBAL_CACHE_FILE)),
+                "a reload with global settings off drops a cache that a start without readable files kept");
     }
 
     @Test

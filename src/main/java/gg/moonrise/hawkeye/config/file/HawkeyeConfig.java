@@ -65,6 +65,10 @@ public final class HawkeyeConfig {
             "real server, for any purpose. Leave it off. Takes effect on /hawkeye reload."})
     private DevModeSettings devMode = new DevModeSettings();
 
+    @Comment({"Global settings: share the logging, lookup, rollback, purge, archive, error-reports, experimental and",
+            "dev-mode sections and commands.yml between every server of a MYSQL, MARIADB or POSTGRESQL database."})
+    private GlobalSettings globalSettings = new GlobalSettings();
+
     /** Keep the running registration, bus and ownership rules together until the next start. */
     public void retainTopology(@NotNull HawkeyeConfig active) {
         server = active.server();
@@ -93,6 +97,17 @@ public final class HawkeyeConfig {
         }
         problems.addAll(archive.problems());
         problems.addAll(errorReports.problems(environment));
+        problems.addAll(globalSettings.problems());
         return problems;
+    }
+
+    /**
+     * Whether the shared sections come from the database: global settings are on and the home storage is a database
+     * server. On SQLite the switch is ignored, since no other server can share the file.
+     *
+     * @return {@code true} when {@code global-settings.enabled} is on with a MYSQL, MARIADB or POSTGRESQL storage
+     */
+    public boolean globalSettingsActive() {
+        return globalSettings.enabled() && storage.type() != StorageType.SQLITE;
     }
 }

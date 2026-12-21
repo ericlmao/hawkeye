@@ -75,6 +75,17 @@ public final class HawkeyeCommandRegistry implements Enableable {
     }
 
     /**
+     * The subcommands of {@code /hawkeye}: the first word after the root of every {@code @Command} the command beans
+     * declare, which are the keys of the subcommand aliases. A disabled group's subcommands are included: their
+     * aliases apply once it is enabled.
+     *
+     * @return the literal subcommand names
+     */
+    public @NotNull Set<String> subcommands() {
+        return subcommandNames(commands.orderedStream().toList());
+    }
+
+    /**
      * Registers every argument parser and command bean with {@code target}.
      *
      * @param target the command manager

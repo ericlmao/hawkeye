@@ -10,9 +10,10 @@ import lombok.Getter;
 @Configuration
 public final class DevMessages {
 
-    @Comment("Reply to every /hawkeye dev command while dev-mode.enabled is false in config.yml.")
+    @Comment("Reply to every /hawkeye dev command while dev-mode.enabled is false.")
     private String disabled = "<red>Dev mode is off. It is for developing Hawkeye, never for a real server: set "
-            + "<white>dev-mode.enabled</white> in config.yml and run <white>/he reload</white>.";
+            + "<white>dev-mode.enabled</white> in config.yml and run <white>/he reload</white> (with global "
+            + "settings on: in <white>/he settings</white>).";
 
     @Comment({"Added to the reply to /hawkeye help while dev mode is on, for senders with hawkeye.dev; one entry per",
             "line."})
