@@ -134,6 +134,9 @@ async function main() {
     run(`op ${NAME}`);
     run(`gamemode survival ${NAME}`);
     run(`clear ${NAME}`);
+    // A reused world: the bot rejoins with the last run's items, and Hawkeye snapshots that inventory at
+    // join. Wait past the purge age so the purge clears the snapshot too.
+    await sleep(2500);
     run('hawkeye purge t:1s');
     await sleep(3000);
     const feet = bot.entity.position.floored();
