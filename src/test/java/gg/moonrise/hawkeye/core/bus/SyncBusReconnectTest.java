@@ -39,10 +39,12 @@ public class SyncBusReconnectTest {
     @Test
     public void aFailedAttemptLeavesNoLettuceThreadsRunning() throws Exception {
         TestPlugins.writeConfig(plugin, "network:\n  bus: REDIS\n  redis-uri: redis://127.0.0.1:1\n");
-        TestPlugins.reload();
+        // Network settings belong to a fresh startup. Reload keeps the already running bus unchanged.
+        HawkeyeConfigProvider config = new HawkeyeConfigProvider(plugin, name -> Optional.empty());
+        config.load();
         long before = lettuceThreads();
         HawkeyeExecutors executors = new HawkeyeExecutors();
-        SyncBus bus = new SyncBus(TestPlugins.bean(HawkeyeConfigProvider.class), executors, name -> Optional.empty());
+        SyncBus bus = new SyncBus(config, executors, name -> Optional.empty());
         try (ConsoleLines console = ConsoleLines.attach()) {
             bus.onEnable();
             awaitFailure(console);

@@ -90,6 +90,8 @@ public class NetworkJobServiceTest {
         Shard home = ready.home();
         home.database().read(connection -> new ServerRepository().registerImport(connection, home.database().sql(),
                 "server-coreprotect", "server"));
+        home.database().read(connection -> new ServerRepository().register(connection, home.database().sql(),
+                "replica", "server", System.currentTimeMillis()));
 
         DispatchOutcome outcome = service.dispatch(JobKind.ROLLBACK, query(new ServerScope.Network()), "Alex",
                 (server, result) -> { }).get(10, TimeUnit.SECONDS);
@@ -99,7 +101,10 @@ public class NetworkJobServiceTest {
                 .get(10, TimeUnit.SECONDS));
 
         NetworkService.NetworkView view = TestPlugins.bean(NetworkService.class).view().get(10, TimeUnit.SECONDS);
-        assertEquals(List.of("server", "creative"), view.servers().stream()
+        assertEquals(new DispatchOutcome.Dispatched(List.of("replica")), service.dispatch(JobKind.RESTORE,
+                query(new ServerScope.Named(Set.of("replica"))), "Alex", (server, result) -> { })
+                .get(10, TimeUnit.SECONDS));
+        assertEquals(List.of("server", "creative", "replica"), view.servers().stream()
                 .map(NetworkService.NetworkServer::name).toList());
     }
 

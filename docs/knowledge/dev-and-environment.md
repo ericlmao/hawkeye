@@ -7,8 +7,8 @@
   would repeat ids, and there is no cheap per-node lookup of used ranks. It writes straight into the archive
   (`EventStore.writeArchived`, one segment per batch) like the CoreProtect import, not through the live queue
   and the hot table.
-- Dev and import events render with `lookup.remote-location` (`EventLines.location` compares the event's server
-  with `server.name`), and `s:` does not filter by node (`QueryTargets.named` maps names to world scopes).
+- Dev nodes keep their remote labels. CoreProtect history uses the [position’s owner](multi-instance.md).
+  A named lookup selects the server’s zones or, without zones, its world scope.
 - Fake items and entities carry `DataVersion` 3955 (Minecraft 1.21.1) in 1.21.1 component shapes
   (`FakeItems`, `FakeEntities`), and real servers load them. `scripts/smoke/dev-data.txt` (it needs
   `dev-mode.enabled: true`, a fresh database and world, a flat overworld) passed on this Linux host on Paper

@@ -35,6 +35,46 @@ public final class Migrations {
      */
     public static @NotNull MigrationResult apply(@NotNull Connection connection, @NotNull Dialect dialect,
             @NotNull Tables tables) throws SQLException {
+        // IF NOT EXISTS does not serialize PostgreSQL catalog inserts. Nor may a late starter
+        // re-run an earlier version's DROP TABLE after another server has begun writing.
+        return switch (dialect) {
+            case SQLITE -> migrate(connection, dialect, tables);
+            case POSTGRESQL -> Database.jdbc(connection, transaction -> {
+                try (PreparedStatement lock = transaction.prepareStatement(
+                        "SELECT pg_advisory_xact_lock(hashtext(?))")) {
+                    lock.setString(1, "hawkeye:" + tables.schemaVersion());
+                    lock.setQueryTimeout(30);
+                    lock.execute();
+                }
+                return migrate(transaction, dialect, tables);
+            });
+            case MYSQL -> {
+                // DDL commits implicitly, so hold a session lock across the entire upgrade.
+                String name = "hawkeye:" + tables.schemaVersion();
+                mysqlLock(connection, "SELECT GET_LOCK(?, 30)", name);
+                try {
+                    yield migrate(connection, dialect, tables);
+                } finally {
+                    mysqlLock(connection, "SELECT RELEASE_LOCK(?)", name);
+                }
+            }
+        };
+    }
+
+    private static void mysqlLock(@NotNull Connection connection, @NotNull String sql, @NotNull String name)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, name);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next() || rows.getInt(1) != 1) {
+                    throw new SQLException("could not change the schema lock for " + name);
+                }
+            }
+        }
+    }
+
+    private static @NotNull MigrationResult migrate(@NotNull Connection connection, @NotNull Dialect dialect,
+            @NotNull Tables tables) throws SQLException {
         if (dialect == Dialect.SQLITE && SqliteSpace.initialize(connection)) {
             log.debug("New SQLite database: incremental auto-vacuum is on");
         }

@@ -52,6 +52,15 @@ public final class NetworkSettings {
             "them and network jobs for their servers are written to them. The home storage is always included."})
     private List<ShardSettings> shards = List.of();
 
+    @Comment({"Optional ownership for worlds split across servers. Copy the same list to every instance.",
+            "Each row names scope, server, world and inclusive min-x, max-x, min-z, max-z (omit open edges).",
+            "Once a scope has zones, only listed positions can be rolled back there. See the network guide."})
+    private List<ZoneSettings> zones = List.of();
+
+    public boolean zoned(@NotNull String scope) {
+        return zones.stream().anyMatch(zone -> zone.scope().equals(scope));
+    }
+
     /**
      * The Redis URI with every {@code ${NAME}} reference resolved. Validation ({@link #problems}) makes sure
      * every referenced variable is set when the bus is {@link BusType#REDIS}.
@@ -103,6 +112,22 @@ public final class NetworkSettings {
                 problems.add(path + ".name '" + shard.name() + "' is used twice (or is the reserved 'home')");
             }
             problems.addAll(shard.storage().problems(path + ".storage", environment));
+        }
+        for (int i = 0; i < zones.size(); i++) {
+            ZoneSettings zone = zones.get(i);
+            String path = "network.zones[" + i + "]";
+            if (!zone.valid()) {
+                problems.add(path + " needs a valid scope, server, world and ordered block bounds");
+            }
+            for (int j = 0; j < i; j++) {
+                ZoneSettings earlier = zones.get(j);
+                if (zone.overlaps(earlier)) {
+                    problems.add(path + " overlaps network.zones[" + j + "]");
+                }
+                if (zone.server().equals(earlier.server()) && !zone.scope().equals(earlier.scope())) {
+                    problems.add(path + " assigns the same server to different scopes");
+                }
+            }
         }
         return problems;
     }

@@ -193,7 +193,7 @@ public final class Database implements AutoCloseable {
         }
     }
 
-    private static <T> T jdbc(@NotNull Connection connection, @NotNull SqlWork<T> work) throws SQLException {
+    static <T> T jdbc(@NotNull Connection connection, @NotNull SqlWork<T> work) throws SQLException {
         boolean autoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
         try {

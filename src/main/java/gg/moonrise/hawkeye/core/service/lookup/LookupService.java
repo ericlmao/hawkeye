@@ -7,13 +7,20 @@ import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.query.QueryTargets;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
+import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.query.EventCount;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.ServerScope;
+import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -56,9 +63,41 @@ public final class LookupService {
      * @return a {@link LookupOutcome.Page} or a {@link LookupOutcome.Problem}
      */
     public @NotNull CompletableFuture<LookupOutcome> page(@NotNull LookupQuery query, long cursor, int pageSize) {
-        int limit = pageSize + 1;
-        return run(target -> store.find(target.shard(), query, target.scope(), cursor, limit, true),
-                query, results -> LookupMerge.page(results, pageSize));
+        return page(query, new LookupCursor(cursor), pageSize);
+    }
+
+    /** Continues a merged page even when the next shard starts at the same id. */
+    public @NotNull CompletableFuture<LookupOutcome> page(@NotNull LookupQuery query, @NotNull LookupCursor cursor,
+            int pageSize) {
+        boolean ties = !cursor.server().isEmpty() && !(query.servers() instanceof ServerScope.Local)
+                && storage.shards().size() > 1;
+        // A shard has at most one row at the boundary. Read it too, allowing for its removal.
+        return run(shard -> {
+            List<StoredEvent> events = new ArrayList<>();
+            for (QueryTargets.Target target : queryTargets.targets(shard, query)) {
+                List<StoredEvent> rows = store.find(shard, target.query(), target.scope(), cursor.id() + (ties ? 1 : 0),
+                        pageSize + (ties ? 2 : 1), true);
+                if (ties && !rows.isEmpty() && !cursor.includes(rows.getFirst())) {
+                    rows = rows.subList(1, rows.size());
+                }
+                events.addAll(rows);
+            }
+            return events;
+        }, query, results -> LookupMerge.page(results, pageSize));
+    }
+
+    /** An item is keyed by its original recorder, even when zone boundaries have since moved. */
+    public @NotNull CompletableFuture<LookupOutcome> recorded(@NotNull LookupQuery query, @NotNull String recorder,
+            long id) {
+        return run(shard -> {
+            for (ServerNode node : queryTargets.refresh(shard)) {
+                if (node.name().equals(recorder)) {
+                    return store.find(shard, query, new ShardScope.Scopes(Set.of(node.scope())), id + 1, 1, true)
+                            .stream().filter(row -> row.id() == id && row.server().equals(recorder)).toList();
+                }
+            }
+            return List.<StoredEvent>of();
+        }, query, results -> LookupMerge.page(results, 1));
     }
 
     /**
@@ -82,7 +121,7 @@ public final class LookupService {
      *         {@link LookupOutcome.Problem}
      */
     public @NotNull CompletableFuture<LookupOutcome> count(@NotNull LookupQuery query, int maxSegments) {
-        return run(target -> store.count(target.shard(), query, target.scope(), maxSegments), query,
+        return run(shard -> countShard(shard, query, maxSegments), query,
                 LookupMerge::count, false);
     }
 
@@ -95,8 +134,21 @@ public final class LookupService {
      * @return an exact {@link LookupOutcome.Count} or a {@link LookupOutcome.Problem}
      */
     public @NotNull CompletableFuture<LookupOutcome> countInBackground(@NotNull LookupQuery query) {
-        return run(target -> store.count(target.shard(), query, target.scope(), Archive.ALL_SEGMENTS), query,
+        return run(shard -> countShard(shard, query, Archive.ALL_SEGMENTS), query,
                 LookupMerge::count, true);
+    }
+
+    private @NotNull EventCount countShard(@NotNull Shard shard, @NotNull LookupQuery query, int maxSegments)
+            throws SQLException {
+        EventCount count = EventCount.of(0);
+        List<QueryTargets.Target> parts = queryTargets.targets(shard, query);
+        for (int i = 0; i < parts.size(); i++) {
+            QueryTargets.Target part = parts.get(i);
+            int budget = maxSegments == Archive.ALL_SEGMENTS ? maxSegments
+                    : maxSegments / parts.size() + (i < maxSegments % parts.size() ? 1 : 0);
+            count = count.plus(store.count(shard, part.query(), part.scope(), budget));
+        }
+        return count;
     }
 
     private <T> @NotNull CompletableFuture<LookupOutcome> run(@NotNull ShardRead<T> read, @NotNull LookupQuery query,
@@ -139,7 +191,7 @@ public final class LookupService {
     @FunctionalInterface
     private interface ShardRead<T> {
 
-        @NotNull T read(@NotNull QueryTargets.Target target) throws SQLException;
+        @NotNull T read(@NotNull Shard shard) throws SQLException;
     }
 
     /** One lookup in flight: its result and every task it submitted, so a timeout can cancel them. */
@@ -164,10 +216,10 @@ public final class LookupService {
 
         /** Resolves the targets; reads a single target here, more than one in parallel. */
         private void start() {
-            List<QueryTargets.Target> targets;
+            List<Shard> targets;
             try {
-                targets = queryTargets.targets(query.servers());
-            } catch (SQLException | RuntimeException e) {
+                targets = queryTargets.shards(query.servers());
+            } catch (RuntimeException e) {
                 log.warn("A lookup could not resolve its servers: {}", reason(e));
                 result.complete(new LookupOutcome.Failed(reason(e)));
                 return;
@@ -178,7 +230,7 @@ public final class LookupService {
                 return;
             }
             List<CompletableFuture<ShardResult<T>>> reads = new ArrayList<>(targets.size());
-            for (QueryTargets.Target target : targets) {
+            for (Shard target : targets) {
                 CompletableFuture<ShardResult<T>> shard = new CompletableFuture<>();
                 reads.add(shard);
                 if (!submit(() -> shard.complete(readShard(target)))) {
@@ -189,8 +241,8 @@ public final class LookupService {
                     .thenRun(() -> complete(reads.stream().map(CompletableFuture::join).toList()));
         }
 
-        private @NotNull ShardResult<T> readShard(@NotNull QueryTargets.Target target) {
-            String shard = target.shard().name();
+        private @NotNull ShardResult<T> readShard(@NotNull Shard target) {
+            String shard = target.name();
             try {
                 return new ShardResult.Read<>(shard, read.read(target));
             } catch (SQLException | RuntimeException e) {

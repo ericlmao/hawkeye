@@ -50,6 +50,13 @@ public class QueryCodecTest {
         String text = QueryCodec.encode(query);
         assertTrue(text.startsWith("v=2\n"), text);
         assertEquals(query, QueryCodec.decode(text));
+        String zones = "survival:zone2:5:world:7:60000:-40000:0";
+        String guarded = QueryCodec.encode(query, zones);
+        assertTrue(guarded.startsWith("v=3\n"));
+        assertEquals(query, QueryCodec.decode(guarded, zones));
+        assertThrows(CodecException.class, () -> QueryCodec.decode(guarded));
+        assertThrows(CodecException.class, () -> QueryCodec.decode(guarded, zones + ",new"));
+        assertThrows(CodecException.class, () -> QueryCodec.decode(text, zones));
         assertTrue(QueryCodec.encode(LookupQuery.at(new Area.Everywhere())).startsWith("v=1\n"),
                 "a query without an item search stays readable by older servers");
     }

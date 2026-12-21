@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.service.lookup.KillVictims;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
+import gg.moonrise.hawkeye.core.service.lookup.LookupCursor;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
 import gg.moonrise.hawkeye.core.service.lookup.LookupWarning;
 import gg.moonrise.hawkeye.core.service.query.QueryTargets;
@@ -11,7 +12,6 @@ import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.moss.spring.SpringComponent;
 import jakarta.annotation.PreDestroy;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -135,10 +135,10 @@ public final class LookupPager {
         return switch (page) {
             case LookupOutcome.Page first -> {
                 LookupTotal total = firstTotal(LookupTotal.of(count), first);
-                List<Long> starts = new ArrayList<>();
-                starts.add(first.events().isEmpty() ? 0 : first.events().getFirst().id() + 1);
+                List<LookupCursor> starts = new ArrayList<>();
+                starts.add(new LookupCursor(first.events().isEmpty() ? 0 : first.events().getFirst().id() + 1));
                 if (first.hasMore()) {
-                    starts.add(first.nextCursor());
+                    starts.add(LookupCursor.after(first.events().getLast()));
                 }
                 List<LookupWarning> warnings = new ArrayList<>(first.warnings());
                 if (count instanceof LookupOutcome.Count counted) {
@@ -230,8 +230,8 @@ public final class LookupPager {
     /** The query threads a count of the query holds: one per shard it reads (the targets are cached). */
     private int threads(@NotNull LookupQuery query) {
         try {
-            return Math.max(1, queryTargets.targets(query.servers()).size());
-        } catch (SQLException | RuntimeException e) {
+            return Math.max(1, queryTargets.shards(query.servers()).size());
+        } catch (RuntimeException e) {
             log.debug("Could not resolve the shards of a background count: {}", e.toString());
             return Integer.MAX_VALUE / 2;
         }
@@ -321,7 +321,7 @@ public final class LookupPager {
             // Page from + j starts below the last event of page from + j - 1.
             for (int j = 1; j * pageSize <= events.size(); j++) {
                 if (j * pageSize < events.size() || rows.hasMore()) {
-                    next = next.withStart(from + j, events.get(j * pageSize - 1).id());
+                    next = next.withStart(from + j, LookupCursor.after(events.get(j * pageSize - 1)));
                 }
             }
             return next;

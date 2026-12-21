@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.service.lookup.LookupCursor;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
@@ -17,16 +18,18 @@ public class LookupSessionTest {
 
     @Test
     public void pagesComeFromAnExactTotalButNeverFallBelowThePagesSeen() {
-        assertEquals(OptionalInt.of(3), new LookupSession(QUERY, 8, exact(20), List.of(0L)).pages());
-        assertEquals(OptionalInt.of(1), new LookupSession(QUERY, 8, exact(0), List.of(0L)).pages());
-        assertEquals(OptionalInt.of(2), new LookupSession(QUERY, 8, exact(16), List.of(0L)).pages());
-        assertTrue(new LookupSession(QUERY, 8, new LookupTotal.Unknown(), List.of(0L)).pages().isEmpty());
-        assertTrue(new LookupSession(QUERY, 8, new LookupTotal.AtLeast(160), List.of(0L)).pages().isEmpty(),
+        List<LookupCursor> start = List.of(new LookupCursor(0));
+        assertEquals(OptionalInt.of(3), new LookupSession(QUERY, 8, exact(20), start).pages());
+        assertEquals(OptionalInt.of(1), new LookupSession(QUERY, 8, exact(0), start).pages());
+        assertEquals(OptionalInt.of(2), new LookupSession(QUERY, 8, exact(16), start).pages());
+        assertTrue(new LookupSession(QUERY, 8, new LookupTotal.Unknown(), start).pages().isEmpty());
+        assertTrue(new LookupSession(QUERY, 8, new LookupTotal.AtLeast(160), start).pages().isEmpty(),
                 "a lower bound is no page count");
-        assertEquals(OptionalInt.of(3), new LookupSession(QUERY, 8, exact(5), List.of(0L, 10L, 20L)).pages(),
+        assertEquals(OptionalInt.of(3), new LookupSession(QUERY, 8, exact(5),
+                List.of(new LookupCursor(0), new LookupCursor(10), new LookupCursor(20))).pages(),
                 "never below the pages seen");
 
-        LookupSession bounded = new LookupSession(QUERY, 8, new LookupTotal.AtLeast(16), List.of(0L));
+        LookupSession bounded = new LookupSession(QUERY, 8, new LookupTotal.AtLeast(16), start);
         assertSame(bounded, bounded.withTotal(new LookupTotal.AtLeast(16)));
         assertEquals(OptionalInt.of(4), bounded.withTotal(exact(30)).pages());
 
@@ -41,15 +44,15 @@ public class LookupSessionTest {
 
     @Test
     public void onlyTheNextUnknownPageStartIsRecorded() {
-        LookupSession session = new LookupSession(QUERY, 8, exact(30), List.of(100L));
+        LookupSession session = new LookupSession(QUERY, 8, exact(30), List.of(new LookupCursor(100)));
 
-        LookupSession next = session.withStart(2, 90L);
-        assertEquals(List.of(100L, 90L), next.starts());
-        assertEquals(90L, next.start(2));
+        LookupSession next = session.withStart(2, new LookupCursor(90));
+        assertEquals(List.of(new LookupCursor(100), new LookupCursor(90)), next.starts());
+        assertEquals(90L, next.start(2).id());
         assertEquals(2, next.knownPages());
 
-        assertSame(next, next.withStart(2, 85L));
-        assertSame(next, next.withStart(5, 40L));
+        assertSame(next, next.withStart(2, new LookupCursor(85)));
+        assertSame(next, next.withStart(5, new LookupCursor(40)));
     }
 
     private static LookupTotal exact(long events) {

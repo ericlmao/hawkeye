@@ -525,8 +525,10 @@ public class SegmentRepository {
                 }
             }
         }
+        // InnoDB's plain read would reuse the snapshot from the candidate scan, even after waiting
+        // on the segment lock. Merge with the latest committed flags from every other zone.
         try (PreparedStatement statement = connection.prepareStatement("SELECT ordinals FROM "
-                + sql.tables().segmentFlag() + " WHERE segment = ?")) {
+                + sql.tables().segmentFlag() + " WHERE segment = ?" + lock)) {
             statement.setLong(1, segment);
             try (ResultSet rows = statement.executeQuery()) {
                 return Optional.of(rows.next() ? FlagOrdinals.decode(rows.getBytes(1)) : new int[0]);

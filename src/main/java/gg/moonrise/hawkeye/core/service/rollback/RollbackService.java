@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.file.RollbackSettings;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.service.query.ZoneQueries;
 import gg.moonrise.hawkeye.core.service.rollback.apply.ChunkApplier;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlanBuilder;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlanOptions;
@@ -18,6 +19,7 @@ import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -197,7 +199,13 @@ public final class RollbackService {
         }
         ShardScope scope = new ShardScope.Scopes(Set.of(storage.worldScope()));
         try {
-            long count = store.count(home, query.get(), scope);
+            List<LookupQuery> owned = ZoneQueries.owned(configProvider.get().network(), storage.worldScope(),
+                    configProvider.get().server().name(), query.get());
+            long matches = 0;
+            for (LookupQuery part : owned) {
+                matches += store.count(home, part, scope);
+            }
+            long count = matches;
             if (count == 0) {
                 return new Planning.Refused(new RollbackOutcome.NothingToDo(mode));
             }
@@ -206,7 +214,9 @@ public final class RollbackService {
             }
             notify(() -> request.listener().started(mode, count));
             PlanBuilder builder = planner.builder(mode, options);
-            store.findAll(home, query.get(), scope).forEach(builder::add);
+            for (LookupQuery part : owned) {
+                store.findAll(home, part, scope).forEach(builder::add);
+            }
             RollbackPlan plan = builder.build();
             return plan.isEmpty() ? new Planning.Refused(new RollbackOutcome.NothingToDo(mode))
                     : new Planning.Planned(plan);

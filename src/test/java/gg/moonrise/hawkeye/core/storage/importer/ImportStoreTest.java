@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.storage.importer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
@@ -89,6 +90,10 @@ public class ImportStoreTest {
         assertEquals("survival-coreprotect-3", second.node(), "-2 is a running server's name");
         assertEquals("time", second.order());
         assertTrue(store.node(home, second).imported());
+
+        assertEquals(state, store.begin(home, SOURCE, "zone2", "survival", "rowid", 10_000));
+        assertThrows(SQLException.class, () -> harness.register(node.name(), "elsewhere"));
+        assertEquals(node, store.node(home, state), "a later server must never take an import's id");
     }
 
     @Test

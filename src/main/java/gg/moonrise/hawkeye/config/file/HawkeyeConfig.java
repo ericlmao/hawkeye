@@ -65,6 +65,12 @@ public final class HawkeyeConfig {
             "real server, for any purpose. Leave it off. Takes effect on /hawkeye reload."})
     private DevModeSettings devMode = new DevModeSettings();
 
+    /** Keep the running registration, bus and ownership rules together until the next start. */
+    public void retainTopology(@NotNull HawkeyeConfig active) {
+        server = active.server();
+        network = active.network();
+    }
+
     /**
      * Problems that make this configuration unusable, an unset environment variable among them.
      *
@@ -80,6 +86,11 @@ public final class HawkeyeConfig {
         problems.addAll(rollback.problems());
         problems.addAll(purge.problems());
         problems.addAll(network.problems(environment));
+        for (ZoneSettings zone : network.zones()) {
+            if (zone.server().equals(server.name()) && !zone.scope().equals(server.effectiveWorldScope())) {
+                problems.add("network.zones assigns this server outside its world scope");
+            }
+        }
         problems.addAll(archive.problems());
         problems.addAll(errorReports.problems(environment));
         return problems;

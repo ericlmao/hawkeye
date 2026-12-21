@@ -58,7 +58,13 @@ public class GiveCommandTest {
     @BeforeEach
     public void setUp() {
         server = MockBukkit.mock();
-        plugin = TestPlugins.load();
+        // The remote item below was recorded by creative before a different server took over its block.
+        plugin = LookupFixtures.loadWith(server, """
+                network:
+                  zones:
+                    - {scope: creative, server: creative, world: world, max-x: -1}
+                    - {scope: creative, server: east, world: world, min-x: 0}
+                """);
         // Only the events the test records: no join events for the players added below.
         TestPlugins.writeConfig(plugin, "logging:\n  sessions: false\n  join-snapshots: false\n");
         TestPlugins.reload();

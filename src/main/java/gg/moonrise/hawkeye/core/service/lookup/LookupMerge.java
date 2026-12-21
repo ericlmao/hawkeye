@@ -19,7 +19,7 @@ public final class LookupMerge {
     }
 
     /**
-     * Merges per-shard pages. Each shard was asked for {@code pageSize + 1} rows, so the newest
+     * Merges per-shard pages. Each part was asked for at least {@code pageSize + 1} rows, so the newest
      * {@code pageSize + 1} of the union are exactly the global ones and the extra row tells whether
      * another page follows.
      *
@@ -38,7 +38,7 @@ public final class LookupMerge {
                 merged.addAll(read.value());
             }
         }
-        merged.sort(Comparator.comparingLong(StoredEvent::id).reversed());
+        merged.sort(Comparator.comparingLong(StoredEvent::id).reversed().thenComparing(StoredEvent::server));
         boolean hasMore = merged.size() > pageSize;
         return new LookupOutcome.Page(merged.subList(0, Math.min(merged.size(), pageSize)), hasMore, warnings);
     }

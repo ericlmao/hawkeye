@@ -16,6 +16,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.jetbrains.annotations.NotNull;
 
@@ -78,6 +79,25 @@ public final class Dictionaries {
             }
         }
         return found;
+    }
+
+    /** The immutable identity of a node already resolved by an event read. Never loads on a miss. */
+    public @NotNull Optional<ServerNode> cachedServer(int node) {
+        return Optional.ofNullable(servers.get(node));
+    }
+
+    /** A default (server-named) scope with no other registered writer. */
+    public boolean singleOwner(@NotNull String scope) {
+        boolean owner = false;
+        for (ServerNode node : servers.values()) {
+            if (!node.imported() && node.scope().equals(scope)) {
+                if (!node.name().equals(scope)) {
+                    return false;
+                }
+                owner = true;
+            }
+        }
+        return owner;
     }
 
     /**

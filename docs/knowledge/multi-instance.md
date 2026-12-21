@@ -1,0 +1,26 @@
+# Multi-instance facts
+
+- [Sunny CoreProtect](https://github.com/Sunny-SMP/CoreProtect/blob/4ca1a43a995272ce5efe808aa867273eed0b8af3/SUNNY.md)
+  uses a player click with X and Z plus 0.5, including negative coordinates, and unchanged Y
+  (`ChatUtils.getCoordinateComponent`). Its shared ClickHouse event views expose world and coordinates.
+  The writer identity is not an authoritative destination. Keep Hawkeye's recorder for IDs, item recovery
+  and resume. Resolve the current owner for presentation and routing. See [deployment](../multi-instance.md).
+- Event IDs are unique within a shard. Two fresh shards using the same second, node and rank generate
+  identical IDs. Command pages use the recorder as a tie-breaker. The public numeric API cursor cannot
+  separate ties. Use one scope in one shard for a partitioned world.
+- A simultaneous cold start reproduced PostgreSQL catalog unique-key errors despite
+  `CREATE TABLE IF NOT EXISTS`, and InnoDB deadlocks on a multi-row type insert. The opt-in
+  `ServerDatabaseIntegrationTest` races 15 independent pools with 9 writers in a shared scope and
+  6 independent scopes. MariaDB 11.4.5 and PostgreSQL 18.6 both stored 15 distinct rows at the same
+  block and time, 9 visible in the shared scope. Use the engine variables in [architecture](architecture.md).
+- InnoDB's repeatable-read snapshot survives a locking read on the parent segment. A plain read of
+  `segment_flag` can then return pre-lock flags. Both queries in `SegmentRepository.flagsForUpdate`
+  must be locking reads. The MariaDB regression uses two pooled connections and one segment.
+  Deadlock retries for flag updates cover the SQL transaction only. Never retry block changes or item
+  adjustments with it.
+- Real-server check on Paper 1.21.1 build 133, Java 21, two processes, one MariaDB database, polling and
+  two Mineflayer clients. One SQLite CoreProtect fixture imported 2 breaks on zone1 and resumed on zone2
+  with 0 new rows. Zone1 received a zone2 result with `/tppos 60000.5 64 -39999.5 world`, and a command
+  logged on zone2 appeared on zone1 with `/tppos 10.5 67 10.5 world`. An echo alias verified player
+  execution without local movement. The network rollback applied one block on each backend. Actual
+  transfer and landing depend on the operator's router.

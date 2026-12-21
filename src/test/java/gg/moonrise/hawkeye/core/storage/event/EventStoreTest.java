@@ -6,9 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.sql.Tables;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
@@ -38,6 +40,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -272,6 +275,29 @@ public class EventStoreTest {
                     return null;
                 }), "an empty batch runs only the work alongside");
         assertEquals(1, leases("empty"));
+
+        // A deadlock can abort a flag write after the blocks have already changed. Retry only the SQL.
+        SegmentRepository contested = new SegmentRepository() {
+            private boolean first = true;
+
+            @Override
+            public void writeFlags(@NotNull Connection connection, @NotNull Sql sql, long segment,
+                    int @NotNull [] ordinals) throws SQLException {
+                super.writeFlags(connection, sql, segment, ordinals);
+                if (first) {
+                    first = false;
+                    throw new SQLException("deadlock", "40001");
+                }
+            }
+        };
+        EventStore other = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), Archives.create(contested, 2));
+        LookupQuery query = LookupQuery.at(new Area.Everywhere());
+        write(survival, "survival", List.of(event(T0 + 1_000, "world", 1, 64, 1, STEVE, Action.BLOCK_BREAK,
+                STONE, AIR, 0, null)));
+        List<Long> ids = find(query).stream().map(StoredEvent::id).toList();
+        assertEquals(2, other.setRolledBack(harness.shard(), ids, true));
+        assertEquals(2, find(query.withRollbackState(RollbackState.ROLLED_BACK)).size());
     }
 
     private static void insertLease(Connection connection, Tables tables, String name) throws SQLException {
