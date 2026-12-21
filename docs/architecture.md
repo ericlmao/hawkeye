@@ -107,7 +107,11 @@ All tables carry the configured prefix (default `hawkeye_`).
   `subject` is the material and `amount` the count; for kills it is the entity type. Container
   actions 10 and 11 (a container block or an entity carrying one) are reversible; 12 and 13 (an ender
   chest, a plugin's inventory, another player's inventory: recorded where the player stood) are
-  history only, so a rollback never changes the world for them.
+  history only, so a rollback never changes the world for them. Actions 10 and 11 recorded since
+  `ct:` keep the container block's type in `secondary` (`capture.container.ContainerTypes`: the block at
+  the transaction's location when it has a block entity, asked once per material); `ct:` filters on it.
+  Older builds never read `secondary` for these actions, so no schema or format changed. Earlier history,
+  imported history and entity containers have none.
 - **`flags`.** Bit 0: rolled back. Archived events keep it in `segment_flag` instead. An event can be
   written already rolled back (`PendingEvent.rolledBack`: imported history whose source had undone it).
 - **`data`.** An optional payload, tagged by its first byte (`util.codec.PayloadCodec`): text (chat,
@@ -216,11 +220,13 @@ rewrite of one writes format 3.
   id cannot beat the worst one kept, so a page of 10 never builds a whole segment's matches. A segment
   whose ids all pass the id rules (id range inside the filter's, beyond the cursor, its one node listed)
   skips the per-row id check, and a count of such a segment counts column matches without computing
-  ids. An item search (`name:`, `lore:`) is the one rule that needs payloads: units without a payload
-  frame are not selected, the column step keeps only rows with a payload (the data-length column), and
+  ids. An item or text search (`name:`, `lore:`, `ench:`, `data:`, `custom:`, `text:`) is the one rule that
+  needs payloads (`EventFilter.payloadRule`, `core.repository.event.PayloadRule`): units without a payload
+  frame are not selected, the column step keeps only rows with a payload (the data-length column; not for
+  `custom:no`, which also matches a plain stack stored without one), and
   the rows left after the id rules (for a page, those that can still make it) have their payloads
   decompressed and their item NBT walked in place, without copying the payload or building a tag tree
-  (`EventFilter.itemRule`, `util.serialize.ItemTexts`, `JsonText` for the JSON form of components before
+  (`util.serialize.ItemTexts`, in detail with enchantments and custom data when the search needs them; `JsonText` for the JSON form of components before
   Minecraft 1.21.5); a read remembers the plain text of each string component and the answer for each
   repeated payload, so a stack moved again and again is read once. The hot table keeps
   `data IS NOT NULL` in SQL and applies the search to the rows in Java, a thousand rows a statement (a
@@ -759,7 +765,10 @@ opens it before the Spring context (so a context that fails to start is a crash 
   per scope and shard, preferring the issuer then the most recent heartbeat. Import and dev nodes cannot
   claim jobs. Query version 3 carries a sorted representation of the scope's ownership map. A target
   with a different map refuses it, as do older builds. A zoned server also refuses a pending unguarded
-  job. Scopes without zones retain versions 1 and 2. The target claims the row
+  job. Scopes without zones retain versions 1 and 2. A query with `ench:`, `data:`, `custom:`, `text:` or
+  `ct:` is version 4, zoned (with the map) or not, so a build before those filters refuses it instead of
+  rolling back more. Action exclusions, coordinates, chunk radii and selections arrive as an action set and
+  a box and need no version. The target claims the row
   atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result (on the
   `Hawkeye-Maintenance` thread, never on the region thread that finished applying it); the issuer
   reports progress and the result to the sender.

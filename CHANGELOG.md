@@ -8,6 +8,31 @@ second release in a quarter).
 
 ### Added
 
+- Search chat and commands with `text:` (aliases `content:`, `message:`, `msg:`): a case-insensitive "contains",
+  quoted phrases, several values for any of them, or `text:/regex/` (case-insensitive, at most 256 characters; a
+  pattern that would take too long on a line stops the read with a message). It reads only `chat` and `command`
+  actions; `logging.redacted-commands` stay without arguments.
+- Item filters next to `name:` and `lore:`, all held by the same item (also inside shulker boxes, bundles and
+  inventory snapshots): `ench:` (`ench:sharpness`, `=5`, `>=4`, `<=2`, an enchanted book's stored enchantments
+  included), `data:` (a key or value inside `minecraft:custom_data`) and `custom:yes`/`custom:no` (a name, lore,
+  enchantment or custom data, or none of them).
+- `ct:` (`container:`) narrows container transactions to the container block they happened at:
+  `i:diamond a:-container ct:chest` finds diamonds taken out of chests. New container transactions store the
+  block's type in the existing `secondary` column; earlier, imported and entity-container history has none.
+- Areas: `at:x,y,z` (one block), `r:10@x,y,z` (a radius around coordinates), `box:x1,y1,z1,x2,y2,z2`,
+  `cr:N` (whole chunks, full height) and `#worldedit`/`#we` (a cuboid WorldEdit or FastAsyncWorldEdit selection,
+  optional). Coordinates use the sender's world or the one world of `w:`; the console needs `w:`. All keep to
+  `lookup.max-radius`.
+- `a:!<action>` leaves actions out (`a:!chat,!command`), and `#oldest` (`#asc`) lists a lookup oldest first with
+  the same stable paging, across shards too.
+- The lookup dialog's filter form has an "Other parameters" field (`lookup-dialog.more`) so these parameters,
+  `#oldest` and `#worldedit` survive a resubmit.
+- New `messages.yml` keys `query.invalid-pattern`, `invalid-enchantment`, `invalid-custom`, `invalid-coordinates`,
+  `invalid-chunk-radius`, `conflicting-parameters`, `coordinates-need-world`, `worldedit-missing`, `no-selection`,
+  `selection-not-cuboid` and `no-actions-left`.
+- Network jobs with the new item, text or container filters use query version 4, so a server built before them
+  refuses the job instead of rolling back more. Purges refuse every new parameter.
+
 - Route coordinate clicks through a player's cross-server command with `lookup.teleport-command`. Supports
   `{world}`, `{x}`, `{y}`, `{z}` and `{server}`. Blank keeps the existing click templates.
 - Optional `network.zones` assigns world rectangles to servers. Lookups use the owner for CoreProtect history
