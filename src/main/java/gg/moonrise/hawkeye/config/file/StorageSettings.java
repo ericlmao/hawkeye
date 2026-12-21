@@ -53,6 +53,9 @@ public final class StorageSettings {
 
     private static final Pattern PORT = Pattern.compile("[0-9]{1,5}");
 
+    /** An IPv6 address written without brackets, with an optional zone ({@code fe80::1%eth0}). */
+    private static final Pattern BARE_IPV6 = Pattern.compile("[0-9A-Fa-f:.]+(%[A-Za-z0-9_.-]+)?");
+
     private static final int MAX_PORT = 65_535;
 
     @Comment("SQLITE, MYSQL, MARIADB or POSTGRESQL.")
@@ -63,12 +66,14 @@ public final class StorageSettings {
 
     @Comment({"The server's host name or address, with its port if it has one (db.example.com:3306, [::1]:5432).",
             "${NAME} is replaced by the variable NAME as in the user below. The default reads HAWKEYE_DB_HOST,",
-            "which MYSQL, MARIADB and POSTGRESQL then need set; write a host here to do without it."})
+            "which MYSQL, MARIADB and POSTGRESQL then need set; write a host here to do without it. Give each",
+            "shard its own (e.g. ${HAWKEYE_SHARD_EU_HOST}): a shard without one reads HAWKEYE_DB_HOST too."})
     @Getter(AccessLevel.NONE)
     private String host = "${" + HOST_VARIABLE + "}";
 
     @Comment({"0 uses the port in host, else the engine's default (3306 or 5432). ${NAME} works here too",
-            "(port: '${HAWKEYE_DB_PORT}'). A port in host and a different one here is an error."})
+            "(port: '${HAWKEYE_DB_PORT}'); an empty value is 0. A port in host and a different one here is an",
+            "error."})
     @Getter(AccessLevel.NONE)
     @SerializeWith(serializer = PortValueSerializer.class)
     private String port = "0";
@@ -224,7 +229,8 @@ public final class StorageSettings {
 
     /**
      * Resolves {@code host} and {@code port} and splits a port off the host: {@code name:port},
-     * {@code [IPv6]:port}; an address with more than one colon and no brackets is an IPv6 address alone.
+     * {@code [IPv6]:port}; an address with more than one colon and no brackets must be an IPv6 address alone.
+     * An empty port (a variable set to nothing) is 0.
      *
      * @param path the section path for messages, empty for none
      */
@@ -240,18 +246,20 @@ public final class StorageSettings {
         String name = EnvReferences.require(text(host), environment, hostKey).value().strip();
         String portText = EnvReferences.require(text(port), environment, portKey).value().strip();
         String hostPort = null;
+        String malformed = hostKey + " must be <host>, <host>:<port> or [<IPv6 address>]:<port>";
         if (name.startsWith("[")) {
             int close = name.indexOf(']');
             String rest = close < 0 ? "" : name.substring(close + 1);
             if (close < 0 || !(rest.isEmpty() || rest.startsWith(":"))) {
-                return new AddressResult.Invalid(List.of(hostKey
-                        + " must be <host>, <host>:<port> or [<IPv6 address>]:<port>"));
+                return new AddressResult.Invalid(List.of(malformed));
             }
             hostPort = rest.isEmpty() ? null : rest.substring(1);
             name = name.substring(1, close);
         } else if (name.indexOf(':') >= 0 && name.indexOf(':') == name.lastIndexOf(':')) {
             hostPort = name.substring(name.indexOf(':') + 1);
             name = name.substring(0, name.indexOf(':'));
+        } else if (name.indexOf(':') >= 0 && !BARE_IPV6.matcher(name).matches()) {
+            return new AddressResult.Invalid(List.of(malformed));
         }
         if (name.isBlank()) {
             problems.add(hostKey + " must be set for " + type);
@@ -263,7 +271,7 @@ public final class StorageSettings {
                 problems.add(hostKey + ": the port after the ':' must be a number from 1 to " + MAX_PORT);
             }
         }
-        int configured = portNumber(portText);
+        int configured = portText.isEmpty() ? 0 : portNumber(portText);
         if (configured < 0) {
             problems.add(portKey + " must be a number from 0 to " + MAX_PORT + " (0 for the default)");
         } else if (fromHost > 0 && configured > 0 && fromHost != configured) {

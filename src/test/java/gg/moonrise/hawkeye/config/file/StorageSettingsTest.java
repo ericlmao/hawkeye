@@ -24,7 +24,8 @@ public class StorageSettingsTest {
             StorageSettings.PASSWORD_VARIABLE, "s3cr3t",
             "SSL_KEY_PASSWORD", "k3y",
             StorageSettings.HOST_VARIABLE, "db.myserver.com:3306",
-            StorageSettings.PORT_VARIABLE, "3307").get(name));
+            StorageSettings.PORT_VARIABLE, "3307",
+            "EMPTY_PORT", "").get(name));
 
     @Test
     public void aServerEngineWithTheDefaultsAndNoVariableNamesBoth() {
@@ -65,7 +66,7 @@ public class StorageSettingsTest {
     @CsvSource(delimiter = '|', value = {
         "${HAWKEYE_DB_HOST}  | 0                  | db.myserver.com:3306",
         "db                  | ${HAWKEYE_DB_PORT} | db:3307",
-        "db                  | 0                  | db:5432",
+        "db                  | ${EMPTY_PORT}      | db:5432",
         "db:3306             | 3306               | db:3306",
         "::1                 | 0                  | [::1]:5432",
         "[::1]:6000          | 0                  | [::1]:6000",
@@ -74,6 +75,7 @@ public class StorageSettingsTest {
         "db:0                | 0                  | storage.host: the port after the ':' must be a number from 1 to 65535",
         "db                  | 70000              | storage.port must be a number from 0 to 65535 (0 for the default)",
         "[::1]x              | 0                  | storage.host must be <host>, <host>:<port> or [<IPv6 address>]:<port>",
+        "db.example.com:3306: | 0                 | storage.host must be <host>, <host>:<port> or [<IPv6 address>]:<port>",
         ":3306               | 0                  | storage.host must be set for POSTGRESQL",
         "${MISSING_HOST}     | 0                  | storage.host: the environment variable MISSING_HOST is not set",
     })

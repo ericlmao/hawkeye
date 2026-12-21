@@ -237,8 +237,9 @@ comment for each option. Options added in a newer version are filled in for you,
 mistake keeps the previous configuration instead of breaking the plugin. `/he reload` applies logging,
 lookup, rollback, purge, archive and error report settings and every message.
 
-The database host and credentials come from environment variables by default (`${HAWKEYE_DB_HOST}`, which may
-carry the port as in `db.myserver.com:3306`, `${HAWKEYE_DB_USERNAME}` and `${HAWKEYE_DB_PASSWORD}`), and the Redis URI and connection parameters can use `${NAME}` too, so no
+The database host and credentials come from environment variables by default (`${HAWKEYE_DB_HOST}`,
+`${HAWKEYE_DB_USERNAME}` and `${HAWKEYE_DB_PASSWORD}`; the host may carry the port, as in
+`db.myserver.com:3306`), and the Redis URI and connection parameters can use `${NAME}` too, so no
 password has to sit in a config file. Hawkeye never logs them.
 
 ```yaml

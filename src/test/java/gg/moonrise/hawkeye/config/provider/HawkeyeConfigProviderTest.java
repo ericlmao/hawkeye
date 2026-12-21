@@ -215,18 +215,24 @@ public class HawkeyeConfigProviderTest {
     }
 
     @Test
-    public void anUnsetVariableFailsTheReloadByName() {
-        write(HawkeyeConfigProvider.CONFIG_FILE, "storage:\n  type: POSTGRESQL\n  host: db\n");
+    public void anUnsetVariableFailsTheReloadByName() throws IOException {
+        write(HawkeyeConfigProvider.CONFIG_FILE, "storage:\n  type: POSTGRESQL\n  host: db\n"
+                + "  port: '${HAWKEYE_DB_PORT}'\n");
         ReloadResult.Failed failed = assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
         assertTrue(failed.reason().contains("storage.username: the environment variable HAWKEYE_DB_USERNAME is not set"),
                 failed.reason());
         assertTrue(failed.reason().contains("storage.password: the environment variable HAWKEYE_DB_PASSWORD is not set"),
                 failed.reason());
+        assertTrue(failed.reason().contains("storage.port: the environment variable HAWKEYE_DB_PORT is not set"),
+                failed.reason());
 
         Environment set = name -> Optional.ofNullable(Map.of(StorageSettings.USERNAME_VARIABLE, "alex",
-                StorageSettings.PASSWORD_VARIABLE, "s3cr3t").get(name));
+                StorageSettings.PASSWORD_VARIABLE, "s3cr3t", StorageSettings.PORT_VARIABLE, "6432").get(name));
         HawkeyeConfigProvider configured = new HawkeyeConfigProvider(plugin, set);
         assertInstanceOf(ReloadResult.Reloaded.class, configured.reloadConfig());
+        assertEquals("db:6432", configured.get().storage().address(set).authority());
+        String written = Files.readString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE));
+        assertTrue(written.contains("port: '${HAWKEYE_DB_PORT}'"), "the reference is written back: " + written);
         StorageLogin login = configured.get().storage().login(set);
         assertEquals("alex", login.username());
         assertEquals("s3cr3t", login.password());
