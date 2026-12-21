@@ -30,7 +30,7 @@ import org.jetbrains.annotations.Nullable;
  * one box per entry and an empty one to add; text keys to lists (the subcommand aliases) one box per key holding its
  * entries separated by commas, and an empty one for each subcommand that has none yet; text and any other number a
  * text field; anything else one line of YAML. A secret (the webhook URL) shows
- * {@link SettingsMessages#getHiddenValue()} unless it is empty or an environment variable reference.
+ * {@code settings.hidden-value} unless it is empty or an environment variable reference.
  *
  * @param messages    the editor's messages
  * @param subcommands the subcommands of {@code /hawkeye}, which the subcommand aliases are keyed by

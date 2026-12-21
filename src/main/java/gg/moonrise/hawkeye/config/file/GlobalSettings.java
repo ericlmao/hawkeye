@@ -22,7 +22,7 @@ import org.jetbrains.annotations.NotNull;
 @Configuration
 public final class GlobalSettings {
 
-    /** The longest {@link #pollSeconds()} an operator may configure. */
+    /** The longest {@code poll-seconds} an operator may configure. */
     public static final int MAX_POLL_SECONDS = 3_600;
 
     @Comment({"Read logging, lookup, rollback, purge, archive, error-reports, experimental, dev-mode and all of",

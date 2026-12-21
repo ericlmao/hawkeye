@@ -16,9 +16,8 @@ second release in a quarter).
   `/hawkeye reload` would (command aliases after a restart), and starts from the last values read
   (`plugins/Hawkeye/global-settings-cache.yml`). The new `/hawkeye settings` (permission `hawkeye.settings`,
   operators by default) edits them in a dialog (Paper 1.21.7 or newer): checkboxes, sliders for the numbers
-  with a fixed range, one box per list entry and per subcommand
-  (also one with no aliases yet). It refuses a value the file would
-  refuse. New `messages.yml` section `settings` and `general.help` line.
+  with a fixed range, one box per list entry and per subcommand (also one with no aliases yet). It
+  refuses a value the file would refuse. New `messages.yml` section `settings` and `general.help` line.
 - Breaking for networks: schema version 10 adds the `setting` table, even with global settings off. Every server
   sharing a database must run this build or a newer one; an older build refuses the database when it starts (it
   logs an error and writes nothing). Update all servers of a database together.
