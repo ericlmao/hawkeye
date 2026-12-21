@@ -24,15 +24,39 @@ public class LookupMergeTest {
                 new ShardResult.Read<>("home", List.of(event(1, 1), event(4, 1), event(7, 1))),
                 new ShardResult.Read<>("east", List.of(event(2, 2), event(3, 2), event(8, 2))));
 
-        LookupOutcome.Page page = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(results, 4));
+        LookupOutcome.Page page = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(results, 4, true));
 
         assertEquals(List.of(1L, 2L, 3L, 4L), page.events().stream().map(LookupMergeTest::age).toList());
         assertTrue(page.hasMore());
         assertEquals(page.events().getLast().id(), page.nextCursor());
         assertTrue(page.warnings().isEmpty());
 
+        LookupOutcome.Page oldest = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(List.of(
+                new ShardResult.Read<>("home", List.of(event(7, 1), event(4, 1), event(1, 1))),
+                new ShardResult.Read<>("east", List.of(event(8, 2), event(3, 2), event(2, 2)))), 4, false));
+        assertEquals(List.of(8L, 7L, 4L, 3L), oldest.events().stream().map(LookupMergeTest::age).toList(),
+                "oldest first interleaves the shards the other way");
+        assertEquals(oldest.events().getLast().id(), oldest.nextCursor());
+
+        // Imported history keeps its recorder's ids, so two shards may hold the same id: the recorder breaks the tie,
+        // the other way round oldest first, and a cursor after one of them still reaches the other.
+        StoredEvent alpha = recorded(event(5, 1), "alpha");
+        StoredEvent beta = recorded(event(5, 1), "beta");
+        List<ShardResult<List<StoredEvent>>> tied = List.of(new ShardResult.Read<>("home", List.of(beta)),
+                new ShardResult.Read<>("east", List.of(alpha)));
+        assertEquals(List.of(alpha, beta), assertInstanceOf(LookupOutcome.Page.class,
+                LookupMerge.page(tied, 2, true)).events());
+        assertEquals(List.of(beta, alpha), assertInstanceOf(LookupOutcome.Page.class,
+                LookupMerge.page(tied, 2, false)).events());
+        assertEquals(List.of(false, true), List.of(LookupCursor.after(alpha).includes(alpha, true),
+                LookupCursor.after(alpha).includes(beta, true)));
+        assertEquals(List.of(true, false), List.of(LookupCursor.after(beta).includes(alpha, false),
+                LookupCursor.after(beta).includes(beta, false)));
+        assertFalse(new LookupCursor(alpha.id()).includes(beta, false), "a bare id excludes all its ties");
+        assertTrue(new LookupCursor(alpha.id() - 1).includes(beta, false));
+
         LookupOutcome.Page exact = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(List.of(
-                new ShardResult.Read<>("home", List.of(event(4, 1), event(5, 1)))), 2));
+                new ShardResult.Read<>("home", List.of(event(4, 1), event(5, 1)))), 2, true));
         assertEquals(2, exact.events().size());
         assertFalse(exact.hasMore(), "the extra row decides whether more follow");
     }
@@ -43,7 +67,7 @@ public class LookupMergeTest {
                 new ShardResult.Read<>("home", List.of(event(5, 1))),
                 new ShardResult.Unreadable<>("east", "connection refused"));
 
-        LookupOutcome.Page page = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(results, 8));
+        LookupOutcome.Page page = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(results, 8, true));
 
         assertEquals(1, page.events().size());
         assertEquals(List.of(new LookupWarning("east", "connection refused")), page.warnings());
@@ -52,14 +76,14 @@ public class LookupMergeTest {
     @Test
     public void everyShardFailingFailsTheLookup() {
         LookupOutcome.Failed single = assertInstanceOf(LookupOutcome.Failed.class, LookupMerge.page(List.of(
-                new ShardResult.Unreadable<>("home", "disk full")), 8));
+                new ShardResult.Unreadable<>("home", "disk full")), 8, true));
         assertEquals("disk full", single.reason());
 
         LookupOutcome.Failed several = assertInstanceOf(LookupOutcome.Failed.class, LookupMerge.count(List.of(
                 new ShardResult.Unreadable<>("home", "a"), new ShardResult.Unreadable<>("east", "b"))));
         assertEquals("home: a; east: b", several.reason());
 
-        LookupOutcome.Page none = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(List.of(), 8));
+        LookupOutcome.Page none = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(List.of(), 8, true));
         assertTrue(none.events().isEmpty(), "no targets is an empty result, not a failure");
         assertEquals(0, none.nextCursor());
         assertEquals(new LookupOutcome.Count(0, true, List.of()), LookupMerge.count(List.of()));
@@ -87,6 +111,11 @@ public class LookupMergeTest {
         return new StoredEvent(EventIds.compose(NOW - age * 1000, node, 0), "server", "world",
                 BlockPositions.pack(0, 64, 0), Actor.source("tnt"), Action.BLOCK_BREAK, "minecraft:stone",
                 "minecraft:air", 0, false, null);
+    }
+
+    private static StoredEvent recorded(StoredEvent event, String server) {
+        return new StoredEvent(event.id(), server, event.world(), event.position(), event.actor(), event.action(),
+                event.subject(), event.secondary(), event.amount(), event.rolledBack(), event.data());
     }
 
     private static long age(StoredEvent event) {

@@ -56,14 +56,16 @@ public final class TextIndex {
     private final @NotNull SegmentCache cache;
 
     /**
-     * Whether the text index narrows a filter: it has an item search whose every needle is at least
-     * {@link SearchText#GRAM} characters long (a shorter one has no trigram, so it could be anywhere).
+     * Whether the text index narrows a filter: it has an item search with name or lore needles, every one at least
+     * {@link SearchText#GRAM} characters long (a shorter one has no trigram, so it could be anywhere). The other
+     * parts of an item search (enchantments, custom data) must hold on the same item, so the needles still narrow
+     * it; a chat and command text search is not indexed.
      *
      * @param filter the filter
      * @return {@code true} when {@link #plan} applies
      */
     public boolean applies(@NotNull EventFilter filter) {
-        if (!filter.filtersItems()) {
+        if (!filter.items().hasTexts() || !filter.text().isEmpty()) {
             return false;
         }
         return filter.items().names().stream().allMatch(TextIndex::long3)

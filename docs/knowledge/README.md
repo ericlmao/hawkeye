@@ -8,7 +8,7 @@ update them in the same change when you learn something durable or an entry stop
 
 | Page | Read when |
 |---|---|
-| [architecture.md](architecture.md) | Core Hawkeye facts, capture cost on server thread, concurrency, item searches, read/write paths |
+| [architecture.md](architecture.md) | Core Hawkeye facts, capture cost on server thread, concurrency, item, text and container searches, read/write paths |
 | [storage-and-archive.md](storage-and-archive.md) | SQLite transactions, Archive format 3, SQLite space and WAL behavior |
 | [multi-instance.md](multi-instance.md) | Shared startup, event identity, ownership, routing and multi-instance checks |
 | [coreprotect-import.md](coreprotect-import.md) | CoreProtect import mapping and migration quirks |

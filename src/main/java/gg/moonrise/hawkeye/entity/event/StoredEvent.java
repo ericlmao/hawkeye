@@ -21,7 +21,8 @@ import org.jetbrains.annotations.Nullable;
  * @param actor      who or what caused it
  * @param action     what happened
  * @param subject    the namespaced subject value, or empty
- * @param secondary  the other block state of a block change, or {@code null}
+ * @param secondary  the other block state of a block change, the container block type of a container
+ *                   transaction, or {@code null}
  * @param amount     the item count, or 0
  * @param rolledBack whether a rollback has undone it
  * @param data       the encoded payload, or {@code null}

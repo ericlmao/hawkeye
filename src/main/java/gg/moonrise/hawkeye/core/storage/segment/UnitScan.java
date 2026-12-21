@@ -1,7 +1,7 @@
 package gg.moonrise.hawkeye.core.storage.segment;
 
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
-import gg.moonrise.hawkeye.core.repository.event.ItemRule;
+import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.util.codec.binary.ByteReader;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import gg.moonrise.hawkeye.util.codec.binary.Compression;
@@ -453,6 +453,16 @@ public final class UnitScan {
         return subjects;
     }
 
+    /**
+     * Per row: the secondary column (0, or type palette index + 1).
+     *
+     * @return the values (the array itself: do not modify)
+     */
+    public int @NotNull [] secondaries() {
+        decodeSecondariesAndAmounts();
+        return secondaries;
+    }
+
     private void decodeSecondariesAndAmounts() {
         if (secondaries == null) {
             secondaries = values(3, Integer.MAX_VALUE, "secondary");
@@ -511,14 +521,20 @@ public final class UnitScan {
     }
 
     /**
-     * Per tuple one of its values ({@link #hasTupleTable} units only): 0 actor palette index, 1 action, 2 subject.
+     * Per tuple one of its values ({@link #hasTupleTable} units only): 0 actor palette index, 1 action, 2 subject,
+     * 3 secondary.
      *
      * @param value which value
      * @return the values (a new array)
      */
     int @NotNull [] tupleValues(int value) {
         int bound = value == 0 ? header.actorIds().length : Integer.MAX_VALUE;
-        return tableColumn(actorColumn + value, bound, value == 0 ? "actor" : value == 1 ? "action" : "subject");
+        return tableColumn(actorColumn + value, bound, switch (value) {
+            case 0 -> "actor";
+            case 1 -> "action";
+            case 2 -> "subject";
+            default -> "secondary";
+        });
     }
 
     /**
@@ -636,7 +652,7 @@ public final class UnitScan {
      * @return the rule's answer; a row without a payload is tested as {@code null}
      * @throws CodecException when the frame is corrupt
      */
-    public boolean dataPasses(int row, @NotNull ItemRule items) {
+    public boolean dataPasses(int row, @NotNull PayloadRule items) {
         if (dataStarts == null) {
             readDataStarts();
         }

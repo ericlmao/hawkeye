@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.service.capture;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.file.LogCategory;
 import gg.moonrise.hawkeye.config.file.LoggingSettings;
+import gg.moonrise.hawkeye.core.service.capture.container.ContainerTypes;
 import gg.moonrise.hawkeye.core.service.capture.container.InventoryDiff;
 import gg.moonrise.hawkeye.core.service.capture.container.PlayerContents;
 import gg.moonrise.hawkeye.core.queue.event.EventQueue;
@@ -54,6 +55,7 @@ public final class EventRecorder {
     private final @NotNull EntityBytes entityBytes;
     private final @NotNull ItemTypes itemTypes;
     private final @NotNull ItemEncoder itemEncoder;
+    private final @NotNull ContainerTypes containerTypes;
     private final LongAdder skipped = new LongAdder();
 
     /**
@@ -480,10 +482,13 @@ public final class EventRecorder {
             @NotNull String subject, int amount, @Nullable DeferredPayload payload) {
         String world = location.getWorld().getName();
         long position = BlockPositions.pack(location.getBlockX(), location.getBlockY(), location.getBlockZ());
+        // A container transaction keeps its container block's type in the secondary column (ct:).
+        String container = action == Action.CONTAINER_DEPOSIT || action == Action.CONTAINER_WITHDRAW
+                ? containerTypes.at(location).orElse(null) : null;
         queue.offer(payload == null
-                ? new PendingEvent(clock.next(), world, position, actor, action, subject, null, amount, null)
-                : new DeferredEvent(clock.next(), world, position, actor, action, subject, null, amount, payload,
-                        itemEncoder));
+                ? new PendingEvent(clock.next(), world, position, actor, action, subject, container, amount, null)
+                : new DeferredEvent(clock.next(), world, position, actor, action, subject, container, amount,
+                        payload, itemEncoder));
     }
 
     /**

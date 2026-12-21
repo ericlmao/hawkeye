@@ -3,6 +3,8 @@ package gg.moonrise.hawkeye.core.service.query.syntax;
 import gg.moonrise.hawkeye.core.service.query.QueryBuilder;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
+import gg.moonrise.hawkeye.entity.query.TextSearch;
+import java.util.Optional;
 import java.util.Set;
 import org.jetbrains.annotations.NotNull;
 
@@ -15,12 +17,17 @@ import org.jetbrains.annotations.NotNull;
  * @param time           {@code t:}
  * @param radius         {@code r:}
  * @param worlds         {@code w:} world names as written, without a leading {@code #}; empty for no filter
- * @param actions        {@code a:}
+ * @param actions        {@code a:} actions to keep
  * @param includedTypes  {@code i:} namespaced keys
  * @param excludedTypes  {@code e:} entries that are types, namespaced keys
  * @param servers        {@code s:}
- * @param flags          {@code #preview}, {@code #count}
- * @param items          {@code name:} and {@code lore:}
+ * @param flags          {@code #preview}, {@code #count}, {@code #oldest}, {@code #worldedit}
+ * @param items          {@code name:}, {@code lore:}, {@code ench:}, {@code data:} and {@code custom:}
+ * @param excludedActions {@code a:!...} actions to drop
+ * @param text           {@code text:}
+ * @param containers     {@code ct:} namespaced container block types
+ * @param anchor         {@code at:} (or the point of {@code r:N@x,y,z}): one block, or the centre of {@code r:} or
+ *                       {@code cr:}
  */
 public record QueryParameters(
         @NotNull Set<String> actors,
@@ -33,12 +40,39 @@ public record QueryParameters(
         @NotNull Set<String> excludedTypes,
         @NotNull ServerSpec servers,
         @NotNull Set<QueryFlag> flags,
-        @NotNull ItemSearch items) {
+        @NotNull ItemSearch items,
+        @NotNull Set<Action> excludedActions,
+        @NotNull TextSearch text,
+        @NotNull Set<String> containers,
+        @NotNull Optional<Coordinates> anchor) {
 
     /** No parameters at all. */
     public static final QueryParameters NONE = new QueryParameters(Set.of(), Set.of(), new TimeSpec.Any(),
             new RadiusSpec.Unspecified(), Set.of(), Set.of(), Set.of(), Set.of(), new ServerSpec.Local(), Set.of(),
             ItemSearch.NONE);
+
+    /**
+     * Parameters without the filters added after item names and lore.
+     *
+     * @param actors         players and sources
+     * @param excludedActors excluded players and sources
+     * @param time           the time
+     * @param radius         the radius
+     * @param worlds         the worlds
+     * @param actions        the actions
+     * @param includedTypes  included types
+     * @param excludedTypes  excluded types
+     * @param servers        the servers
+     * @param flags          the flags
+     * @param items          the item search
+     */
+    public QueryParameters(@NotNull Set<String> actors, @NotNull Set<String> excludedActors, @NotNull TimeSpec time,
+            @NotNull RadiusSpec radius, @NotNull Set<String> worlds, @NotNull Set<Action> actions,
+            @NotNull Set<String> includedTypes, @NotNull Set<String> excludedTypes, @NotNull ServerSpec servers,
+            @NotNull Set<QueryFlag> flags, @NotNull ItemSearch items) {
+        this(actors, excludedActors, time, radius, worlds, actions, includedTypes, excludedTypes, servers, flags,
+                items, Set.of(), TextSearch.NONE, Set.of(), Optional.empty());
+    }
 
     /**
      * Copies the sets.
@@ -54,6 +88,10 @@ public record QueryParameters(
      * @param servers        the servers
      * @param flags          the flags
      * @param items          the item search
+     * @param excludedActions the excluded actions
+     * @param text           the text search
+     * @param containers     the container types
+     * @param anchor         the {@code at:} point
      */
     public QueryParameters {
         actors = Set.copyOf(actors);
@@ -63,6 +101,20 @@ public record QueryParameters(
         includedTypes = Set.copyOf(includedTypes);
         excludedTypes = Set.copyOf(excludedTypes);
         flags = Set.copyOf(flags);
+        excludedActions = Set.copyOf(excludedActions);
+        containers = Set.copyOf(containers);
+    }
+
+    /**
+     * Whether any parameter beyond an age and worlds was given: a purge takes nothing else.
+     *
+     * @return {@code true} when a filter other than {@code t:}, {@code w:} and a whole-world {@code r:} is set
+     */
+    public boolean filtersBeyondAgeAndWorlds() {
+        return !(servers instanceof ServerSpec.Local) || !actors.isEmpty() || !excludedActors.isEmpty()
+                || !actions.isEmpty() || !excludedActions.isEmpty() || !includedTypes.isEmpty()
+                || !excludedTypes.isEmpty() || !flags.isEmpty() || !items.isEmpty() || !text.isEmpty()
+                || !containers.isEmpty() || anchor.isPresent();
     }
 
     /**
@@ -127,6 +179,37 @@ public record QueryParameters(
         /** {@code r:all} or {@code r:#global}: every world. */
         record Global() implements RadiusSpec {
         }
+
+        /**
+         * {@code box:x1,y1,z1,x2,y2,z2}: every block between two corners, both included.
+         *
+         * @param from one corner
+         * @param to   the opposite corner
+         */
+        record Corners(@NotNull Coordinates from, @NotNull Coordinates to) implements RadiusSpec {
+        }
+
+        /**
+         * {@code cr:2}: whole chunks, top to bottom, up to this many chunks from the sender's (or {@code at:}'s).
+         *
+         * @param chunks the chunk radius; 0 is the one chunk
+         */
+        record Chunks(int chunks) implements RadiusSpec {
+        }
+
+        /** {@code #worldedit}: the sender's WorldEdit selection. */
+        record Selection() implements RadiusSpec {
+        }
+    }
+
+    /**
+     * A block position written in a parameter.
+     *
+     * @param x block x
+     * @param y block y
+     * @param z block z
+     */
+    public record Coordinates(int x, int y, int z) {
     }
 
     /** {@code s:}: which servers. */

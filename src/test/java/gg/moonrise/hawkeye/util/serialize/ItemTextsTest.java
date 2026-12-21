@@ -16,6 +16,7 @@ import gg.moonrise.hawkeye.util.nbt.NbtTag;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -83,6 +84,52 @@ public class ItemTextsTest {
         byte[] deep = item("minecraft:shulker_box", compound("minecraft:container", list(NbtTag.COMPOUND,
                 compound("slot", new NbtTag.NbtInt(0), "item", inner))));
         assertFalse(new ItemSearch(Set.of("deepest"), Set.of()).matches(ItemTexts.of(deep)));
+    }
+
+    @Test
+    public void readsEnchantmentsAndCustomDataInDetailForTheSameItemSearch() {
+        byte[] book = item("minecraft:enchanted_book", compound(
+                "minecraft:stored_enchantments", compound("minecraft:mending", new NbtTag.NbtInt(1)),
+                "minecraft:custom_data", compound("Tier", str("Legendary"), "stats",
+                        compound("kills", new NbtTag.NbtInt(12)))));
+        byte[] tooltip = item("minecraft:diamond_sword", compound("minecraft:enchantments", compound(
+                "levels", compound("sharpness", new NbtTag.NbtInt(3)), "show_in_tooltip", new NbtTag.NbtByte((byte) 0))));
+        byte[] plain = item("minecraft:stone", compound("minecraft:damage", new NbtTag.NbtInt(4)));
+        ItemTexts detail = new ItemTexts(true);
+        assertEquals(List.of(new ItemText(List.of(), List.of(), Map.of("minecraft:mending", 1),
+                List.of("tier", "legendary", "stats", "kills", "12"), true)), detail.read(book, 0, book.length),
+                "the flat 1.21.5+ form, an enchanted book's stored enchantments, nested custom data");
+        assertEquals(Map.of("minecraft:sharpness", 3), detail.read(tooltip, 0, tooltip.length).getFirst()
+                .enchantments(), "the {levels:} form up to 1.21.4, its tooltip flag not an enchantment");
+        assertEquals(List.of(ItemText.PLAIN), detail.read(plain, 0, plain.length), "every item has an entry");
+        assertEquals(List.of(), ItemTexts.of(book), "without detail only names and lore are read");
+
+        List<ItemText> excalibur = detail.read(JSON_SHAPES, 0, JSON_SHAPES.length);
+        assertTrue(search(Set.of("excalibur"), Set.of(new ItemSearch.Enchantment("minecraft:sharpness", 5, 5)),
+                Set.of(), ItemSearch.Custom.ANY).matches(excalibur));
+        assertFalse(search(Set.of("excalibur"), Set.of(new ItemSearch.Enchantment("minecraft:sharpness", 6, 9)),
+                Set.of(), ItemSearch.Custom.ANY).matches(excalibur), "a level outside the range");
+        assertTrue(search(Set.of(), Set.of(), Set.of("legend"), ItemSearch.Custom.WITH)
+                .matches(detail.read(book, 0, book.length)));
+        assertTrue(search(Set.of(), Set.of(), Set.of(), ItemSearch.Custom.WITHOUT)
+                .matches(detail.read(plain, 0, plain.length)), "a damaged stone has no custom metadata");
+        assertFalse(search(Set.of(), Set.of(), Set.of(), ItemSearch.Custom.WITHOUT).matches(excalibur));
+
+        byte[] shulker = item("minecraft:shulker_box", compound("minecraft:custom_name", str("Loot"),
+                "minecraft:container", list(NbtTag.COMPOUND, compound("slot", new NbtTag.NbtInt(0), "item",
+                        compound("id", str("minecraft:enchanted_book"), "count", new NbtTag.NbtInt(1), "components",
+                                compound("minecraft:stored_enchantments",
+                                        compound("minecraft:mending", new NbtTag.NbtInt(1))))))));
+        List<ItemText> nested = detail.read(shulker, 0, shulker.length);
+        assertTrue(search(Set.of(), Set.of(ItemSearch.Enchantment.any("minecraft:mending")), Set.of(),
+                ItemSearch.Custom.ANY).matches(nested), "an item inside a shulker box");
+        assertFalse(search(Set.of("loot"), Set.of(ItemSearch.Enchantment.any("minecraft:mending")), Set.of(),
+                ItemSearch.Custom.ANY).matches(nested), "the name and the enchantment are on different items");
+    }
+
+    private static ItemSearch search(Set<String> names, Set<ItemSearch.Enchantment> enchantments, Set<String> data,
+            ItemSearch.Custom custom) {
+        return new ItemSearch(names, Set.of(), enchantments, data, custom);
     }
 
     @Test

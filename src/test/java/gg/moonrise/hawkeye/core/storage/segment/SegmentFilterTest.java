@@ -11,7 +11,9 @@ import gg.moonrise.hawkeye.core.repository.event.EventFilter.Bounds;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter.WorldRange;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.entity.query.TextSearch;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.util.ArrayList;
@@ -70,7 +72,8 @@ public class SegmentFilterTest {
             assertRows(want, got);
             assertEquals(want.size(), match.count(shared, filter::matchesId), "count of filter " + filter);
             long columnMatches = all.stream().filter(row -> filter.matchesColumns(row.world(), row.position(),
-                    row.actor(), row.action(), row.subject(), row.rolledBack())).count();
+                    row.actor(), row.action(), row.subject(), row.rolledBack())
+                    && filter.matchesContainer(row.secondary())).count();
             if (filter.minId() == 0 && filter.maxId() == Long.MAX_VALUE && filter.nodes().isEmpty()) {
                 // Without id rules the header drops no unit by its slots: every column match is counted.
                 assertEquals(columnMatches, match.count(), "column matches of filter " + filter);
@@ -138,9 +141,14 @@ public class SegmentFilterTest {
         if (random.nextInt(5) == 0) {
             excluded.add(random.nextInt(300));
         }
+        Set<Integer> containers = new HashSet<>();
+        if (random.nextInt(4) == 0) {
+            containers.add(all.get(random.nextInt(all.size())).secondary());
+            containers.add(1 + random.nextInt(60));
+        }
         return new EventFilter(filter.minId(), filter.maxId(), filter.worlds(), filter.positions(), filter.bounds(),
                 filter.nodes(), filter.actors(), filter.excludedActors(), filter.actions(), types, excluded,
-                filter.rollbackState());
+                filter.rollbackState(), ItemSearch.NONE, TextSearch.NONE, containers);
     }
 
     private static byte[] slice(ByteRange range) {

@@ -81,11 +81,7 @@ public final class PurgeCommand implements PaperCommand {
      * else.
      */
     private static @NotNull Optional<PurgeRequest> request(@NotNull QueryParameters given, boolean player) {
-        if (!(given.time() instanceof QueryParameters.TimeSpec.Within within)
-                || !(given.servers() instanceof QueryParameters.ServerSpec.Local)
-                || !given.actors().isEmpty() || !given.excludedActors().isEmpty() || !given.actions().isEmpty()
-                || !given.includedTypes().isEmpty() || !given.excludedTypes().isEmpty() || !given.flags().isEmpty()
-                || !given.items().isEmpty()) {
+        if (!(given.time() instanceof QueryParameters.TimeSpec.Within within) || given.filtersBeyondAgeAndWorlds()) {
             return Optional.empty();
         }
         Optional<Set<String>> worlds = switch (given.radius()) {
@@ -94,6 +90,9 @@ public final class PurgeCommand implements PaperCommand {
             case QueryParameters.RadiusSpec.Global global -> Optional.of(given.worlds());
             case QueryParameters.RadiusSpec.Unspecified unspecified -> Optional.of(given.worlds());
             case QueryParameters.RadiusSpec.Blocks blocks -> Optional.empty();
+            case QueryParameters.RadiusSpec.Corners corners -> Optional.empty();
+            case QueryParameters.RadiusSpec.Chunks chunks -> Optional.empty();
+            case QueryParameters.RadiusSpec.Selection selection -> Optional.empty();
         };
         return worlds.map(names -> new PurgeRequest(Duration.ofMillis(within.millis()), names, player));
     }

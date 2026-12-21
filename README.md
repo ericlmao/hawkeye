@@ -38,9 +38,11 @@ history, and logs that take megabytes instead of gigabytes.
 
 - **Lookups, an inspector and safe rollbacks**, with preview, restore and undo.
 - **CoreProtect's parameters** (`u: t: r: a: i: e:`) and an optional `/co` alias, so staff don't relearn anything.
-- **Find items by name or lore** (`name:excalibur`, `lore:soulbound`), including inside shulker boxes and bundles.
-  An index finds a rare name among 7 million item events in about half a second, 30 times faster than reading
-  them all.
+- **Find items by name or lore** (`name:excalibur`, `lore:soulbound`), enchantment (`ench:sharpness>=5`) or
+  custom data (`data:vote_key`, `custom:yes`), including inside shulker boxes and bundles. An index finds a rare
+  name among 7 million item events in about half a second, 30 times faster than reading them all.
+- **Search chat and commands** (`text:"good game"`, `text:/spawn\s+\d+/`) and **container types**
+  (`i:diamond a:-container ct:chest`: diamonds taken out of chests).
 - **Tiny storage.** Old history is packed into compressed column segments, about 1.1 bytes per event on real
   server history.
 - **Built for networks.** Any number of servers on one database, shards, and network-wide lookups and rollbacks.
@@ -175,7 +177,7 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 |---|---|---|
 | `/he`, `/he help` | `hawkeye.help` | Version and command overview |
 | `/he inspect` (`i`) | `hawkeye.inspect` | Toggles the [inspector](#inspector) |
-| `/he lookup <parameters>` (`l`) | `hawkeye.lookup` | Searches the history, newest first |
+| `/he lookup <parameters>` (`l`) | `hawkeye.lookup` | Searches the history, newest first (`#oldest` for oldest first) |
 | `/he near [radius]` | `hawkeye.lookup` | What happened around you |
 | `/he page <page>` | `hawkeye.lookup` | Another page of the last lookup or inspection |
 | `/he tp <world> <x> <y> <z>` | `hawkeye.teleport` | Local teleport. Result clicks can use a [network command](docs/multi-instance.md) |
@@ -216,16 +218,26 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 |---|---|---|
 | `u:` | Players, or sources with `#` | `u:Alex,Steve`, `u:#tnt` |
 | `t:` | How far back, or between two ages | `t:2h`, `t:3d12h`, `t:1h-2d` |
-| `r:` | Radius around you, a world, or everywhere | `r:10`, `r:10x5` (5 up and down), `r:#world_nether`, `r:all` (or `r:#global`) |
+| `r:` | Radius around you (or around coordinates), a world, or everywhere | `r:10`, `r:10x5` (5 up and down), `r:10@100,64,-20`, `r:#world_nether`, `r:all` (or `r:#global`) |
+| `at:` | One block | `at:100,64,-20` |
+| `box:` | A box between two corners | `box:0,0,0,50,100,50` |
+| `cr:` | Whole chunks around you or `at:` (0 is your chunk), full height | `cr:2` |
 | `w:` | Only these worlds | `w:world_nether`, `w:world,world_the_end` |
-| `a:` | Actions ([list below](#actions)) | `a:-block`, `a:+container`, `a:kill` |
+| `a:` | Actions ([list below](#actions)); `!` leaves one out | `a:-block`, `a:+container`, `a:kill`, `a:!chat,!command` |
 | `i:` | Only these blocks, items or entities | `i:diamond_ore,chest` |
 | `e:` | Except these types or players | `e:stone,Steve` |
 | `s:` | Other servers | `s:creative`, `s:#network` |
 | `name:` | Items whose name contains a text | `name:excalibur`, `name:"King's Blade"`, `name:frost,ice` |
 | `lore:` | Items with a lore line containing a text | `lore:soulbound`, `lore:"crafted by alex"` |
+| `ench:` | Items with an enchantment, at a level | `ench:mending`, `ench:sharpness=5`, `ench:efficiency>=4`, `ench:unbreaking<=2` |
+| `data:` | Items whose custom data (`minecraft:custom_data`) has a key or value containing a text | `data:vote_key`, `data:"tier 3"` |
+| `custom:` | Items with (`yes`) or without (`no`) a name, lore, enchantment or custom data | `custom:no` |
+| `ct:` | Container transactions in these container blocks | `ct:chest`, `ct:barrel,shulker_box` |
+| `text:` | Chat and commands containing a text, or matching `/regex/` | `text:griefer`, `text:"good game"`, `text:/^\/tp\b/` |
 | `#preview` | Show a rollback or restore to you only | |
 | `#count` | Count matches instead of listing them (`#sum` works too) | |
+| `#oldest` | List oldest first (`#asc` works too) | |
+| `#worldedit` | Your WorldEdit or FastAsyncWorldEdit selection is the area (`#we` works too) | |
 
 #### › Actions
 
@@ -257,7 +269,7 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
   command block, with `s:`, or with `rollback.default-radius: 0`) asks first and runs on `/he confirm`
   within `rollback.confirm-seconds` (60). Your next rollback or restore drops the question. With `r:all`
   or `#preview` there is no question.
-- A purge takes exactly one `t:<age>` and optionally `r:#world` or `w:<worlds>`. In game it can only delete data older
+- A purge takes exactly one `t:<age>` and optionally `r:#world` or `w:<worlds>`; any other parameter is refused. In game it can only delete data older
   than `purge.player-minimum-days`.
 - Blame follows the cause: TNT a player lit and arrows they shot count as theirs, so
   `/he rollback u:Griefer t:1h` also undoes their TNT damage.
@@ -279,9 +291,37 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
   least three letters use the item text index; shorter ones read every item. After an update from a version
   without item searches, the archiver indexes older history in the background; searches are complete meanwhile,
   only slower.
+- `ench:`, `data:` and `custom:` search the same items as `name:` and `lore:`, and every part must hold for one
+  item: `/he lookup name:excalibur ench:sharpness>=5` finds an Excalibur with Sharpness V, not an Excalibur next to
+  a sharp sword. `ench:` also reads an enchanted book's stored enchantments; several `ench:` values find any of
+  them. `custom:no` finds plain stacks, including those stored without a copy (a box or bundle counts as plain
+  only when everything in it is; an imported CoreProtect item whose metadata could not be read counts as plain), and only reads item moves; it cannot be combined with the other item
+  parameters. These read every candidate item, without the text index.
+- `text:` searches chat and command lines (it reads only `chat` and `command` actions), ignoring case, and
+  colours too except in a `/regex/`. Quote a phrase with spaces; `text:a,b` finds either. Between slashes it is a case-insensitive regular
+  expression in [RE2 syntax](https://github.com/google/re2/wiki/Syntax) (quote it when it holds spaces), which
+  always runs in time linear in the line; it has no lookaround or backreferences. A pattern that does not compile
+  or is longer than 256 characters is refused.
+  Commands listed in `logging.redacted-commands` are stored without their arguments, so their arguments cannot be
+  found. `text:` cannot be combined with item parameters.
+- `ct:` names the block the items went into or came out of; `i:` stays the item that moved, and `b:` stays an
+  alias of `i:`. Only container transactions recorded by this version carry their container type: older and
+  imported (CoreProtect) history, and containers that are entities (chest minecarts, chested animals, item
+  frames, armour stands) have none, so `ct:` never matches them. Ender chests and plugin inventories are `virtual`
+  actions, not containers.
+- Coordinates go in the sender's world, or the one world of `w:` (give `r:N@` or `at:`, not both); the console needs that `w:`
+  (`/he lookup at:10,64,-5 w:world`). `r:`, `box:`, `cr:` and `#worldedit` are kept to `lookup.max-radius` like
+  `r:` (a side of at most twice the radius plus one), any height. `#worldedit` needs WorldEdit or
+  FastAsyncWorldEdit installed (optional) and a cuboid selection. Only one kind of area at a time, and none with
+  `s:`.
+- `a:!<action>` leaves actions out: `a:!chat,!command` is everything but chat and commands, `a:container,!+container`
+  only withdrawals; `a:-block` still means block breaks. A search whose parameters leave no action (`text:hi a:-block`) is
+  refused rather than widened.
+- `#oldest` pages from the first event on, and its pages stay stable too; new events land on the last page.
 - Experimental, off by default: with `experimental.dialog-lookup: true`, players get `/he lookup` and `/he near`
   as a dialog with the same lines (hover them, click a location to teleport, click a book to read it), Previous
-  and Next buttons, and a Filters form with one field per parameter (worlds, item name and lore included). The console, the inspector and `/he page`
+  and Next buttons, and a Filters form with one field per parameter (worlds, item name and lore included) and an "Other parameters"
+  field that keeps `text:`, `ench:`, `ct:`, areas, `#oldest` and the rest. The console, the inspector and `/he page`
   keep using chat. It needs Paper 1.21.7 or newer and a 1.21.6 or newer client.
 
 ## ► What is recorded

@@ -21,8 +21,10 @@ import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
+import gg.moonrise.hawkeye.entity.query.LookupOrder;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.entity.query.TextSearch;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.event.EventIds;
@@ -121,6 +123,19 @@ public class LookupPagerTest {
         LookupSession session = TestPlugins.bean(LookupSessions.class).get(console).orElseThrow();
         assertEquals(7, session.knownPages());
         assertEquals(List.of(13, 12, 11, 10), shown(pager.page(console, 5)).events().stream()
+                .map(StoredEvent::x).toList());
+
+        LookupQuery oldest = new LookupQuery(EVERYWHERE.servers(), EVERYWHERE.area(), EVERYWHERE.time(), Set.of(),
+                Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY, ItemSearch.NONE, TextSearch.NONE, Set.of(),
+                LookupOrder.OLDEST_FIRST);
+        assertEquals(List.of(0, 1, 2, 3), shown(pager.open(console, oldest, 4)).events().stream()
+                .map(StoredEvent::x).toList());
+        assertEquals(List.of(20, 21, 22, 23), shown(pager.page(console, 6)).events().stream()
+                .map(StoredEvent::x).toList(), "walking forward in time");
+        LookupFixtures.breaks(Actors.FIRE, world, 3);
+        assertEquals(List.of(0, 1, 2, 3), shown(pager.page(console, 1)).events().stream()
+                .map(StoredEvent::x).toList(), "page one stays pinned; new events come last");
+        assertEquals(List.of(28, 29, 0, 1), shown(pager.page(console, 8)).events().stream()
                 .map(StoredEvent::x).toList());
     }
 

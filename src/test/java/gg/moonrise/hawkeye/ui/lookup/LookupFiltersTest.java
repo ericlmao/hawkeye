@@ -59,6 +59,17 @@ public class LookupFiltersTest {
     }
 
     @Test
+    public void otherSearchParametersAndLookupFlagsAreKeptSoTheFormNeverWidensTheSearch() {
+        LookupFilters typed = LookupFilters.of("u:alex text:\"good game\" ct:chest #oldest ench:mending=1 #preview "
+                + "box:0,0,0,9,9,9 #we");
+        assertEquals("alex", typed.players());
+        assertEquals("text:\"good game\" ct:chest #oldest ench:mending=1 box:0,0,0,9,9,9 #we", typed.more());
+        assertEquals("u:alex text:\"good game\" ct:chest #oldest ench:mending=1 box:0,0,0,9,9,9 #we",
+                typed.parameters());
+        assertEquals(typed, LookupFilters.of(typed.parameters()));
+    }
+
+    @Test
     public void theParametersFollowThePrefixOrderLeaveBlanksOutAndReadBackAsTheSameFields() {
         assertEquals(FILLED, LookupFilters.of(FILLED.parameters()));
         assertEquals(LookupFilters.NONE, LookupFilters.of(LookupFilters.NONE.parameters()));

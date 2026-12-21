@@ -29,6 +29,7 @@ postgresql = "42.7.14"
 caffeine = "3.3.1"
 lettuce = "7.9.0.RELEASE"
 zstd = "1.5.7-28"
+re2j = "1.9"
 
 # log4j-core as Paper 1.21.1 (the oldest supported server) ships it: main compiles the error log's log4j filter
 # against it, and every Paper server provides log4j-core at run time (1.21.1 2.22.1 up to 26.3 2.26.0).
@@ -70,6 +71,7 @@ postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" 
 caffeine = { module = "com.github.ben-manes.caffeine:caffeine", version.ref = "caffeine" }
 lettuce = { module = "io.lettuce:lettuce-core", version.ref = "lettuce" }
 zstd = { module = "com.github.luben:zstd-jni", version.ref = "zstd" }
+re2j = { module = "com.google.re2j:re2j", version.ref = "re2j" }
 
 # Logging: the server's log4j (never shaded)
 log4jCore = { module = "org.apache.logging.log4j:log4j-core", version.ref = "log4jCore" }
@@ -86,7 +88,7 @@ archunit = { module = "com.tngtech.archunit:archunit", version.ref = "archunit" 
 # Resolved by the engine's PaperPluginLoader at server start: compileOnly for main, on the test class path.
 engineRuntime = ["mossPaper", "springContext", "jakarta", "cloudPaper", "cloudAnnotations", "configLib"]
 # Resolved by HawkeyePluginLoader at server start: compileOnly for main, on the test class path.
-hawkeyeRuntime = ["hikari", "sqlite", "mariadb", "postgresql", "caffeine", "lettuce", "zstd"]
+hawkeyeRuntime = ["hikari", "sqlite", "mariadb", "postgresql", "caffeine", "lettuce", "zstd", "re2j"]
 
 [plugins]
 shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }

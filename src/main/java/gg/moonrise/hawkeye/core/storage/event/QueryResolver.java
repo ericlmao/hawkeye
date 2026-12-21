@@ -117,10 +117,15 @@ public final class QueryResolver {
         if (!query.includedTypes().isEmpty() && types.isEmpty()) {
             return Optional.empty();
         }
+        Set<Integer> containers = typeIds(connection, sql, query.containers());
+        if (!query.containers().isEmpty() && containers.isEmpty()) {
+            return Optional.empty();
+        }
         Set<Integer> actions = query.actions().stream().map(Action::code).collect(Collectors.toSet());
         return Optional.of(new EventFilter(query.time().minId(), query.time().maxId(), worldIds, positions, bounds,
                 Set.of(), actors, actorIds(connection, sql, query.excludedActors()), actions, types,
-                typeIds(connection, sql, query.excludedTypes()), query.rollbackState(), query.items()));
+                typeIds(connection, sql, query.excludedTypes()), query.rollbackState(), query.items(), query.text(),
+                containers));
     }
 
     private static @NotNull Set<Integer> named(@NotNull Map<Integer, WorldKey> worlds, @NotNull String name) {

@@ -79,7 +79,9 @@ public class PurgeCommandTest {
         PurgeEvents.write(Duration.ofDays(40), "world", 3);
         commands.run(console, "hawkeye purge r:#world");
         assertEquals(List.of("Add a time, e.g. t:2h."), TestPlugins.drain(console));
-        for (String parameters : List.of("t:30d u:alex", "t:30d a:block", "t:1d-40d", "t:30d i:stone")) {
+        for (String parameters : List.of("t:30d u:alex", "t:30d a:block", "t:1d-40d", "t:30d i:stone",
+                "t:30d a:!chat", "t:30d text:hi", "t:30d ct:chest", "t:30d custom:no", "t:30d box:0,0,0,9,9,9 w:world",
+                "t:30d cr:1 at:0,0,0 w:world", "t:30d at:0,0,0 w:world", "t:30d #oldest")) {
             commands.run(console, "hawkeye purge " + parameters);
             assertEquals(List.of(UNSUPPORTED), TestPlugins.drain(console), parameters);
         }

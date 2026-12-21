@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.repository.event;
 
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.entity.query.TextSearch;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.util.List;
@@ -13,9 +14,10 @@ import org.jetbrains.annotations.NotNull;
  * filter". When {@code positions} is not empty it replaces {@code worlds} as the area condition, and
  * {@code bounds} trims the chunk-aligned ranges to the exact block box.
  *
- * <p>The item search ({@code items}) is the one rule SQL cannot apply: it needs the item NBT inside a
- * row's payload. The SQL keeps only rows with a payload for it, and a reader applies it to the rows the
- * other rules kept ({@link #itemRule()}); {@link #matches} does not include it.
+ * <p>The item and text searches ({@code items}, {@code text}) are the rules SQL cannot apply: they need the item
+ * NBT or the text inside a row's payload. The SQL keeps only rows with a payload for them (unless a row without
+ * one can pass, {@link #needsPayload()}), and a reader applies them to the rows the other rules kept
+ * ({@link #payloadRule()}); {@link #matches} does not include them.
  *
  * @param minId          the smallest id (the time window's start)
  * @param maxId          the largest id (the time window's end)
@@ -30,6 +32,9 @@ import org.jetbrains.annotations.NotNull;
  * @param excludedTypes  subject type ids to drop
  * @param rollbackState  the rolled-back flag filter
  * @param items          the item search, or {@link ItemSearch#NONE}
+ * @param text           the chat and command text search, or {@link TextSearch#NONE}
+ * @param containers     container type ids a row's secondary column must hold (container transactions record the
+ *                       container block's type there); empty for no filter
  */
 public record EventFilter(
         long minId,
@@ -44,7 +49,9 @@ public record EventFilter(
         @NotNull Set<Integer> types,
         @NotNull Set<Integer> excludedTypes,
         @NotNull RollbackState rollbackState,
-        @NotNull ItemSearch items) {
+        @NotNull ItemSearch items,
+        @NotNull TextSearch text,
+        @NotNull Set<Integer> containers) {
 
     /**
      * Copies the collections.
@@ -62,6 +69,8 @@ public record EventFilter(
      * @param excludedTypes  excluded type ids
      * @param rollbackState  the flag filter
      * @param items          the item search
+     * @param text           the text search
+     * @param containers     container type ids
      */
     public EventFilter {
         worlds = Set.copyOf(worlds);
@@ -72,6 +81,32 @@ public record EventFilter(
         actions = Set.copyOf(actions);
         types = Set.copyOf(types);
         excludedTypes = Set.copyOf(excludedTypes);
+        containers = Set.copyOf(containers);
+    }
+
+    /**
+     * A filter without a text search or container filter.
+     *
+     * @param minId          the smallest id
+     * @param maxId          the largest id
+     * @param worlds         world ids
+     * @param positions      position ranges
+     * @param bounds         exact box bounds
+     * @param nodes          node ids
+     * @param actors         actor ids
+     * @param excludedActors excluded actor ids
+     * @param actions        action codes
+     * @param types          type ids
+     * @param excludedTypes  excluded type ids
+     * @param rollbackState  the flag filter
+     * @param items          the item search
+     */
+    public EventFilter(long minId, long maxId, @NotNull Set<Integer> worlds, @NotNull List<WorldRange> positions,
+            @NotNull Bounds bounds, @NotNull Set<Integer> nodes, @NotNull Set<Integer> actors,
+            @NotNull Set<Integer> excludedActors, @NotNull Set<Integer> actions, @NotNull Set<Integer> types,
+            @NotNull Set<Integer> excludedTypes, @NotNull RollbackState rollbackState, @NotNull ItemSearch items) {
+        this(minId, maxId, worlds, positions, bounds, nodes, actors, excludedActors, actions, types, excludedTypes,
+                rollbackState, items, TextSearch.NONE, Set.of());
     }
 
     /**
@@ -121,7 +156,7 @@ public record EventFilter(
      */
     public boolean matches(@NotNull EventRow row) {
         return matchesId(row.id()) && matchesColumns(row.world(), row.position(), row.actor(), row.action(),
-                row.subject(), row.rolledBack());
+                row.subject(), row.rolledBack()) && matchesContainer(row.secondary());
     }
 
     /**
@@ -135,7 +170,7 @@ public record EventFilter(
     }
 
     /**
-     * Every rule that a row's own columns decide (all but {@link #matchesId}).
+     * Every rule that a row's own columns decide but {@link #matchesId} and {@link #matchesContainer}.
      *
      * @param world      the world id
      * @param position   the packed position
@@ -255,23 +290,51 @@ public record EventFilter(
     }
 
     /**
-     * Whether the item search can drop a row: then only rows with a payload can match, and each needs
-     * {@link #itemRule()}.
+     * The container rule: the secondary column holds a listed container type (when any are).
      *
-     * @return {@code true} when there is an item search
+     * @param secondary the secondary type id, or 0
+     * @return {@code true} when it passes
      */
-    public boolean filtersItems() {
-        return !items.isEmpty();
+    public boolean matchesContainer(int secondary) {
+        return containers.isEmpty() || containers.contains(secondary);
     }
 
     /**
-     * The item search as a rule over payloads, for one read (it remembers the answers for payloads it
+     * Whether the container rule can drop a row.
+     *
+     * @return {@code true} when container types are listed
+     */
+    public boolean filtersContainers() {
+        return !containers.isEmpty();
+    }
+
+    /**
+     * Whether the item or text search can drop a row: then each row needs {@link #payloadRule()}.
+     *
+     * @return {@code true} when there is an item or text search
+     */
+    public boolean filtersPayloads() {
+        return !items.isEmpty() || !text.isEmpty();
+    }
+
+    /**
+     * Whether only rows with a payload can match: every payload search but one for plain stacks
+     * ({@link ItemSearch#matchesPlain()}), which has no payload.
+     *
+     * @return {@code true} when a row without a payload never passes
+     */
+    public boolean needsPayload() {
+        return filtersPayloads() && !(text.isEmpty() && items.matchesPlain());
+    }
+
+    /**
+     * The item and text searches as a rule over payloads, for one read (it remembers the answers for payloads it
      * has seen; not thread-safe).
      *
      * @return the rule
      */
-    public @NotNull ItemRule itemRule() {
-        return new ItemRule(items);
+    public @NotNull PayloadRule payloadRule() {
+        return new PayloadRule(items, text);
     }
 
     /**

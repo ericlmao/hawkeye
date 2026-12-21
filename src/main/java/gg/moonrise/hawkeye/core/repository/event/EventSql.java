@@ -23,7 +23,7 @@ import org.jetbrains.annotations.NotNull;
  *       position index for it and the newest-first primary-key scan stays the plan;</li>
  *   <li>a server filter reads the node bits of the id;</li>
  *   <li>an item search keeps rows with a payload ({@code data IS NOT NULL}); the reader applies the search
- *       itself ({@link EventFilter#itemRule()}).</li>
+ *       itself ({@link EventFilter#payloadRule()}).</li>
  * </ul>
  */
 public final class EventSql {
@@ -186,8 +186,9 @@ public final class EventSql {
         in(conditions, "action", false, filter.actions(), parameters);
         in(conditions, "subject", false, filter.types(), parameters);
         in(conditions, "subject", true, filter.excludedTypes(), parameters);
-        if (filter.filtersItems()) {
-            // The item search itself needs the payload's NBT and is applied to the rows read.
+        in(conditions, "secondary", false, filter.containers(), parameters);
+        if (filter.needsPayload()) {
+            // The item or text search itself needs the payload and is applied to the rows read.
             conditions.add("data IS NOT NULL");
         }
         switch (filter.rollbackState()) {
