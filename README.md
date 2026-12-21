@@ -391,8 +391,9 @@ database table `<prefix>setting` instead of the files; `server`, `storage`, `wri
   a checkbox for a switch, text as it reads, and numbers, lists and maps as one line of YAML (`8`, `[login, l]`,
   `{lookup: [l]}`). Save writes only the fields you changed, after checking them as a reload would: a value
   that would be refused in the file is refused here, with the same reason. While a key of the table cannot be
-  used, the editor says which one and marks it: Save in its section writes the value shown (the one in use), and
-  any other section can still be saved meanwhile. The editor needs Paper 1.21.7 or newer
+  used, the editor says which one and marks it: Save in its section writes the value shown (the one in use; a
+  hidden webhook URL must be typed again). Other keys can still be saved meanwhile, but the table applies, saves
+  included, only once every key in it can be used. The editor needs Paper 1.21.7 or newer
   and a 1.21.6 or newer client.
 - Every server reads the table every `global-settings.poll-seconds` (5) and applies a change at once, as
   `/he reload` would; `commands.yml` keys apply after a restart. Values in the table that cannot be used (edited

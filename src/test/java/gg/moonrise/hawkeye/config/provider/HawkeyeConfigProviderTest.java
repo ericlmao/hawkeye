@@ -262,6 +262,15 @@ public class HawkeyeConfigProviderTest {
         table.put("lookup.page-size", "9");
         assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
 
+        String renamedOn = storage + "server:\n  name: renamed\nglobal-settings:\n  enabled: true\n";
+        write(HawkeyeConfigProvider.CONFIG_FILE, storage + "server:\n  name: renamed\n");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        write(HawkeyeConfigProvider.CONFIG_FILE, renamedOn);
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertInstanceOf(GlobalResult.Unchanged.class, provider.applyGlobal(table));
+        assertTrue(Files.exists(plugin.getDataPath().resolve(HawkeyeConfigProvider.GLOBAL_CACHE_FILE)),
+                "turned off and on again before a poll, the cache the reload deleted is written again");
+
         assertEquals(List.of(), provider.checkGlobal(table, Map.of("lookup.page-size", "5")));
         assertEquals(List.of(), provider.checkGlobal(Map.of("lookup.page-size", "abc", "commands.root-aliases",
                 "[he, he]"), Map.of("logging.chat", "false")), "a broken key the save leaves alone is checked at its "

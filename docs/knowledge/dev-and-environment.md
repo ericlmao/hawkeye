@@ -126,7 +126,8 @@
   the dialog finds the broken fields by that prefix (`GlobalSettingsCodec.names`). `GlobalSettingsCodec.apply`
   stops at the first stage that fails (YAML, then config.yml, then commands.yml), so one broken key can hide
   another: `checkGlobal` puts every untouched broken key back to its active value until the rest reads, or a save
-  could never get past a second broken key.
+  could never get past a second broken key. A problem that names no key (`ConfigFailures.NO_KEY`, "a value: ...")
+  still refuses every save: such a table is repaired in the database by hand.
 
 ## Environment facts (verified 2026-11-12)
 

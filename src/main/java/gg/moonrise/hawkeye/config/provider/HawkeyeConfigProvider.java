@@ -212,6 +212,10 @@ public final class HawkeyeConfigProvider implements Reloadable {
                 return new GlobalResult.Rejected(List.of("global settings are off (config.yml global-settings)"));
             }
             if (values.equals(global)) {
+                if (!Files.exists(plugin.getDataPath().resolve(GLOBAL_CACHE_FILE))) {
+                    // Deleted by a reload that turned global settings off before a poll cleared them, then on.
+                    writeGlobalCache(global);
+                }
                 return new GlobalResult.Unchanged();
             }
             return switch (decode(base, values)) {
