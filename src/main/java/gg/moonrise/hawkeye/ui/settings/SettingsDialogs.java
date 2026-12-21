@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.ui.settings;
 
 import gg.moonrise.engine.message.Message;
+import gg.moonrise.hawkeye.command.registry.HawkeyeCommandRegistry;
 import gg.moonrise.hawkeye.config.message.SettingsMessages;
 import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
@@ -37,6 +38,7 @@ public final class SettingsDialogs {
     private final @NotNull GlobalSettingsService service;
     private final @NotNull ServerThreads threads;
     private final @NotNull DialogScreens screens;
+    private final @NotNull HawkeyeCommandRegistry commands;
 
     /**
      * Opens the editor, or says in chat why it cannot open. Call on the sender's thread.
@@ -158,7 +160,7 @@ public final class SettingsDialogs {
     }
 
     private @NotNull SettingsDialogLayout layout() {
-        return new SettingsDialogLayout(messages());
+        return new SettingsDialogLayout(messages(), commands.subcommands());
     }
 
     private @NotNull SettingsMessages messages() {

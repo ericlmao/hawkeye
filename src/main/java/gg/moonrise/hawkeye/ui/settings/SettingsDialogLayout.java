@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.SequencedMap;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import net.kyori.adventure.text.Component;
@@ -27,13 +28,19 @@ import org.jetbrains.annotations.Nullable;
  * The screens of {@code /hawkeye settings} and what a section's Save button turns the fields into. Pure: no server,
  * no database. A boolean is a checkbox; a number with both ends bounded ({@link #SLIDERS}) a slider; a list of text
  * one box per entry and an empty one to add; text keys to lists (the subcommand aliases) one box per key holding its
- * entries separated by commas; text and any other number a text field; anything else one line of YAML. A secret (the
- * webhook URL) shows {@link SettingsMessages#getHiddenValue()} unless it is empty or an environment variable
- * reference.
+ * entries separated by commas, and an empty one for each subcommand that has none yet; text and any other number a
+ * text field; anything else one line of YAML. A secret (the webhook URL) shows
+ * {@link SettingsMessages#getHiddenValue()} unless it is empty or an environment variable reference.
  *
- * @param messages the editor's messages
+ * @param messages    the editor's messages
+ * @param subcommands the subcommands of {@code /hawkeye}, which the subcommand aliases are keyed by
  */
-public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
+public record SettingsDialogLayout(@NotNull SettingsMessages messages, @NotNull Set<String> subcommands) {
+
+    /** Copies the subcommands, sorted. */
+    public SettingsDialogLayout {
+        subcommands = Collections.unmodifiableSortedSet(new TreeSet<>(subcommands));
+    }
 
     /** How wide the text and the fields are drawn. */
     static final int WIDTH = 320;
@@ -52,6 +59,9 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
 
     /** Between a field's key and the number of one of its boxes. */
     private static final String PART = "__";
+
+    /** The key whose boxes include one for each subcommand that has no aliases yet. */
+    private static final String SUBCOMMAND_ALIASES = GlobalSettingsCodec.COMMANDS_SECTION + ".subcommand-aliases";
 
     /** The sections of the first dialog, in order: those of config.yml, then commands.yml. */
     public static final List<String> SECTIONS = sections();
@@ -125,7 +135,7 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
             if (GlobalSettingsCodec.sectionOf(key).equals(section)) {
                 String field = key.substring(section.length() + 1).replace('-', '_');
                 GlobalSettingsCodec.Kind kind = GlobalSettingsCodec.kind(value);
-                entries.add(new Entry(key, field, kind, shown(key, value), value, parts(field, kind, value)));
+                entries.add(new Entry(key, field, kind, shown(key, value), value, parts(key, field, kind, value)));
             }
         });
         return entries;
@@ -148,13 +158,7 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
         for (Entry entry : entries) {
             Optional<String> value = switch (entry.kind()) {
                 case TOGGLE -> Optional.of(GlobalSettingsCodec.toggle(answers.toggle(entry.field())));
-                case LIST -> Optional.of(GlobalSettingsCodec.list(entry.parts().stream()
-                        .map(part -> answers.text(part.field())).toList()));
-                case MAP -> {
-                    Map<String, List<String>> groups = new LinkedHashMap<>();
-                    entry.parts().forEach(part -> groups.put(part.group(), split(answers.text(part.field()))));
-                    yield Optional.of(GlobalSettingsCodec.groups(groups));
-                }
+                case LIST, MAP -> Optional.of(boxes(entry, part -> answers.text(part.field())));
                 case NUMBER, TEXT, YAML -> {
                     if (slider(entry)) {
                         yield answers.number(entry.field()).map(number -> Integer.toString(number));
@@ -170,8 +174,10 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
                     yield typed;
                 }
             };
-            String normalized = GlobalSettingsCodec.normalized(entry.value()).orElse(entry.value());
-            value.filter(next -> broken.contains(entry.key()) || !next.equals(normalized))
+            String shown = entry.parts().isEmpty()
+                    ? GlobalSettingsCodec.normalized(entry.value()).orElse(entry.value())
+                    : boxes(entry, Part::shown);
+            value.filter(next -> broken.contains(entry.key()) || !next.equals(shown))
                     .ifPresent(next -> changed.put(entry.key(), next));
         }
         return new Edits(changed, invalid);
@@ -209,8 +215,8 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
                 Placeholder.unparsed("key", inside));
         if (slider(entry)) {
             Bounds bounds = SLIDERS.get(entry.key());
-            int initial = typed == null ? whole(entry.shown(), bounds.min())
-                    : typed.number(entry.field()).orElse(bounds.min());
+            int shown = whole(entry.shown(), bounds.min());
+            int initial = typed == null ? shown : typed.number(entry.field()).orElse(shown);
             return List.of(new DialogScreen.Field.Range(entry.field(), label, bounds.min(), bounds.max(), initial));
         }
         return switch (entry.kind()) {
@@ -237,8 +243,30 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
         };
     }
 
-    private static @NotNull List<Part> parts(@NotNull String field, @NotNull GlobalSettingsCodec.Kind kind,
-            @NotNull String value) {
+    /**
+     * The table value of a list or a map edited in boxes. A box of a map left empty, as it was shown, leaves its key
+     * out: an empty list of aliases is the same as none.
+     *
+     * @param entry the list or map
+     * @param text  what each box holds
+     * @return one line of YAML
+     */
+    private static @NotNull String boxes(@NotNull Entry entry, @NotNull Function<Part, String> text) {
+        if (entry.kind() == GlobalSettingsCodec.Kind.LIST) {
+            return GlobalSettingsCodec.list(entry.parts().stream().map(text).toList());
+        }
+        Map<String, List<String>> groups = new LinkedHashMap<>();
+        for (Part part : entry.parts()) {
+            List<String> items = split(text.apply(part));
+            if (!part.shown().isBlank() || items.stream().anyMatch(item -> !item.isBlank())) {
+                groups.put(part.group(), items);
+            }
+        }
+        return GlobalSettingsCodec.groups(groups);
+    }
+
+    private @NotNull List<Part> parts(@NotNull String key, @NotNull String field,
+            @NotNull GlobalSettingsCodec.Kind kind, @NotNull String value) {
         List<Part> parts = new ArrayList<>();
         switch (kind) {
             case LIST -> {
@@ -253,6 +281,11 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
                 int i = 0;
                 for (Map.Entry<String, List<String>> group : groups.entrySet()) {
                     parts.add(new Part(field + PART + i++, group.getKey(), String.join(", ", group.getValue())));
+                }
+                for (String subcommand : key.equals(SUBCOMMAND_ALIASES) ? subcommands : Set.<String>of()) {
+                    if (!groups.containsKey(subcommand)) {
+                        parts.add(new Part(field + PART + i++, subcommand, ""));
+                    }
                 }
             }
             default -> {

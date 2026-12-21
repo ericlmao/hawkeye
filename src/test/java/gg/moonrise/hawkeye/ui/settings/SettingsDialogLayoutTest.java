@@ -22,28 +22,29 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 public class SettingsDialogLayoutTest {
 
     private static final String WEBHOOK = "https://discord.com/api/webhooks/1/token";
 
     private final SettingsMessages messages = new SettingsMessages();
-    private final SettingsDialogLayout layout = new SettingsDialogLayout(messages);
+    private final SettingsDialogLayout layout = new SettingsDialogLayout(messages,
+            Set.of("status", "inspect", "lookup", "rollback", "restore", "near"));
 
     @Test
     public void aSectionShowsSlidersAndOneBoxPerEntryAndSaveWritesOnlyWhatChanged() {
         Map<String, String> active = new LinkedHashMap<>(GlobalSettingsCodec.export(new HawkeyeConfig(),
                 new CommandsConfig()));
         active.put("error-reports.webhook-url", WEBHOOK);
+        active.put("logging.redacted-commands", "['', ' /login ']");
 
         Map<String, DialogScreen.Field> lookup = fields("lookup", active);
         assertEquals(new DialogScreen.Field.Range("page_size", label("Page size"), 1, 100, 8), lookup.get("page_size"));
         assertInstanceOf(DialogScreen.Field.Text.class, lookup.get("max_radius"), "an open-ended number is typed");
         Map<String, DialogScreen.Field> commands = fields("commands", active);
         assertEquals(List.of("root_aliases__0", "root_aliases__1", "subcommand_aliases__0", "subcommand_aliases__1",
-                "subcommand_aliases__2", "subcommand_aliases__3"), List.copyOf(commands.keySet()));
+                "subcommand_aliases__2", "subcommand_aliases__3", "subcommand_aliases__4", "subcommand_aliases__5"),
+                List.copyOf(commands.keySet()));
         assertEquals(new DialogScreen.Field.Text("root_aliases__0", label("Root aliases"), true, "he",
                 SettingsDialogLayout.MAX_LENGTH, SettingsDialogLayout.ITEM_WIDTH), commands.get("root_aliases__0"));
         DialogScreen.Field.Text spare = (DialogScreen.Field.Text) commands.get("root_aliases__1");
@@ -52,6 +53,9 @@ public class SettingsDialogLayoutTest {
         DialogScreen.Field.Text group = (DialogScreen.Field.Text) commands.get("subcommand_aliases__1");
         assertEquals("Subcommand aliases › lookup", PlainTextComponentSerializer.plainText().serialize(group.label()));
         assertEquals("l", group.initial());
+        DialogScreen.Field.Text none = (DialogScreen.Field.Text) commands.get("subcommand_aliases__4");
+        assertEquals("Subcommand aliases › near", PlainTextComponentSerializer.plainText().serialize(none.label()));
+        assertEquals("", none.initial(), "a subcommand with no aliases yet gets an empty box");
 
         Answers answers = new Answers();
         for (String section : SettingsDialogLayout.SECTIONS) {
@@ -72,14 +76,23 @@ public class SettingsDialogLayoutTest {
         answers.numbers.put("page_size", 12f);
         answers.texts.put("root_aliases__1", "co");
         answers.texts.put("subcommand_aliases__1", "l,  search,");
+        answers.texts.put("subcommand_aliases__5", " st ");
         assertEquals(Map.of("error-reports.webhook-errors", "false"),
                 edits("error-reports", active, answers).changed());
         assertEquals(Map.of("logging.redacted-commands", "[login, l]", "logging.disabled-worlds", "[world_nether]"),
                 edits("logging", active, answers).changed(), "blank boxes are dropped, the others stripped");
         assertEquals(Map.of("lookup.page-size", "12"), edits("lookup", active, answers).changed());
         assertEquals(Map.of("commands.root-aliases", "[he, co]", "commands.subcommand-aliases",
-                "{inspect: [i], lookup: [l, search], rollback: [rb], restore: [rs]}"),
+                "{inspect: [i], lookup: [l, search], rollback: [rb], restore: [rs], status: [st]}"),
                 edits("commands", active, answers).changed());
+
+        assertEquals(new DialogScreen.Field.Range("page_size", label("Page size"), 1, 100, 12),
+                fields("lookup", active, answers).get("page_size"), "a refused save shows what was typed");
+        assertEquals("co", ((DialogScreen.Field.Text) fields("commands", active, answers).get("root_aliases__1"))
+                .initial());
+        answers.numbers.remove("page_size");
+        assertEquals(8, ((DialogScreen.Field.Range) fields("lookup", active, answers).get("page_size")).initial(),
+                "a slider the answers lack shows its value");
 
         answers.texts.put("webhook_url", "");
         assertEquals("''", edits("error-reports", active, answers).changed().get("error-reports.webhook-url"),
@@ -93,14 +106,13 @@ public class SettingsDialogLayoutTest {
         assertEquals(List.of("lookup.max-radius: not valid YAML"), edits("lookup", active, answers).invalid());
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"lookup.page-size", "lookup.background-counts", "rollback.concurrent-chunks"})
-    public void aSliderCoversExactlyTheValuesTheFileAccepts(String key) {
-        assertEquals(3, SettingsDialogLayout.SLIDERS.size(), "a new slider is listed here too");
-        SettingsDialogLayout.Bounds bounds = SettingsDialogLayout.SLIDERS.get(key);
-        assertTrue(accepted(key, bounds.min()) && accepted(key, bounds.max()), key);
-        assertFalse(accepted(key, bounds.min() - 1), key);
-        assertFalse(accepted(key, bounds.max() + 1), key);
+    @Test
+    public void everySliderCoversExactlyTheValuesTheFileAccepts() {
+        SettingsDialogLayout.SLIDERS.forEach((key, bounds) -> {
+            assertTrue(accepted(key, bounds.min()) && accepted(key, bounds.max()), key);
+            assertFalse(accepted(key, bounds.min() - 1), key);
+            assertFalse(accepted(key, bounds.max() + 1), key);
+        });
     }
 
     @Test
@@ -133,7 +145,12 @@ public class SettingsDialogLayoutTest {
     }
 
     private Map<String, DialogScreen.Field> fields(String section, Map<String, String> active) {
-        DialogScreen screen = layout.section(section, List.of(), layout.entries(section, active), null,
+        return fields(section, active, null);
+    }
+
+    private Map<String, DialogScreen.Field> fields(String section, Map<String, String> active, Answers typed) {
+        DialogScreen screen = layout.section(section, List.of(), layout.entries(section, active),
+                typed == null ? null : typed.get(),
                 answers -> {
                 }, answers -> {
                 });

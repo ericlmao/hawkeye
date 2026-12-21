@@ -391,7 +391,8 @@ database table `<prefix>setting` instead of the files; `server`, `storage`, `wri
   what is in it) and a field per key: a checkbox for a switch, a slider for a number with a fixed range
   (`lookup.page-size`, `lookup.background-counts`, `rollback.concurrent-chunks`), a text box for text and any other
   number, one box per entry for a list (empty a box to remove the entry, fill the last, empty one to add), and one
-  box per subcommand for `commands.subcommand-aliases` (several aliases separated by commas). Save writes only the
+  box per subcommand for `commands.subcommand-aliases`, including those with no aliases yet (several aliases
+  separated by commas; an empty box is the same as no aliases). Save writes only the
   fields you changed, after checking them as a reload would: a value
   that would be refused in the file is refused here, with the same reason. While a key of the table cannot be
   used, the editor says which one and marks it: Save in its section writes the value shown (the one in use; a
