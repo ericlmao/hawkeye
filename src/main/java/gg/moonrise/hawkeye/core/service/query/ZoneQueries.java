@@ -32,9 +32,7 @@ public final class ZoneQueries {
         return network.zones().stream()
                 .filter(zone -> zone.scope().equals(scope) && zone.server().equals(server))
                 .flatMap(zone -> intersect(zone, query.area()).stream())
-                .map(area -> new LookupQuery(query.servers(), area, query.time(), query.actors(), query.excludedActors(),
-                        query.actions(), query.includedTypes(), query.excludedTypes(), query.rollbackState(),
-                        query.items()))
+                .map(query::withArea)
                 .toList();
     }
 

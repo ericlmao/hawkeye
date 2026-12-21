@@ -74,7 +74,8 @@ public class LookupCommandTest {
         assertEquals(List.of("Matching events: 3"), AwaitReplies.reply(server, console));
 
         commands.run(console, "hawkeye lookup q:stone");
-        assertEquals(List.of("Unknown parameter q:stone. Use u: t: r: w: a: i: e: s: name: lore:."),
+        assertEquals(List.of("Unknown parameter q:stone. Use u: t: r: w: a: i: e: s: name: lore: ench: data: custom: "
+                + "text: ct: at: box: cr:."),
                 TestPlugins.drain(console), "an invalid parameter is explained");
     }
 

@@ -152,6 +152,17 @@ public record LookupQuery(
     }
 
     /**
+     * This query in another area, every filter kept.
+     *
+     * @param where the area
+     * @return the copy
+     */
+    public @NotNull LookupQuery withArea(@NotNull Area where) {
+        return new LookupQuery(servers, where, time, actors, excludedActors, actions, includedTypes, excludedTypes,
+                rollbackState, items, text, containers, order);
+    }
+
+    /**
      * This query with another time window.
      *
      * @param window the window

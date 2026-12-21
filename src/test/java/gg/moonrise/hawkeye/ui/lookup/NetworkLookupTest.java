@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.command.RollbackTestSupport;
 import gg.moonrise.hawkeye.command.query.QueryInput;
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectFixture;
 import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
 import gg.moonrise.hawkeye.core.service.importer.ImportListener;
@@ -17,11 +18,14 @@ import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
 import gg.moonrise.hawkeye.core.service.query.BuildResult;
+import gg.moonrise.hawkeye.core.service.query.ZoneQueries;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -82,6 +86,13 @@ public class NetworkLookupTest {
                 .build(staff, "u:alex s:zone2", 0, 250)).query();
         assertEquals(2, assertInstanceOf(LookupOutcome.Count.class,
                 lookups.count(query).get(20, TimeUnit.SECONDS)).total());
+        LookupQuery filtered = assertInstanceOf(BuildResult.Built.class, TestPlugins.bean(QueryInput.class)
+                .build(staff, "s:zone2 ct:chest #oldest", 0, 250)).query();
+        List<LookupQuery> owned = ZoneQueries.owned(TestPlugins.bean(HawkeyeConfigProvider.class).get().network(),
+                "survival", "zone2", filtered);
+        assertEquals(List.of(filtered.withArea(new Area.Box("world", 7, BlockPositions.MIN_Y,
+                BlockPositions.MIN_HORIZONTAL, BlockPositions.MAX_HORIZONTAL, BlockPositions.MAX_Y,
+                BlockPositions.MAX_HORIZONTAL))), owned, "a zone narrows the area and keeps every filter");
         List<StoredEvent> remote = assertInstanceOf(LookupOutcome.Page.class,
                 lookups.page(query, 0, 10).get(20, TimeUnit.SECONDS)).events();
         assertEquals(List.of(7, 7), remote.stream().map(StoredEvent::x).toList());
