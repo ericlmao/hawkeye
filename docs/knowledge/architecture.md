@@ -195,6 +195,12 @@
   shards both have a node 1); `ItemGiveService` reads this server's scope first, so a give of a local or
   imported event never waits on another shard. On 26.3 only the console side ran (`hawkeye give 5` answers
   "Only players can do that."). Server folder `~/.cache/hawkeye-ref/give-e2e` (may be cleared).
+- Lookup filters on a real server (2026-12-21): `scripts/smoke/search-player.js` (same bot, plus WorldEdit
+  7.3.9) plays `text:`, `ench:`/`data:`/`custom:`, `ct:`, `at:`/`box:`/`cr:`/`#worldedit`, `a:!`, `#oldest`,
+  the console's `w:` rule and a `ct:chest` rollback that leaves the barrel alone; 34 checks passed on Paper
+  1.21.1. Lessons: mineflayer's `withdraw` sometimes takes the whole stack and puts the rest back (a removal of
+  16 and a deposit of 11), so count items net; the lookup command is itself logged, so a `text:` check needs
+  `a:chat`; `setblock` refuses a block that is already there, so clear it first in a reused world.
 - `scripts/smoke/run.py <server-dir> <scenario> [java]` boots a real Paper server from the console, runs a
   scenario (`command => expected output`) and fails on a missing reply or a Hawkeye error in the log. The next
   command follows after 3 s, or once the expected text has come, for which it waits up to 60 s (a rollback, a
@@ -471,6 +477,24 @@
   - writing (`writeArchived`, 3 pack threads) ran at about 5,000 events a second: zstd level 19 over about 50 MB
     of raw item NBT per segment, not the trigrams (the catch-up above decodes and indexes a segment in 0.85 s).
 
+## Searches beyond item names (verified 2026-12-21)
+
+- Enchantments come in two NBT shapes: up to 1.21.4 `minecraft:enchantments` (and `stored_enchantments`) is
+  `{levels:{id:level}, show_in_tooltip:0b}`, from 1.21.5 the flat `{id:level}`. `ItemTexts` reads both and skips
+  `show_in_tooltip`. Only a detailed read (`new ItemTexts(true)`, used when `ItemSearch.needsDetail()`) reads
+  enchantments and `minecraft:custom_data`; it also gives an entry for every item, a plain one included, so
+  `custom:no` can match. The text index only helps `name:`/`lore:` needles; `ench:`/`data:`/`custom:` alone read
+  every payload of the candidate segments.
+- `ct:` uses `secondary` of container actions 10/11, written since 2026-12 only; CoreProtect imports and older
+  rows have 0 there. MockBukkit's chest state is a `TileState`, so `ContainerTypes` works in plugin tests.
+- `text:` patterns run on RE2/J (`util.text.BoundedPattern`), never `java.util.regex`: a budget on `charAt` calls
+  does not bound backtracking, because paths through empty alternatives and anchors read no character
+  (`(|)` x22 then `(?!)` took 2.1 s on an 11-character line, x4 per two more groups; verified 2026-12-21).
+- A search value that normalizes to nothing (`data:§c`) is refused at parse time: the search records drop empty
+  needles, so it would otherwise become no filter at all (a wider rollback or purge).
+- Copy a `LookupQuery` with its `with*` methods: the short constructors default `text`, `containers` and `order`,
+  so a copy through them silently drops `text:` and `ct:` (it happened in `ZoneQueries`, which rollbacks use).
+
 ## Single-thread read and write paths (verified 2026-12-10)
 
 - Opt-in benchmarks that compare two builds (results are tab-separated median lines; digest lines must match
@@ -498,7 +522,7 @@
   walking), not copies: exact counts (25-38 s each at load 10-13) came out 0.75-1.01x of before, medians of three
   runs whose single runs varied up to 2x, so no claim beyond the noise. A payload cache keyed by a slice must not
   hash byte by byte: `Arrays.hashCode` of a copy is a vectorized intrinsic, and the scalar loop made the hot-table
-  count 1.3-1.5x slower; `ItemRule` hashes eight bytes a step. Testing a page's candidates best id first (to stop
+  count 1.3-1.5x slower; `PayloadRule` hashes eight bytes a step. Testing a page's candidates best id first (to stop
   early) jumps between units and away from the cached answers of repeated payloads: a page that tests every
   candidate took 55 s in one run against 31 s before; in stored order, skipping rows that cannot make the page, it
   is 27 s (median of three, before 28 s).

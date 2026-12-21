@@ -28,7 +28,7 @@ public record QueryError(@NotNull Kind kind, @NotNull String value) {
         INVALID_SERVER,
         /** A parameter that is empty after its prefix ({@code u:}). */
         EMPTY_VALUE,
-        /** A radius beyond the sender's limit; the value is the limit. */
+        /** A radius, box, chunk radius or selection beyond the sender's limit; the value is the limit. */
         RADIUS_TOO_LARGE,
         /** A radius from a sender with no position (the console). */
         RADIUS_NEEDS_POSITION,
@@ -39,6 +39,28 @@ public record QueryError(@NotNull Kind kind, @NotNull String value) {
         /** An area ({@code r:}) combined with other servers ({@code s:}). */
         AREA_WITH_SERVERS,
         /** A radius or {@code r:#world} in a world {@code w:} leaves out; the value is that world. */
-        AREA_OUTSIDE_WORLDS
+        AREA_OUTSIDE_WORLDS,
+        /** A {@code text:} pattern that is not a valid regular expression, or too long; the value is the pattern. */
+        INVALID_PATTERN,
+        /** An {@code ench:} value that is not an enchantment with an optional level. */
+        INVALID_ENCHANTMENT,
+        /** A {@code custom:} value that is neither {@code yes} nor {@code no}. */
+        INVALID_CUSTOM,
+        /** Coordinates ({@code at:}, {@code box:}, {@code r:N@x,y,z}) that are not whole numbers. */
+        INVALID_COORDINATES,
+        /** A chunk radius ({@code cr:}) that is not a whole number. */
+        INVALID_CHUNK_RADIUS,
+        /** Two parameters that cannot be combined; the value names them. */
+        CONFLICTING_PARAMETERS,
+        /** Coordinates without a world: the console names one with {@code w:}. */
+        COORDINATES_NEED_WORLD,
+        /** {@code #worldedit} without WorldEdit (or FastAsyncWorldEdit) on the server. */
+        WORLDEDIT_MISSING,
+        /** {@code #worldedit} from a sender without a complete selection (the console has none). */
+        NO_SELECTION,
+        /** {@code #worldedit} with a selection that is not a cuboid; the value is its kind. */
+        SELECTION_NOT_CUBOID,
+        /** A filter that keeps no action at all: {@code a:} leaves out every action the value needs. */
+        NO_ACTIONS_LEFT
     }
 }

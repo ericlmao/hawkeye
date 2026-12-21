@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
-import gg.moonrise.hawkeye.core.repository.event.ItemRule;
+import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
@@ -27,7 +27,7 @@ import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
 
 /**
- * {@link SegmentMatch#rows(SharedColumns, java.util.function.LongPredicate, ItemRule, BestIds)} builds exactly the
+ * {@link SegmentMatch#rows(SharedColumns, java.util.function.LongPredicate, PayloadRule, BestIds)} builds exactly the
  * rows of a segment that are among a page's best ids, given the ids a read kept before it (hot rows): the same rows
  * as building every match and trimming, for both orders, page sizes from 1 to more than the segment holds, and an
  * item search (tested only for rows that can still make the page).
@@ -86,8 +86,8 @@ public class SegmentMatchBestTest {
         }
     }
 
-    private static ItemRule rule(EventFilter filter) {
-        return filter.filtersItems() ? filter.itemRule() : null;
+    private static PayloadRule rule(EventFilter filter) {
+        return filter.filtersPayloads() ? filter.payloadRule() : null;
     }
 
     private static Map<String, EventFilter> filters(EventRow sample) {

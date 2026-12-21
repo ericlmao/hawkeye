@@ -30,7 +30,7 @@
   bean is registered at enable.
 - Dependabot bumps only `gradle/libs.versions.toml`. `HawkeyePluginLoader.LIBRARIES` holds the runtime
   library coordinates by hand, so a Dependabot pull request that moves HikariCP, sqlite-jdbc, MariaDB,
-  PostgreSQL, Caffeine, Lettuce or zstd-jni fails `HawkeyePluginLoaderTest` until the loader moves with it
+  PostgreSQL, Caffeine, Lettuce, zstd-jni or RE2/J fails `HawkeyePluginLoaderTest` until the loader moves with it
   (verified 2026-11-25 on ericlmao/hawkeye#13).
 - paper-api `26.3.build.256-stable` adds the `minecraft:world_clock` registry; MockBukkit `mockbukkit-v26.3`
   4.122.0 up to 4.125.0 has no data for it, so `MockBukkit.mock()` throws `InternalDataLoadException`

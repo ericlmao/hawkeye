@@ -5,7 +5,10 @@ public enum ActionFamily {
 
     /** Subject and secondary are block states ({@code minecraft:oak_stairs[facing=east]}). */
     BLOCK,
-    /** Subject is an item material at a container; amount is the count. */
+    /**
+     * Subject is an item material at a container; amount is the count; secondary is the container block's type
+     * ({@code ct:}) when it has one, for events recorded since that filter.
+     */
     CONTAINER,
     /** Subject is an item material at a location; amount is the count. */
     ITEM,

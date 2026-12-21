@@ -152,11 +152,12 @@ public class LookupDialogLayoutTest {
         assertEquals(List.of("Leave a field empty to not filter by it. Separate several values with commas or spaces."),
                 screen.body().stream().map(EventLinesTest::plain).toList());
         assertEquals(List.of("players", "time", "radius", "worlds", "actions", "include", "exclude", "name", "lore",
-                "servers", "count"),
+                "more", "servers", "count"),
                 screen.fields().stream().map(DialogScreen.Field::key).toList());
         assertEquals(List.of("Players (u:)", "Time (t:) e.g. 3d or 1h-3d", "Radius (r:) e.g. 10, 10x5, #global",
                 "Worlds (w:)", "Actions (a:) e.g. -block, kill", "Only these types (i:)", "Except these (e:)",
-                "Item name contains (name:)", "Item lore contains (lore:)", "Servers (s:)", "Count only (#count)"),
+                "Item name contains (name:)", "Item lore contains (lore:)",
+                "Other parameters (text: ench: ct: at: box: #oldest ...)", "Servers (s:)", "Count only (#count)"),
                 screen.fields().stream().map(field -> EventLinesTest.plain(field.label())).toList());
         Map<String, String> initials = new HashMap<>();
         Map<String, Integer> lengths = new HashMap<>();
@@ -166,17 +167,21 @@ public class LookupDialogLayoutTest {
                 lengths.put(text.key(), text.maxLength());
             }
         }
-        assertEquals(Map.of("players", "alex", "time", "1h", "radius", "5", "worlds", "nether", "actions", "-block",
-                "include", "stone", "exclude", "#tnt", "name", "", "lore", "", "servers", "survival"), initials);
-        assertEquals(Map.of("players", 256, "time", 32, "radius", 64, "worlds", 256, "actions", 256, "include", 256,
-                "exclude", 256, "name", 256, "lore", 256, "servers", 256), lengths);
+        assertEquals(Map.ofEntries(Map.entry("players", "alex"), Map.entry("time", "1h"), Map.entry("radius", "5"),
+                Map.entry("worlds", "nether"), Map.entry("actions", "-block"), Map.entry("include", "stone"),
+                Map.entry("exclude", "#tnt"), Map.entry("name", ""), Map.entry("lore", ""), Map.entry("more", ""),
+                Map.entry("servers", "survival")), initials);
+        assertEquals(Map.ofEntries(Map.entry("players", 256), Map.entry("time", 32), Map.entry("radius", 64),
+                Map.entry("worlds", 256), Map.entry("actions", 256), Map.entry("include", 256),
+                Map.entry("exclude", 256), Map.entry("name", 256), Map.entry("lore", 256), Map.entry("more", 256),
+                Map.entry("servers", 256)), lengths);
         DialogScreen.Field.Toggle count = assertInstanceOf(DialogScreen.Field.Toggle.class, screen.fields().getLast());
         assertFalse(count.initial());
         DialogScreen withoutNetwork = layout.form(List.of(), new LookupFilters("", "", "", "", "", "", "", true), false,
                 actions);
         assertTrue(assertInstanceOf(DialogScreen.Field.Toggle.class, withoutNetwork.fields().getLast()).initial());
         assertEquals(List.of("players", "time", "radius", "worlds", "actions", "include", "exclude", "name", "lore",
-                "count"), withoutNetwork.fields().stream().map(DialogScreen.Field::key).toList(), "servers needs the network");
+                "more", "count"), withoutNetwork.fields().stream().map(DialogScreen.Field::key).toList(), "servers needs the network");
         DialogScreen.Buttons.Choice buttons = assertInstanceOf(DialogScreen.Buttons.Choice.class, screen.buttons());
         assertEquals("Search", EventLinesTest.plain(buttons.confirm().label()));
         assertSame(actions.search, buttons.confirm().handler());

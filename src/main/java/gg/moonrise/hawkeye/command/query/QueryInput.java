@@ -9,15 +9,16 @@ import gg.moonrise.hawkeye.core.service.query.BuildResult;
 import gg.moonrise.hawkeye.core.service.query.syntax.ParseResult;
 import gg.moonrise.hawkeye.core.service.query.QueryBuilder;
 import gg.moonrise.hawkeye.core.service.query.QueryContext;
+import gg.moonrise.hawkeye.core.service.query.Selections;
 import gg.moonrise.hawkeye.core.service.query.syntax.QueryError;
 import gg.moonrise.hawkeye.core.service.query.syntax.QueryFlag;
+import gg.moonrise.hawkeye.core.service.query.syntax.QueryPrefix;
 import gg.moonrise.hawkeye.core.service.query.syntax.QuerySyntax;
 import gg.moonrise.hawkeye.core.service.query.catalog.TypeCatalog;
 import gg.moonrise.hawkeye.util.text.Completions;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.Component;
@@ -50,6 +51,7 @@ public final class QueryInput {
     private final @NotNull QuerySyntax syntax;
     private final @NotNull QueryBuilder builder;
     private final @NotNull TypeCatalog types;
+    private final @NotNull Selections selections;
 
     /**
      * Parses and builds a query, telling the sender what is wrong when it fails.
@@ -135,20 +137,51 @@ public final class QueryInput {
         int comma = values.lastIndexOf(',') + 1;
         String done = prefix + values.substring(0, comma);
         String partial = values.substring(comma);
-        List<String> candidates = switch (prefix.toLowerCase(Locale.ROOT)) {
-            case "u:", "e:" -> plugin.getServer().getOnlinePlayers().stream().map(Player::getName).toList();
-            case "a:" -> ActionAliases.names();
-            case "t:" -> List.of("30m", "1h", "6h", "1d", "3d", "1w");
-            case "r:" -> radii();
-            case "w:" -> worlds();
-            case "i:" -> types.names();
-            case "s:" -> sender.hasPermission(Permissions.NETWORK) ? List.of("#network") : List.of();
-            default -> List.of();
-        };
+        List<String> candidates = QueryPrefix.of(prefix.substring(0, prefix.length() - 1))
+                .map(known -> candidates(sender, known)).orElse(List.of());
         return Completions.containing(candidates, partial).stream()
                 .limit(MAX_TYPE_SUGGESTIONS)
                 .map(candidate -> head + done + candidate)
                 .toList();
+    }
+
+    private @NotNull List<String> candidates(@NotNull CommandSender sender, @NotNull QueryPrefix prefix) {
+        return switch (prefix) {
+            case USER -> onlinePlayers();
+            case EXCLUDE -> {
+                List<String> both = new ArrayList<>(onlinePlayers());
+                both.addAll(types.names());
+                yield both;
+            }
+            case ACTION -> {
+                List<String> both = new ArrayList<>(ActionAliases.names());
+                ActionAliases.names().forEach(alias -> both.add("!" + alias));
+                yield both;
+            }
+            case TIME -> List.of("30m", "1h", "6h", "1d", "3d", "1w");
+            case RADIUS -> radii();
+            case WORLD -> worlds();
+            case INCLUDE, CONTAINER -> types.names();
+            case SERVER -> sender.hasPermission(Permissions.NETWORK) ? List.of("#network") : List.of();
+            case ENCHANT -> types.enchantmentNames();
+            case CUSTOM -> List.of("yes", "no");
+            case CHUNKS -> List.of("0", "1", "2");
+            case AT, BOX -> here(sender);
+            case NAME, LORE, TEXT, DATA -> List.of();
+        };
+    }
+
+    private @NotNull List<String> onlinePlayers() {
+        return plugin.getServer().getOnlinePlayers().stream().map(Player::getName).toList();
+    }
+
+    /** The sender's block position as {@code x,y,z}, for coordinate parameters. */
+    private static @NotNull List<String> here(@NotNull CommandSender sender) {
+        if (!(sender instanceof Entity entity)) {
+            return List.of();
+        }
+        Location location = entity.getLocation();
+        return List.of(location.getBlockX() + "," + location.getBlockY() + "," + location.getBlockZ());
     }
 
     private @NotNull List<String> radii() {
@@ -170,7 +203,8 @@ public final class QueryInput {
         }
         boolean console = !(sender instanceof Player);
         return new QueryContext(position, sender.hasPermission(Permissions.NETWORK), position == null ? 0 : defaultRadius,
-                console ? 0 : maxRadius, world -> plugin.getServer().getWorld(world) != null);
+                console ? 0 : maxRadius, world -> plugin.getServer().getWorld(world) != null,
+                () -> selections.of(sender));
     }
 
     private static @NotNull TagResolver.Single placeholder(@NotNull QueryError error) {
@@ -193,6 +227,17 @@ public final class QueryInput {
             case NETWORK_NOT_ALLOWED -> messages.getNetworkNotAllowed();
             case AREA_WITH_SERVERS -> messages.getAreaWithServers();
             case AREA_OUTSIDE_WORLDS -> messages.getAreaOutsideWorlds();
+            case INVALID_PATTERN -> messages.getInvalidPattern();
+            case INVALID_ENCHANTMENT -> messages.getInvalidEnchantment();
+            case INVALID_CUSTOM -> messages.getInvalidCustom();
+            case INVALID_COORDINATES -> messages.getInvalidCoordinates();
+            case INVALID_CHUNK_RADIUS -> messages.getInvalidChunkRadius();
+            case CONFLICTING_PARAMETERS -> messages.getConflictingParameters();
+            case COORDINATES_NEED_WORLD -> messages.getCoordinatesNeedWorld();
+            case WORLDEDIT_MISSING -> messages.getWorldeditMissing();
+            case NO_SELECTION -> messages.getNoSelection();
+            case SELECTION_NOT_CUBOID -> messages.getSelectionNotCuboid();
+            case NO_ACTIONS_LEFT -> messages.getNoActionsLeft();
         };
     }
 }

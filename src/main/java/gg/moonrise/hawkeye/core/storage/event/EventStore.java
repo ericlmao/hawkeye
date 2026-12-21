@@ -3,7 +3,7 @@ package gg.moonrise.hawkeye.core.storage.event;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
-import gg.moonrise.hawkeye.core.repository.event.ItemRule;
+import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqlWork;
@@ -344,10 +344,10 @@ public final class EventStore {
      */
     private @NotNull List<EventRow> hot(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter,
             long cursor, int limit, boolean newestFirst) throws SQLException {
-        if (!filter.filtersItems()) {
+        if (!filter.filtersPayloads()) {
             return eventRepository.find(connection, sql, filter, cursor, limit, newestFirst);
         }
-        ItemRule rule = filter.itemRule();
+        PayloadRule rule = filter.payloadRule();
         List<EventRow> out = new ArrayList<>();
         long at = cursor;
         while (true) {
@@ -373,10 +373,10 @@ public final class EventStore {
      */
     private long hotCount(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter)
             throws SQLException {
-        if (!filter.filtersItems()) {
+        if (!filter.filtersPayloads()) {
             return eventRepository.count(connection, sql, filter);
         }
-        ItemRule rule = filter.itemRule();
+        PayloadRule rule = filter.payloadRule();
         long[] count = new long[1];
         long[] last = new long[1];
         long at = 0;

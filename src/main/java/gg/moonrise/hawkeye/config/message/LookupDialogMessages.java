@@ -71,4 +71,7 @@ public final class LookupDialogMessages {
 
     @Comment("Label of the worlds field.")
     private String worlds = "<gray>Worlds (w:)";
+
+    @Comment("Label of the field for every other parameter (text:, ench:, ct:, at:, box:, #oldest ...).")
+    private String more = "<gray>Other parameters (text: ench: ct: at: box: #oldest ...)";
 }

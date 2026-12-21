@@ -14,9 +14,10 @@ import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * What the lookup dialog's filter form holds: one text per parameter prefix and the {@code #count} switch. It
+ * What the lookup dialog's filter form holds: one text per common parameter prefix, one for every other parameter
+ * and the {@code #count} switch. It
  * turns a typed parameter list into fields and the fields back into a parameter list. No field but the item
- * name and lore ever holds whitespace (list fields are joined by commas, time and radius lose theirs), and
+ * name, lore and other parameters ever holds whitespace (list fields are joined by commas, time and radius lose theirs), and
  * those two never hold a double quote and are quoted when they have spaces, so one field cannot add a second
  * parameter to the list.
  *
@@ -31,10 +32,12 @@ import org.jetbrains.annotations.NotNull;
  * @param count   whether {@code #count} is set
  * @param name    the {@code name:} value as written (commas separate texts; quotes keep spaces and commas)
  * @param lore    the {@code lore:} value as written
+ * @param more    every other parameter and flag as written ({@code text:}, {@code ench:}, {@code at:}, {@code box:},
+ *                {@code #oldest} ...), separated by spaces, so a search from the form keeps what has no field
  */
 public record LookupFilters(@NotNull String players, @NotNull String time, @NotNull String radius,
         @NotNull String worlds, @NotNull String actions, @NotNull String include, @NotNull String exclude,
-        @NotNull String servers, boolean count, @NotNull String name, @NotNull String lore) {
+        @NotNull String servers, boolean count, @NotNull String name, @NotNull String lore, @NotNull String more) {
 
     /** The dialog field key of {@link #players()}. */
     public static final String PLAYERS = "players";
@@ -56,6 +59,8 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
     public static final String NAME = "name";
     /** The dialog field key of {@link #lore()}. */
     public static final String LORE = "lore";
+    /** The dialog field key of {@link #more()}. */
+    public static final String MORE = "more";
     /** The dialog field key of {@link #count()}. */
     public static final String COUNT = "count";
 
@@ -79,6 +84,28 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         servers = list(servers);
         name = text(name);
         lore = text(lore);
+        more = text(more);
+    }
+
+    /**
+     * Fields without other parameters.
+     *
+     * @param players {@code u:} values
+     * @param time    the {@code t:} value
+     * @param radius  the {@code r:} value
+     * @param worlds  {@code w:} values
+     * @param actions {@code a:} values
+     * @param include {@code i:} values
+     * @param exclude {@code e:} values
+     * @param servers {@code s:} values
+     * @param count   whether {@code #count} is set
+     * @param name    the {@code name:} value
+     * @param lore    the {@code lore:} value
+     */
+    public LookupFilters(@NotNull String players, @NotNull String time, @NotNull String radius,
+            @NotNull String worlds, @NotNull String actions, @NotNull String include, @NotNull String exclude,
+            @NotNull String servers, boolean count, @NotNull String name, @NotNull String lore) {
+        this(players, time, radius, worlds, actions, include, exclude, servers, count, name, lore, "");
     }
 
     /**
@@ -102,8 +129,9 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
     /**
      * The fields of a typed parameter list. Repeated {@code u:}, {@code w:}, {@code a:}, {@code i:}, {@code e:},
      * {@code name:} and {@code lore:} add up;
-     * for {@code t:}, {@code r:} and {@code s:} the last one counts, as in the query syntax. Flags other than
-     * {@code #count} and tokens that are no parameter are left out.
+     * for {@code t:}, {@code r:} and {@code s:} the last one counts, as in the query syntax. Every other parameter,
+     * {@code #oldest} and {@code #worldedit} go to {@link #more()} as written; {@code #preview} and tokens that are
+     * no parameter are left out.
      *
      * @param parameters e.g. {@code u:Alex t:3d #count}
      * @return the fields
@@ -125,7 +153,8 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
     public static @NotNull LookupFilters of(@NotNull DialogAnswers answers) {
         return new LookupFilters(answers.text(PLAYERS), answers.text(TIME), answers.text(RADIUS),
                 answers.text(WORLDS), answers.text(ACTIONS), answers.text(INCLUDE), answers.text(EXCLUDE),
-                answers.text(SERVERS), answers.toggle(COUNT), answers.text(NAME), answers.text(LORE));
+                answers.text(SERVERS), answers.toggle(COUNT), answers.text(NAME), answers.text(LORE),
+                answers.text(MORE));
     }
 
     /**
@@ -146,6 +175,9 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         add(tokens, QueryPrefix.SERVER, servers);
         add(tokens, QueryPrefix.NAME, quoted(name));
         add(tokens, QueryPrefix.LORE, quoted(lore));
+        if (!more.isEmpty()) {
+            tokens.add(more);
+        }
         if (count) {
             tokens.add(QueryFlag.COUNT.token());
         }
@@ -207,11 +239,18 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
         private String name = "";
         private String lore = "";
         private boolean count;
+        private String more = "";
 
         private void accept(@NotNull String token) {
             Optional<QueryFlag> flag = QueryFlag.of(token);
             if (flag.isPresent()) {
-                count |= flag.get() == QueryFlag.COUNT;
+                switch (flag.get()) {
+                    case COUNT -> count = true;
+                    case OLDEST, WORLDEDIT -> more = more.isEmpty() ? token : more + " " + token;
+                    case PREVIEW -> {
+                        // Rollbacks only: a lookup has nothing to preview.
+                    }
+                }
                 return;
             }
             int colon = token.indexOf(':');
@@ -219,10 +258,10 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
                 return;
             }
             String value = token.substring(colon + 1);
-            QueryPrefix.of(token.substring(0, colon)).ifPresent(prefix -> accept(prefix, value));
+            QueryPrefix.of(token.substring(0, colon)).ifPresent(prefix -> accept(prefix, token, value));
         }
 
-        private void accept(@NotNull QueryPrefix prefix, @NotNull String value) {
+        private void accept(@NotNull QueryPrefix prefix, @NotNull String token, @NotNull String value) {
             switch (prefix) {
                 case USER -> players = join(players, value);
                 case TIME -> time = value;
@@ -234,6 +273,8 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
                 case NAME -> name = join(name, value);
                 case LORE -> lore = join(lore, value);
                 case WORLD -> worlds = join(worlds, value);
+                case TEXT, ENCHANT, DATA, CUSTOM, CONTAINER, AT, BOX, CHUNKS ->
+                        more = more.isEmpty() ? token : more + " " + token;
             }
         }
 
@@ -243,7 +284,7 @@ public record LookupFilters(@NotNull String players, @NotNull String time, @NotN
 
         private @NotNull LookupFilters build() {
             return new LookupFilters(players, time, radius, worlds, actions, include, exclude, servers, count, name,
-                    lore);
+                    lore, more);
         }
     }
 }

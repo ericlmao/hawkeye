@@ -159,7 +159,7 @@ tasks {
         jvmArgumentProviders.add(TemporaryFolder(temporaryDir))
         // HawkeyePluginLoaderTest compares the loader's coordinates with the catalog.
         val runtimeLibraries = listOf(libs.hikari, libs.sqlite, libs.mariadb, libs.postgresql, libs.caffeine,
-            libs.lettuce, libs.zstd).joinToString(",") { library -> library.get().toString() }
+            libs.lettuce, libs.zstd, libs.re2j).joinToString(",") { library -> library.get().toString() }
         inputs.property("hawkeyeRuntimeLibraries", runtimeLibraries)
         systemProperty("hawkeye.runtime.libraries", runtimeLibraries)
         // ApiConditionTest checks that every newerApi class is gated.

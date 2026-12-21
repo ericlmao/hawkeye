@@ -27,7 +27,23 @@ public enum QueryPrefix {
     /** {@code lore:}: items with a lore line containing one of these texts. */
     LORE("lore", "l"),
     /** {@code w:}: only these worlds. */
-    WORLD("w", "world", "worlds");
+    WORLD("w", "world", "worlds"),
+    /** {@code text:}: chat messages and commands containing one of these texts, or matching a {@code /pattern/}. */
+    TEXT("text", "content", "message", "msg"),
+    /** {@code ench:}: items with one of these enchantments ({@code sharpness}, {@code sharpness=5}). */
+    ENCHANT("ench", "enchant", "enchantment", "enchantments"),
+    /** {@code data:}: items whose custom data holds one of these texts. */
+    DATA("data", "customdata", "itag", "itags"),
+    /** {@code custom:}: items with ({@code yes}) or without ({@code no}) custom metadata. */
+    CUSTOM("custom", "cu"),
+    /** {@code ct:}: container transactions at these container block types. */
+    CONTAINER("ct", "container", "containers"),
+    /** {@code at:}: one block, or the centre of {@code r:} or {@code cr:} ({@code at:100,64,-20}). */
+    AT("at", "pos", "position"),
+    /** {@code box:}: every block between two corners ({@code box:0,60,0,40,90,40}). */
+    BOX("box", "cuboid"),
+    /** {@code cr:}: whole chunks around the sender (or {@code at:}), top to bottom. */
+    CHUNKS("cr", "chunkradius", "chunks");
 
     private final @NotNull List<String> names;
 

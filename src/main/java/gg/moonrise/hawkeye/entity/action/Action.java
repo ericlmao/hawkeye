@@ -26,9 +26,12 @@ public enum Action {
      */
     BLOCK_GROW(6, ActionFamily.BLOCK, false),
 
-    /** Items were put into a container; subject is the item material, amount the count. */
+    /** Items were put into a container; subject is the item material, amount the count, secondary the block type. */
     CONTAINER_DEPOSIT(10, ActionFamily.CONTAINER, true),
-    /** Items were taken out of a container; subject is the item material, amount the count. */
+    /**
+     * Items were taken out of a container; subject is the item material, amount the count, secondary the block
+     * type.
+     */
     CONTAINER_WITHDRAW(11, ActionFamily.CONTAINER, true),
     /**
      * Items were put into an inventory that is not a container in the world (an ender chest, a plugin's

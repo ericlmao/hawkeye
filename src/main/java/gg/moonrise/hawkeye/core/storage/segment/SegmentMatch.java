@@ -1,7 +1,7 @@
 package gg.moonrise.hawkeye.core.storage.segment;
 
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
-import gg.moonrise.hawkeye.core.repository.event.ItemRule;
+import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -94,7 +94,7 @@ public final class SegmentMatch {
      * @return the count
      * @throws CodecException when a frame is corrupt
      */
-    public int count(@NotNull ItemRule items) {
+    public int count(@NotNull PayloadRule items) {
         int out = 0;
         for (int u = 0; u < scans.size(); u++) {
             UnitScan scan = scans.get(u);
@@ -116,7 +116,7 @@ public final class SegmentMatch {
      * @return the count
      * @throws CodecException when a frame is corrupt
      */
-    public int count(@NotNull SharedColumns shared, @NotNull LongPredicate idRule, @NotNull ItemRule items) {
+    public int count(@NotNull SharedColumns shared, @NotNull LongPredicate idRule, @NotNull PayloadRule items) {
         long[] ids = shared.ids();
         int out = 0;
         for (int u = 0; u < scans.size(); u++) {
@@ -154,7 +154,7 @@ public final class SegmentMatch {
      * @throws CodecException when a column is corrupt
      */
     public @NotNull List<EventRow> rows(@NotNull SharedColumns shared, @NotNull LongPredicate idRule,
-            @Nullable ItemRule items) {
+            @Nullable PayloadRule items) {
         long[] ids = shared.ids();
         List<EventRow> out = new ArrayList<>();
         for (int u = 0; u < scans.size(); u++) {
@@ -192,7 +192,7 @@ public final class SegmentMatch {
      * @throws CodecException when a column is corrupt
      */
     public @NotNull List<EventRow> rows(@NotNull SharedColumns shared, @NotNull LongPredicate idRule,
-            @Nullable ItemRule items, @NotNull BestIds best) {
+            @Nullable PayloadRule items, @NotNull BestIds best) {
         long[] ids = shared.ids();
         int[] candidateUnits = new int[Math.min(count, 1_024)];
         int[] candidateRows = new int[candidateUnits.length];

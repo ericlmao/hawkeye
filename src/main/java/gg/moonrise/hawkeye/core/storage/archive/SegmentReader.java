@@ -4,7 +4,7 @@ import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
-import gg.moonrise.hawkeye.core.repository.event.ItemRule;
+import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.storage.index.ReadPlan;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
@@ -60,7 +60,7 @@ public final class SegmentReader {
     public @NotNull List<EventRow> read(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull EventFilter filter, long cursor, boolean newestFirst, @Nullable BestIds best) throws SQLException {
         List<EventRow> found = new ArrayList<>();
-        ItemRule items = filter.filtersItems() ? filter.itemRule() : null;
+        PayloadRule items = filter.filtersPayloads() ? filter.payloadRule() : null;
         ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
         SegmentPages pages = SegmentPages.of(segmentRepository, connection, shard.database().sql(), filter, plan,
                 cursor, newestFirst);
@@ -101,7 +101,7 @@ public final class SegmentReader {
             @NotNull EventFilter filter, int maxSegments) throws SQLException {
         long count = 0;
         int read = 0;
-        ItemRule items = filter.itemRule();
+        PayloadRule items = filter.payloadRule();
         ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
         SegmentPages pages = SegmentPages.of(segmentRepository, connection, shard.database().sql(), filter, plan,
                 0, true);
@@ -140,24 +140,24 @@ public final class SegmentReader {
      * @throws SQLException when reading fails
      */
     public long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull EventFilter filter, @NotNull ItemRule items, long unitMask) throws SQLException {
+            @NotNull EventFilter filter, @NotNull PayloadRule items, long unitMask) throws SQLException {
         SegmentHeader header = header(shard, segment);
         return count(connection, shard, segment, header, filter, items, units(header, filter, unitMask));
     }
 
     private long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull SegmentHeader header, @NotNull EventFilter filter, @NotNull ItemRule items, int @NotNull [] units)
+            @NotNull SegmentHeader header, @NotNull EventFilter filter, @NotNull PayloadRule items, int @NotNull [] units)
             throws SQLException {
         SegmentMatch match = match(connection, shard, segment, header, filter, units);
         if (match.count() == 0) {
             return 0;
         }
         if (idsAllPass(segment, header, filter, 0, false)) {
-            return filter.filtersItems() ? match.count(items) : match.count();
+            return filter.filtersPayloads() ? match.count(items) : match.count();
         }
         SharedColumns shared = shared(connection, shard, segment, header);
         LongPredicate idRule = idRule(segment, header, filter, 0, false);
-        return filter.filtersItems() ? match.count(shared, idRule, items) : match.count(shared, idRule);
+        return filter.filtersPayloads() ? match.count(shared, idRule, items) : match.count(shared, idRule);
     }
 
     /**

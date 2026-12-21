@@ -12,7 +12,7 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * The rules of an {@link EventFilter} that a unit's own columns decide (world, area, actors, actions,
- * types, rolled-back state, and for an item search whether a row has a payload at all), prepared for one segment: per header world index and per palette index
+ * types, container types, rolled-back state, and for an item search whether a row has a payload at all), prepared for one segment: per header world index and per palette index
  * the answer of {@link EventFilter}'s rule for that value, so a row costs an array lookup. Only the
  * columns a rule needs are decoded.
  */
@@ -24,6 +24,8 @@ public final class ColumnRules {
     private final boolean[] worldWanted;
     private final boolean[] actorWanted;
     private final boolean[] typeWanted;
+    /** Indexed by the secondary column: whether the container rule keeps it; {@code null} without the rule. */
+    private final boolean[] containerWanted;
     private final boolean actions;
     /** Per action code: whether the filter lists it; {@code null} when the codes are too large for a table. */
     private final boolean[] actionWanted;
@@ -62,6 +64,8 @@ public final class ColumnRules {
         this.worldWanted = filter.hasArea() || all ? null : wanted;
         this.actorWanted = filter.filtersActors() ? actorRule(filter, palettes.orElseThrow().actors()) : null;
         this.typeWanted = filter.filtersTypes() ? typeRule(filter, palettes.orElseThrow().types()) : null;
+        this.containerWanted = filter.filtersContainers() ? containerRule(filter, palettes.orElseThrow().types())
+                : null;
         this.actions = !filter.actions().isEmpty();
         this.actionWanted = actions ? actionRule(filter) : null;
         int maxWorld = -1;
@@ -94,10 +98,10 @@ public final class ColumnRules {
      * Whether matching a filter's columns needs the palette frame.
      *
      * @param filter the filter
-     * @return {@code true} when it names actors or types
+     * @return {@code true} when it names actors, types or container types
      */
     public static boolean needsPalettes(@NotNull EventFilter filter) {
-        return filter.filtersActors() || filter.filtersTypes();
+        return filter.filtersActors() || filter.filtersTypes() || filter.filtersContainers();
     }
 
     /**
@@ -116,14 +120,15 @@ public final class ColumnRules {
         }
         int[] worldIndexes = worldWanted != null || filter.hasArea() ? scan.worldIndexes() : null;
         long[] positions = filter.hasArea() ? positionsOf(scan) : null;
-        boolean tupleRules = actorWanted != null || actions || typeWanted != null;
+        boolean tupleRules = actorWanted != null || actions || typeWanted != null || containerWanted != null;
         // A unit with a tuple table answers the actor, action and type rules once per tuple.
         boolean[] tupleWanted = tupleRules && scan.hasTupleTable() ? tupleRule(scan) : null;
         int[] tuples = tupleWanted != null ? scan.rowTuples() : null;
         int[] actorIndexes = actorWanted != null && tuples == null ? scan.actorIndexes() : null;
         int[] actionCodes = actions && tuples == null ? scan.actions() : null;
         int[] subjects = typeWanted != null && tuples == null ? scan.subjects() : null;
-        boolean[] withData = filter.filtersItems() ? scan.hasData() : null;
+        int[] secondaries = containerWanted != null && tuples == null ? scan.secondaries() : null;
+        boolean[] withData = filter.needsPayload() ? scan.hasData() : null;
         boolean flags = filter.rollbackState() != RollbackState.ANY;
         int start = scan.start();
         int flagAt = UnitDecoder.firstAtOrAfter(rolledBack, start);
@@ -136,6 +141,7 @@ public final class ColumnRules {
                     || actorIndexes != null && !wanted(actorWanted, actorIndexes[i], "actor")
                     || actionCodes != null && !matchesAction(actionCodes[i])
                     || subjects != null && !wanted(typeWanted, subjects[i], "type")
+                    || secondaries != null && !wanted(containerWanted, secondaries[i], "secondary")
                     || withData != null && !withData[i]) {
                 continue;
             }
@@ -158,12 +164,14 @@ public final class ColumnRules {
         int[] tupleActors = actorWanted != null ? scan.tupleValues(0) : null;
         int[] tupleActions = actions ? scan.tupleValues(1) : null;
         int[] tupleSubjects = typeWanted != null ? scan.tupleValues(2) : null;
+        int[] tupleSecondaries = containerWanted != null ? scan.tupleValues(3) : null;
         int count = scan.tupleCount();
         boolean[] out = new boolean[count];
         for (int t = 0; t < count; t++) {
             out[t] = (tupleActors == null || wanted(actorWanted, tupleActors[t], "actor"))
                     && (tupleActions == null || matchesAction(tupleActions[t]))
-                    && (tupleSubjects == null || wanted(typeWanted, tupleSubjects[t], "type"));
+                    && (tupleSubjects == null || wanted(typeWanted, tupleSubjects[t], "type"))
+                    && (tupleSecondaries == null || wanted(containerWanted, tupleSecondaries[t], "secondary"));
         }
         return out;
     }
@@ -242,6 +250,16 @@ public final class ColumnRules {
         boolean[] wanted = new boolean[palette.length];
         for (int i = 0; i < palette.length; i++) {
             wanted[i] = filter.matchesActor(palette[i]);
+        }
+        return wanted;
+    }
+
+    /** Indexed by the secondary column: 0 is no type, {@code i + 1} is palette entry {@code i}. */
+    private static boolean @NotNull [] containerRule(@NotNull EventFilter filter, int @NotNull [] palette) {
+        boolean[] wanted = new boolean[palette.length + 1];
+        wanted[0] = filter.matchesContainer(0);
+        for (int i = 0; i < palette.length; i++) {
+            wanted[i + 1] = filter.matchesContainer(palette[i]);
         }
         return wanted;
     }

@@ -6,9 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
+import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
-import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
+import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.lookup.page.LookupPager;
 import gg.moonrise.hawkeye.core.service.lookup.page.PageResult;
 import gg.moonrise.hawkeye.core.sql.Migrations;
@@ -18,15 +19,18 @@ import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
-import gg.moonrise.hawkeye.entity.server.ServerNode;
-import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
+import gg.moonrise.hawkeye.entity.query.LookupOrder;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
+import gg.moonrise.hawkeye.entity.query.TextSearch;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
+import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.event.EventIds;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -34,7 +38,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,6 +76,32 @@ public class LookupServiceTest {
         LookupFixtures.breaks(Actors.NATURE, world, 3);
 
         assertEquals(3, page(lookups, 0).events().size());
+    }
+
+    @Test
+    public void aContainerTypeNarrowsTransactionsByTheBlockTheItemMovedThrough() throws Exception {
+        LookupService lookups = start();
+        World world = server.addSimpleWorld("world");
+        world.getBlockAt(0, 64, 0).setType(Material.CHEST);
+        world.getBlockAt(5, 64, 0).setType(Material.BARREL);
+        EventRecorder recorder = TestPlugins.bean(EventRecorder.class);
+        ItemStack diamond = new ItemStack(Material.DIAMOND);
+        recorder.container(Action.CONTAINER_WITHDRAW, Actors.NATURE, new Location(world, 0, 64, 0), diamond, 3);
+        recorder.container(Action.CONTAINER_WITHDRAW, Actors.NATURE, new Location(world, 5, 64, 0), diamond, 2);
+        recorder.container(Action.CONTAINER_DEPOSIT, Actors.NATURE, new Location(world, 0, 64, 0), diamond, 1);
+        // An entity's container (a chest minecart on a rail) has no container block.
+        recorder.container(Action.CONTAINER_WITHDRAW, Actors.NATURE, new Location(world, 9, 64, 0), diamond, 4);
+
+        LookupQuery chests = new LookupQuery(new ServerScope.Local(), new Area.Everywhere(), TimeWindow.ALL, Set.of(),
+                Set.of(), Set.of(Action.CONTAINER_WITHDRAW), Set.of("minecraft:diamond"), Set.of(), RollbackState.ANY,
+                ItemSearch.NONE, TextSearch.NONE, Set.of("minecraft:chest"), LookupOrder.NEWEST_FIRST);
+        for (int pass = 0; pass < 2; pass++) {
+            LookupOutcome.Page page = assertInstanceOf(LookupOutcome.Page.class,
+                    lookups.page(chests, 0, 8).get(20, TimeUnit.SECONDS));
+            assertEquals(List.of(3), page.events().stream().map(StoredEvent::amount).toList(),
+                    pass == 0 ? "queued" : "stored");
+            TestPlugins.flush();
+        }
     }
 
     @Test
