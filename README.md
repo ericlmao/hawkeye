@@ -387,9 +387,12 @@ database table `<prefix>setting` instead of the files; `server`, `storage`, `wri
 
 - The first server to turn it on fills the table from its own files. A key a later update adds joins with the
   value of the first server's file that has it.
-- `/he settings` (`hawkeye.settings`) opens the editor, a dialog with one button per section and a field per key:
-  a checkbox for a switch, text as it reads, and numbers, lists and maps as one line of YAML (`8`, `[login, l]`,
-  `{lookup: [l]}`). Save writes only the fields you changed, after checking them as a reload would: a value
+- `/he settings` (`hawkeye.settings`) opens the editor, a dialog with one button per section (its tooltip says
+  what is in it) and a field per key: a checkbox for a switch, a slider for a number with a fixed range
+  (`lookup.page-size`, `lookup.background-counts`, `rollback.concurrent-chunks`), a text box for text and any other
+  number, one box per entry for a list (empty a box to remove the entry, fill the last, empty one to add), and one
+  box per subcommand for `commands.subcommand-aliases` (several aliases separated by commas). Save writes only the
+  fields you changed, after checking them as a reload would: a value
   that would be refused in the file is refused here, with the same reason. While a key of the table cannot be
   used, the editor says which one and marks it: Save in its section writes the value shown (the one in use; a
   hidden webhook URL must be typed again). Other keys can still be saved meanwhile, but the table applies, saves

@@ -166,6 +166,7 @@ public final class ShownDialog {
             switch (input) {
                 case FakeDialogParts.FakeTextInput text -> labels.put(text.key(), plain(text.label()));
                 case FakeDialogParts.FakeBooleanInput toggle -> labels.put(toggle.key(), plain(toggle.label()));
+                case FakeDialogParts.FakeNumberRangeInput range -> labels.put(range.key(), plain(range.label()));
                 default -> throw new AssertionError("an input the fake provider does not build: " + input);
             }
         }
@@ -286,7 +287,30 @@ public final class ShownDialog {
      */
     public void press(@NotNull String label, @NotNull Map<String, String> texts,
             @NotNull Map<String, Boolean> toggles) {
-        callback(label).callback().accept(new FakeDialogResponse(texts, toggles), viewer);
+        press(label, texts, toggles, Map.of());
+    }
+
+    /**
+     * Presses a button the way a client does, sliders included.
+     *
+     * @param label   the button's plain label
+     * @param texts   what the text fields hold; a missing key reports nothing for that field
+     * @param toggles what the checkboxes hold; a missing key reports nothing for that field
+     * @param numbers what the sliders hold; a missing key reports nothing for that field
+     */
+    public void press(@NotNull String label, @NotNull Map<String, String> texts,
+            @NotNull Map<String, Boolean> toggles, @NotNull Map<String, Float> numbers) {
+        callback(label).callback().accept(new FakeDialogResponse(texts, toggles, numbers), viewer);
+    }
+
+    /**
+     * The sliders.
+     *
+     * @return the sliders, in order
+     */
+    public @NotNull List<FakeDialogParts.FakeNumberRangeInput> ranges() {
+        return inputs().stream().filter(FakeDialogParts.FakeNumberRangeInput.class::isInstance)
+                .map(FakeDialogParts.FakeNumberRangeInput.class::cast).toList();
     }
 
     private @NotNull FakeDialogParts.FakeCallbackAction callback(@NotNull String label) {

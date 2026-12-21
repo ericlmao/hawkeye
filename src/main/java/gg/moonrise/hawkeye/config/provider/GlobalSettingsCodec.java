@@ -152,18 +152,72 @@ public final class GlobalSettingsCodec {
      * How a value is edited.
      *
      * @param value one line of YAML from the table
-     * @return {@link Kind#TOGGLE} for a boolean, {@link Kind#TEXT} for text, {@link Kind#YAML} for everything else
+     * @return {@link Kind#TOGGLE} for a boolean, {@link Kind#TEXT} for text, {@link Kind#NUMBER} for a number,
+     *         {@link Kind#LIST} for a list of text, {@link Kind#MAP} for text keys to lists of text, and
+     *         {@link Kind#YAML} for everything else
      */
     public static @NotNull Kind kind(@NotNull String value) {
         try {
             return switch (parse(value)) {
                 case Boolean flag -> Kind.TOGGLE;
                 case String text -> Kind.TEXT;
+                case Number number -> Kind.NUMBER;
+                case List<?> list when texts(list) -> Kind.LIST;
+                case Map<?, ?> map when map.entrySet().stream().allMatch(entry -> entry.getKey() instanceof String
+                        && entry.getValue() instanceof List<?> list && texts(list)) -> Kind.MAP;
                 case null, default -> Kind.YAML;
             };
         } catch (YAMLException e) {
             return Kind.YAML;
         }
+    }
+
+    /**
+     * The entries of a {@link Kind#LIST} value.
+     *
+     * @param value one line of YAML holding a list of text
+     * @return its entries in order; empty for any other value
+     */
+    public static @NotNull List<String> items(@NotNull String value) {
+        return kind(value) == Kind.LIST && parse(value) instanceof List<?> list
+                ? list.stream().map(String.class::cast).toList() : List.of();
+    }
+
+    /**
+     * The entries of a {@link Kind#MAP} value.
+     *
+     * @param value one line of YAML holding text keys to lists of text
+     * @return each key and its list, in order; empty for any other value
+     */
+    public static @NotNull SequencedMap<String, List<String>> groups(@NotNull String value) {
+        SequencedMap<String, List<String>> groups = new LinkedHashMap<>();
+        if (kind(value) == Kind.MAP && parse(value) instanceof Map<?, ?> map) {
+            map.forEach((key, list) -> groups.put((String) key,
+                    ((List<?>) list).stream().map(String.class::cast).toList()));
+        }
+        return groups;
+    }
+
+    /**
+     * The table value of a list of text.
+     *
+     * @param items the entries; blank ones are left out, the others stripped
+     * @return one line of YAML
+     */
+    public static @NotNull String list(@NotNull List<String> items) {
+        return line(clean(items));
+    }
+
+    /**
+     * The table value of text keys to lists of text.
+     *
+     * @param groups each key and its entries; blank entries are left out, the others stripped
+     * @return one line of YAML
+     */
+    public static @NotNull String groups(@NotNull Map<String, List<String>> groups) {
+        Map<String, List<String>> cleaned = new LinkedHashMap<>();
+        groups.forEach((key, items) -> cleaned.put(key, clean(items)));
+        return line(cleaned);
     }
 
     /**
@@ -190,7 +244,7 @@ public final class GlobalSettingsCodec {
         return switch (kind) {
             case TEXT -> Optional.of(line(typed));
             case TOGGLE -> Optional.of(line(Boolean.parseBoolean(typed.strip())));
-            case YAML -> normalized(typed);
+            case NUMBER, LIST, MAP, YAML -> normalized(typed);
         };
     }
 
@@ -300,6 +354,14 @@ public final class GlobalSettingsCodec {
         return loader().load(value);
     }
 
+    private static boolean texts(@NotNull List<?> list) {
+        return list.stream().allMatch(String.class::isInstance);
+    }
+
+    private static @NotNull List<String> clean(@NotNull List<String> items) {
+        return items.stream().map(String::strip).filter(item -> !item.isEmpty()).toList();
+    }
+
     /** One line of YAML: flow style, never wrapped. */
     private static @NotNull String line(@Nullable Object value) {
         DumperOptions options = new DumperOptions();
@@ -329,7 +391,13 @@ public final class GlobalSettingsCodec {
         TOGGLE,
         /** Text, shown and typed as it reads. */
         TEXT,
-        /** A number, a list or a map, shown and typed as one line of YAML. */
+        /** A number. */
+        NUMBER,
+        /** A list of text ({@link #items}). */
+        LIST,
+        /** Text keys to lists of text ({@link #groups(String)}). */
+        MAP,
+        /** Anything else, shown and typed as one line of YAML. */
         YAML
     }
 

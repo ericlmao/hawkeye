@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.support.dialog.DialogPlayer;
+import gg.moonrise.hawkeye.support.dialog.FakeDialogParts;
 import gg.moonrise.hawkeye.support.dialog.ShownDialog;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import net.kyori.adventure.dialog.DialogLike;
@@ -93,6 +95,22 @@ public class PaperDialogScreensTest {
         assertEquals("Cancel", choice.exit());
         assertNull(choice.exitButton().action());
         assertEquals(100, choice.button("Apply").width());
+
+        AtomicReference<DialogAnswers> saved = new AtomicReference<>();
+        ShownDialog slider = show(new DialogScreen(TITLE, BODY, 300, List.of(
+                new DialogScreen.Field.Range("size", Component.text("Page size"), 1, 100, 8),
+                new DialogScreen.Field.Text("alias__1", Component.text("Aliases"), false, "co", 32, 120)),
+                new DialogScreen.Buttons.Listed(List.of(new DialogScreen.Press(Component.text("Save"),
+                        Component.text("Writes it"), saved::set)), new DialogScreen.Close(Component.text("Close")))));
+        FakeDialogParts.FakeNumberRangeInput range = slider.ranges().getFirst();
+        assertEquals(List.of(1f, 100f, 8f, 1f, 300f),
+                List.of(range.start(), range.end(), range.initial(), range.step(), (float) range.width()));
+        assertEquals(Map.of("alias__1", 120), slider.textWidths(), "a box narrower than the dialog");
+        assertFalse(((FakeDialogParts.FakeTextInput) slider.inputs().get(1)).labelVisible());
+        assertEquals(Component.text("Writes it"), slider.button("Save").tooltip());
+        slider.press("Save", Map.of("alias__1", "co"), Map.of(), Map.of("size", 12.4f));
+        assertEquals(Optional.of(12), saved.get().number("size"), "a slider's value, whole");
+        assertEquals("co", saved.get().text("alias__1"));
     }
 
     @Test

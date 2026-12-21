@@ -20,6 +20,9 @@ import org.jetbrains.annotations.NotNull;
 @Configuration
 public final class RollbackSettings {
 
+    /** The largest {@code concurrent-chunks}; the smallest is 1. */
+    public static final int MAX_CONCURRENT_CHUNKS = 64;
+
     @Comment({"Radius around a player whose rollback or restore has neither r: nor u:. 0 means every world, which is",
             "also what a list that names players (u:), r:all and the console always cover."})
     private int defaultRadius = 10;
@@ -66,8 +69,8 @@ public final class RollbackSettings {
         if (blocksPerTick < 1) {
             problems.add("rollback.blocks-per-tick must be at least 1");
         }
-        if (concurrentChunks < 1 || concurrentChunks > 64) {
-            problems.add("rollback.concurrent-chunks must be between 1 and 64");
+        if (concurrentChunks < 1 || concurrentChunks > MAX_CONCURRENT_CHUNKS) {
+            problems.add("rollback.concurrent-chunks must be between 1 and " + MAX_CONCURRENT_CHUNKS);
         }
         if (maxEvents < 0) {
             problems.add("rollback.max-events must not be negative");

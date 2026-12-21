@@ -128,6 +128,14 @@
   another: `checkGlobal` puts every untouched broken key back to its active value until the rest reads, or a save
   could never get past a second broken key. A problem that names no key (`ConfigFailures.NO_KEY`, "a value: ...")
   still refuses every save: such a table is repaired in the database by hand.
+- The settings dialog picks a widget from the value's YAML shape (`GlobalSettingsCodec.kind`), not from the key: a
+  number gets a slider only when its key is in `SettingsDialogLayout.SLIDERS`, whose ranges come from the config
+  classes' constants (`LookupSettings.MAX_PAGE_SIZE`, ...) and are pinned against the file's validation by
+  `SettingsDialogLayoutTest`. A slider for an open-ended number would refuse valid values above its end.
+- Driving the dialog on the camera client (mc-ai-e2e): `run button` clicks only widgets in view, and a dialog's
+  Save sits below the scroll. A client Groovy script that finds the widget and calls `onPress`, `EditBox.setValue`,
+  or a press and release on a slider at `x + 4 + (width - 8) * fraction` works; arrow keys do not move an unfocused
+  slider.
 
 ## Environment facts (verified 2026-11-12)
 

@@ -2,6 +2,8 @@ package gg.moonrise.hawkeye.config.message;
 
 import de.exlll.configlib.Comment;
 import de.exlll.configlib.Configuration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import lombok.Getter;
 
 /** The {@code settings} section of {@code messages.yml}: {@code /hawkeye settings}, the global settings editor. */
@@ -10,33 +12,48 @@ import lombok.Getter;
 public final class SettingsMessages {
 
     @Comment("Title of the editor's first dialog.")
-    private String title = "<#7dd3fc>Hawkeye</#7dd3fc> <gray>global settings";
+    private String title = "<#7dd3fc><bold>Hawkeye</bold></#7dd3fc> <white>Global settings";
 
     @Comment("Line of the first dialog. Placeholder: <seconds> (global-settings.poll-seconds).")
     private String menuHint = "<gray>Shared by every server on this database; they read a change within "
             + "<white><seconds></white> s. Pick a section to edit.";
 
-    @Comment("Button that opens a section. Placeholder: <section> (logging, lookup, ..., commands).")
-    private String sectionButton = "<#7dd3fc><section>";
+    @Comment({"Button that opens a section. Placeholders: <name> (Logging, Error reports, ...), <section> (logging,",
+            "error-reports, ..., commands)."})
+    private String sectionButton = "<#7dd3fc><name>";
 
-    @Comment("Title of a section's dialog. Placeholder: <section>.")
-    private String sectionTitle = "<#7dd3fc>Hawkeye</#7dd3fc> <gray>global settings: <white><section>";
+    @Comment({"Tooltip of each section's button, by section (logging, lookup, ..., commands); a section left out has",
+            "none."})
+    private Map<String, String> sectionTooltips = sectionTooltips();
+
+    @Comment("Title of a section's dialog. Placeholders: <name>, <section>.")
+    private String sectionTitle = "<#7dd3fc><bold>Hawkeye</bold></#7dd3fc> <dark_gray>›</dark_gray> <white><name>";
 
     @Comment("Line above a section's fields.")
-    private String sectionHint = "<gray>Numbers, lists and maps are YAML: 8, [login, l], {lookup: [l]}. Save writes "
-            + "only what you changed.";
+    private String sectionHint = "<gray>Only the values you change are written, for every server.";
 
-    @Comment("Label of a field. Placeholder: <key> (the key inside the section, as in the file).")
-    private String field = "<gray><key>";
+    @Comment("Line above the fields of a section with a list (one box per entry).")
+    private String listHint = "<gray>One box per entry: empty a box to remove it, fill the last one to add.";
+
+    @Comment("Line above the fields of a section with groups of names (commands.subcommand-aliases).")
+    private String groupHint = "<gray>Several aliases in one box: <white>l, search";
+
+    @Comment({"Label of a field. Placeholders: <name> (the key in words: Page size), <key> (the key inside the",
+            "section, as in the file: page-size)."})
+    private String field = "<white><name>";
+
+    @Comment({"Label of one group's box (a subcommand's aliases). Placeholders: <name>, <key> (of the field), <group>",
+            "(lookup)."})
+    private String fieldGroup = "<white><name></white> <dark_gray>›</dark_gray> <#7dd3fc><group>";
 
     @Comment("What the field of a secret (the webhook URL) shows instead of its value; leave it to keep the value.")
     private String hiddenValue = "(hidden)";
 
     @Comment("Button that saves a section.")
-    private String save = "<#7dd3fc>Save";
+    private String save = "<green>✔ Save";
 
     @Comment("Button back to the first dialog.")
-    private String back = "<#7dd3fc>< Back";
+    private String back = "<gray>← Back";
 
     @Comment("Button that closes the editor.")
     private String close = "<gray>Close";
@@ -75,4 +92,18 @@ public final class SettingsMessages {
 
     @Comment("A save that failed. Placeholder: <reason>.")
     private String failed = "<red>Could not save: <reason>";
+
+    private static Map<String, String> sectionTooltips() {
+        Map<String, String> tooltips = new LinkedHashMap<>();
+        tooltips.put("logging", "What is recorded: a switch per kind of event, and the worlds and commands left out.");
+        tooltips.put("lookup", "Lookup pages, radius limits, sessions and coordinate clicks.");
+        tooltips.put("rollback", "Rollback and restore radius, speed, size limit, preview and confirmation.");
+        tooltips.put("purge", "Deleting old history: how long it is kept, batch size and how often.");
+        tooltips.put("archive", "Moving older history into compact archive segments.");
+        tooltips.put("error-reports", "Error and crash files: the Discord webhook and the staff join notice.");
+        tooltips.put("experimental", "Features still being tried out.");
+        tooltips.put("dev-mode", "For developing Hawkeye only: never on a real server.");
+        tooltips.put("commands", "Extra names for /hawkeye and its subcommands; they apply after a restart.");
+        return tooltips;
+    }
 }

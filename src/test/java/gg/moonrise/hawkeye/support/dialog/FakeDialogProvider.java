@@ -129,7 +129,7 @@ public final class FakeDialogProvider implements DialogInstancesProvider, Inline
     @Override
     public NumberRangeDialogInput.@NotNull Builder numberRangeBuilder(@NotNull String key, @NotNull Component label,
             float start, float end) {
-        throw unsupported("number ranges");
+        return new FakeDialogParts.NumberRangeBuilder(key, label, start, end);
     }
 
     @Override

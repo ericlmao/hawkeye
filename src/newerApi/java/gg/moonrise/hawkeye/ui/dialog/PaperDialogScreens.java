@@ -83,9 +83,16 @@ public final class PaperDialogScreens implements DialogScreens {
     private static @NotNull DialogInput input(@NotNull DialogScreen.Field field, int width) {
         return switch (field) {
             case DialogScreen.Field.Text text -> DialogInput.text(text.key(), text.label())
-                    .width(width)
+                    .width(text.width() == 0 ? width : text.width())
+                    .labelVisible(text.labelVisible())
                     .initial(text.initial())
                     .maxLength(text.maxLength())
+                    .build();
+            case DialogScreen.Field.Range range -> DialogInput.numberRange(range.key(), range.label(), range.min(),
+                            range.max())
+                    .width(width)
+                    .step(1f)
+                    .initial((float) range.initial())
                     .build();
             case DialogScreen.Field.Toggle toggle -> DialogInput.bool(toggle.key(), toggle.label())
                     .initial(toggle.initial())
@@ -112,6 +119,7 @@ public final class PaperDialogScreens implements DialogScreens {
     private static @NotNull ActionButton button(@NotNull DialogScreen.Press press,
             @NotNull List<DialogScreen.Field> fields) {
         return ActionButton.builder(press.label())
+                .tooltip(press.tooltip())
                 .width(BUTTON_WIDTH)
                 .action(DialogAction.customClick((response, audience) -> answer(press, fields, response), ONCE))
                 .build();
@@ -141,6 +149,7 @@ public final class PaperDialogScreens implements DialogScreens {
             @NotNull DialogResponseView response) {
         Map<String, String> texts = new HashMap<>();
         Map<String, Boolean> toggles = new HashMap<>();
+        Map<String, Float> numbers = new HashMap<>();
         for (DialogScreen.Field field : fields) {
             switch (field) {
                 case DialogScreen.Field.Text text -> {
@@ -151,8 +160,14 @@ public final class PaperDialogScreens implements DialogScreens {
                     Boolean ticked = response.getBoolean(toggle.key());
                     toggles.put(toggle.key(), ticked != null && ticked);
                 }
+                case DialogScreen.Field.Range range -> {
+                    Float value = response.getFloat(range.key());
+                    if (value != null) {
+                        numbers.put(range.key(), value);
+                    }
+                }
             }
         }
-        return new DialogAnswers(texts, toggles);
+        return new DialogAnswers(texts, toggles, numbers);
     }
 }
