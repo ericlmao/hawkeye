@@ -195,6 +195,12 @@
   shards both have a node 1); `ItemGiveService` reads this server's scope first, so a give of a local or
   imported event never waits on another shard. On 26.3 only the console side ran (`hawkeye give 5` answers
   "Only players can do that."). Server folder `~/.cache/hawkeye-ref/give-e2e` (may be cleared).
+- Lookup filters on a real server (2026-12-21): `scripts/smoke/search-player.js` (same bot, plus WorldEdit
+  7.3.9) plays `text:`, `ench:`/`data:`/`custom:`, `ct:`, `at:`/`box:`/`cr:`/`#worldedit`, `a:!`, `#oldest`,
+  the console's `w:` rule and a `ct:chest` rollback that leaves the barrel alone; 34 checks passed on Paper
+  1.21.1. Lessons: mineflayer's `withdraw` sometimes takes the whole stack and puts the rest back (a removal of
+  16 and a deposit of 11), so count items net; the lookup command is itself logged, so a `text:` check needs
+  `a:chat`; `setblock` refuses a block that is already there, so clear it first in a reused world.
 - `scripts/smoke/run.py <server-dir> <scenario> [java]` boots a real Paper server from the console, runs a
   scenario (`command => expected output`) and fails on a missing reply or a Hawkeye error in the log. The next
   command follows after 3 s, or once the expected text has come, for which it waits up to 60 s (a rollback, a
