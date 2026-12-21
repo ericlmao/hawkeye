@@ -140,7 +140,7 @@ public final class RollbackCommand implements PaperCommand {
         LookupQuery query = built.get().query();
         boolean preview = given.has(QueryFlag.PREVIEW);
         boolean unnarrowed = given.radius() instanceof QueryParameters.RadiusSpec.Unspecified
-                && given.actors().isEmpty();
+                && given.anchor().isEmpty() && given.actors().isEmpty();
         if (unnarrowed && query.area() instanceof Area.Box) {
             Message.of(messages().getDefaultRadiusUsed()).send(sender,
                     Placeholder.unparsed("radius", Integer.toString(settings.defaultRadius())));
