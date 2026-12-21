@@ -1,0 +1,38 @@
+PASS the bot holds what it took :: 8x diamond, 1x diamond_sword, 1x iron_sword
+PASS /he lookup text:diamonds a:chat u:HawkBot t:10m :: ----- Hawkeye results ----- | 7s HawkBot said selling DIAMONDS at spawn, cheap (-4/-60/1/world)
+PASS /he lookup text:"good game" a:chat u:HawkBot t:10m :: ----- Hawkeye results ----- | 8s HawkBot said good game everyone (-4/-60/1/world)
+PASS /he lookup text:/waves$/ u:HawkBot t:10m :: ----- Hawkeye results ----- | 9s HawkBot ran /me waves (-4/-60/1/world)
+PASS /he lookup text:/a(?=b)/ :: a(?=b) is not a valid pattern (a regular expression of at most 256 characters between slashes, e.g. text:/(spam|scam)/).
+PASS /he lookup text:hi name:excalibur :: text: name: cannot be used together.
+PASS /he lookup ench:sharpness>=5 t:10m :: ----- Hawkeye results ----- | 12s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world)
+PASS /he lookup name:excalibur ench:sharpness=4 t:10m :: No results found.
+PASS /he lookup data:legendary t:10m :: ----- Hawkeye results ----- | 16s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world)
+PASS /he lookup custom:no a:-container t:10m :: ----- Hawkeye results ----- | 15s HawkBot removed 3x diamond [give] (-6/-60/1/world) | 17s HawkBot removed 1x iron_sword [give] (-2/-60/1/world) | 17s HawkBot removed 5x diamond [give] (-2/-60/1/world)
+PASS /he lookup i:diamond a:-container t:10m :: ----- Hawkeye results ----- | 17s HawkBot removed 3x diamond [give] (-6/-60/1/world) | 19s HawkBot removed 5x diamond [give] (-2/-60/1/world)
+PASS /he lookup i:diamond a:-container ct:chest t:10m :: ----- Hawkeye results ----- | 20s HawkBot removed 5x diamond [give] (-2/-60/1/world)
+PASS /he lookup i:diamond a:-container ct:barrel t:10m :: ----- Hawkeye results ----- | 20s HawkBot removed 3x diamond [give] (-6/-60/1/world)
+PASS /he lookup ct:chest a:chat t:10m :: ct: leaves no action to search; check a: (it may exclude everything this filter can match).
+PASS /he lookup at:-2,-60,1 t:10m :: ----- Hawkeye -2 -60 1 ----- | 25s HawkBot removed 1x iron_sword [give] (-2/-60/1/world) | 25s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world) | 25s HawkBot removed 5x diamond [give] (-2/-60/1/world)
+PASS /he lookup box:-7,-61,0,-5,-59,2 t:10m :: ----- Hawkeye results ----- | 25s HawkBot removed 3x diamond [give] (-6/-60/1/world)
+PASS /he lookup r:1@-2,-60,1 t:10m :: ----- Hawkeye results ----- | 28s HawkBot removed 1x iron_sword [give] (-2/-60/1/world) | 28s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world) | 28s HawkBot removed 5x diamond [give] (-2/-60/1/world)
+PASS /he lookup cr:0 a:-container t:10m :: ----- Hawkeye results ----- | 28s HawkBot removed 3x diamond [give] (-6/-60/1/world) | 30s HawkBot removed 1x iron_sword [give] (-2/-60/1/world) | 30s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world) | 30s HawkBot removed 5x diamond [give] (-2/-60/1/world)
+PASS /he lookup #we t:10m :: You have no complete WorldEdit selection for #worldedit.
+PASS /he lookup #worldedit t:10m :: ----- Hawkeye results ----- | 37s HawkBot removed 1x iron_sword [give] (-2/-60/1/world) | 37s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world) | 37s HawkBot removed 5x diamond [give] (-2/-60/1/world)
+PASS /he lookup a:!chat,!command u:HawkBot t:10m :: ----- Hawkeye results ----- | 38s HawkBot removed 3x diamond [give] (-6/-60/1/world) | 40s HawkBot removed 1x iron_sword [give] (-2/-60/1/world) | 40s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world) | 40s HawkBot removed 5x diamond [give] (-2/-60/1/world)
+PASS /he lookup a:chat,!chat t:10m :: a: leaves no action to search; check a: (it may exclude everything this filter can match).
+PASS /he lookup u:HawkBot a:chat t:10m #oldest :: ----- Hawkeye results ----- | 46s HawkBot said selling DIAMONDS at spawn, cheap (-4/-60/1/world) | 45s HawkBot said good game everyone (-4/-60/1/world)
+PASS /he lookup u:HawkBot a:chat t:10m :: ----- Hawkeye results ----- | 47s HawkBot said good game everyone (-4/-60/1/world) | 48s HawkBot said selling DIAMONDS at spawn, cheap (-4/-60/1/world)
+PASS console: hawkeye lookup at:-2,-60,1 t:10m :: [17:44:32 INFO]: Coordinates (at:) need a world: add w:<world>.
+PASS console: hawkeye lookup at:-2,-60,1 w:world t:10m :: [17:44:34 INFO]: ----- Hawkeye -2 -60 1 -----
+[17:44:34 INFO]: 49s HawkBot removed 1x iron_sword (-2/-60/1/world)
+[17:44:34 INFO]: 49s HawkBot removed 1x diamond_sword (-2/-60/1/world)
+[17:44:34 INFO]: 49s HawkBot removed 5x diamond (-2/-60/1/world)
+PASS console: hawkeye purge t:30d ct:chest :: [17:44:37 INFO]: Purge takes one age, e.g. t:30d, and optionally r:#<world> or w:<worlds>; nothing else.
+PASS console: data get block -2 -60 1 Items[0].count :: [17:44:39 INFO]: -2, -60, 1 has the following block data: 11
+PASS console: data get block -6 -60 1 Items[0].count :: [17:44:42 INFO]: -6, -60, 1 has the following block data: 13
+PASS /he rollback i:diamond ct:chest u:HawkBot t:10m :: Starting the rollback of 1 event(s)... | Finished the rollback: 0 block(s), 1 item stack(s), 0 entit(ies) in 0.1s.
+PASS console: data get block -2 -60 1 Items[0].count :: [17:44:47 INFO]: -2, -60, 1 has the following block data: 16
+PASS console: data get block -6 -60 1 Items[0].count :: [17:44:50 INFO]: -6, -60, 1 has the following block data: 13
+PASS console: hawkeye errors :: [17:44:52 INFO]: No error or crash report waits to be reviewed.
+PASS Hawkeye logged no ERROR or exception
+RESULT: PASSED

@@ -1,0 +1,574 @@
+[
+ {
+  "section": "text",
+  "who": "HawkBot",
+  "command": "/he lookup text:diamonds a:chat u:HawkBot t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "7s HawkBot said selling DIAMONDS at spawn, cheap (-4/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">7s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#AAAAAA\">said</span><span> </span><span style=\"color:#FFFFFF\">selling DIAMONDS at spawn, cheap</span></span><span> </span><span style=\"color:#555555\">(-4/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "text",
+  "who": "HawkBot",
+  "command": "/he lookup text:\"good game\" a:chat u:HawkBot t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "8s HawkBot said good game everyone (-4/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">8s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#AAAAAA\">said</span><span> </span><span style=\"color:#FFFFFF\">good game everyone</span></span><span> </span><span style=\"color:#555555\">(-4/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "text",
+  "who": "HawkBot",
+  "command": "/he lookup text:/waves$/ u:HawkBot t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "9s HawkBot ran /me waves (-4/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">9s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#AAAAAA\">ran</span><span> </span><span style=\"color:#FFFFFF\">/me waves</span></span><span> </span><span style=\"color:#555555\">(-4/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "text",
+  "who": "HawkBot",
+  "command": "/he lookup text:/a(?=b)/",
+  "replies": [
+   {
+    "text": "a(?=b) is not a valid pattern (a regular expression of at most 256 characters between slashes, e.g. text:/(spam|scam)/).",
+    "html": "<span style=\"color:#FF5555\"><span style=\"color:#FFFFFF\">a(?=b)</span><span> is not a valid pattern (a regular expression of at most 256 characters between slashes, e.g. </span><span style=\"color:#FFFFFF\">text:/(spam|scam)/</span><span>).</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "text",
+  "who": "HawkBot",
+  "command": "/he lookup text:hi name:excalibur",
+  "replies": [
+   {
+    "text": "text: name: cannot be used together.",
+    "html": "<span style=\"color:#FF5555\"><span style=\"color:#FFFFFF\">text: name:</span><span> cannot be used together.</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "items",
+  "who": "HawkBot",
+  "command": "/he lookup ench:sharpness>=5 t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "12s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">12s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>diamond_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "items",
+  "who": "HawkBot",
+  "command": "/he lookup name:excalibur ench:sharpness=4 t:10m",
+  "replies": [
+   {
+    "text": "No results found.",
+    "html": "<span style=\"color:#AAAAAA\">No results found.</span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "items",
+  "who": "HawkBot",
+  "command": "/he lookup data:legendary t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "16s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">16s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>diamond_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "items",
+  "who": "HawkBot",
+  "command": "/he lookup custom:no a:-container t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "15s HawkBot removed 3x diamond [give] (-6/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">15s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">3x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-6/-60/1/world)</span></span>"
+   },
+   {
+    "text": "17s HawkBot removed 1x iron_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">17s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>iron_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "17s HawkBot removed 5x diamond [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">17s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">5x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "containers",
+  "who": "HawkBot",
+  "command": "/he lookup i:diamond a:-container t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "17s HawkBot removed 3x diamond [give] (-6/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">17s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">3x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-6/-60/1/world)</span></span>"
+   },
+   {
+    "text": "19s HawkBot removed 5x diamond [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">19s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">5x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "containers",
+  "who": "HawkBot",
+  "command": "/he lookup i:diamond a:-container ct:chest t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "20s HawkBot removed 5x diamond [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">20s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">5x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "containers",
+  "who": "HawkBot",
+  "command": "/he lookup i:diamond a:-container ct:barrel t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "20s HawkBot removed 3x diamond [give] (-6/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">20s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">3x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-6/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "containers",
+  "who": "HawkBot",
+  "command": "/he lookup ct:chest a:chat t:10m",
+  "replies": [
+   {
+    "text": "ct: leaves no action to search; check a: (it may exclude everything this filter can match).",
+    "html": "<span style=\"color:#FF5555\"><span style=\"color:#FFFFFF\">ct:</span><span> leaves no action to search; check a: (it may exclude everything this filter can match).</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "areas",
+  "who": "HawkBot",
+  "command": "/he lookup at:-2,-60,1 t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye -2 -60 1 -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">-2 -60 1</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "25s HawkBot removed 1x iron_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">25s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>iron_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "25s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">25s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>diamond_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "25s HawkBot removed 5x diamond [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">25s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">5x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "areas",
+  "who": "HawkBot",
+  "command": "/he lookup box:-7,-61,0,-5,-59,2 t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "25s HawkBot removed 3x diamond [give] (-6/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">25s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">3x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-6/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "areas",
+  "who": "HawkBot",
+  "command": "/he lookup r:1@-2,-60,1 t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "28s HawkBot removed 1x iron_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">28s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>iron_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "28s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">28s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>diamond_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "28s HawkBot removed 5x diamond [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">28s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">5x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "areas",
+  "who": "HawkBot",
+  "command": "/he lookup cr:0 a:-container t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "28s HawkBot removed 3x diamond [give] (-6/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">28s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">3x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-6/-60/1/world)</span></span>"
+   },
+   {
+    "text": "30s HawkBot removed 1x iron_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">30s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>iron_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "30s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">30s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>diamond_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "30s HawkBot removed 5x diamond [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">30s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">5x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "areas",
+  "who": "HawkBot",
+  "command": "/he lookup #we t:10m",
+  "replies": [
+   {
+    "text": "You have no complete WorldEdit selection for #worldedit.",
+    "html": "<span style=\"color:#FF5555\">You have no complete WorldEdit selection for <span style=\"color:#FFFFFF\">#worldedit</span><span>.</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "areas",
+  "who": "HawkBot",
+  "command": "//pos1 -2,-60,1",
+  "replies": [
+   {
+    "text": "First position set to (-2, -60, 1).",
+    "html": "<span style=\"color:#FF55FF\"><span>First position set to </span><span>(-2, -60, 1)</span><span>.</span></span>"
+   }
+  ],
+  "check": null
+ },
+ {
+  "section": "areas",
+  "who": "HawkBot",
+  "command": "//pos2 -2,-59,1",
+  "replies": [
+   {
+    "text": "Second position set to (-2, -59, 1) (2).",
+    "html": "<span style=\"color:#FF55FF\"><span>Second position set to </span><span>(-2, -59, 1)</span><span> (</span><span>2</span><span>).</span></span>"
+   }
+  ],
+  "check": null
+ },
+ {
+  "section": "areas",
+  "who": "HawkBot",
+  "command": "/he lookup #worldedit t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "37s HawkBot removed 1x iron_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">37s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>iron_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "37s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">37s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>diamond_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "37s HawkBot removed 5x diamond [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">37s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">5x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "actions",
+  "who": "HawkBot",
+  "command": "/he lookup u:HawkBot t:10m #count",
+  "replies": [
+   {
+    "text": "Matching events: 29",
+    "html": "<span style=\"color:#AAAAAA\">Matching events: <span style=\"color:#FFFFFF\">29</span></span>"
+   }
+  ],
+  "check": null
+ },
+ {
+  "section": "actions",
+  "who": "HawkBot",
+  "command": "/he lookup a:!chat,!command u:HawkBot t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "38s HawkBot removed 3x diamond [give] (-6/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">38s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">3x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-6/-60/1/world)</span></span>"
+   },
+   {
+    "text": "40s HawkBot removed 1x iron_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">40s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>iron_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "40s HawkBot removed 1x diamond_sword [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">40s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">1x <span>diamond_sword</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   },
+   {
+    "text": "40s HawkBot removed 5x diamond [give] (-2/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">40s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#FF5555\">removed</span><span> </span><span style=\"color:#FFFFFF\">5x <span>diamond</span><span> </span><span style=\"color:#55FF55\">[give]</span></span></span><span> </span><span style=\"color:#555555\">(-2/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "actions",
+  "who": "HawkBot",
+  "command": "/he lookup a:chat,!chat t:10m",
+  "replies": [
+   {
+    "text": "a: leaves no action to search; check a: (it may exclude everything this filter can match).",
+    "html": "<span style=\"color:#FF5555\"><span style=\"color:#FFFFFF\">a:</span><span> leaves no action to search; check a: (it may exclude everything this filter can match).</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "actions",
+  "who": "HawkBot",
+  "command": "/he lookup u:HawkBot a:chat t:10m #oldest",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "46s HawkBot said selling DIAMONDS at spawn, cheap (-4/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">46s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#AAAAAA\">said</span><span> </span><span style=\"color:#FFFFFF\">selling DIAMONDS at spawn, cheap</span></span><span> </span><span style=\"color:#555555\">(-4/-60/1/world)</span></span>"
+   },
+   {
+    "text": "45s HawkBot said good game everyone (-4/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">45s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#AAAAAA\">said</span><span> </span><span style=\"color:#FFFFFF\">good game everyone</span></span><span> </span><span style=\"color:#555555\">(-4/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "actions",
+  "who": "HawkBot",
+  "command": "/he lookup u:HawkBot a:chat t:10m",
+  "replies": [
+   {
+    "text": "----- Hawkeye results -----",
+    "html": "<span><span style=\"color:rgb(125,211,252)\">----- Hawkeye</span><span> </span><span style=\"color:#AAAAAA\">results</span><span> </span><span style=\"color:rgb(125,211,252)\">-----</span></span>"
+   },
+   {
+    "text": "47s HawkBot said good game everyone (-4/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">47s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#AAAAAA\">said</span><span> </span><span style=\"color:#FFFFFF\">good game everyone</span></span><span> </span><span style=\"color:#555555\">(-4/-60/1/world)</span></span>"
+   },
+   {
+    "text": "48s HawkBot said selling DIAMONDS at spawn, cheap (-4/-60/1/world)",
+    "html": "<span><span style=\"color:#AAAAAA\">48s</span><span> </span><span style=\"color:#FFFFFF\">HawkBot</span><span> <span style=\"color:#AAAAAA\">said</span><span> </span><span style=\"color:#FFFFFF\">selling DIAMONDS at spawn, cheap</span></span><span> </span><span style=\"color:#555555\">(-4/-60/1/world)</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "console",
+  "who": "console",
+  "command": "hawkeye lookup at:-2,-60,1 t:10m",
+  "replies": [
+   {
+    "text": "[17:44:32 INFO]: Coordinates (at:) need a world: add w:<world>.",
+    "html": null
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "console",
+  "who": "console",
+  "command": "hawkeye lookup at:-2,-60,1 w:world t:10m",
+  "replies": [
+   {
+    "text": "[17:44:34 INFO]: ----- Hawkeye -2 -60 1 -----",
+    "html": null
+   },
+   {
+    "text": "[17:44:34 INFO]: 49s HawkBot removed 1x iron_sword (-2/-60/1/world)",
+    "html": null
+   },
+   {
+    "text": "[17:44:34 INFO]: 49s HawkBot removed 1x diamond_sword (-2/-60/1/world)",
+    "html": null
+   },
+   {
+    "text": "[17:44:34 INFO]: 49s HawkBot removed 5x diamond (-2/-60/1/world)",
+    "html": null
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "console",
+  "who": "console",
+  "command": "hawkeye purge t:30d ct:chest",
+  "replies": [
+   {
+    "text": "[17:44:37 INFO]: Purge takes one age, e.g. t:30d, and optionally r:#<world> or w:<worlds>; nothing else.",
+    "html": null
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "rollback",
+  "who": "console",
+  "command": "data get block -2 -60 1 Items[0].count",
+  "replies": [
+   {
+    "text": "[17:44:39 INFO]: -2, -60, 1 has the following block data: 11",
+    "html": null
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "rollback",
+  "who": "console",
+  "command": "data get block -6 -60 1 Items[0].count",
+  "replies": [
+   {
+    "text": "[17:44:42 INFO]: -6, -60, 1 has the following block data: 13",
+    "html": null
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "rollback",
+  "who": "HawkBot",
+  "command": "/he rollback i:diamond ct:chest u:HawkBot t:10m",
+  "replies": [
+   {
+    "text": "Starting the rollback of 1 event(s)...",
+    "html": "<span style=\"color:#AAAAAA\">Starting the rollback of <span style=\"color:#FFFFFF\">1</span><span> event(s)...</span></span>"
+   },
+   {
+    "text": "Finished the rollback: 0 block(s), 1 item stack(s), 0 entit(ies) in 0.1s.",
+    "html": "<span><span style=\"color:#55FF55\">Finished the rollback:</span><span> </span><span style=\"color:#AAAAAA\">0 block(s), 1 item stack(s), 0 entit(ies) in 0.1s.</span></span>"
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "rollback",
+  "who": "console",
+  "command": "data get block -2 -60 1 Items[0].count",
+  "replies": [
+   {
+    "text": "[17:44:47 INFO]: -2, -60, 1 has the following block data: 16",
+    "html": null
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "rollback",
+  "who": "console",
+  "command": "data get block -6 -60 1 Items[0].count",
+  "replies": [
+   {
+    "text": "[17:44:50 INFO]: -6, -60, 1 has the following block data: 13",
+    "html": null
+   }
+  ],
+  "check": "PASS"
+ },
+ {
+  "section": "errors",
+  "who": "console",
+  "command": "hawkeye errors",
+  "replies": [
+   {
+    "text": "[17:44:52 INFO]: No error or crash report waits to be reviewed.",
+    "html": null
+   }
+  ],
+  "check": "PASS"
+ }
+]
