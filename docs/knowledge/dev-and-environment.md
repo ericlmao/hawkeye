@@ -105,6 +105,21 @@
 - Spring registers a singleton named `systemEnvironment` (the environment map) in every context, so the
   bean that reads environment variables is `config.env.ProcessEnvironment`, not `SystemEnvironment`.
 
+## Global settings facts (verified 2026-12-21)
+
+- `config.provider.GlobalSettingsCodec` moves values between ConfigLib and the `setting` table through YAML text.
+  ConfigLib's loader resolves a plain `${NAME}` scalar to the tag `!ENV_VARIABLE` and then fails the whole read
+  ("The input stream does not contain valid YAML", cause "could not determine a constructor for the tag
+  !ENV_VARIABLE"); its own writer quotes such text. Any YAML Hawkeye dumps for ConfigLib to read registers
+  `EnvScalarConstructor.ENV_TAG` as an implicit resolver so SnakeYAML quotes it too.
+- `DumperOptions.setDereferenceAliases` only exists from SnakeYAML 2.6; Paper 1.21.1 ships 2.2, so main never
+  calls it.
+- A `messages.yml` (or any YAML) key named `off`, `on`, `yes` or `no` loads as a Boolean key in SnakeYAML's
+  YAML 1.1 mode: never name a config field like that (`settings.disabled`, not `settings.off`).
+- `ServerDatabaseIntegrationTest` is opt-in (env variables) and CI skips it, so its pins can go stale unnoticed:
+  run it against the embedded MariaDB and PostgreSQL (architecture.md) after a storage change. Its place index
+  catch-up pin was still 4 after version 8 made catch-up also count item texts (fixed to 4 + 4 on 2026-12-21).
+
 ## Environment facts (verified 2026-11-12)
 
 - Checkouts under `~/Documents` live in an iCloud Drive file-provider domain. iCloud can write

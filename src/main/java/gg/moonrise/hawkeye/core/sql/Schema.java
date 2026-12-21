@@ -12,7 +12,7 @@ import org.jetbrains.annotations.NotNull;
 public final class Schema {
 
     /** The schema version this build writes. */
-    public static final int CURRENT = 9;
+    public static final int CURRENT = 10;
 
     /** The {@code data_migration} row of the kill victim migration (version 7). */
     public static final String KILL_VICTIMS = "kill-victims";
@@ -73,6 +73,11 @@ public final class Schema {
             // No table changes: the archive writes what builds before this version cannot read (archive format 3
             // segments, rolled-back ordinals as runs), and an older build refuses a database at a newer version.
             case 9 -> List.of();
+            case 10 -> switch (dialect) {
+                case SQLITE -> sqliteV10(tables);
+                case MYSQL -> mysqlV10(tables);
+                case POSTGRESQL -> postgresV10(tables);
+            };
             default -> throw new IllegalArgumentException("unknown schema version " + version);
         };
     }
@@ -457,5 +462,31 @@ public final class Schema {
                 "CREATE INDEX IF NOT EXISTS " + t.textSegment() + "_newest ON " + t.textSegment() + " (newest)",
                 "INSERT INTO " + t.segmentIndex() + " (id, indexed_from) SELECT 2, COALESCE(MAX(id), 0) + 1 FROM "
                         + t.segment() + " ON CONFLICT (id) DO NOTHING");
+    }
+
+    /**
+     * Version 10: {@code setting}, the global settings (config.yml {@code global-settings}): one row per shared
+     * configuration key ({@code logging.chat}, {@code commands.root-aliases}), its value as one line of YAML, when
+     * it was last written and by whom. Only read while global settings are on, by a server on MySQL, MariaDB or
+     * PostgreSQL; SQLite gets the table too so every engine has the same schema.
+     */
+    private static @NotNull List<String> sqliteV10(@NotNull Tables t) {
+        return List.of(
+                "CREATE TABLE IF NOT EXISTS " + t.setting() + " (name TEXT PRIMARY KEY, value TEXT NOT NULL, "
+                        + "updated INTEGER NOT NULL, updated_by TEXT NOT NULL)");
+    }
+
+    private static @NotNull List<String> mysqlV10(@NotNull Tables t) {
+        String options = " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin";
+        return List.of(
+                "CREATE TABLE IF NOT EXISTS " + t.setting() + " (name VARCHAR(191) NOT NULL PRIMARY KEY, "
+                        + "value MEDIUMTEXT NOT NULL, updated BIGINT NOT NULL, updated_by VARCHAR(64) NOT NULL)"
+                        + options);
+    }
+
+    private static @NotNull List<String> postgresV10(@NotNull Tables t) {
+        return List.of(
+                "CREATE TABLE IF NOT EXISTS " + t.setting() + " (name VARCHAR(191) COLLATE \"C\" PRIMARY KEY, "
+                        + "value TEXT NOT NULL, updated BIGINT NOT NULL, updated_by VARCHAR(64) NOT NULL)");
     }
 }

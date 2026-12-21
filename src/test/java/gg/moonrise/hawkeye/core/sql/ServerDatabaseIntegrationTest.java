@@ -24,6 +24,7 @@ import gg.moonrise.hawkeye.core.repository.index.SegmentIndexRepository;
 import gg.moonrise.hawkeye.core.repository.network.JobRepository;
 import gg.moonrise.hawkeye.core.repository.network.LeaseRepository;
 import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
+import gg.moonrise.hawkeye.core.repository.settings.SettingRepositoryTest;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
 import gg.moonrise.hawkeye.core.storage.archive.PreparedSegment;
@@ -264,6 +265,8 @@ public class ServerDatabaseIntegrationTest {
         assertTrue(leases.tryAcquire(database, "archive", "creative", 13_000, 10_000), "an expired lease moves");
         assertTrue(leases.release(database, "archive", "creative"));
 
+        SettingRepositoryTest.assertFirstWriterKeepsAndSaveReplaces(database);
+
         assertImport(database, shard, store, creative);
     }
 
@@ -357,7 +360,8 @@ public class ServerDatabaseIntegrationTest {
             return null;
         });
         assertEquals(Map.of(), placeRows(database));
-        assertEquals(new SegmentIndex.CatchUp(4, false), archive.catchUpIndex(shard, 10));
+        assertEquals(new SegmentIndex.CatchUp(4 + 4, false), archive.catchUpIndex(shard, 10),
+                "the places and actors of the four segments, then their item texts");
         Map<String, byte[]> caughtUp = placeRows(database);
         assertEquals(packed.keySet(), caughtUp.keySet());
         packed.forEach((key, body) -> assertArrayEquals(body, caughtUp.get(key), key));
@@ -450,7 +454,7 @@ public class ServerDatabaseIntegrationTest {
         Tables t = database.tables();
         database.read(connection -> {
             try (Statement statement = connection.createStatement()) {
-                for (String table : List.of(t.dataMigration(), t.importState(), t.regionSegment(), t.blockSegment(), t.actorSegment(), t.textSegment(), t.segmentIndex(), t.legacyPlaceRegion(), t.legacyPlaceChunk(), t.legacyPlaceState(), t.segmentFlag(), t.segment(), t.lease(), t.job(), t.event(), t.type(),
+                for (String table : List.of(t.setting(), t.dataMigration(), t.importState(), t.regionSegment(), t.blockSegment(), t.actorSegment(), t.textSegment(), t.segmentIndex(), t.legacyPlaceRegion(), t.legacyPlaceChunk(), t.legacyPlaceState(), t.segmentFlag(), t.segment(), t.lease(), t.job(), t.event(), t.type(),
                         t.actor(), t.world(), t.server(), t.schemaVersion())) {
                     statement.execute("DROP TABLE IF EXISTS " + table);
                 }

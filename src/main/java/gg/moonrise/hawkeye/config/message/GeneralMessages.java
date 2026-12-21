@@ -29,7 +29,9 @@ public final class GeneralMessages {
             "<white>/he import coreprotect [source]</white> <dark_gray>-</dark_gray> <gray>import CoreProtect "
                     + "history</gray>",
             "<white>/he status</white> <dark_gray>-</dark_gray> <gray>queue, storage and network health</gray>",
-            "<white>/he errors</white> <dark_gray>-</dark_gray> <gray>error and crash reports to review</gray>");
+            "<white>/he errors</white> <dark_gray>-</dark_gray> <gray>error and crash reports to review</gray>",
+            "<white>/he settings</white> <dark_gray>-</dark_gray> <gray>edit the global settings (config.yml "
+                    + "global-settings)</gray>");
 
     @Comment("Reply to /hawkeye reload when every file was read.")
     private String reloaded = "<green>Hawkeye configuration reloaded.";

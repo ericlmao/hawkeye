@@ -97,6 +97,8 @@ error-reports.webhook-crashes
 error-reports.join-notice
 experimental.dialog-lookup
 dev-mode.enabled
+global-settings.enabled
+global-settings.poll-seconds
 # messages.yml
 general.info
 general.help
@@ -305,6 +307,26 @@ dev.not-running
 dev.invalid-count
 dev.invalid-days
 dev.no-node-left
+settings.title
+settings.menu-hint
+settings.section-button
+settings.section-title
+settings.section-hint
+settings.field
+settings.hidden-value
+settings.save
+settings.back
+settings.close
+settings.saved
+settings.unchanged
+settings.rejected
+settings.table-invalid
+settings.restart-required
+settings.disabled
+settings.needs-database-server
+settings.connecting
+settings.no-dialog
+settings.failed
 # commands.yml
 root-aliases
 subcommand-aliases.inspect

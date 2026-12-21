@@ -195,9 +195,11 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he reload` | `hawkeye.admin` | Reloads `config.yml` and `messages.yml` |
 | `/he errors` | `hawkeye.errors` | Lists the [error and crash files](#error-and-crash-files) waiting for review |
 | `/he errors reviewed` | `hawkeye.errors` | Marks them reviewed (moves them to `reviewed/`) |
+| `/he settings` | `hawkeye.settings` | Edits the [global settings](#global-settings) every server on the database shares (a dialog) |
 
 All permissions default to operators, and `hawkeye.*` grants them all. `s:` in any command also needs
 `hawkeye.network`. Players with `hawkeye.errors` are also told on join when error or crash files wait.
+`hawkeye.settings` edits settings every server on the database uses: give it to administrators only.
 
 ### ➥ Inspector
 
@@ -336,6 +338,7 @@ reply tells you).
 | `error-reports` | `webhook-url` (a Discord webhook, empty for none), `webhook-errors`, `webhook-crashes`, `join-notice` |
 | `experimental` | `dialog-lookup`: lookups as a dialog (off by default) |
 | `dev-mode` | `enabled`: for developing Hawkeye only, off by default; see [Dev mode](#dev-mode) |
+| `global-settings` | `enabled` (off), `poll-seconds` (5): share the sections above and `commands.yml` through the database; see [Global settings](#global-settings) |
 
 Every player-facing message is a MiniMessage template in `messages.yml`.
 
@@ -373,6 +376,30 @@ subcommand-aliases:
 
 An alias needs the same permission as its command, takes a restart, and may use up to 32 of `a-z`, `0-9`,
 `_` and `-`. A `/co` alias is only reliable once CoreProtect itself is removed.
+
+### ➥ Global settings
+
+Servers that share a MySQL, MariaDB or PostgreSQL database can share their settings too. With
+`global-settings.enabled: true` in `config.yml` (and `/he reload`), the `logging`, `lookup`, `rollback`, `purge`,
+`archive`, `error-reports`, `experimental` and `dev-mode` sections and all of `commands.yml` come from the
+database table `<prefix>setting` instead of the files; `server`, `storage`, `writer`, `network` and
+`global-settings` stay per server. Turn it on in every server's `config.yml`.
+
+- The first server to turn it on fills the table from its own files. A key a later update adds joins with the
+  value of the first server's file that has it.
+- `/he settings` (`hawkeye.settings`) opens the editor, a dialog with one button per section and a field per key:
+  a checkbox for a switch, text as it reads, and numbers, lists and maps as one line of YAML (`8`, `[login, l]`,
+  `{lookup: [l]}`). Save writes only the fields you changed, after checking them as a reload would: a value
+  that would be refused in the file is refused here, with the same reason. The editor needs Paper 1.21.7 or newer
+  and a 1.21.6 or newer client.
+- Every server reads the table every `global-settings.poll-seconds` (5) and applies a change at once, as
+  `/he reload` would; `commands.yml` keys apply after a restart. Values in the table that cannot be used (edited
+  by hand) are logged once and the previous settings stay.
+- The last values read are kept in `plugins/Hawkeye/global-settings-cache.yml`, so a server starts with them
+  (its command aliases included) before the database answers.
+- `error-reports.webhook-url` is shown as `(hidden)` unless it is empty or a `${NAME}` reference; keep the
+  token in an environment variable, which every server resolves on its own.
+- Turning it off (and `/he reload`) brings back the files' values. On SQLite the switch is ignored with a warning.
 
 ## ► Error and crash files
 

@@ -24,6 +24,7 @@ permissions:
       hawkeye.admin: true
       hawkeye.errors: true
       hawkeye.dev: true
+      hawkeye.settings: true
   hawkeye.help:
     description: /hawkeye and /hawkeye help
     default: op
@@ -59,4 +60,7 @@ permissions:
     default: op
   hawkeye.dev:
     description: /hawkeye dev generate, status and cancel (dev mode, config.yml dev-mode.enabled)
+    default: op
+  hawkeye.settings:
+    description: /hawkeye settings (editing the global settings, config.yml global-settings)
     default: op

@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -69,7 +70,7 @@ public class HawkeyeConfigProviderTest {
     @BeforeEach
     public void freshFolder() throws IOException {
         for (String file : List.of(HawkeyeConfigProvider.CONFIG_FILE, HawkeyeConfigProvider.MESSAGES_FILE,
-                HawkeyeConfigProvider.COMMANDS_FILE)) {
+                HawkeyeConfigProvider.COMMANDS_FILE, HawkeyeConfigProvider.GLOBAL_CACHE_FILE)) {
             Files.deleteIfExists(plugin.getDataPath().resolve(file));
         }
         provider = new HawkeyeConfigProvider(plugin, NONE);
@@ -212,6 +213,45 @@ public class HawkeyeConfigProviderTest {
         } finally {
             Configurator.setLevel(name, before);
         }
+    }
+
+    @Test
+    public void globalSettingsReplaceTheSharedSectionsAcrossReloadsAndRestartsUntilTurnedOff() {
+        String storage = "storage:\n  type: POSTGRESQL\n  host: db\n  username: u\n  password: p\nlookup:\n"
+                + "  page-size: 20\n";
+        write(HawkeyeConfigProvider.CONFIG_FILE, "global-settings:\n  enabled: true\n");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertInstanceOf(GlobalResult.Rejected.class, provider.applyGlobal(provider.fileGlobalValues()),
+                "SQLite cannot share settings");
+
+        write(HawkeyeConfigProvider.CONFIG_FILE, storage + "global-settings:\n  enabled: true\n");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        Map<String, String> table = new LinkedHashMap<>(provider.fileGlobalValues());
+        table.put("lookup.page-size", "9");
+        table.put("commands.root-aliases", "[he, co]");
+        GlobalResult.Applied applied = assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
+        assertEquals(List.of("lookup.page-size", "commands.root-aliases"), applied.changed());
+        assertEquals(List.of(HawkeyeConfigProvider.COMMANDS_FILE), applied.restartRequired());
+        assertEquals(9, provider.get().lookup().pageSize());
+        assertEquals(StorageType.POSTGRESQL, provider.get().storage().type(), "only the shared sections change");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertEquals(9, provider.get().lookup().pageSize(), "a reload of the files keeps the table's values");
+
+        table.put("lookup.page-size", "0");
+        GlobalResult.Rejected rejected = assertInstanceOf(GlobalResult.Rejected.class, provider.applyGlobal(table));
+        assertTrue(rejected.problems().toString().contains("lookup.page-size"), rejected.problems().toString());
+        assertEquals(9, provider.get().lookup().pageSize(), "refused values keep the previous ones");
+
+        HawkeyeConfigProvider restarted = new HawkeyeConfigProvider(plugin, NONE);
+        restarted.load();
+        assertEquals(9, restarted.get().lookup().pageSize(), "a restart starts from the cache");
+        assertEquals(List.of("he", "co"), restarted.commands().rootAliases(), "so the registered aliases are shared");
+
+        write(HawkeyeConfigProvider.CONFIG_FILE, storage);
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertEquals(20, provider.get().lookup().pageSize(), "turned off, the files apply at once");
+        assertInstanceOf(GlobalResult.Applied.class, provider.clearGlobal());
+        assertFalse(Files.exists(plugin.getDataPath().resolve(HawkeyeConfigProvider.GLOBAL_CACHE_FILE)));
     }
 
     @Test

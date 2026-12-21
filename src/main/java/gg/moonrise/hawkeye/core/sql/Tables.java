@@ -165,6 +165,15 @@ public record Tables(@NotNull String prefix) {
     }
 
     /**
+     * The global settings: one row per shared configuration key (config.yml global-settings).
+     *
+     * @return the name
+     */
+    public @NotNull String setting() {
+        return prefix + "setting";
+    }
+
+    /**
      * The place index's region table of schema version 4, dropped by version 5.
      *
      * @return the name

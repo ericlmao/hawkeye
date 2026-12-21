@@ -86,6 +86,7 @@ All tables carry the configured prefix (default `hawkeye_`).
 | `segment_index` | `id` (1: places and actors, 2: item texts), `indexed_from BIGINT` | PK `id` |
 | `import_state` | `source` (up to 191 characters), `revision BIGINT`, `state` (text; MySQL `MEDIUMTEXT`), `updated BIGINT` | PK `source` |
 | `data_migration` | `name` (up to 64 characters), `phase INT` (0 hot table, 1 segments, 2 done), `bound BIGINT` (the largest segment id to rewrite), `next_segment BIGINT` | PK `name` |
+| `setting` | `name` (up to 191 characters: `logging.chat`, `commands.root-aliases`), `value` (one line of YAML; MySQL `MEDIUMTEXT`), `updated BIGINT`, `updated_by` (up to 64 characters: a server or player name) | PK `name` |
 
 - **Dictionaries.** Worlds, actors and types are interned to small integers. `type` holds every
   namespaced value an event refers to: block states (`minecraft:oak_stairs[facing=east,...]`), item
@@ -753,5 +754,15 @@ opens it before the Spring context (so a context that fails to start is a crash 
   version: archive format 3 segments and rolled-back ordinals stored as runs. A server already running an older
   build checks the version only when it starts: until it is updated, its reads of newer segments fail with an
   error (nothing is misread or overwritten).
+- **Global settings.** With `global-settings.enabled` on a server database, the shared sections of `config.yml`
+  and all of `commands.yml` are rows of `setting` (`config.provider.GlobalSettingsCodec`: the configuration is
+  written by ConfigLib, the shared keys are read from that text, and rows go back in the same way, so every
+  value goes through the files' own reading and validation). `core.service.settings.GlobalSettingsService` polls
+  the table every `global-settings.poll-seconds` on the maintenance thread, adds the keys it lacks from its own
+  files (insert ignoring duplicates, so the first server wins) and hands the rows to
+  `HawkeyeConfigProvider.applyGlobal`, which publishes the files with the rows in place, or refuses them whole and
+  keeps the previous snapshot. The last applied rows are cached in `global-settings-cache.yml` and applied in
+  `@PostConstruct`, before the command registry reads the aliases. `/hawkeye settings` (`ui.settings`) writes
+  only changed keys, after `HawkeyeConfigProvider.checkGlobal` validated them with every other active value.
 - **Leases.** Maintenance that must run once per shard (auto-purge, archiving) takes the `lease`
   row; the holder renews it, and another server takes over when it expires.
