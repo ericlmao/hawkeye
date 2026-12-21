@@ -16,7 +16,6 @@ import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
-import gg.moonrise.hawkeye.util.text.BoundedPattern;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -257,9 +256,6 @@ public final class LookupService {
             String shard = target.name();
             try {
                 return new ShardResult.Read<>(shard, read.read(target));
-            } catch (BoundedPattern.TooCostly e) {
-                // The issuer's pattern, not a fault: the lookup fails with the reason, nothing is logged.
-                return new ShardResult.Unreadable<>(shard, reason(e));
             } catch (SQLException | RuntimeException e) {
                 if (!result.isDone()) {
                     log.warn("A lookup could not read shard {}: {}", shard, reason(e));

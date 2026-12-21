@@ -9,9 +9,10 @@ second release in a quarter).
 ### Added
 
 - Search chat and commands with `text:` (aliases `content:`, `message:`, `msg:`): a case-insensitive "contains",
-  quoted phrases, several values for any of them, or `text:/regex/` (case-insensitive, at most 256 characters; a
-  pattern that would take too long on a line stops the read with a message). It reads only `chat` and `command`
-  actions; `logging.redacted-commands` stay without arguments.
+  quoted phrases, several values for any of them, or `text:/regex/` (case-insensitive RE2 syntax, at most 256
+  characters, always linear time: no lookaround or backreferences). It reads only `chat` and `command` actions;
+  `logging.redacted-commands` stay without arguments. Hawkeye's plugin loader now also downloads
+  `com.google.re2j:re2j` 1.9.
 - Item filters next to `name:` and `lore:`, all held by the same item (also inside shulker boxes, bundles and
   inventory snapshots): `ench:` (`ench:sharpness`, `=5`, `>=4`, `<=2`, an enchanted book's stored enchantments
   included), `data:` (a key or value inside `minecraft:custom_data`) and `custom:yes`/`custom:no` (a name, lore,

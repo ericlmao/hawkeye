@@ -6,8 +6,10 @@ import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.TextSearch;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.text.BoundedPattern;
 import gg.moonrise.hawkeye.util.text.Durations;
+import gg.moonrise.hawkeye.util.text.SearchText;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -118,6 +120,8 @@ public final class QuerySyntax {
         /** The prefix that set {@link #radius} ({@code r}, {@code box}, {@code cr}), or {@code null}. */
         private @Nullable String areaBy;
         private @Nullable QueryParameters.Coordinates anchor;
+        /** The prefix that set {@link #anchor} ({@code r} or {@code at}), or {@code null}. */
+        private @Nullable String anchorBy;
         private QueryParameters.ServerSpec servers = new QueryParameters.ServerSpec.Local();
 
         private @NotNull Optional<QueryError> accept(@NotNull String token) {
@@ -155,7 +159,7 @@ public final class QuerySyntax {
                 case DATA -> texts(value, data);
                 case CUSTOM -> custom(value);
                 case CONTAINER -> containers(values);
-                case AT -> at(value);
+                case AT -> anchor("at", value);
                 case BOX -> box(value);
                 case CHUNKS -> chunks(value);
             };
@@ -207,7 +211,7 @@ public final class QuerySyntax {
             int horizontal = Integer.parseInt(matcher.group(1));
             int vertical = matcher.group(2) == null ? -1 : Integer.parseInt(matcher.group(2));
             if (matcher.group(3) != null) {
-                Optional<QueryError> error = at(matcher.group(3));
+                Optional<QueryError> error = anchor("r", matcher.group(3));
                 if (error.isPresent()) {
                     return error;
                 }
@@ -225,11 +229,16 @@ public final class QuerySyntax {
             return Optional.empty();
         }
 
-        private @NotNull Optional<QueryError> at(@NotNull String value) {
+        /** Sets the coordinates an area is centred on; {@code r:N@} and {@code at:} together are a conflict. */
+        private @NotNull Optional<QueryError> anchor(@NotNull String by, @NotNull String value) {
             Optional<QueryParameters.Coordinates> point = coordinates(value);
             if (point.isEmpty()) {
                 return error(QueryError.Kind.INVALID_COORDINATES, value);
             }
+            if (anchorBy != null && !anchorBy.equals(by)) {
+                return error(QueryError.Kind.CONFLICTING_PARAMETERS, anchorBy + ": " + by + ":");
+            }
+            anchorBy = by;
             anchor = point.get();
             return Optional.empty();
         }
@@ -329,6 +338,10 @@ public final class QuerySyntax {
             if (custom == ItemSearch.Custom.WITHOUT && itemParts) {
                 return error(QueryError.Kind.CONFLICTING_PARAMETERS, "custom:no " + firstItemPrefix());
             }
+            // Each pattern compiled alone; together (one alternation) they may still clash, e.g. on a group name.
+            if (patterns.size() > 1 && BoundedPattern.problem(pattern()).isPresent()) {
+                return error(QueryError.Kind.INVALID_PATTERN, pattern());
+            }
             boolean selection = flags.contains(QueryFlag.WORLDEDIT);
             if (selection && areaBy != null) {
                 return error(QueryError.Kind.CONFLICTING_PARAMETERS, "#worldedit " + areaBy + ":");
@@ -339,6 +352,12 @@ public final class QuerySyntax {
                 return error(QueryError.Kind.CONFLICTING_PARAMETERS, "at: " + (selection ? "#worldedit" : areaBy + ":"));
             }
             return Optional.empty();
+        }
+
+        /** Every {@code text:/.../} as one pattern: any of them matches. */
+        private @NotNull String pattern() {
+            return patterns.size() == 1 ? patterns.getFirst()
+                    : String.join("|", patterns.stream().map(each -> "(?:" + each + ")").toList());
         }
 
         private @NotNull String firstItemPrefix() {
@@ -395,7 +414,8 @@ public final class QuerySyntax {
 
         private @NotNull Optional<QueryError> texts(@NotNull String value, @NotNull Set<String> into) {
             List<String> texts = quotedValues(value);
-            if (texts.isEmpty()) {
+            // A value of colour codes only would search for nothing, and a search for nothing is no filter.
+            if (texts.isEmpty() || texts.stream().anyMatch(text -> SearchText.normalize(text).isBlank())) {
                 return error(QueryError.Kind.EMPTY_VALUE, value);
             }
             into.addAll(texts);
@@ -435,11 +455,9 @@ public final class QuerySyntax {
         private @NotNull QueryParameters build() {
             QueryParameters.RadiusSpec area = flags.contains(QueryFlag.WORLDEDIT)
                     ? new QueryParameters.RadiusSpec.Selection() : radius;
-            String pattern = patterns.size() == 1 ? patterns.getFirst()
-                    : String.join("|", patterns.stream().map(each -> "(?:" + each + ")").toList());
             return new QueryParameters(actors, excludedActors, time, area, worlds, actions, includedTypes,
                     excludedTypes, servers, flags, new ItemSearch(names, lore, enchantments, data, custom),
-                    excludedActions, new TextSearch(textNeedles, pattern), containers, Optional.ofNullable(anchor));
+                    excludedActions, new TextSearch(textNeedles, pattern()), containers, Optional.ofNullable(anchor));
         }
     }
 
@@ -518,8 +536,11 @@ public final class QuerySyntax {
                 return Optional.empty();
             }
         }
-        return Optional.of(new QueryParameters.Coordinates(Integer.parseInt(axes[0].strip()),
-                Integer.parseInt(axes[1].strip()), Integer.parseInt(axes[2].strip())));
+        int x = Integer.parseInt(axes[0].strip());
+        int y = Integer.parseInt(axes[1].strip());
+        int z = Integer.parseInt(axes[2].strip());
+        return BlockPositions.contains(x, y, z) ? Optional.of(new QueryParameters.Coordinates(x, y, z))
+                : Optional.empty();
     }
 
     private static @NotNull List<String> values(@NotNull String value) {

@@ -81,7 +81,6 @@ public final class PayloadRule {
      *
      * @param data the payload, or {@code null} for a row without one
      * @return {@code true} when it does (always for an empty search)
-     * @throws BoundedPattern.TooCostly when a text pattern runs past its budget
      */
     public boolean test(byte @Nullable [] data) {
         if (!active()) {
@@ -98,7 +97,6 @@ public final class PayloadRule {
      * @param offset where the payload starts
      * @param length its length
      * @return {@code true} when it does (always for an empty search)
-     * @throws BoundedPattern.TooCostly when a text pattern runs past its budget
      */
     public boolean test(byte @NotNull [] bytes, int offset, int length) {
         if (!active()) {

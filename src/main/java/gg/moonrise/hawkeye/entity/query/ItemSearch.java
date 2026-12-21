@@ -100,11 +100,16 @@ public record ItemSearch(@NotNull Set<String> names, @NotNull Set<String> lore,
      * Whether one of some items passes.
      *
      * @param items the texts of an event's items
-     * @return {@code true} when an item matches (always {@code true} for an empty search)
+     * @return {@code true} when an item matches (always {@code true} for an empty search); without custom metadata
+     *         ({@link Custom#WITHOUT}) only when none of them, nested items included, carries any
      */
     public boolean matches(@NotNull List<ItemText> items) {
         if (isEmpty()) {
             return true;
+        }
+        // Without custom metadata means the whole stack: a plain shulker box holding a named sword is not plain.
+        if (custom == Custom.WITHOUT && items.stream().anyMatch(ItemText::custom)) {
+            return false;
         }
         for (ItemText item : items) {
             if (matches(item)) {

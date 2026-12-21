@@ -294,13 +294,14 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
 - `ench:`, `data:` and `custom:` search the same items as `name:` and `lore:`, and every part must hold for one
   item: `/he lookup name:excalibur ench:sharpness>=5` finds an Excalibur with Sharpness V, not an Excalibur next to
   a sharp sword. `ench:` also reads an enchanted book's stored enchantments; several `ench:` values find any of
-  them. `custom:no` finds plain stacks, including those stored without a copy, and only reads item moves; it
-  cannot be combined with the other item parameters. These read every candidate item, without the text index.
+  them. `custom:no` finds plain stacks, including those stored without a copy (a box or bundle counts as plain
+  only when everything in it is), and only reads item moves; it cannot be combined with the other item
+  parameters. These read every candidate item, without the text index.
 - `text:` searches chat and command lines (it reads only `chat` and `command` actions), ignoring case and
   colours. Quote a phrase with spaces; `text:a,b` finds either. Between slashes it is a case-insensitive regular
-  expression (quote it when it holds spaces). A pattern that does not compile or is longer than 256 characters
-  is refused; one that would take too long on a line stops the read with a warning that says so (the lookup fails,
-  or with `s:` that server's part is missing and named) instead of running on.
+  expression in [RE2 syntax](https://github.com/google/re2/wiki/Syntax) (quote it when it holds spaces), which
+  always runs in time linear in the line; it has no lookaround or backreferences. A pattern that does not compile
+  or is longer than 256 characters is refused.
   Commands listed in `logging.redacted-commands` are stored without their arguments, so their arguments cannot be
   found. `text:` cannot be combined with item parameters.
 - `ct:` names the block the items went into or came out of; `i:` stays the item that moved, and `b:` stays an
@@ -308,7 +309,7 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
   imported (CoreProtect) history, and containers that are entities (chest minecarts, chested animals, item
   frames, armour stands) have none, so `ct:` never matches them. Ender chests and plugin inventories are `virtual`
   actions, not containers.
-- Coordinates go in the sender's world, or the one world of `w:`; the console needs that `w:`
+- Coordinates go in the sender's world, or the one world of `w:` (give `r:N@` or `at:`, not both); the console needs that `w:`
   (`/he lookup at:10,64,-5 w:world`). `r:`, `box:`, `cr:` and `#worldedit` are kept to `lookup.max-radius` like
   `r:` (a side of at most twice the radius plus one), any height. `#worldedit` needs WorldEdit or
   FastAsyncWorldEdit installed (optional) and a cuboid selection. Only one kind of area at a time, and none with

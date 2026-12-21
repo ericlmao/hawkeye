@@ -8,7 +8,7 @@ import org.jetbrains.annotations.NotNull;
  * Paper plugin loader. The engine's {@link PaperPluginLoader} resolves plugin-engine's runtime
  * libraries (Spring, Moss, Cloud, ConfigLib) from Maven Central and the Moonrise repositories at
  * server start; {@link #libraries()} adds Hawkeye's own (the pool, the three JDBC drivers, the cache,
- * the Redis client and the zstd compressor), so none of them is shaded into the plugin jar.
+ * the Redis client, the zstd compressor and the RE2/J regular expressions), so none of them is shaded into the plugin jar.
  *
  * <p>Keep these coordinates in step with {@code gradle/libs.versions.toml}:
  * {@code HawkeyePluginLoaderTest} fails the build when they drift.
@@ -23,7 +23,8 @@ public final class HawkeyePluginLoader extends PaperPluginLoader {
             "org.postgresql:postgresql:42.7.14",
             "com.github.ben-manes.caffeine:caffeine:3.3.1",
             "io.lettuce:lettuce-core:7.9.0.RELEASE",
-            "com.github.luben:zstd-jni:1.5.7-28");
+            "com.github.luben:zstd-jni:1.5.7-28",
+            "com.google.re2j:re2j:1.9");
 
     @Override
     public @NotNull List<String> libraries() {

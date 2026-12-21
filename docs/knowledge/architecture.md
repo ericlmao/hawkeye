@@ -481,8 +481,11 @@
   every payload of the candidate segments.
 - `ct:` uses `secondary` of container actions 10/11, written since 2026-12 only; CoreProtect imports and older
   rows have 0 there. MockBukkit's chest state is a `TileState`, so `ContainerTypes` works in plugin tests.
-- `text:` patterns run through `util.text.BoundedPattern`: each search may read 20,000 + 200 per text character
-  chars before `TooCostly`, which `LookupService` reports as an unreadable shard without a warn log.
+- `text:` patterns run on RE2/J (`util.text.BoundedPattern`), never `java.util.regex`: a budget on `charAt` calls
+  does not bound backtracking, because paths through empty alternatives and anchors read no character
+  (`(|)` x22 then `(?!)` took 2.1 s on an 11-character line, x4 per two more groups; verified 2026-12-21).
+- A search value that normalizes to nothing (`data:§c`) is refused at parse time: the search records drop empty
+  needles, so it would otherwise become no filter at all (a wider rollback or purge).
 - Copy a `LookupQuery` with its `with*` methods: the short constructors default `text`, `containers` and `order`,
   so a copy through them silently drops `text:` and `ct:` (it happened in `ZoneQueries`, which rollbacks use).
 

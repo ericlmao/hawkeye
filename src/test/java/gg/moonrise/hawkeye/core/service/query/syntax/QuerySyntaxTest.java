@@ -67,6 +67,12 @@ public class QuerySyntaxTest {
         assertError("text:/" + "a".repeat(TextSearch.MAX_PATTERN + 1) + "/", QueryError.Kind.INVALID_PATTERN,
                 "a".repeat(TextSearch.MAX_PATTERN + 1));
         assertError("text://", QueryError.Kind.EMPTY_VALUE, "//");
+        assertError("text:/a(?=b)/", QueryError.Kind.INVALID_PATTERN, "a(?=b)");
+        assertError("text:/(?P<w>a)/ text:/(?P<w>b)/", QueryError.Kind.INVALID_PATTERN, "(?:(?P<w>a))|(?:(?P<w>b))");
+        assertError("data:\u00a7c", QueryError.Kind.EMPTY_VALUE, "\u00a7c");
+        assertError("text:a,\u00a7a\u00a7l", QueryError.Kind.EMPTY_VALUE, "a,\u00a7a\u00a7l");
+        assertError("at:40000000,64,0", QueryError.Kind.INVALID_COORDINATES, "40000000,64,0");
+        assertError("box:0,0,0,0,5000,0", QueryError.Kind.INVALID_COORDINATES, "0,0,0,0,5000,0");
         assertError("ench:unbreaking", QueryError.Kind.INVALID_ENCHANTMENT, "unbreaking");
         assertError("ench:sharpness>5", QueryError.Kind.INVALID_ENCHANTMENT, "sharpness>5");
         assertError("custom:maybe", QueryError.Kind.INVALID_CUSTOM, "maybe");
@@ -85,6 +91,7 @@ public class QuerySyntaxTest {
         assertError("#worldedit r:5", QueryError.Kind.CONFLICTING_PARAMETERS, "#worldedit r:");
         assertError("at:1,2,3 #we", QueryError.Kind.CONFLICTING_PARAMETERS, "at: #worldedit");
         assertError("at:1,2,3 r:#world", QueryError.Kind.CONFLICTING_PARAMETERS, "at: r:");
+        assertError("r:5@1,2,3 at:4,5,6", QueryError.Kind.CONFLICTING_PARAMETERS, "r: at:");
         assertError("text:hi name:sword", QueryError.Kind.CONFLICTING_PARAMETERS, "text: name:");
         assertError("text:hi custom:yes", QueryError.Kind.CONFLICTING_PARAMETERS, "text: custom:");
         assertError("custom:no ench:mending", QueryError.Kind.CONFLICTING_PARAMETERS, "custom:no ench:");

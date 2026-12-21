@@ -2,16 +2,18 @@ package gg.moonrise.hawkeye.core.repository.event;
 
 import static gg.moonrise.hawkeye.util.serialize.ItemDetailsTest.compound;
 import static gg.moonrise.hawkeye.util.serialize.ItemDetailsTest.item;
+import static gg.moonrise.hawkeye.util.serialize.ItemDetailsTest.list;
 import static gg.moonrise.hawkeye.util.serialize.ItemDetailsTest.str;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.TextSearch;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
-import gg.moonrise.hawkeye.util.text.BoundedPattern;
+import gg.moonrise.hawkeye.util.nbt.NbtTag;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -36,9 +38,9 @@ public class PayloadRuleTest {
         assertTrue(text(Set.of(), "diamonds|emeralds").test(CHAT), "a pattern ignores case");
         assertFalse(text(Set.of(), "^diamonds").test(CHAT));
 
-        PayloadRule costly = text(Set.of(), "(x+x+)+y");
-        assertThrows(BoundedPattern.TooCostly.class, () -> costly.test(LONG_COMMAND),
-                "a backtracking pattern fails the lookup instead of running on");
+        // Exponential in a backtracking engine (2^60 paths at every position, most reading no character); linear here.
+        PayloadRule backtracking = text(Set.of(), "(|)".repeat(60) + "(x+x+)+y$");
+        assertFalse(assertTimeoutPreemptively(Duration.ofSeconds(10), () -> backtracking.test(LONG_COMMAND)));
     }
 
     @Test
@@ -53,6 +55,11 @@ public class PayloadRuleTest {
                 item("minecraft:diamond_sword", compound("minecraft:custom_name", str("Excalibur")))))))),
                 "a snapshot's only item is named");
         assertFalse(plain.test(CHAT), "chat holds no item");
+        assertFalse(plain.test(PayloadCodec.encode(new Payload.Item(item("minecraft:shulker_box", compound(
+                "minecraft:container", list(NbtTag.COMPOUND, compound("slot", new NbtTag.NbtInt(0), "item",
+                        compound("id", str("minecraft:diamond_sword"), "count", new NbtTag.NbtInt(1), "components",
+                                compound("minecraft:custom_name", str("Excalibur")))))))))),
+                "a plain box holding a named sword is not a plain stack");
 
         PayloadRule named = new PayloadRule(new ItemSearch(Set.of(), Set.of(), Set.of(), Set.of(),
                 ItemSearch.Custom.WITH), TextSearch.NONE);
