@@ -129,6 +129,17 @@ query.unknown-world
 query.network-not-allowed
 query.area-with-servers
 query.area-outside-worlds
+query.invalid-pattern
+query.invalid-enchantment
+query.invalid-custom
+query.invalid-coordinates
+query.invalid-chunk-radius
+query.conflicting-parameters
+query.coordinates-need-world
+query.worldedit-missing
+query.no-selection
+query.selection-not-cuboid
+query.no-actions-left
 lookup.header
 lookup.header-paging
 lookup.line
@@ -293,6 +304,7 @@ lookup-dialog.servers
 lookup-dialog.count-only
 lookup-dialog.search
 lookup-dialog.worlds
+lookup-dialog.more
 dev.disabled
 dev.help
 dev.started

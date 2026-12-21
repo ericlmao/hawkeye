@@ -5,6 +5,8 @@ import gg.moonrise.hawkeye.core.service.query.catalog.TypeCatalog;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
+import gg.moonrise.hawkeye.entity.query.TextSearch;
+import gg.moonrise.hawkeye.util.text.BoundedPattern;
 import gg.moonrise.hawkeye.util.text.Durations;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.time.Duration;
@@ -20,6 +22,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Parses the parameter list shared by lookup, rollback, restore and purge. The syntax follows
@@ -35,7 +38,14 @@ import org.jetbrains.annotations.NotNull;
  *   s:survival | s:#network
  *   name:excalibur    items whose name contains the text (any case, without colours)
  *   lore:"soulbound"  items with a lore line containing the text
- *   #preview #count
+ *   ench:sharpness=5  items with an enchantment (any level, =N, >=N or <=N)
+ *   data:mmoitems     items whose custom data holds the text
+ *   custom:yes | no   items with or without custom metadata
+ *   text:"free op" | text:/(spam|scam)/   chat and commands containing the text, or matching the pattern
+ *   ct:chest,barrel   container transactions at these container blocks
+ *   at:100,64,-20 | r:10@100,64,-20 | box:0,60,0,40,90,40 | cr:2 | #worldedit
+ *   a:!chat           every action but these
+ *   #preview #count #oldest
  * </pre>
  * Prefixes are case-insensitive and have long forms ({@code user:}, {@code time:}, {@code radius:},
  * {@code action:}, {@code include:}, {@code exclude:}, {@code server:}, {@code world:}). Double quotes keep spaces and
@@ -53,7 +63,11 @@ public final class QuerySyntax {
     public static final String EVERYWHERE = "all";
 
     private static final Pattern PLAYER_NAME = Pattern.compile("[a-z0-9_.]{1,16}");
-    private static final Pattern RADIUS = Pattern.compile("(\\d{1,7})(?:x(\\d{1,4}))?");
+    private static final Pattern RADIUS = Pattern.compile("(\\d{1,7})(?:x(\\d{1,4}))?(?:@(.*))?");
+    private static final Pattern COORDINATE = Pattern.compile("[+-]?\\d{1,8}");
+    private static final Pattern CHUNK_RADIUS = Pattern.compile("\\d{1,5}");
+    private static final Pattern ENCHANTMENT = Pattern.compile(
+            "([a-z0-9_.\\-]+(?::[a-z0-9_./\\-]+)?)(?:(=|>=|<=)(\\d{1,3}))?");
 
     private final @NotNull TypeCatalog typeCatalog;
 
@@ -74,6 +88,10 @@ public final class QuerySyntax {
                 return new ParseResult.Invalid(error.get());
             }
         }
+        Optional<QueryError> conflict = builder.conflict();
+        if (conflict.isPresent()) {
+            return new ParseResult.Invalid(conflict.get());
+        }
         return new ParseResult.Parsed(builder.build());
     }
 
@@ -88,8 +106,18 @@ public final class QuerySyntax {
         private final Set<String> names = new HashSet<>();
         private final Set<String> lore = new HashSet<>();
         private final Set<String> worlds = new HashSet<>();
+        private final Set<Action> excludedActions = EnumSet.noneOf(Action.class);
+        private final Set<ItemSearch.Enchantment> enchantments = new HashSet<>();
+        private final Set<String> data = new HashSet<>();
+        private final Set<String> textNeedles = new HashSet<>();
+        private final List<String> patterns = new ArrayList<>();
+        private final Set<String> containers = new HashSet<>();
+        private ItemSearch.Custom custom = ItemSearch.Custom.ANY;
         private QueryParameters.TimeSpec time = new QueryParameters.TimeSpec.Any();
         private QueryParameters.RadiusSpec radius = new QueryParameters.RadiusSpec.Unspecified();
+        /** The prefix that set {@link #radius} ({@code r}, {@code box}, {@code cr}), or {@code null}. */
+        private @Nullable String areaBy;
+        private @Nullable QueryParameters.Coordinates anchor;
         private QueryParameters.ServerSpec servers = new QueryParameters.ServerSpec.Local();
 
         private @NotNull Optional<QueryError> accept(@NotNull String token) {
@@ -122,6 +150,14 @@ public final class QuerySyntax {
                 case NAME -> texts(value, names);
                 case LORE -> texts(value, lore);
                 case WORLD -> worlds(values);
+                case TEXT -> text(value);
+                case ENCHANT -> enchantments(values);
+                case DATA -> texts(value, data);
+                case CUSTOM -> custom(value);
+                case CONTAINER -> containers(values);
+                case AT -> at(value);
+                case BOX -> box(value);
+                case CHUNKS -> chunks(value);
             };
         }
 
@@ -159,12 +195,10 @@ public final class QuerySyntax {
 
         private @NotNull Optional<QueryError> radius(@NotNull String value) {
             if (value.equalsIgnoreCase(EVERYWHERE) || value.equalsIgnoreCase("#global")) {
-                radius = new QueryParameters.RadiusSpec.Global();
-                return Optional.empty();
+                return area("r", new QueryParameters.RadiusSpec.Global());
             }
             if (value.startsWith("#") && value.length() > 1) {
-                radius = new QueryParameters.RadiusSpec.World(value.substring(1));
-                return Optional.empty();
+                return area("r", new QueryParameters.RadiusSpec.World(value.substring(1)));
             }
             Matcher matcher = RADIUS.matcher(value.toLowerCase(Locale.ROOT));
             if (!matcher.matches()) {
@@ -172,17 +206,162 @@ public final class QuerySyntax {
             }
             int horizontal = Integer.parseInt(matcher.group(1));
             int vertical = matcher.group(2) == null ? -1 : Integer.parseInt(matcher.group(2));
-            radius = new QueryParameters.RadiusSpec.Blocks(horizontal, vertical);
+            if (matcher.group(3) != null) {
+                Optional<QueryError> error = at(matcher.group(3));
+                if (error.isPresent()) {
+                    return error;
+                }
+            }
+            return area("r", new QueryParameters.RadiusSpec.Blocks(horizontal, vertical));
+        }
+
+        /** Sets the area; a second kind of area ({@code r:} and {@code box:}) is a conflict, a repeat replaces. */
+        private @NotNull Optional<QueryError> area(@NotNull String by, @NotNull QueryParameters.RadiusSpec spec) {
+            if (areaBy != null && !areaBy.equals(by)) {
+                return error(QueryError.Kind.CONFLICTING_PARAMETERS, areaBy + ": " + by + ":");
+            }
+            areaBy = by;
+            radius = spec;
             return Optional.empty();
+        }
+
+        private @NotNull Optional<QueryError> at(@NotNull String value) {
+            Optional<QueryParameters.Coordinates> point = coordinates(value);
+            if (point.isEmpty()) {
+                return error(QueryError.Kind.INVALID_COORDINATES, value);
+            }
+            anchor = point.get();
+            return Optional.empty();
+        }
+
+        private @NotNull Optional<QueryError> box(@NotNull String value) {
+            String[] parts = value.split(",", -1);
+            if (parts.length != 6) {
+                return error(QueryError.Kind.INVALID_COORDINATES, value);
+            }
+            Optional<QueryParameters.Coordinates> from = coordinates(String.join(",", parts[0], parts[1], parts[2]));
+            Optional<QueryParameters.Coordinates> to = coordinates(String.join(",", parts[3], parts[4], parts[5]));
+            if (from.isEmpty() || to.isEmpty()) {
+                return error(QueryError.Kind.INVALID_COORDINATES, value);
+            }
+            return area("box", new QueryParameters.RadiusSpec.Corners(from.get(), to.get()));
+        }
+
+        private @NotNull Optional<QueryError> chunks(@NotNull String value) {
+            if (!CHUNK_RADIUS.matcher(value).matches()) {
+                return error(QueryError.Kind.INVALID_CHUNK_RADIUS, value);
+            }
+            return area("cr", new QueryParameters.RadiusSpec.Chunks(Integer.parseInt(value)));
+        }
+
+        private @NotNull Optional<QueryError> text(@NotNull String value) {
+            String unquoted = value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")
+                    ? value.substring(1, value.length() - 1) : value;
+            if (unquoted.length() >= 2 && unquoted.startsWith("/") && unquoted.endsWith("/")) {
+                String pattern = unquoted.substring(1, unquoted.length() - 1);
+                if (pattern.isEmpty()) {
+                    return error(QueryError.Kind.EMPTY_VALUE, value);
+                }
+                if (pattern.length() > TextSearch.MAX_PATTERN || BoundedPattern.problem(pattern).isPresent()) {
+                    return error(QueryError.Kind.INVALID_PATTERN, pattern);
+                }
+                patterns.add(pattern);
+                return Optional.empty();
+            }
+            return texts(value, textNeedles);
+        }
+
+        private @NotNull Optional<QueryError> enchantments(@NotNull List<String> values) {
+            for (String value : values) {
+                Matcher matcher = ENCHANTMENT.matcher(value.toLowerCase(Locale.ROOT));
+                if (!matcher.matches()) {
+                    return error(QueryError.Kind.INVALID_ENCHANTMENT, value);
+                }
+                Optional<String> key = typeCatalog.resolveEnchantment(matcher.group(1));
+                if (key.isEmpty()) {
+                    return error(QueryError.Kind.INVALID_ENCHANTMENT, value);
+                }
+                if (matcher.group(2) == null) {
+                    enchantments.add(ItemSearch.Enchantment.any(key.get()));
+                    continue;
+                }
+                int level = Integer.parseInt(matcher.group(3));
+                enchantments.add(switch (matcher.group(2)) {
+                    case "=" -> new ItemSearch.Enchantment(key.get(), level, level);
+                    case ">=" -> new ItemSearch.Enchantment(key.get(), level, Integer.MAX_VALUE);
+                    default -> new ItemSearch.Enchantment(key.get(), Integer.MIN_VALUE, level);
+                });
+            }
+            return Optional.empty();
+        }
+
+        private @NotNull Optional<QueryError> custom(@NotNull String value) {
+            custom = switch (value.toLowerCase(Locale.ROOT)) {
+                case "yes", "y", "true" -> ItemSearch.Custom.WITH;
+                case "no", "n", "false" -> ItemSearch.Custom.WITHOUT;
+                default -> null;
+            };
+            if (custom == null) {
+                custom = ItemSearch.Custom.ANY;
+                return error(QueryError.Kind.INVALID_CUSTOM, value);
+            }
+            return Optional.empty();
+        }
+
+        private @NotNull Optional<QueryError> containers(@NotNull List<String> values) {
+            for (String value : values) {
+                Optional<String> type = typeCatalog.resolve(value);
+                if (type.isEmpty()) {
+                    return error(QueryError.Kind.UNKNOWN_TYPE, value);
+                }
+                containers.add(type.get());
+            }
+            return Optional.empty();
+        }
+
+        /** Parameters that each parse but contradict each other. */
+        private @NotNull Optional<QueryError> conflict() {
+            boolean itemParts = !names.isEmpty() || !lore.isEmpty() || !enchantments.isEmpty() || !data.isEmpty();
+            boolean text = !textNeedles.isEmpty() || !patterns.isEmpty();
+            if (text && (itemParts || custom != ItemSearch.Custom.ANY)) {
+                return error(QueryError.Kind.CONFLICTING_PARAMETERS, "text: " + firstItemPrefix());
+            }
+            if (custom == ItemSearch.Custom.WITHOUT && itemParts) {
+                return error(QueryError.Kind.CONFLICTING_PARAMETERS, "custom:no " + firstItemPrefix());
+            }
+            boolean selection = flags.contains(QueryFlag.WORLDEDIT);
+            if (selection && areaBy != null) {
+                return error(QueryError.Kind.CONFLICTING_PARAMETERS, "#worldedit " + areaBy + ":");
+            }
+            if (anchor != null && (selection || radius instanceof QueryParameters.RadiusSpec.Corners
+                    || radius instanceof QueryParameters.RadiusSpec.World
+                    || radius instanceof QueryParameters.RadiusSpec.Global)) {
+                return error(QueryError.Kind.CONFLICTING_PARAMETERS, "at: " + (selection ? "#worldedit" : areaBy + ":"));
+            }
+            return Optional.empty();
+        }
+
+        private @NotNull String firstItemPrefix() {
+            if (!names.isEmpty()) {
+                return "name:";
+            }
+            if (!lore.isEmpty()) {
+                return "lore:";
+            }
+            if (!enchantments.isEmpty()) {
+                return "ench:";
+            }
+            return !data.isEmpty() ? "data:" : "custom:";
         }
 
         private @NotNull Optional<QueryError> actions(@NotNull List<String> values) {
             for (String value : values) {
-                Optional<Set<Action>> matched = ActionAliases.of(value);
+                boolean excluded = value.startsWith("!");
+                Optional<Set<Action>> matched = ActionAliases.of(excluded ? value.substring(1) : value);
                 if (matched.isEmpty()) {
                     return error(QueryError.Kind.UNKNOWN_ACTION, value);
                 }
-                actions.addAll(matched.get());
+                (excluded ? excludedActions : actions).addAll(matched.get());
             }
             return Optional.empty();
         }
@@ -254,8 +433,13 @@ public final class QuerySyntax {
         }
 
         private @NotNull QueryParameters build() {
-            return new QueryParameters(actors, excludedActors, time, radius, worlds, actions, includedTypes,
-                    excludedTypes, servers, flags, new ItemSearch(names, lore));
+            QueryParameters.RadiusSpec area = flags.contains(QueryFlag.WORLDEDIT)
+                    ? new QueryParameters.RadiusSpec.Selection() : radius;
+            String pattern = patterns.size() == 1 ? patterns.getFirst()
+                    : String.join("|", patterns.stream().map(each -> "(?:" + each + ")").toList());
+            return new QueryParameters(actors, excludedActors, time, area, worlds, actions, includedTypes,
+                    excludedTypes, servers, flags, new ItemSearch(names, lore, enchantments, data, custom),
+                    excludedActions, new TextSearch(textNeedles, pattern), containers, Optional.ofNullable(anchor));
         }
     }
 
@@ -269,7 +453,7 @@ public final class QuerySyntax {
 
     /**
      * Splits a parameter list at whitespace outside double quotes. The quotes stay in the tokens; only
-     * {@code name:} and {@code lore:} read them ({@link #quotedValues}).
+     * {@code name:}, {@code lore:}, {@code data:} and {@code text:} read them ({@link #quotedValues}).
      *
      * @param input the parameter list
      * @return the tokens, none empty
@@ -321,6 +505,21 @@ public final class QuerySyntax {
         }
         values.add(current.toString());
         return values.stream().map(String::strip).filter(text -> !text.isEmpty()).toList();
+    }
+
+    /** {@code x,y,z} as whole numbers. */
+    private static @NotNull Optional<QueryParameters.Coordinates> coordinates(@NotNull String value) {
+        String[] axes = value.split(",", -1);
+        if (axes.length != 3) {
+            return Optional.empty();
+        }
+        for (String axis : axes) {
+            if (!COORDINATE.matcher(axis.strip()).matches()) {
+                return Optional.empty();
+            }
+        }
+        return Optional.of(new QueryParameters.Coordinates(Integer.parseInt(axes[0].strip()),
+                Integer.parseInt(axes[1].strip()), Integer.parseInt(axes[2].strip())));
     }
 
     private static @NotNull List<String> values(@NotNull String value) {

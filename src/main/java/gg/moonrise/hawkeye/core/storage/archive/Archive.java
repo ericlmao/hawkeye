@@ -7,7 +7,7 @@ import gg.moonrise.hawkeye.core.repository.event.ArchiveRows;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
-import gg.moonrise.hawkeye.core.repository.event.ItemRule;
+import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.storage.index.SegmentContent;
@@ -323,7 +323,7 @@ public final class Archive {
      * Archived events matching a filter, in reading order beyond a cursor. Reads segments in order and
      * stops once no further segment can hold one of the {@code limit} best events, counting the hot
      * events already found; within a segment it builds only the rows that can still be among them
-     * ({@link SegmentMatch#rows(SharedColumns, LongPredicate, ItemRule, BestIds)}).
+     * ({@link SegmentMatch#rows(SharedColumns, LongPredicate, PayloadRule, BestIds)}).
      *
      * @param connection  a connection
      * @param shard       the shard
@@ -499,7 +499,7 @@ public final class Archive {
                     continue;
                 }
                 if (!purgedWorlds.isEmpty() && database.read(connection -> reader.count(connection, shard, segment,
-                        purged, purged.itemRule(), TextRow.EVERY_UNIT)) == 0) {
+                        purged, purged.payloadRule(), TextRow.EVERY_UNIT)) == 0) {
                     continue;
                 }
                 int removed = rewrite(shard, segment.id(), header, drop);

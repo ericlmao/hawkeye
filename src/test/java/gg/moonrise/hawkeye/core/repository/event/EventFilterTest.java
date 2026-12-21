@@ -3,7 +3,9 @@ package gg.moonrise.hawkeye.core.repository.event;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.entity.query.TextSearch;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.nio.file.Path;
@@ -70,7 +72,7 @@ public class EventFilterTest {
         RollbackState[] states = RollbackState.values();
         return new EventFilter(minId, Long.MAX_VALUE, worlds, positions, bounds, subset(random, 3), subset(random, 5),
                 subset(random, 5), subset(random, 3), subset(random, 6), subset(random, 6),
-                states[random.nextInt(states.length)]);
+                states[random.nextInt(states.length)], ItemSearch.NONE, TextSearch.NONE, subset(random, 2));
     }
 
     private static Set<Integer> subset(Random random, int max) {

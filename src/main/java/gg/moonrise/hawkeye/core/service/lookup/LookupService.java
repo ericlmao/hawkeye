@@ -11,10 +11,12 @@ import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.EventCount;
+import gg.moonrise.hawkeye.entity.query.LookupOrder;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
+import gg.moonrise.hawkeye.util.text.BoundedPattern;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -55,10 +57,11 @@ public final class LookupService {
     private final @NotNull HawkeyeConfigProvider configProvider;
 
     /**
-     * Reads one page, newest first, of the events older than a cursor.
+     * Reads one page of the events beyond a cursor, in the query's order: newest first (older than the cursor) or
+     * oldest first ({@link LookupOrder#OLDEST_FIRST}, newer than the cursor).
      *
      * @param query    the query
-     * @param cursor   the exclusive upper id bound (the previous page's last id), 0 for the newest events
+     * @param cursor   the exclusive id bound (the previous page's last id), 0 for the first page
      * @param pageSize the page size
      * @return a {@link LookupOutcome.Page} or a {@link LookupOutcome.Problem}
      */
@@ -66,24 +69,33 @@ public final class LookupService {
         return page(query, new LookupCursor(cursor), pageSize);
     }
 
-    /** Continues a merged page even when the next shard starts at the same id. */
+    /**
+     * Continues a merged page in the query's order even when the next shard starts at the same id.
+     *
+     * @param query    the query
+     * @param cursor   the exclusive (id, server) boundary; id 0 for the first page
+     * @param pageSize the page size
+     * @return a {@link LookupOutcome.Page} or a {@link LookupOutcome.Problem}
+     */
     public @NotNull CompletableFuture<LookupOutcome> page(@NotNull LookupQuery query, @NotNull LookupCursor cursor,
             int pageSize) {
+        boolean newestFirst = query.order().newestFirst();
         boolean ties = !cursor.server().isEmpty() && !(query.servers() instanceof ServerScope.Local)
                 && storage.shards().size() > 1;
         // A shard has at most one row at the boundary. Read it too, allowing for its removal.
+        long bound = ties ? cursor.id() + (newestFirst ? 1 : -1) : cursor.id();
         return run(shard -> {
             List<StoredEvent> events = new ArrayList<>();
             for (QueryTargets.Target target : queryTargets.targets(shard, query)) {
-                List<StoredEvent> rows = store.find(shard, target.query(), target.scope(), cursor.id() + (ties ? 1 : 0),
-                        pageSize + (ties ? 2 : 1), true);
-                if (ties && !rows.isEmpty() && !cursor.includes(rows.getFirst())) {
+                List<StoredEvent> rows = store.find(shard, target.query(), target.scope(), bound,
+                        pageSize + (ties ? 2 : 1), newestFirst);
+                if (ties && !rows.isEmpty() && !cursor.includes(rows.getFirst(), newestFirst)) {
                     rows = rows.subList(1, rows.size());
                 }
                 events.addAll(rows);
             }
             return events;
-        }, query, results -> LookupMerge.page(results, pageSize));
+        }, query, results -> LookupMerge.page(results, pageSize, newestFirst));
     }
 
     /** An item is keyed by its original recorder, even when zone boundaries have since moved. */
@@ -97,7 +109,7 @@ public final class LookupService {
                 }
             }
             return List.<StoredEvent>of();
-        }, query, results -> LookupMerge.page(results, 1));
+        }, query, results -> LookupMerge.page(results, 1, true));
     }
 
     /**
@@ -245,6 +257,9 @@ public final class LookupService {
             String shard = target.name();
             try {
                 return new ShardResult.Read<>(shard, read.read(target));
+            } catch (BoundedPattern.TooCostly e) {
+                // The issuer's pattern, not a fault: the lookup fails with the reason, nothing is logged.
+                return new ShardResult.Unreadable<>(shard, reason(e));
             } catch (SQLException | RuntimeException e) {
                 if (!result.isDone()) {
                     log.warn("A lookup could not read shard {}: {}", shard, reason(e));

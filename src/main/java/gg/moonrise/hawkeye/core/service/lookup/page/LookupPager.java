@@ -59,7 +59,7 @@ public final class LookupPager {
     public static final int COUNT_SEGMENTS = 16;
 
     /**
-     * The same for an item search ({@code name:}, {@code lore:}): every candidate segment's payloads are read,
+     * The same for an item or text search ({@code name:}, {@code text:} ...): every candidate segment's payloads are read,
      * about a hundred times a column match, so the count stops sooner and shows a lower bound ("4+").
      */
     public static final int ITEM_COUNT_SEGMENTS = 4;
@@ -89,7 +89,7 @@ public final class LookupPager {
             int pageSize) {
         cancelBackgroundCount(LookupSessions.key(sender));
         CompletableFuture<LookupOutcome> count = lookupService.count(query,
-                query.items().isEmpty() ? COUNT_SEGMENTS : ITEM_COUNT_SEGMENTS);
+                query.searchesPayloads() ? ITEM_COUNT_SEGMENTS : COUNT_SEGMENTS);
         return lookupService.page(query, 0, pageSize)
                 .thenCombine(count, (page, total) -> opened(sender, query, pageSize, page, total))
                 .thenCompose(this::withVictims)
@@ -136,7 +136,11 @@ public final class LookupPager {
             case LookupOutcome.Page first -> {
                 LookupTotal total = firstTotal(LookupTotal.of(count), first);
                 List<LookupCursor> starts = new ArrayList<>();
-                starts.add(new LookupCursor(first.events().isEmpty() ? 0 : first.events().getFirst().id() + 1));
+                // Pinned beside the first event, so new events never move page 1 (newest first: they come before
+                // it; oldest first: they come last anyway). A bare id keeps the first event's ties on the page.
+                long pinned = first.events().isEmpty() ? 0 : first.events().getFirst().id()
+                        + (query.order().newestFirst() ? 1 : -1);
+                starts.add(new LookupCursor(pinned));
                 if (first.hasMore()) {
                     starts.add(LookupCursor.after(first.events().getLast()));
                 }

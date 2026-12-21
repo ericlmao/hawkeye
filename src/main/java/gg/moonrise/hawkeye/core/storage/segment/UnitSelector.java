@@ -55,7 +55,7 @@ public final class UnitSelector {
         int size = 0;
         for (int u = 0; u < header.unitCount(); u++) {
             SegmentUnit unit = header.unitInfo(u);
-            if (filter.filtersItems() && unit.payloadLength() == 0) {
+            if (filter.needsPayload() && unit.payloadLength() == 0) {
                 continue;
             }
             if (!slotsMayMatch(header.baseSlot() + unit.minSlot(), header.baseSlot() + unit.maxSlot())

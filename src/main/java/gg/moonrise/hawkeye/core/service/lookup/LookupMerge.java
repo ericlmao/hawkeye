@@ -3,14 +3,13 @@ package gg.moonrise.hawkeye.core.service.lookup;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.EventCount;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 
 /**
  * Combines what every shard of a lookup returned. Event ids carry their time and interleave across
- * servers, so the newest-first pages of several shards merge into one by id. A shard that failed
+ * servers, so the pages of several shards (newest or oldest first) merge into one by id. A shard that failed
  * becomes a warning next to the others' results; only when every shard failed is the lookup a failure.
  */
 public final class LookupMerge {
@@ -19,15 +18,18 @@ public final class LookupMerge {
     }
 
     /**
-     * Merges per-shard pages. Each part was asked for at least {@code pageSize + 1} rows, so the newest
-     * {@code pageSize + 1} of the union are exactly the global ones and the extra row tells whether
-     * another page follows.
+     * Merges per-shard pages. Each part was asked for at least {@code pageSize + 1} rows beyond the same cursor,
+     * so the first {@code pageSize + 1} of the union in the page's order ({@link LookupCursor#order}: id, then
+     * recorder name, as different shards may allocate the same id) are exactly the global ones and the extra row
+     * tells whether another page follows.
      *
-     * @param results  each shard's newest-first rows, or why it could not be read
-     * @param pageSize the page size
+     * @param results     each shard's rows in the page's order, or why it could not be read
+     * @param pageSize    the page size
+     * @param newestFirst the page's order
      * @return the page, or {@link LookupOutcome.Failed} when every shard failed
      */
-    public static @NotNull LookupOutcome page(@NotNull List<ShardResult<List<StoredEvent>>> results, int pageSize) {
+    public static @NotNull LookupOutcome page(@NotNull List<ShardResult<List<StoredEvent>>> results, int pageSize,
+            boolean newestFirst) {
         List<LookupWarning> warnings = warnings(results);
         if (!results.isEmpty() && warnings.size() == results.size()) {
             return failed(warnings);
@@ -38,7 +40,7 @@ public final class LookupMerge {
                 merged.addAll(read.value());
             }
         }
-        merged.sort(Comparator.comparingLong(StoredEvent::id).reversed().thenComparing(StoredEvent::server));
+        merged.sort(LookupCursor.order(newestFirst));
         boolean hasMore = merged.size() > pageSize;
         return new LookupOutcome.Page(merged.subList(0, Math.min(merged.size(), pageSize)), hasMore, warnings);
     }

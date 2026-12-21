@@ -8,7 +8,9 @@ import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
@@ -110,6 +112,51 @@ public final class PayloadCodec {
                     Double.longBitsToDouble(in.readLong()));
             default -> throw new CodecException("unknown payload tag " + tag);
         };
+    }
+
+    /**
+     * The text of a text payload (a chat message or command line) held in a slice of an array, deflated bodies of
+     * earlier builds included.
+     *
+     * @param bytes  the array
+     * @param offset where the tagged payload starts
+     * @param length its length
+     * @return the text, or empty when the payload is of another kind or corrupt
+     */
+    public static @NotNull Optional<String> text(byte @NotNull [] bytes, int offset, int length) {
+        if (length < 1 || (bytes[offset] & TYPE_MASK) != TEXT) {
+            return Optional.empty();
+        }
+        if ((bytes[offset] & DEFLATED) == 0) {
+            return Optional.of(new String(bytes, offset + 1, length - 1, StandardCharsets.UTF_8));
+        }
+        try {
+            return Optional.of(new String(inflate(Arrays.copyOfRange(bytes, offset + 1, offset + length)),
+                    StandardCharsets.UTF_8));
+        } catch (CodecException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Whether a payload is a virtual container item of a plain stack (no item NBT after the inventory's label).
+     *
+     * @param bytes  the array
+     * @param offset where the tagged payload starts
+     * @param length its length
+     * @return {@code true} for such a payload
+     */
+    public static boolean plainVirtualItem(byte @NotNull [] bytes, int offset, int length) {
+        if (length < 2 || bytes[offset] != VIRTUAL_ITEM) {
+            return false;
+        }
+        try {
+            ByteReader in = new ByteReader(bytes, offset + 1, length - 1);
+            in.skip(in.readVarInt());
+            return !in.hasRemaining();
+        } catch (CodecException e) {
+            return false;
+        }
     }
 
     /**

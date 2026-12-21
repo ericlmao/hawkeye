@@ -3,9 +3,11 @@ package gg.moonrise.hawkeye.util.codec;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.ItemSearch;
+import gg.moonrise.hawkeye.entity.query.LookupOrder;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
+import gg.moonrise.hawkeye.entity.query.TextSearch;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.net.URLDecoder;
@@ -24,16 +26,21 @@ import org.jetbrains.annotations.NotNull;
  * A text form of a {@link LookupQuery} for a network job row: one {@code key=value} per line, values
  * URL-encoded. Absolute times are kept, so the target applies exactly the window the issuer asked for.
  * The server scope is not stored: a job always runs on its target server. Versioned: {@code v=1}, or
- * {@code v=2} when the query has an item search ({@code n=}, {@code l=}), so a server built before item
- * searches refuses the job instead of running it without the search (a rollback of everything). Several worlds
- * ({@code area=worlds:a,b}) need no new version: a server built before them refuses the unknown area.
- * Jobs in a zoned scope use {@code v=3} with the ownership map so incompatible targets fail closed.
+ * {@code v=2} when the query has an item search by name or lore ({@code n=}, {@code l=}), so a server built before
+ * item searches refuses the job instead of running it without the search (a rollback of everything). Jobs in a
+ * zoned scope use {@code v=3} with the ownership map ({@code zones=}) so incompatible targets fail closed. A query
+ * with a filter added later (enchantments {@code en=}, custom data {@code d=}, custom metadata {@code c=}, a text
+ * search {@code tx=}/{@code tp=}, container types {@code ct=}) uses {@code v=4}, zoned or not, so a server built
+ * before those filters refuses it the same way. Several worlds ({@code area=worlds:a,b}) need no new version: a
+ * server built before them refuses the unknown area. Action exclusions, coordinates, chunk radii and selections need
+ * none either: they arrive as an action set and a box. The listing order is not stored.
  */
 public final class QueryCodec {
 
     private static final String VERSION = "1";
     private static final String ITEMS_VERSION = "2";
     private static final String ZONED_VERSION = "3";
+    private static final String FILTERS_VERSION = "4";
 
     private QueryCodec() {
     }
@@ -48,13 +55,12 @@ public final class QueryCodec {
         return encode(query, "");
     }
 
-    /** Version 3 binds a zoned job to its dispatch-time ownership rules. Old readers reject it. */
+    /** Version 3 (or 4) binds a zoned job to its dispatch-time ownership rules. Old readers reject it. */
     public static @NotNull String encode(@NotNull LookupQuery query, @NotNull String ownership) {
         StringJoiner out = new StringJoiner("\n");
-        if (ownership.isEmpty()) {
-            out.add("v=" + (query.items().isEmpty() ? VERSION : ITEMS_VERSION));
-        } else {
-            out.add("v=" + ZONED_VERSION);
+        String version = version(query, ownership);
+        out.add("v=" + version);
+        if (!ownership.isEmpty()) {
             out.add("zones=" + escape(ownership));
         }
         out.add("from=" + query.time().fromMillis());
@@ -71,7 +77,26 @@ public final class QueryCodec {
             out.add("n=" + list(query.items().names()));
             out.add("l=" + list(query.items().lore()));
         }
+        if (FILTERS_VERSION.equals(version)) {
+            out.add("en=" + list(query.items().enchantments().stream().map(enchantment -> enchantment.key() + ";"
+                    + enchantment.minLevel() + ";" + enchantment.maxLevel()).toList()));
+            out.add("d=" + list(query.items().data()));
+            out.add("c=" + query.items().custom().name());
+            out.add("tx=" + list(query.text().needles()));
+            out.add("tp=" + escape(query.text().pattern()));
+            out.add("ct=" + list(query.containers()));
+        }
         return out.toString();
+    }
+
+    private static @NotNull String version(@NotNull LookupQuery query, @NotNull String ownership) {
+        if (query.items().needsDetail() || !query.text().isEmpty() || !query.containers().isEmpty()) {
+            return FILTERS_VERSION;
+        }
+        if (!ownership.isEmpty()) {
+            return ZONED_VERSION;
+        }
+        return query.items().isEmpty() ? VERSION : ITEMS_VERSION;
     }
 
     /**
@@ -94,13 +119,16 @@ public final class QueryCodec {
                 fields.put(line.substring(0, equals), line.substring(equals + 1));
             }
         }
-        if (ZONED_VERSION.equals(fields.get("v")) || !ownership.isEmpty()) {
-            if (ownership.isEmpty() || !ZONED_VERSION.equals(fields.get("v"))
-                    || !escape(ownership).equals(fields.get("zones"))) {
-                throw new CodecException("zone ownership differs between issuer and target");
-            }
-        } else if (!VERSION.equals(fields.get("v")) && !ITEMS_VERSION.equals(fields.get("v"))) {
-            throw new CodecException("unsupported query version " + fields.get("v"));
+        String version = fields.get("v");
+        if (!VERSION.equals(version) && !ITEMS_VERSION.equals(version) && !ZONED_VERSION.equals(version)
+                && !FILTERS_VERSION.equals(version)) {
+            throw new CodecException("unsupported query version " + version);
+        }
+        boolean zoned = fields.containsKey("zones");
+        // A zoned job runs only where the ownership map is the same; an unzoned one never on a zoned target.
+        if ((ZONED_VERSION.equals(version) && !zoned) || zoned == ownership.isEmpty()
+                || (zoned && !escape(ownership).equals(fields.get("zones")))) {
+            throw new CodecException("zone ownership differs between issuer and target");
         }
         try {
             TimeWindow time = new TimeWindow(Long.parseLong(require(fields, "from")),
@@ -110,13 +138,30 @@ public final class QueryCodec {
                     .map(code -> Action.byCode(Integer.parseInt(code))
                             .orElseThrow(() -> new CodecException("unknown action " + code)))
                     .collect(Collectors.toSet());
+            boolean filters = FILTERS_VERSION.equals(version);
+            ItemSearch items = new ItemSearch(set(fields.getOrDefault("n", "")), set(fields.getOrDefault("l", "")),
+                    filters ? enchantments(require(fields, "en")) : Set.of(),
+                    filters ? set(require(fields, "d")) : Set.of(),
+                    filters ? ItemSearch.Custom.valueOf(require(fields, "c")) : ItemSearch.Custom.ANY);
+            TextSearch search = filters ? new TextSearch(set(require(fields, "tx")),
+                    URLDecoder.decode(require(fields, "tp"), StandardCharsets.UTF_8)) : TextSearch.NONE;
             return new LookupQuery(new ServerScope.Local(), area(require(fields, "area")), time,
                     set(require(fields, "u")), set(require(fields, "eu")), actions, set(require(fields, "i")),
-                    set(require(fields, "ei")), RollbackState.valueOf(require(fields, "state")),
-                    new ItemSearch(set(fields.getOrDefault("n", "")), set(fields.getOrDefault("l", ""))));
+                    set(require(fields, "ei")), RollbackState.valueOf(require(fields, "state")), items, search,
+                    filters ? set(require(fields, "ct")) : Set.of(), LookupOrder.NEWEST_FIRST);
         } catch (IllegalArgumentException e) {
             throw new CodecException("corrupt query: " + e.getMessage(), e);
         }
+    }
+
+    private static @NotNull Set<ItemSearch.Enchantment> enchantments(@NotNull String text) {
+        return set(text).stream().map(entry -> {
+            String[] parts = entry.split(";");
+            if (parts.length != 3) {
+                throw new CodecException("corrupt enchantment " + entry);
+            }
+            return new ItemSearch.Enchantment(parts[0], Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+        }).collect(Collectors.toSet());
     }
 
     private static @NotNull String area(@NotNull Area area) {
