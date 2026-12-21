@@ -89,5 +89,10 @@ public class QueryCodecTest {
     public void rejectsOtherVersionsAndGarbage() {
         assertThrows(CodecException.class, () -> QueryCodec.decode("v=9"));
         assertThrows(CodecException.class, () -> QueryCodec.decode("v=1\nfrom=x"));
+        String chat = QueryCodec.encode(new LookupQuery(new ServerScope.Local(), new Area.Everywhere(),
+                TimeWindow.ALL, Set.of(), Set.of(), Set.of(Action.CHAT), Set.of(), Set.of(), RollbackState.ANY,
+                ItemSearch.NONE, new TextSearch(Set.of(), "ok"), Set.of(), LookupOrder.NEWEST_FIRST));
+        assertThrows(CodecException.class, () -> QueryCodec.decode(chat.replace("tp=ok", "tp=%28")),
+                "a pattern this build cannot run fails the job instead of its read");
     }
 }

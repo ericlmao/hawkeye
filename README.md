@@ -295,10 +295,10 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
   item: `/he lookup name:excalibur ench:sharpness>=5` finds an Excalibur with Sharpness V, not an Excalibur next to
   a sharp sword. `ench:` also reads an enchanted book's stored enchantments; several `ench:` values find any of
   them. `custom:no` finds plain stacks, including those stored without a copy (a box or bundle counts as plain
-  only when everything in it is), and only reads item moves; it cannot be combined with the other item
+  only when everything in it is; an imported CoreProtect item whose metadata could not be read counts as plain), and only reads item moves; it cannot be combined with the other item
   parameters. These read every candidate item, without the text index.
-- `text:` searches chat and command lines (it reads only `chat` and `command` actions), ignoring case and
-  colours. Quote a phrase with spaces; `text:a,b` finds either. Between slashes it is a case-insensitive regular
+- `text:` searches chat and command lines (it reads only `chat` and `command` actions), ignoring case, and
+  colours too except in a `/regex/`. Quote a phrase with spaces; `text:a,b` finds either. Between slashes it is a case-insensitive regular
   expression in [RE2 syntax](https://github.com/google/re2/wiki/Syntax) (quote it when it holds spaces), which
   always runs in time linear in the line; it has no lookaround or backreferences. A pattern that does not compile
   or is longer than 256 characters is refused.

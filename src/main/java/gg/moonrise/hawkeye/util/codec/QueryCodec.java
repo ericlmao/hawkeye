@@ -10,6 +10,7 @@ import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.TextSearch;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
+import gg.moonrise.hawkeye.util.text.BoundedPattern;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -143,8 +144,11 @@ public final class QueryCodec {
                     filters ? enchantments(require(fields, "en")) : Set.of(),
                     filters ? set(require(fields, "d")) : Set.of(),
                     filters ? ItemSearch.Custom.valueOf(require(fields, "c")) : ItemSearch.Custom.ANY);
-            TextSearch search = filters ? new TextSearch(set(require(fields, "tx")),
-                    URLDecoder.decode(require(fields, "tp"), StandardCharsets.UTF_8)) : TextSearch.NONE;
+            String pattern = filters ? URLDecoder.decode(require(fields, "tp"), StandardCharsets.UTF_8) : "";
+            if (!pattern.isEmpty() && BoundedPattern.problem(pattern).isPresent()) {
+                throw new CodecException("invalid text pattern " + pattern);
+            }
+            TextSearch search = filters ? new TextSearch(set(require(fields, "tx")), pattern) : TextSearch.NONE;
             return new LookupQuery(new ServerScope.Local(), area(require(fields, "area")), time,
                     set(require(fields, "u")), set(require(fields, "eu")), actions, set(require(fields, "i")),
                     set(require(fields, "ei")), RollbackState.valueOf(require(fields, "state")), items, search,
