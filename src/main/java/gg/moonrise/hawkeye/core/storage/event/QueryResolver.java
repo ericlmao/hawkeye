@@ -146,9 +146,10 @@ public final class QueryResolver {
         List<EventFilter.WorldRange> ranges = new ArrayList<>();
         if (maxChunkX - minChunkX + 1 > MAX_COLUMNS) {
             ranges.add(column(world, minChunkX, minZ, maxZ, minX & 15, 15));
-            List<BlockPositions.Range> inner = BlockPositions.columnRanges(minChunkX + 1, minZ >> 4, maxChunkX - 1,
-                    maxZ >> 4);
-            ranges.add(EventFilter.WorldRange.of(world, inner.getFirst().from(), inner.getLast().to()));
+            // An open-ended zone can span millions of columns. Only the two endpoints are needed.
+            long from = column(world, minChunkX + 1, minZ, maxZ, 0, 15).from();
+            long to = column(world, maxChunkX - 1, minZ, maxZ, 0, 15).to();
+            ranges.add(EventFilter.WorldRange.of(world, from, to));
             ranges.add(column(world, maxChunkX, minZ, maxZ, 0, maxX & 15));
             return ranges;
         }

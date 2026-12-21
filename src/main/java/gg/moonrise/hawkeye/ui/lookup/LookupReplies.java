@@ -1,8 +1,10 @@
 package gg.moonrise.hawkeye.ui.lookup;
 
+import gg.moonrise.hawkeye.config.file.HawkeyeConfig;
 import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.message.MessagesConfig;
+import gg.moonrise.hawkeye.core.service.lookup.EventLocations;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.page.PageResult;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
@@ -32,6 +34,7 @@ public final class LookupReplies {
     private final @NotNull HawkeyeConfigProvider configProvider;
     private final @NotNull ServerThreads threads;
     private final @NotNull Clock clock;
+    private final @NotNull EventLocations locations;
 
     /**
      * Sends a page (or why there is none) once the lookup completes.
@@ -67,9 +70,12 @@ public final class LookupReplies {
      */
     public @NotNull LookupLines lines(@NotNull CommandSender viewer) {
         MessagesConfig messages = configProvider.messages();
+        HawkeyeConfig config = configProvider.get();
+        TeleportLinks teleport = new TeleportLinks(config.lookup().teleportCommand(),
+                viewer instanceof Player && viewer.hasPermission(Permissions.TELEPORT), locations::destination);
         EventLines events = new EventLines(messages.getLookup(), messages.getActions(),
-                configProvider.get().server().name(), clock.instant(), ZoneId.systemDefault(),
-                EventLines.CALLBACK_BOOKS, viewer instanceof Player && viewer.hasPermission(Permissions.GIVE));
+                config.server().name(), clock.instant(), ZoneId.systemDefault(),
+                EventLines.CALLBACK_BOOKS, viewer instanceof Player && viewer.hasPermission(Permissions.GIVE), teleport);
         return new LookupLines(messages, events);
     }
 

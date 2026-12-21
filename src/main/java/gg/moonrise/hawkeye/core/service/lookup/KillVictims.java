@@ -58,10 +58,10 @@ public final class KillVictims {
      */
     public @NotNull CompletableFuture<List<StoredEvent>> name(@NotNull ServerScope servers,
             @NotNull List<StoredEvent> events) {
-        Map<Long, CompletableFuture<List<StoredEvent>>> deaths = new LinkedHashMap<>();
+        Map<StoredEvent, CompletableFuture<List<StoredEvent>>> deaths = new LinkedHashMap<>();
         for (StoredEvent event : events) {
             if (unnamed(event)) {
-                deaths.put(event.id(), deathsNear(servers, event));
+                deaths.put(event, deathsNear(servers, event));
             }
         }
         if (deaths.isEmpty()) {
@@ -70,7 +70,8 @@ public final class KillVictims {
         return CompletableFuture.allOf(deaths.values().toArray(new CompletableFuture<?>[0]))
                 .thenApply(done -> {
                     Map<Long, List<StoredEvent>> found = new LinkedHashMap<>();
-                    deaths.forEach((id, future) -> found.put(id, future.join()));
+                    deaths.forEach((kill, future) -> found.computeIfAbsent(kill.id(), ignored -> new ArrayList<>())
+                            .addAll(future.join()));
                     return match(events, found);
                 });
     }
@@ -85,17 +86,30 @@ public final class KillVictims {
      */
     public static @NotNull List<StoredEvent> match(@NotNull List<StoredEvent> events,
             @NotNull Map<Long, List<StoredEvent>> deaths) {
-        Map<Long, StoredEvent> byId = new HashMap<>();
-        List<DeathPairs.Moment<Place>> candidates = new ArrayList<>();
-        deaths.values().stream().flatMap(List::stream)
-                .filter(death -> death.action() == Action.SNAPSHOT_DEATH && death.actor().kind() == ActorKind.PLAYER)
-                .filter(death -> byId.putIfAbsent(death.id(), death) == null)
-                .forEach(death -> candidates.add(new DeathPairs.Moment<>(death.id(), Place.of(death))));
-        List<DeathPairs.Moment<Place>> kills = events.stream().filter(event -> deaths.containsKey(event.id()))
-                .map(kill -> new DeathPairs.Moment<>(kill.id(), Place.of(kill))).toList();
-        Map<Long, Long> pairs = DeathPairs.pair(kills, candidates);
-        return events.stream().map(event -> Optional.ofNullable(pairs.get(event.id()))
-                .map(death -> withVictim(event, byId.get(death).actor())).orElse(event)).toList();
+        // The same numeric kill or snapshot id may occur once per shard.
+        Map<String, List<StoredEvent>> groups = new LinkedHashMap<>();
+        for (StoredEvent event : events) {
+            if (unnamed(event) && deaths.containsKey(event.id())) {
+                groups.computeIfAbsent(event.server(), ignored -> new ArrayList<>()).add(event);
+            }
+        }
+        Map<StoredEvent, StoredEvent> named = new HashMap<>();
+        groups.forEach((server, kills) -> {
+            Map<Long, StoredEvent> byId = new HashMap<>();
+            List<DeathPairs.Moment<Place>> candidates = new ArrayList<>();
+            kills.stream().flatMap(kill -> deaths.get(kill.id()).stream())
+                    .filter(death -> server.equals(death.server()) && death.action() == Action.SNAPSHOT_DEATH
+                            && death.actor().kind() == ActorKind.PLAYER)
+                    .filter(death -> byId.putIfAbsent(death.id(), death) == null)
+                    .forEach(death -> candidates.add(new DeathPairs.Moment<>(death.id(), Place.of(death))));
+            Map<Long, Long> pairs = DeathPairs.pair(kills.stream()
+                    .map(kill -> new DeathPairs.Moment<>(kill.id(), Place.of(kill))).toList(), candidates);
+            for (StoredEvent kill : kills) {
+                Optional.ofNullable(pairs.get(kill.id()))
+                        .ifPresent(id -> named.put(kill, withVictim(kill, byId.get(id).actor())));
+            }
+        });
+        return events.stream().map(event -> named.getOrDefault(event, event)).toList();
     }
 
     /**

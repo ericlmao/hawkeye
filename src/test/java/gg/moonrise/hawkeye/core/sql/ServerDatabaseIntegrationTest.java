@@ -71,6 +71,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -102,6 +108,64 @@ public class ServerDatabaseIntegrationTest {
         } finally {
             drop(database);
             database.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void fifteenInstancesStartingTogetherMigrateOnceAndShareOnlyTheirOwnWorlds(@NotNull String variable)
+            throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        String prefix = "zones" + Long.toHexString(System.nanoTime()) + "_";
+        StorageSettings settings = settings(URI.create(url), prefix);
+        DatabaseFactory factory = new DatabaseFactory(name -> Optional.empty());
+        ServerRepository servers = new ServerRepository();
+        EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), Archives.create());
+        List<Database> pools = new ArrayList<>();
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService tasks = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<MigrationResult>> starts = new ArrayList<>();
+            for (int i = 1; i <= 15; i++) {
+                String server = "zone" + i;
+                String scope = i <= 9 ? "survival" : server;
+                Database pool = factory.open(server, settings, folder);
+                pools.add(pool);
+                starts.add(tasks.submit(() -> {
+                    start.await(20, TimeUnit.SECONDS);
+                    MigrationResult result = migrate(pool);
+                    ServerNode node = pool.read(c -> servers.register(c, pool.sql(), server, scope, 1));
+                    Shard shard = new Shard(server, pool, new Dictionaries(new DictionaryRepository(),
+                            new ActorRepository(), servers), true);
+                    store.write(shard, node, scope, List.of(new PendingEvent(EventIds.stamp(T0, 0), "world",
+                            BlockPositions.pack(1, 64, 1), Actor.source("tnt"), Action.BLOCK_BREAK,
+                            "minecraft:stone", "minecraft:air", 0, null)));
+                    return result;
+                }));
+            }
+            start.countDown();
+            int migrations = 0;
+            for (Future<MigrationResult> task : starts) {
+                if (task.get(60, TimeUnit.SECONDS) instanceof MigrationResult.Migrated) {
+                    migrations++;
+                }
+            }
+            assertEquals(1, migrations);
+            Shard reader = new Shard("home", pools.getFirst(), new Dictionaries(new DictionaryRepository(),
+                    new ActorRepository(), servers), true);
+            LookupQuery query = LookupQuery.at(new Area.Block("world", 1, 64, 1));
+            assertEquals(15, store.count(reader, query, new ShardScope.All()));
+            assertEquals(9, store.findAll(reader, query, new ShardScope.Scopes(Set.of("survival"))).stream()
+                    .map(StoredEvent::server).distinct().count());
+        } finally {
+            try {
+                if (!pools.isEmpty()) {
+                    drop(pools.getFirst());
+                }
+            } finally {
+                pools.forEach(Database::close);
+            }
         }
     }
 
@@ -223,6 +287,17 @@ public class ServerDatabaseIntegrationTest {
         assertEquals(expectedLogs, store.count(shard, logs, scope));
         assertPlaceIndex(database, shard, store, archive, scope, events);
         assertRangeWalk(database);
+
+        // One zone has already read candidates when another commits its flags for the same segment.
+        List<Long> pair = ids(store.find(shard, LookupQuery.at(new Area.Everywhere()), scope, 0, 2, false));
+        database.transaction(connection -> {
+            new SegmentRepository().candidates(connection, database.sql(), EventFilter.everything(0, Long.MAX_VALUE),
+                    0, null, 1, false);
+            assertEquals(1, store.setRolledBack(shard, List.of(pair.getFirst()), true));
+            assertEquals(1, archive.setRolledBack(connection, shard, List.of(pair.getLast()), true));
+            return null;
+        });
+        assertEquals(2, store.setRolledBack(shard, pair, false), "neither rollback may overwrite the other");
         assertEquals(before.size(), store.setRolledBack(shard, before, true));
         assertEquals(before.size(), store.count(shard, box.withRollbackState(RollbackState.ROLLED_BACK), scope));
 
@@ -357,7 +432,8 @@ public class ServerDatabaseIntegrationTest {
             return null;
         });
         assertEquals(Map.of(), placeRows(database));
-        assertEquals(new SegmentIndex.CatchUp(4, false), archive.catchUpIndex(shard, 10));
+        assertEquals(new SegmentIndex.CatchUp(4 + 4, false), archive.catchUpIndex(shard, 10),
+                "four place/actor segments and four item-text segments");
         Map<String, byte[]> caughtUp = placeRows(database);
         assertEquals(packed.keySet(), caughtUp.keySet());
         packed.forEach((key, body) -> assertArrayEquals(body, caughtUp.get(key), key));

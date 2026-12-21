@@ -10,6 +10,7 @@ update them in the same change when you learn something durable or an entry stop
 |---|---|
 | [architecture.md](architecture.md) | Core Hawkeye facts, capture cost on server thread, concurrency, item searches, read/write paths |
 | [storage-and-archive.md](storage-and-archive.md) | SQLite transactions, Archive format 3, SQLite space and WAL behavior |
+| [multi-instance.md](multi-instance.md) | Shared startup, event identity, ownership, routing and multi-instance checks |
 | [coreprotect-import.md](coreprotect-import.md) | CoreProtect import mapping and migration quirks |
 | [versions-and-errors.md](versions-and-errors.md) | MC version support matrix and error-log handling |
 | [dev-and-environment.md](dev-and-environment.md) | Dev mode, credentials, host environment |

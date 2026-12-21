@@ -95,6 +95,7 @@ public final class ImportStore {
     public @NotNull ServerNode node(@NotNull Shard home, @NotNull ImportState state) throws SQLException {
         Database database = home.database();
         return database.read(connection -> serverRepository.byName(connection, database.sql(), state.node()))
+                .filter(ServerNode::imported)
                 .orElseThrow(() -> new SQLException("the import node " + state.node() + " is not registered"));
     }
 

@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.lookup.page;
 
+import gg.moonrise.hawkeye.core.service.lookup.LookupCursor;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import java.util.ArrayList;
@@ -10,7 +11,7 @@ import org.jetbrains.annotations.NotNull;
 /**
  * A sender's last lookup, kept so {@code /hawkeye page} can continue it. Pages are keyset pages, so
  * the session remembers where every page seen so far starts: page {@code n} starts at
- * {@code starts.get(n - 1)}, the exclusive upper id bound of its newest event. The first start is
+ * {@code starts.get(n - 1)}, the exclusive (id, server) boundary. The first start is
  * pinned just above the newest event of the first page, so paging back to page 1 shows the same
  * events even after new ones were recorded.
  *
@@ -20,7 +21,7 @@ import org.jetbrains.annotations.NotNull;
  * @param starts   the start cursor of every page seen so far, page 1 first (never empty)
  */
 public record LookupSession(@NotNull LookupQuery query, int pageSize, @NotNull LookupTotal total,
-        @NotNull List<Long> starts) {
+        @NotNull List<LookupCursor> starts) {
 
     /**
      * Validates and copies.
@@ -71,7 +72,7 @@ public record LookupSession(@NotNull LookupQuery query, int pageSize, @NotNull L
      * @param page 1 to {@link #knownPages()}
      * @return its cursor
      */
-    public long start(int page) {
+    public @NotNull LookupCursor start(int page) {
         return starts.get(page - 1);
     }
 
@@ -92,11 +93,11 @@ public record LookupSession(@NotNull LookupQuery query, int pageSize, @NotNull L
      * @param cursor where it starts
      * @return the copy, or this session when the page is not the next unknown one
      */
-    public @NotNull LookupSession withStart(int page, long cursor) {
+    public @NotNull LookupSession withStart(int page, @NotNull LookupCursor cursor) {
         if (page != starts.size() + 1) {
             return this;
         }
-        List<Long> more = new ArrayList<>(starts);
+        List<LookupCursor> more = new ArrayList<>(starts);
         more.add(cursor);
         return new LookupSession(query, pageSize, total, more);
     }

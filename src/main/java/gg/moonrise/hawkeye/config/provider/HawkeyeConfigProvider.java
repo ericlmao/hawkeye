@@ -134,13 +134,18 @@ public final class HawkeyeConfigProvider implements Reloadable {
                 return new ReloadResult.Failed(COMMANDS_FILE + ": " + String.join("; ", commandProblems));
             }
             Snapshot next = new Snapshot(config, messages, commands);
-            Snapshot previous = current.getAndSet(next);
+            Snapshot previous = current.get();
+            List<String> restart = previous == null ? List.of() : restartOnly(previous, next);
+            if (previous != null) {
+                config.retainTopology(previous.config());
+            }
+            current.set(next);
             if (config.devMode().enabled() && (previous == null || !previous.config().devMode().enabled())) {
                 // INFO, never WARN: the error log files every WARN as a problem waiting for review.
                 log.info("Dev mode is on (config.yml: dev-mode.enabled): /hawkeye dev can write fake history into "
                         + "this database. It is for developing Hawkeye, never for a real server.");
             }
-            return new ReloadResult.Reloaded(previous == null ? List.of() : restartOnly(previous, next));
+            return new ReloadResult.Reloaded(restart);
         } catch (IOException | RuntimeException e) {
             return new ReloadResult.Failed(ConfigFailures.reason(e));
         }

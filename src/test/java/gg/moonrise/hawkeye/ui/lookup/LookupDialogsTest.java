@@ -40,6 +40,7 @@ public class LookupDialogsTest {
     private static final String INVALID_SOON = "soon is not a time; use e.g. t:2h, t:3d12h or t:1h-2d.";
 
     private ServerMock server;
+    private TestHawkeyePlugin plugin;
     private TestCommandManager commands;
     private World world;
     private DialogPlayer alex;
@@ -47,7 +48,7 @@ public class LookupDialogsTest {
     @BeforeEach
     public void setUp() {
         server = MockBukkit.mock();
-        TestHawkeyePlugin plugin = TestPlugins.load();
+        plugin = TestPlugins.load();
         // Only the events each test records: no join events for the players added below.
         TestPlugins.writeConfig(plugin, "logging:\n  sessions: false\n  join-snapshots: false\n"
                 + "experimental:\n  dialog-lookup: true\n");
@@ -85,6 +86,20 @@ public class LookupDialogsTest {
         assertEquals("Close", results.exit());
         assertTrue(AwaitReplies.quiet(server, alex).isEmpty());
         assertEquals(1, alex.dialogCount());
+
+        TestPlugins.writeConfig(plugin, """
+                experimental:
+                  dialog-lookup: true
+                lookup:
+                  teleport-command: '/tppos {x} {y} {z} {world}'
+                """);
+        TestPlugins.reload();
+        commands.run(alex, "hawkeye lookup");
+        assertEquals(List.of("/tppos 2.5 64 0.5 world"), EventLinesTest.commands(alex.awaitDialog(server).body().get(1)));
+        alex.setOp(false);
+        alex.addAttachment(plugin, "hawkeye.lookup", true);
+        commands.run(alex, "hawkeye lookup");
+        assertTrue(EventLinesTest.commands(alex.awaitDialog(server).body().get(1)).isEmpty());
     }
 
     @Test

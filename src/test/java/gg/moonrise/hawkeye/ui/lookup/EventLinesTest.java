@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.message.ActionMessages;
 import gg.moonrise.hawkeye.config.message.LookupMessages;
+import gg.moonrise.hawkeye.core.service.lookup.EventDestination;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
@@ -45,7 +46,7 @@ public class EventLinesTest {
             ZoneOffset.UTC, book -> {
                 opened.add(book);
                 return ClickEvent.runCommand("/read " + opened.size());
-            }, false);
+            }, false, TeleportLinks.DEFAULT);
 
     @Test
     public void shortNamesDropTheMinecraftNamespaceAndTheState() {
@@ -131,7 +132,7 @@ public class EventLinesTest {
         field.setAccessible(true);
         field.set(messages, "<name> (<type>)");
         EventLines custom = new EventLines(messages, new ActionMessages(), "survival", NOW, ZoneOffset.UTC,
-                book -> ClickEvent.runCommand("/read"), false);
+                book -> ClickEvent.runCommand("/read"), false, TeleportLinks.DEFAULT);
 
         assertEquals("killed august4496 (player)", plain(custom.action(event(Action.ENTITY_KILL, "minecraft:player",
                 0, new Payload.EntityInfo(new UUID(0, 1), "august4496", 20)))));
@@ -143,7 +144,7 @@ public class EventLinesTest {
     public void aViewerWhoMayGiveGetsAButtonAfterEachItemThatGivesThatEvent() throws ReflectiveOperationException {
         LookupMessages messages = new LookupMessages();
         EventLines giving = new EventLines(messages, new ActionMessages(), "survival", NOW, ZoneOffset.UTC,
-                book -> ClickEvent.runCommand("/read"), true);
+                book -> ClickEvent.runCommand("/read"), true, TeleportLinks.DEFAULT);
         StoredEvent drop = event(Action.ITEM_DROP, "minecraft:spruce_fence", 1, null);
 
         Component dropped = giving.action(drop);
@@ -281,6 +282,17 @@ public class EventLinesTest {
         Component elsewhere = lines.location(remote);
         assertEquals("(1/2/3/world@creative)", plain(elsewhere));
         assertTrue(commands(elsewhere).isEmpty());
+
+        EventLines routed = new EventLines(lines.lookup(), lines.actions(), "survival", NOW, ZoneOffset.UTC,
+                lines.books(), false, new TeleportLinks("tppos {x} {y} {z} {world}", true, EventDestination::recorder));
+        assertEquals(List.of("/tppos 10.5 64 -2.5 world"), commands(routed.line(event)));
+        assertEquals(List.of("/tppos 1.5 2 3.5 world"), commands(routed.line(remote)));
+        StoredEvent imported = new StoredEvent(remote.id(), "zone1-coreprotect-2", "world_nether",
+                BlockPositions.pack(60_000, -9, -40_000), ALEX, remote.action(), "minecraft:dirt", null, 0, false, null);
+        assertEquals(List.of("/tppos 60000.5 -9 -39999.5 world_nether"), commands(routed.line(imported)));
+        StoredEvent unsafe = new StoredEvent(remote.id(), "survival", "world extra", remote.position(), ALEX,
+                remote.action(), "minecraft:dirt", null, 0, false, null);
+        assertTrue(commands(routed.line(unsafe)).isEmpty(), "no extra arguments or fallback local teleport");
 
         StoredEvent rolledBack = new StoredEvent(EventIds.compose(NOW.toEpochMilli(), 1, 0), "survival", "world",
                 BlockPositions.pack(0, 64, 0), ALEX, Action.BLOCK_BREAK, "minecraft:stone", "minecraft:air", 0, true,

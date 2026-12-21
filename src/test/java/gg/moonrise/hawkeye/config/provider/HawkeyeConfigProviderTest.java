@@ -137,6 +137,21 @@ public class HawkeyeConfigProviderTest {
         }
         assertSame(before, provider.get());
 
+        for (String invalid : List.of("/", "//tppos", "{world} {x}", "tppos {wid}", "tp {x}\\nstop")) {
+            write(HawkeyeConfigProvider.CONFIG_FILE, "lookup:\n  teleport-command: \"" + invalid + "\"\n");
+            assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
+            assertSame(before, provider.get());
+        }
+
+        for (String zone : List.of("server: b, min-x: 0", "server: b, min-x: 4, max-x: 3",
+                "server: 'Bad name', min-x: 1")) {
+            write(HawkeyeConfigProvider.CONFIG_FILE, "network:\n  zones:\n"
+                    + "    - {scope: shared, server: a, world: world, max-x: 0}\n"
+                    + "    - {scope: shared, world: world, " + zone + "}\n");
+            assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
+            assertSame(before, provider.get());
+        }
+
         write(HawkeyeConfigProvider.CONFIG_FILE, "writer: [not, a, section]\n");
         assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
         assertSame(before, provider.get());

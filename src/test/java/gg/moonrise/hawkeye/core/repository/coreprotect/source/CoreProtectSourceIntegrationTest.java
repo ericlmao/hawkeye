@@ -56,7 +56,7 @@ public class CoreProtectSourceIntegrationTest {
         String[] user = credentials(uri);
         String prefix = prefix();
         MariaDbDataSource writer = new MariaDbDataSource("jdbc:mariadb://" + uri.getHost() + ":" + uri.getPort()
-                + uri.getPath());
+                + uri.getPath() + "?sslMode=disable");
         writer.setUser(user[0]);
         writer.setPassword(user[1]);
         SourceSettings settings = SourceSettings.ofServer(SourceType.MYSQL, uri.getHost(), uri.getPort(),

@@ -93,8 +93,8 @@ public class LookupPagerTest {
         assertTrue(view.hasMore());
         LookupSession session = TestPlugins.bean(LookupSessions.class).get(console).orElseThrow();
         assertEquals(2, session.knownPages());
-        assertEquals(view.events().getFirst().id() + 1, session.start(1));
-        assertEquals(view.events().getLast().id(), session.start(2));
+        assertEquals(view.events().getFirst().id() + 1, session.start(1).id());
+        assertEquals(view.events().getLast().id(), session.start(2).id());
 
         PageView second = shown(pager.page(console, 2));
         PageView third = shown(pager.page(console, 3));

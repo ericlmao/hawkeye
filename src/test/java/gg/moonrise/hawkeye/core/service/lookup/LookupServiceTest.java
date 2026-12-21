@@ -8,6 +8,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
+import gg.moonrise.hawkeye.core.service.lookup.page.LookupPager;
+import gg.moonrise.hawkeye.core.service.lookup.page.PageResult;
+import gg.moonrise.hawkeye.core.sql.Migrations;
+import gg.moonrise.hawkeye.core.storage.event.EventStore;
+import gg.moonrise.hawkeye.core.storage.shard.Shard;
+import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
+import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.server.ServerNode;
+import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
@@ -15,6 +27,8 @@ import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -77,7 +91,7 @@ public class LookupServiceTest {
     }
 
     @Test
-    public void anUnreadableShardIsAWarningBesideTheOthersResults() throws Exception {
+    public void anUnreadableShardWarnsAndOnceReadableItsTiedIdsSurvivePageJumps() throws Exception {
         // A remote shard is never migrated, so an empty SQLite file has no tables to read.
         LookupFixtures.loadWith(server, """
                 network:
@@ -105,6 +119,36 @@ public class LookupServiceTest {
                 lookups.count(network).get(20, TimeUnit.SECONDS));
         assertEquals(3, count.total());
         assertEquals("east", count.warnings().getFirst().shard());
+
+        LookupQuery named = new LookupQuery(new ServerScope.Named(Set.of("server")), new Area.Everywhere(),
+                TimeWindow.ALL, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
+        LookupOutcome.Page available = assertInstanceOf(LookupOutcome.Page.class,
+                lookups.page(named, 0, 8).get(20, TimeUnit.SECONDS));
+        assertEquals(page.events().stream().map(StoredEvent::id).toList(),
+                available.events().stream().map(StoredEvent::id).toList());
+        assertEquals("east", available.warnings().getFirst().shard());
+
+        // A freshly migrated second shard allocates the same node and the same ranks for the same second.
+        Shard east = TestPlugins.bean(StorageManager.class).shards().getLast();
+        ServerNode node = east.database().read(connection -> {
+            Migrations.apply(connection, east.database().dialect(), east.database().tables());
+            return new ServerRepository().register(connection, east.database().sql(), "east", "east", 1);
+        });
+        List<PendingEvent> copy = page.events().stream().map(event -> new PendingEvent(
+                EventIds.slotStamp(EventIds.slot(event.id()), EventIds.rank(event.id())), event.world(), event.position(),
+                event.actor(), Action.BLOCK_BREAK, event.subject(), event.secondary(), 0, null)).toList();
+        TestPlugins.bean(EventStore.class).write(east, node, node.scope(), copy);
+        LookupPager pager = TestPlugins.bean(LookupPager.class);
+        PageResult.Shown first = assertInstanceOf(PageResult.Shown.class,
+                pager.open(server.getConsoleSender(), network, 1).get(20, TimeUnit.SECONDS));
+        assertEquals(new LookupTotal.Exact(6), first.view().total());
+        List<StoredEvent> seen = new ArrayList<>(first.view().events());
+        for (int number : List.of(6, 2, 3, 4, 5)) {
+            seen.addAll(assertInstanceOf(PageResult.Shown.class, pager.page(server.getConsoleSender(), number)
+                    .get(20, TimeUnit.SECONDS)).view().events());
+        }
+        assertEquals(6, seen.stream().map(event -> event.server() + ":" + event.id()).distinct().count());
+        assertEquals(3, seen.stream().map(StoredEvent::id).distinct().count());
     }
 
     @Test
