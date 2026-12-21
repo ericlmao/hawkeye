@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.sql;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import gg.moonrise.hawkeye.config.env.Environment;
+import gg.moonrise.hawkeye.config.file.StorageAddress;
 import gg.moonrise.hawkeye.config.file.StorageLogin;
 import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.config.file.StorageType;
@@ -70,8 +71,9 @@ public final class DatabaseFactory {
      * @param settings   the connection settings
      * @param dataFolder the plugin folder SQLite files are relative to
      * @return the configuration
-     * @throws IllegalStateException when a referenced environment variable is not set (validation reports
-     *                               that first); the message names the variable only
+     * @throws IllegalStateException when a referenced environment variable is not set or the host or port is
+     *                               not valid (validation reports that first); the message names the key and
+     *                               the variable only
      */
     public @NotNull HikariConfig config(@NotNull String shard, @NotNull StorageSettings settings,
             @NotNull Path dataFolder) {
@@ -86,8 +88,10 @@ public final class DatabaseFactory {
         config.setInitializationFailTimeout(-1);
         switch (settings.type()) {
             case SQLITE -> sqlite(config, dataFolder.resolve(settings.sqliteFile()));
-            case MYSQL, MARIADB -> mysql(config, settings, settings.login(environment));
-            case POSTGRESQL -> postgres(config, settings, settings.login(environment));
+            case MYSQL, MARIADB -> mysql(config, settings, settings.address(environment),
+                    settings.login(environment));
+            case POSTGRESQL -> postgres(config, settings, settings.address(environment),
+                    settings.login(environment));
         }
         return config;
     }
@@ -111,7 +115,7 @@ public final class DatabaseFactory {
     }
 
     private static void mysql(@NotNull HikariConfig config, @NotNull StorageSettings settings,
-            @NotNull StorageLogin login) {
+            @NotNull StorageAddress address, @NotNull StorageLogin login) {
         Properties properties = credentials(login);
         properties.setProperty("cachePrepStmts", "true");
         properties.putAll(login.parameters());
@@ -127,20 +131,20 @@ public final class DatabaseFactory {
         defaultIfAbsent(properties, "allowPublicKeyRetrieval", "true");
         // The name clashes with java.sql.Driver.
         Driver driver = new org.mariadb.jdbc.Driver();
-        config.setDataSource(new RedactingDataSource(driver, "jdbc:mariadb://" + settings.host() + ":"
-                + settings.effectivePort() + "/" + settings.database(), properties, login.redactor()));
+        config.setDataSource(new RedactingDataSource(driver, "jdbc:mariadb://" + address.authority() + "/"
+                + settings.database(), properties, login.redactor()));
     }
 
     private static void postgres(@NotNull HikariConfig config, @NotNull StorageSettings settings,
-            @NotNull StorageLogin login) {
+            @NotNull StorageAddress address, @NotNull StorageLogin login) {
         Properties properties = credentials(login);
         properties.putAll(login.parameters());
         // pgJDBC's login timeout is in seconds.
         defaultIfAbsent(properties, "loginTimeout", Long.toString(loginTimeoutSeconds(settings)));
         // The name clashes with java.sql.Driver.
         Driver driver = new org.postgresql.Driver();
-        config.setDataSource(new RedactingDataSource(driver, "jdbc:postgresql://" + settings.host() + ":"
-                + settings.effectivePort() + "/" + settings.database(), properties, login.redactor()));
+        config.setDataSource(new RedactingDataSource(driver, "jdbc:postgresql://" + address.authority() + "/"
+                + settings.database(), properties, login.redactor()));
     }
 
     private static @NotNull Properties credentials(@NotNull StorageLogin login) {

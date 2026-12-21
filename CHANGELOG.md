@@ -90,6 +90,11 @@ second release in a quarter).
 
 ### Changed
 
+- The database host and port can come from environment variables: `storage.host` (and each shard's) is
+  `'${HAWKEYE_DB_HOST}'` by default, and `host` and `port` accept `${NAME}` like the credentials
+  (`port: '${HAWKEYE_DB_PORT}'`). The host may carry the port (`db.myserver.com:3306`, `[::1]:5432`); a port in the
+  host and a different one in `port` is an error. A new `config.yml` with MYSQL, MARIADB or POSTGRESQL needs
+  `HAWKEYE_DB_HOST` set or a host written in; an existing file keeps the host it has.
 - A large lookup or inspection now counts its events exactly behind the first page: page 1 still answers at
   once with a lower bound (`page 1 of 12+`), and the pages after it name the real count (`page 2 of 31`, `Page 2
   of 31 (245 events)`). New `config.yml` key `lookup.background-counts` (2): how many query threads such counts may
