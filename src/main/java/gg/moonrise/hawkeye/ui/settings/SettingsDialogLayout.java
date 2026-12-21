@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.ui.dialog.DialogAnswers;
 import gg.moonrise.hawkeye.ui.dialog.DialogScreen;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -147,6 +148,26 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
                     .ifPresent(next -> changed.put(entry.key(), next));
         }
         return new Edits(changed, invalid);
+    }
+
+    /**
+     * The keys of a section that the table's problems name: their value there cannot be used. A problem starts with
+     * the key's name, then a colon, a space or (a nested path, {@code commands.subcommand-aliases.lookup}) a dot.
+     *
+     * @param entries  the section's fields
+     * @param problems why the table was refused
+     * @return the keys named
+     */
+    public static @NotNull Set<String> broken(@NotNull List<Entry> entries, @NotNull List<String> problems) {
+        Set<String> broken = new HashSet<>();
+        for (Entry entry : entries) {
+            String key = entry.key();
+            if (problems.stream().anyMatch(problem -> problem.startsWith(key + ":") || problem.startsWith(key + " ")
+                    || problem.startsWith(key + "."))) {
+                broken.add(key);
+            }
+        }
+        return broken;
     }
 
     private @NotNull String shown(@NotNull String key, @NotNull String value) {

@@ -97,10 +97,19 @@ public final class GlobalSettingsCodec {
         if (!problems.isEmpty()) {
             return new Decoded.Invalid(problems);
         }
+        HawkeyeConfig read;
         try {
-            return new Decoded.Read(read(HawkeyeConfig.class, configTree), read(CommandsConfig.class, commandsTree));
+            read = read(HawkeyeConfig.class, configTree);
         } catch (RuntimeException e) {
             return new Decoded.Invalid(List.of(ConfigFailures.reason(e)));
+        }
+        try {
+            return new Decoded.Read(read, read(CommandsConfig.class, commandsTree));
+        } catch (RuntimeException e) {
+            // ConfigFailures names the key inside commands.yml; the table's name of it starts with "commands.".
+            String reason = ConfigFailures.reason(e);
+            return new Decoded.Invalid(List.of(reason.contains(": cannot read") ? COMMANDS_SECTION + "." + reason
+                    : HawkeyeConfigProvider.COMMANDS_FILE + ": " + reason));
         }
     }
 

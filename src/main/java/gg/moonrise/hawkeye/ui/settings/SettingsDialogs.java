@@ -13,9 +13,7 @@ import gg.moonrise.hawkeye.ui.dialog.DialogScreen;
 import gg.moonrise.hawkeye.ui.dialog.DialogScreens;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.Component;
@@ -67,15 +65,26 @@ public final class SettingsDialogs {
     private void showMenu(@NotNull Player player) {
         SettingsDialogLayout layout = layout();
         show(player, layout.menu(tableNotices(), configProvider.get().globalSettings().pollSeconds(),
-                section -> pressed(player, answers -> showSection(player, section, List.of(), null))));
+                section -> pressed(player, answers -> showSection(player, section, List.of()))));
     }
 
+    /** Shows a section with the active values. */
+    private void showSection(@NotNull Player player, @NotNull String section, @NotNull List<Component> notices) {
+        showSection(player, section, notices, null, layout().entries(section, configProvider.activeGlobalValues()));
+    }
+
+    /**
+     * Shows a section.
+     *
+     * @param typed   what the player typed, shown instead of the values (after a refused save); null for none
+     * @param entries the fields and the values they stand for: after a refused save the ones first shown, so a
+     *                value another server saved meanwhile is never written back from a field the player left alone
+     */
     private void showSection(@NotNull Player player, @NotNull String section, @NotNull List<Component> notices,
-            @Nullable DialogAnswers typed) {
+            @Nullable DialogAnswers typed, @NotNull List<SettingsDialogLayout.Entry> entries) {
         SettingsDialogLayout layout = layout();
         List<Component> body = new ArrayList<>(tableNotices());
         body.addAll(notices);
-        List<SettingsDialogLayout.Entry> entries = layout.entries(section, configProvider.activeGlobalValues());
         show(player, layout.section(section, body, entries, typed,
                 pressed(player, answers -> save(player, section, entries, answers)),
                 pressed(player, answers -> showMenu(player))));
@@ -85,21 +94,23 @@ public final class SettingsDialogs {
             @NotNull List<SettingsDialogLayout.Entry> shown, @NotNull DialogAnswers answers) {
         SettingsDialogLayout layout = layout();
         SettingsMessages messages = messages();
-        SettingsDialogLayout.Edits edits = layout.edits(shown, brokenKeys(shown), answers);
+        SettingsDialogLayout.Edits edits = layout.edits(shown,
+                SettingsDialogLayout.broken(shown, service.problems()), answers);
         if (!edits.invalid().isEmpty()) {
-            showSection(player, section, lines(messages.getRejected(), edits.invalid()), answers);
+            showSection(player, section, lines(messages.getRejected(), edits.invalid()), answers, shown);
             return;
         }
         if (edits.changed().isEmpty()) {
-            showSection(player, section, List.of(render(messages.getUnchanged())), null);
+            showSection(player, section, List.of(render(messages.getUnchanged())));
             return;
         }
         service.save(edits.changed(), player.getName()).whenComplete((outcome, error) -> threads.runFor(player,
-                () -> saved(player, section, answers, error == null ? outcome
+                () -> saved(player, section, shown, answers, error == null ? outcome
                         : new SettingsSaveOutcome.Failed(error.getClass().getSimpleName()))));
     }
 
-    private void saved(@NotNull Player player, @NotNull String section, @NotNull DialogAnswers answers,
+    private void saved(@NotNull Player player, @NotNull String section,
+            @NotNull List<SettingsDialogLayout.Entry> shown, @NotNull DialogAnswers answers,
             @NotNull SettingsSaveOutcome outcome) {
         SettingsMessages messages = messages();
         switch (outcome) {
@@ -115,27 +126,14 @@ public final class SettingsDialogs {
                 if (!saved.restartRequired().isEmpty()) {
                     notices.add(render(messages.getRestartRequired()));
                 }
-                showSection(player, section, notices, null);
+                showSection(player, section, notices);
             }
             case SettingsSaveOutcome.Rejected rejected ->
-                    showSection(player, section, lines(messages.getRejected(), rejected.problems()), answers);
+                    showSection(player, section, lines(messages.getRejected(), rejected.problems()), answers, shown);
             case SettingsSaveOutcome.Unavailable unavailable -> open(player);
             case SettingsSaveOutcome.Failed failed -> showSection(player, section,
-                    lines(messages.getFailed(), List.of(failed.reason())), answers);
+                    lines(messages.getFailed(), List.of(failed.reason())), answers, shown);
         }
-    }
-
-    /** The keys of a section that the table's problems name: their value there cannot be used. */
-    private @NotNull Set<String> brokenKeys(@NotNull List<SettingsDialogLayout.Entry> entries) {
-        List<String> problems = service.problems();
-        Set<String> broken = new HashSet<>();
-        for (SettingsDialogLayout.Entry entry : entries) {
-            if (problems.stream().anyMatch(problem -> problem.startsWith(entry.key() + ":")
-                    || problem.startsWith(entry.key() + " "))) {
-                broken.add(entry.key());
-            }
-        }
-        return broken;
     }
 
     private @NotNull List<Component> tableNotices() {

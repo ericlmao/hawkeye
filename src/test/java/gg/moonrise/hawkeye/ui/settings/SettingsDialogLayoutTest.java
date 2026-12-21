@@ -7,9 +7,11 @@ import gg.moonrise.hawkeye.config.file.HawkeyeConfig;
 import gg.moonrise.hawkeye.config.message.SettingsMessages;
 import gg.moonrise.hawkeye.config.provider.GlobalSettingsCodec;
 import gg.moonrise.hawkeye.ui.dialog.DialogAnswers;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -62,6 +64,27 @@ public class SettingsDialogLayoutTest {
         texts.put("disabled_worlds", "[nether");
         assertEquals(List.of("logging.disabled-worlds: not valid YAML"),
                 edits("logging", active, texts, toggles).invalid());
+    }
+
+    @Test
+    public void theKeysTheTableCannotUseAreFoundFromTheProblemsOfEveryKind() {
+        HawkeyeConfig config = new HawkeyeConfig();
+        CommandsConfig commands = new CommandsConfig();
+        Map<String, String> active = GlobalSettingsCodec.export(config, commands);
+        List<String> problems = new ArrayList<>(((GlobalSettingsCodec.Decoded.Invalid) GlobalSettingsCodec.apply(
+                config, commands, Map.of("commands.root-aliases", "{a: b}", "lookup.near-radius", "[x"))).problems());
+        HawkeyeConfig invalid = ((GlobalSettingsCodec.Decoded.Read) GlobalSettingsCodec.apply(config, commands,
+                Map.of("lookup.page-size", "0"))).config();
+        problems.addAll(invalid.problems(name -> Optional.empty()));
+
+        assertEquals(Set.of("lookup.page-size", "lookup.near-radius"),
+                SettingsDialogLayout.broken(layout.entries("lookup", active), problems));
+        assertEquals(Set.of(), SettingsDialogLayout.broken(layout.entries("commands", active), problems),
+                "a value that is not YAML is refused before commands.yml is read");
+        List<String> aliases = ((GlobalSettingsCodec.Decoded.Invalid) GlobalSettingsCodec.apply(config, commands,
+                Map.of("commands.root-aliases", "{a: b}"))).problems();
+        assertEquals(Set.of("commands.root-aliases"), SettingsDialogLayout.broken(layout.entries("commands", active),
+                aliases));
     }
 
     private SettingsDialogLayout.Edits edits(String section, Map<String, String> active, Map<String, String> texts,

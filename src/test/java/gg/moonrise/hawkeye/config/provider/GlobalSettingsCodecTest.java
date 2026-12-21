@@ -54,7 +54,7 @@ public class GlobalSettingsCodecTest {
             "lookup.page-size | abc | lookup.page-size: cannot read this value",
             "logging.chat | [unclosed | logging.chat: not valid YAML",
             "purge.batch-size | ~ | purge.batch-size: needs a value",
-            "commands.root-aliases | {a: b} | root-aliases: cannot read this value"})
+            "commands.root-aliases | {a: b} | commands.root-aliases: cannot read this value"})
     public void aValueThatCannotBeReadIsRefusedByItsKey(String key, String value, String problem) {
         GlobalSettingsCodec.Decoded.Invalid invalid = assertInstanceOf(GlobalSettingsCodec.Decoded.Invalid.class,
                 GlobalSettingsCodec.apply(CONFIG, COMMANDS, Map.of(key, value)));

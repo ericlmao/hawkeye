@@ -242,8 +242,12 @@ public class HawkeyeConfigProviderTest {
                 .size(), "a save is refused while another key of the table cannot be used");
 
         table.put("lookup.page-size", "0");
+        table.put("commands.root-aliases", "[he, he]");
         GlobalResult.Rejected rejected = assertInstanceOf(GlobalResult.Rejected.class, provider.applyGlobal(table));
-        assertTrue(rejected.problems().toString().contains("lookup.page-size"), rejected.problems().toString());
+        assertTrue(rejected.problems().stream().anyMatch(problem -> problem.startsWith("lookup.page-size ")),
+                rejected.problems()::toString);
+        assertTrue(rejected.problems().stream().anyMatch(problem -> problem.startsWith("commands.root-aliases:")),
+                "a problem names the key as the table does: " + rejected.problems());
         assertEquals(9, provider.get().lookup().pageSize(), "refused values keep the previous ones");
 
         HawkeyeConfigProvider restarted = new HawkeyeConfigProvider(plugin, NONE);

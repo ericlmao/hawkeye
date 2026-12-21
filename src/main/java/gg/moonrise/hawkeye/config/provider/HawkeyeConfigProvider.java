@@ -97,7 +97,9 @@ public final class HawkeyeConfigProvider implements Reloadable {
      */
     @PostConstruct
     public void load() {
+        boolean read = true;
         if (reloadConfig() instanceof ReloadResult.Failed failed) {
+            read = false;
             log.error("Using the default configuration: {}", failed.reason());
             synchronized (lock) {
                 Snapshot defaults = new Snapshot(new HawkeyeConfig(), new MessagesConfig(), new CommandsConfig());
@@ -105,7 +107,10 @@ public final class HawkeyeConfigProvider implements Reloadable {
                 current.compareAndSet(null, defaults);
             }
         }
-        loadGlobalCache();
+        if (read) {
+            // With the defaults, global settings read as off: the cache is kept for a start with valid files.
+            loadGlobalCache();
+        }
     }
 
     /**
@@ -298,7 +303,9 @@ public final class HawkeyeConfigProvider implements Reloadable {
         GlobalSettingsCodec.Decoded decoded = GlobalSettingsCodec.apply(base.config(), base.commands(), values);
         if (decoded instanceof GlobalSettingsCodec.Decoded.Read read) {
             List<String> problems = new ArrayList<>(read.config().problems(environment));
-            read.commands().problems().forEach(problem -> problems.add(COMMANDS_FILE + ": " + problem));
+            // Named as the table names the keys (commands.root-aliases), so the editor can tell which key is broken.
+            read.commands().problems().forEach(problem -> problems.add(GlobalSettingsCodec.COMMANDS_SECTION + "."
+                    + problem));
             if (!problems.isEmpty()) {
                 return new GlobalSettingsCodec.Decoded.Invalid(problems);
             }

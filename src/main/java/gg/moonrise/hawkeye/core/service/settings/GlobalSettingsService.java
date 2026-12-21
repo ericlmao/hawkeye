@@ -204,7 +204,7 @@ public final class GlobalSettingsService implements Enableable, Disableable {
                 // the table's problems with every screen.
                 case GlobalResult.Rejected rejected -> new SettingsSaveOutcome.Saved(written, List.of());
             };
-        } catch (SQLException e) {
+        } catch (SQLException | RuntimeException e) {
             // Written; the next poll applies it.
             log.debug("Could not read the global settings back after a save", e);
             return new SettingsSaveOutcome.Saved(written, List.of());
