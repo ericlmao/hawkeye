@@ -16,8 +16,10 @@ second release in a quarter).
   `/hawkeye reload` would (command aliases after a restart), and starts from the last values read
   (`plugins/Hawkeye/global-settings-cache.yml`). The new `/hawkeye settings` (permission `hawkeye.settings`,
   operators by default) edits them in a dialog (Paper 1.21.7 or newer) and refuses a value the file would
-  refuse. New `messages.yml` section `settings` and `general.help` line. Schema version 10 adds the table: a
-  server on an older build refuses the database once one server runs this build.
+  refuse. New `messages.yml` section `settings` and `general.help` line.
+- Breaking for networks: schema version 10 adds the `setting` table, even with global settings off. Every server
+  sharing a database must run this build or a newer one; an older build refuses the database when it starts (it
+  logs an error and writes nothing). Update all servers of a database together.
 - Give an item back from a lookup: a result line that moved an item (a drop, pickup, craft, throw, break, trade or
   container transaction) ends its item with a `[give]` button for players with the new `hawkeye.give` permission
   (operators by default). Clicking it runs the new `/hawkeye give <event> [server]`, which gives the player that

@@ -10,6 +10,7 @@ import gg.moonrise.hawkeye.ui.dialog.DialogAnswers;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 public class SettingsDialogLayoutTest {
@@ -53,11 +54,11 @@ public class SettingsDialogLayoutTest {
         texts.put("webhook_url", "");
         assertEquals("''", edits("error-reports", active, texts, toggles).changed().get("error-reports.webhook-url"),
                 "an emptied secret is cleared");
-        Map<String, String> table = new LinkedHashMap<>(active);
-        table.put("lookup.page-size", "abc");
         texts.put("page_size", "8");
-        assertEquals(Map.of("lookup.page-size", "8"), layout.edits(layout.entries("lookup", active), table,
-                new DialogAnswers(texts, toggles)).changed(), "the active value typed over one the table cannot use");
+        assertEquals(Map.of(), edits("lookup", active, texts, toggles).changed(), "a field left as shown is kept");
+        assertEquals(Map.of("lookup.page-size", "8"), layout.edits(layout.entries("lookup", active),
+                Set.of("lookup.page-size"), new DialogAnswers(texts, toggles)).changed(),
+                "the shown value is written over one the table cannot use");
         texts.put("disabled_worlds", "[nether");
         assertEquals(List.of("logging.disabled-worlds: not valid YAML"),
                 edits("logging", active, texts, toggles).invalid());
@@ -65,6 +66,6 @@ public class SettingsDialogLayoutTest {
 
     private SettingsDialogLayout.Edits edits(String section, Map<String, String> active, Map<String, String> texts,
             Map<String, Boolean> toggles) {
-        return layout.edits(layout.entries(section, active), active, new DialogAnswers(texts, toggles));
+        return layout.edits(layout.entries(section, active), Set.of(), new DialogAnswers(texts, toggles));
     }
 }

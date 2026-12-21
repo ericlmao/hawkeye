@@ -84,12 +84,12 @@ public final class HawkeyeConfigProvider implements Reloadable {
     private final @NotNull JavaPlugin plugin;
     private final @NotNull Environment environment;
     private final AtomicReference<Snapshot> current = new AtomicReference<>();
-    /** Guards {@link #files}, {@link #global} and every change of {@link #current}. */
+    /** Guards every change of {@link #files}, {@link #global} and {@link #current}; reads take no lock. */
     private final Object lock = new Object();
     /** The files as last read successfully. */
-    private @Nullable Snapshot files;
+    private volatile @Nullable Snapshot files;
     /** The global settings last applied, or null when none are. */
-    private @Nullable SequencedMap<String, String> global;
+    private volatile @Nullable SequencedMap<String, String> global;
 
     /**
      * Reads the files at startup, then the global settings cache when global settings are active; broken files
@@ -274,9 +274,7 @@ public final class HawkeyeConfigProvider implements Reloadable {
      * @return {@code true} once values from the table (or its cache) were applied, until they are cleared
      */
     public boolean globalApplied() {
-        synchronized (lock) {
-            return global != null && filesSnapshot().config().globalSettingsActive();
-        }
+        return global != null && filesSnapshot().config().globalSettingsActive();
     }
 
     /** The files with the global settings in place, or the files alone when none apply or they are not valid. */
@@ -336,7 +334,12 @@ public final class HawkeyeConfigProvider implements Reloadable {
 
     private void loadGlobalCache() {
         Path cache = plugin.getDataPath().resolve(GLOBAL_CACHE_FILE);
-        if (!get().globalSettingsActive() || !Files.isRegularFile(cache)) {
+        if (!get().globalSettingsActive()) {
+            // Turned off while the server was stopped: values cached before are stale by the time it is turned on.
+            deleteGlobalCache();
+            return;
+        }
+        if (!Files.isRegularFile(cache)) {
             return;
         }
         try {
@@ -377,9 +380,7 @@ public final class HawkeyeConfigProvider implements Reloadable {
     }
 
     private @NotNull Snapshot filesSnapshot() {
-        synchronized (lock) {
-            return Objects.requireNonNull(files, "the configuration is read in @PostConstruct");
-        }
+        return Objects.requireNonNull(files, "the configuration is read in @PostConstruct");
     }
 
     private @NotNull Snapshot snapshot() {

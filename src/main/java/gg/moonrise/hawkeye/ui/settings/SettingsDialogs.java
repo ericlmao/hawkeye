@@ -13,9 +13,9 @@ import gg.moonrise.hawkeye.ui.dialog.DialogScreen;
 import gg.moonrise.hawkeye.ui.dialog.DialogScreens;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.Component;
@@ -75,20 +75,17 @@ public final class SettingsDialogs {
         SettingsDialogLayout layout = layout();
         List<Component> body = new ArrayList<>(tableNotices());
         body.addAll(notices);
-        Map<String, String> active = configProvider.activeGlobalValues();
-        show(player, layout.section(section, body, layout.entries(section, active), typed,
-                pressed(player, answers -> save(player, section, answers)),
+        List<SettingsDialogLayout.Entry> entries = layout.entries(section, configProvider.activeGlobalValues());
+        show(player, layout.section(section, body, entries, typed,
+                pressed(player, answers -> save(player, section, entries, answers)),
                 pressed(player, answers -> showMenu(player))));
     }
 
-    private void save(@NotNull Player player, @NotNull String section, @NotNull DialogAnswers answers) {
+    private void save(@NotNull Player player, @NotNull String section,
+            @NotNull List<SettingsDialogLayout.Entry> shown, @NotNull DialogAnswers answers) {
         SettingsDialogLayout layout = layout();
         SettingsMessages messages = messages();
-        Map<String, String> active = configProvider.activeGlobalValues();
-        // Compared with the table, so typing the active value over a value the table holds but cannot use fixes it.
-        Map<String, String> baseline = new LinkedHashMap<>(active);
-        service.tableValues().forEach((key, value) -> baseline.replace(key, value));
-        SettingsDialogLayout.Edits edits = layout.edits(layout.entries(section, active), baseline, answers);
+        SettingsDialogLayout.Edits edits = layout.edits(shown, brokenKeys(shown), answers);
         if (!edits.invalid().isEmpty()) {
             showSection(player, section, lines(messages.getRejected(), edits.invalid()), answers);
             return;
@@ -126,6 +123,19 @@ public final class SettingsDialogs {
             case SettingsSaveOutcome.Failed failed -> showSection(player, section,
                     lines(messages.getFailed(), List.of(failed.reason())), answers);
         }
+    }
+
+    /** The keys of a section that the table's problems name: their value there cannot be used. */
+    private @NotNull Set<String> brokenKeys(@NotNull List<SettingsDialogLayout.Entry> entries) {
+        List<String> problems = service.problems();
+        Set<String> broken = new HashSet<>();
+        for (SettingsDialogLayout.Entry entry : entries) {
+            if (problems.stream().anyMatch(problem -> problem.startsWith(entry.key() + ":")
+                    || problem.startsWith(entry.key() + " "))) {
+                broken.add(entry.key());
+            }
+        }
+        return broken;
     }
 
     private @NotNull List<Component> tableNotices() {

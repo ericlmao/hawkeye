@@ -399,7 +399,8 @@ database table `<prefix>setting` instead of the files; `server`, `storage`, `wri
 - The last values read are kept in `plugins/Hawkeye/global-settings-cache.yml`, so a server starts with them
   (its command aliases included) before the database answers.
 - `error-reports.webhook-url` is shown as `(hidden)` unless it is empty or a `${NAME}` reference; keep the
-  token in an environment variable, which every server resolves on its own.
+  token in an environment variable, which every server resolves on its own. A server that lacks a variable the
+  table names refuses the whole table (logged) and keeps its previous settings, so set it on every server.
 - Turning it off (and `/he reload`) brings back the files' values. On SQLite the switch is ignored with a warning.
 
 ## ► Error and crash files

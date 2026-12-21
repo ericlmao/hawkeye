@@ -52,6 +52,7 @@ public final class GlobalSettingsService implements Enableable, Disableable {
     private volatile boolean warnedSqlite;
     private volatile List<String> problems = List.of();
     private volatile Map<String, String> table = Map.of();
+    private volatile String pollFailure = "";
 
     @Override
     public void onEnable() {
@@ -91,15 +92,6 @@ public final class GlobalSettingsService implements Enableable, Disableable {
      */
     public @NotNull List<String> problems() {
         return problems;
-    }
-
-    /**
-     * The table as it was last read.
-     *
-     * @return key to one line of YAML; empty before the first read and while global settings are not active
-     */
-    public @NotNull Map<String, String> tableValues() {
-        return table;
     }
 
     /**
@@ -198,8 +190,13 @@ public final class GlobalSettingsService implements Enableable, Disableable {
                 settings.save(connection, database.sql(), edits, clock.millis(), editor);
                 return null;
             });
-            log.info("{} changed the global settings: {}", editor, String.join(", ", edits.keySet()));
-            List<String> written = List.copyOf(edits.keySet());
+        } catch (SQLException e) {
+            log.warn("Could not save the global settings: {}", reason(e));
+            return new SettingsSaveOutcome.Failed(reason(e));
+        }
+        log.info("{} changed the global settings: {}", editor, String.join(", ", edits.keySet()));
+        List<String> written = List.copyOf(edits.keySet());
+        try {
             return switch (sync()) {
                 case GlobalResult.Applied applied -> new SettingsSaveOutcome.Saved(written, applied.restartRequired());
                 case GlobalResult.Unchanged unchanged -> new SettingsSaveOutcome.Saved(written, List.of());
@@ -208,8 +205,9 @@ public final class GlobalSettingsService implements Enableable, Disableable {
                 case GlobalResult.Rejected rejected -> new SettingsSaveOutcome.Saved(written, List.of());
             };
         } catch (SQLException e) {
-            log.warn("Could not save the global settings: {}", reason(e));
-            return new SettingsSaveOutcome.Failed(reason(e));
+            // Written; the next poll applies it.
+            log.debug("Could not read the global settings back after a save", e);
+            return new SettingsSaveOutcome.Saved(written, List.of());
         }
     }
 
@@ -239,8 +237,13 @@ public final class GlobalSettingsService implements Enableable, Disableable {
     private void poll() {
         try {
             sync();
+            pollFailure = "";
         } catch (SQLException | RuntimeException e) {
-            log.debug("Could not read the global settings table", e);
+            String reason = reason(e);
+            if (!reason.equals(pollFailure)) {
+                log.warn("Could not read the global settings table: {}", reason);
+            }
+            pollFailure = reason;
         } finally {
             schedule(configProvider.get().globalSettings().pollSeconds());
         }

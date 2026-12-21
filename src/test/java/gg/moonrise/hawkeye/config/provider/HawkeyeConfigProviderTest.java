@@ -252,10 +252,12 @@ public class HawkeyeConfigProviderTest {
         assertEquals(List.of("he", "co"), restarted.commands().rootAliases(), "so the registered aliases are shared");
 
         write(HawkeyeConfigProvider.CONFIG_FILE, storage);
+        new HawkeyeConfigProvider(plugin, NONE).load();
+        assertFalse(Files.exists(plugin.getDataPath().resolve(HawkeyeConfigProvider.GLOBAL_CACHE_FILE)),
+                "turned off while the server was stopped, the cache goes at start");
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertEquals(20, provider.get().lookup().pageSize(), "turned off, the files apply at once");
         assertInstanceOf(GlobalResult.Applied.class, provider.clearGlobal());
-        assertFalse(Files.exists(plugin.getDataPath().resolve(HawkeyeConfigProvider.GLOBAL_CACHE_FILE)));
     }
 
     @Test

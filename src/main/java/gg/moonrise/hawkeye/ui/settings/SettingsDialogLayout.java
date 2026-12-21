@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import net.kyori.adventure.text.Component;
@@ -106,21 +107,23 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
         active.forEach((key, value) -> {
             if (GlobalSettingsCodec.sectionOf(key).equals(section)) {
                 String field = key.substring(section.length() + 1).replace('-', '_');
-                entries.add(new Entry(key, field, GlobalSettingsCodec.kind(value), shown(key, value)));
+                entries.add(new Entry(key, field, GlobalSettingsCodec.kind(value), shown(key, value), value));
             }
         });
         return entries;
     }
 
     /**
-     * What Save writes: the values of the fields that differ from the stored ones.
+     * What Save writes: the fields the player changed from what the dialog showed. A field left as shown is not
+     * written, so a value another server saved while the dialog was open is kept; only a key the table holds a
+     * value of that cannot be used is written as shown, which is how typing over such a value fixes it.
      *
-     * @param entries  the section's fields
-     * @param baseline every shared key and its stored value (the table's, where it was read)
-     * @param answers  what the fields held
+     * @param entries the section's fields, as the dialog showed them
+     * @param broken  the keys whose value in the table cannot be used
+     * @param answers what the fields held
      * @return the changed values, and the keys whose text is not valid YAML
      */
-    public @NotNull Edits edits(@NotNull List<Entry> entries, @NotNull Map<String, String> baseline,
+    public @NotNull Edits edits(@NotNull List<Entry> entries, @NotNull Set<String> broken,
             @NotNull DialogAnswers answers) {
         Map<String, String> changed = new LinkedHashMap<>();
         List<String> invalid = new ArrayList<>();
@@ -139,9 +142,9 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
                     yield typed;
                 }
             };
-            String current = baseline.getOrDefault(entry.key(), "");
-            String normalized = GlobalSettingsCodec.normalized(current).orElse(current);
-            value.filter(next -> !next.equals(normalized)).ifPresent(next -> changed.put(entry.key(), next));
+            String normalized = GlobalSettingsCodec.normalized(entry.value()).orElse(entry.value());
+            value.filter(next -> broken.contains(entry.key()) || !next.equals(normalized))
+                    .ifPresent(next -> changed.put(entry.key(), next));
         }
         return new Edits(changed, invalid);
     }
@@ -171,9 +174,10 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
      * @param field the dialog field's key ({@code chat}): letters, digits and underscores
      * @param kind  how it is edited
      * @param shown what the field starts with
+     * @param value the value it showed, as one line of YAML
      */
     public record Entry(@NotNull String key, @NotNull String field, @NotNull GlobalSettingsCodec.Kind kind,
-            @NotNull String shown) {
+            @NotNull String shown, @NotNull String value) {
     }
 
     /**
