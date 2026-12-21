@@ -255,6 +255,7 @@ public class HawkeyeConfigProviderTest {
         write(HawkeyeConfigProvider.CONFIG_FILE, storage + "server:\n  name: renamed\nglobal-settings:\n  enabled: true\n");
         ReloadResult.Reloaded renamed = assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertTrue(renamed.restartRequired().contains("server"), renamed.restartRequired()::toString);
+        assertEquals("server", provider.get().server().name(), "a reload keeps the running server name");
         table.put("lookup.page-size", "8");
         assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
         assertEquals("server", provider.get().server().name(), "a change of the table keeps the running server name");
@@ -262,8 +263,14 @@ public class HawkeyeConfigProviderTest {
         assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
 
         assertEquals(List.of(), provider.checkGlobal(table, Map.of("lookup.page-size", "5")));
-        assertEquals(1, provider.checkGlobal(Map.of("lookup.page-size", "abc"), Map.of("logging.chat", "false"))
-                .size(), "a save is refused while another key of the table cannot be used");
+        assertEquals(List.of(), provider.checkGlobal(Map.of("lookup.page-size", "abc", "commands.root-aliases",
+                "[he, he]"), Map.of("logging.chat", "false")), "a broken key the save leaves alone is checked at its "
+                + "active value, in any section");
+        assertEquals(List.of(), provider.checkGlobal(Map.of("lookup.near-radius", "[x", "lookup.page-size", "0"),
+                Map.of("lookup.near-radius", "5")), "also one that the first refusal hid");
+        List<String> stillBad = provider.checkGlobal(Map.of("lookup.page-size", "abc"),
+                Map.of("logging.chat", "[x"));
+        assertTrue(stillBad.stream().anyMatch(problem -> problem.startsWith("logging.chat:")), stillBad::toString);
 
         table.put("lookup.page-size", "0");
         table.put("commands.root-aliases", "[he, he]");
@@ -286,6 +293,11 @@ public class HawkeyeConfigProviderTest {
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertEquals(20, provider.get().lookup().pageSize(), "turned off, the files apply at once");
         assertInstanceOf(GlobalResult.Applied.class, provider.clearGlobal());
+
+        write(HawkeyeConfigProvider.GLOBAL_CACHE_FILE, "lookup.page-size: '2'\n");
+        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertFalse(Files.exists(plugin.getDataPath().resolve(HawkeyeConfigProvider.GLOBAL_CACHE_FILE)),
+                "a reload with global settings off drops a cache that a start without readable files kept");
     }
 
     @Test

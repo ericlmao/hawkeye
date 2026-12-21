@@ -185,6 +185,10 @@ public final class HawkeyeConfigProvider implements Reloadable {
                 }
                 files = read;
                 current.set(next);
+                if (!config.globalSettingsActive()) {
+                    // Also when turned off after a start that could not read the files, which kept the cache.
+                    deleteGlobalCache();
+                }
                 announceDevMode(previous, next);
                 return new ReloadResult.Reloaded(restart);
             }
@@ -240,7 +244,9 @@ public final class HawkeyeConfigProvider implements Reloadable {
 
     /**
      * Checks edits of the global settings before they are written to the database: the table as it will be after
-     * the write must be usable.
+     * the write must be usable, except a key the edits leave alone that cannot be used now. That key is checked at
+     * its active value, which takes its place while it is broken, so each section of a table with several broken
+     * keys (in other sections, or hidden behind a first refusal) can still be saved and repaired on its own.
      *
      * @param table the table as last read: key to one line of YAML (a key it lacks keeps its active value)
      * @param edits key to one line of YAML, written over the table
@@ -249,14 +255,23 @@ public final class HawkeyeConfigProvider implements Reloadable {
     public @NotNull List<String> checkGlobal(@NotNull Map<String, String> table, @NotNull Map<String, String> edits) {
         Snapshot base = filesSnapshot();
         Snapshot active = snapshot();
-        Map<String, String> values = new LinkedHashMap<>(GlobalSettingsCodec.export(active.config(),
-                active.commands()));
+        Map<String, String> activeValues = GlobalSettingsCodec.export(active.config(), active.commands());
+        Map<String, String> values = new LinkedHashMap<>(activeValues);
         values.putAll(table);
         values.putAll(edits);
-        return switch (decode(base, values)) {
-            case GlobalSettingsCodec.Decoded.Invalid invalid -> invalid.problems();
-            case GlobalSettingsCodec.Decoded.Read read -> List.of();
-        };
+        while (decode(base, values) instanceof GlobalSettingsCodec.Decoded.Invalid invalid) {
+            // Each pass puts at least one key back to its active value, which it never leaves: this ends.
+            List<String> untouched = values.keySet().stream()
+                    .filter(key -> !edits.containsKey(key) && activeValues.containsKey(key)
+                            && !values.get(key).equals(activeValues.get(key))
+                            && invalid.problems().stream().anyMatch(problem -> GlobalSettingsCodec.names(problem, key)))
+                    .toList();
+            if (untouched.isEmpty()) {
+                return invalid.problems();
+            }
+            untouched.forEach(key -> values.put(key, activeValues.get(key)));
+        }
+        return List.of();
     }
 
     /**

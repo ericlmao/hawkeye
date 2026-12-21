@@ -200,8 +200,8 @@ public final class GlobalSettingsService implements Enableable, Disableable {
             return switch (sync()) {
                 case GlobalResult.Applied applied -> new SettingsSaveOutcome.Saved(written, applied.restartRequired());
                 case GlobalResult.Unchanged unchanged -> new SettingsSaveOutcome.Saved(written, List.of());
-                // Written: another server changed a key between the last read and this write. The editor shows
-                // the table's problems with every screen.
+                // Written: another key of the table is still broken (checkGlobal let the save past it), or another
+                // server broke one since the last read. The editor shows the table's problems with every screen.
                 case GlobalResult.Rejected rejected -> new SettingsSaveOutcome.Saved(written, List.of());
             };
         } catch (SQLException | RuntimeException e) {

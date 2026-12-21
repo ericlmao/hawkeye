@@ -151,8 +151,8 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
     }
 
     /**
-     * The keys of a section that the table's problems name: their value there cannot be used. A problem starts with
-     * the key's name, then a colon, a space or (a nested path, {@code commands.subcommand-aliases.lookup}) a dot.
+     * The keys of a section that the table's problems name ({@link GlobalSettingsCodec#names}): their value there
+     * cannot be used.
      *
      * @param entries  the section's fields
      * @param problems why the table was refused
@@ -162,8 +162,7 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
         Set<String> broken = new HashSet<>();
         for (Entry entry : entries) {
             String key = entry.key();
-            if (problems.stream().anyMatch(problem -> problem.startsWith(key + ":") || problem.startsWith(key + " ")
-                    || problem.startsWith(key + "."))) {
+            if (problems.stream().anyMatch(problem -> GlobalSettingsCodec.names(problem, key))) {
                 broken.add(key);
             }
         }

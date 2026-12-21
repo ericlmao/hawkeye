@@ -72,8 +72,11 @@ public class GlobalSettingsServiceTest {
         assertTrue(service.problems().getFirst().startsWith("lookup.page-size:"), service.problems()::toString);
         assertEquals(9, config.get().lookup().pageSize(), "a value the table cannot use keeps the previous one");
         assertInstanceOf(SettingsSaveOutcome.Rejected.class,
+                service.save(Map.of("logging.chat", "[x"), "Alex").get(10, TimeUnit.SECONDS));
+        assertInstanceOf(SettingsSaveOutcome.Saved.class,
                 service.save(Map.of("logging.chat", "false"), "Alex").get(10, TimeUnit.SECONDS));
-        assertEquals("true", rows(database).get("logging.chat"), "nothing is written while the table is broken");
+        assertEquals("false", rows(database).get("logging.chat"), "another key can be saved while one is broken");
+        assertTrue(service.problems().getFirst().startsWith("lookup.page-size:"), service.problems()::toString);
         SettingsSaveOutcome.Saved saved = assertInstanceOf(SettingsSaveOutcome.Saved.class,
                 service.save(Map.of("lookup.page-size", "4"), "Alex").get(10, TimeUnit.SECONDS));
         assertEquals(List.of("lookup.page-size"), saved.changed());

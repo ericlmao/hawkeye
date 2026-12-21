@@ -108,7 +108,8 @@ public final class GlobalSettingsCodec {
         } catch (RuntimeException e) {
             // ConfigFailures names the key inside commands.yml; the table's name of it starts with "commands.".
             String reason = ConfigFailures.reason(e);
-            return new Decoded.Invalid(List.of(reason.contains(": cannot read") ? COMMANDS_SECTION + "." + reason
+            boolean keyed = reason.contains(": cannot read") && !reason.startsWith(ConfigFailures.NO_KEY);
+            return new Decoded.Invalid(List.of(keyed ? COMMANDS_SECTION + "." + reason
                     : HawkeyeConfigProvider.COMMANDS_FILE + ": " + reason));
         }
     }
@@ -122,6 +123,19 @@ public final class GlobalSettingsCodec {
     public static @NotNull String sectionOf(@NotNull String key) {
         int dot = key.indexOf('.');
         return dot < 0 ? key : key.substring(0, dot);
+    }
+
+    /**
+     * Whether a problem of the table is about a key: it starts with the key's name, then a colon, a space or (a
+     * nested path, {@code commands.subcommand-aliases.lookup}) a dot.
+     *
+     * @param problem why the table was refused, as {@link #apply} and the files' checks word it
+     * @param key     a shared key
+     * @return whether the problem names the key
+     */
+    public static boolean names(@NotNull String problem, @NotNull String key) {
+        return problem.length() > key.length() && problem.startsWith(key)
+                && ":. ".indexOf(problem.charAt(key.length())) >= 0;
     }
 
     /**

@@ -123,7 +123,10 @@
   reload keeps from the running config (`HawkeyeConfig.retainTopology`: `server`, `network`) must be kept on
   those files too, or the next table change publishes the renamed server before the restart.
 - A table problem names the key as the table does (`commands.root-aliases: ...`, `lookup.page-size must ...`):
-  the dialog finds the broken fields by that prefix (`SettingsDialogLayout.broken`).
+  the dialog finds the broken fields by that prefix (`GlobalSettingsCodec.names`). `GlobalSettingsCodec.apply`
+  stops at the first stage that fails (YAML, then config.yml, then commands.yml), so one broken key can hide
+  another: `checkGlobal` puts every untouched broken key back to its active value until the rest reads, or a save
+  could never get past a second broken key.
 
 ## Environment facts (verified 2026-11-12)
 
