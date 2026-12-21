@@ -281,10 +281,12 @@ public final class EventStore {
             return 0;
         }
         Sql sql = shard.database().sql();
-        return shard.database().transaction(connection -> {
+        // A second zone can contend on a flag row or its insertion gap. Repeat only the database
+        // transaction after rollback, never the already applied world edits.
+        return retryDeadlocks(() -> shard.database().transaction(connection -> {
             int hot = eventRepository.setRolledBack(connection, sql, ids, rolledBack);
             return hot < ids.size() ? hot + archive.setRolledBack(connection, shard, ids, rolledBack) : hot;
-        });
+        }));
     }
 
     /**
@@ -399,7 +401,27 @@ public final class EventStore {
      */
     private static @NotNull List<EventRow> resolve(@NotNull Shard home, @NotNull ServerNode node,
             @NotNull String scope, @NotNull List<PendingEvent> events, boolean rename) throws SQLException {
-        return home.database().read(connection -> rows(connection, home, node, scope, events, rename));
+        // Concurrent first use of the same types can deadlock even in a single InnoDB multi-row
+        // upsert. Only retry dictionary resolution, whose successful statements are auto-committed.
+        return retryDeadlocks(() -> home.database().read(connection ->
+                rows(connection, home, node, scope, events, rename)));
+    }
+
+    @FunctionalInterface
+    private interface Attempt<T> {
+        @NotNull T run() throws SQLException;
+    }
+
+    private static <T> @NotNull T retryDeadlocks(@NotNull Attempt<T> work) throws SQLException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return work.run();
+            } catch (SQLException e) {
+                if (attempt >= 3 || !("40001".equals(e.getSQLState()) || "40P01".equals(e.getSQLState()))) {
+                    throw e;
+                }
+            }
+        }
     }
 
     private static @NotNull List<EventRow> rows(@NotNull Connection connection, @NotNull Shard home,
@@ -466,6 +488,10 @@ public final class EventStore {
         Map<Integer, Actor> actors = dictionaries.actors(connection, sql, actorIds);
         Map<Integer, String> types = dictionaries.typeNames(connection, sql, typeIds);
         Map<Integer, ServerNode> servers = dictionaries.servers(connection, sql, nodes);
+        // Another writer may have joined an imported world since the last dictionary miss.
+        if (servers.values().stream().anyMatch(ServerNode::imported)) {
+            dictionaries.refreshServers(connection, sql);
+        }
         List<StoredEvent> out = new ArrayList<>(rows.size());
         for (EventRow row : rows) {
             Optional<Action> action = Action.byCode(row.action());

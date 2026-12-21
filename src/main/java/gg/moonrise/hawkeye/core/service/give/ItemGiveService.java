@@ -97,7 +97,9 @@ public final class ItemGiveService {
         long millis = EventIds.epochMillis(id);
         LookupQuery query = new LookupQuery(scope, new Area.Everywhere(), new TimeWindow(millis, millis), Set.of(),
                 Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
-        return lookupService.page(query, id + 1, 1).thenApply(outcome -> switch (outcome) {
+        CompletableFuture<LookupOutcome> result = server != null && scope instanceof ServerScope.Named
+                ? lookupService.recorded(query, server, id) : lookupService.page(query, id + 1, 1);
+        return result.thenApply(outcome -> switch (outcome) {
             case LookupOutcome.Page page -> page.events().stream()
                     .filter(event -> event.id() == id && (server == null || event.server().equals(server)))
                     .findFirst()

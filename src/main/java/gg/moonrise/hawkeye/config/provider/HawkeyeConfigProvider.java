@@ -175,11 +175,18 @@ public final class HawkeyeConfigProvider implements Reloadable {
             }
             Snapshot read = new Snapshot(config, messages, commands);
             synchronized (lock) {
-                files = read;
+                Snapshot previous = current.get();
                 Snapshot next = withGlobal(read, global);
-                Snapshot previous = current.getAndSet(next);
+                List<String> restart = previous == null ? List.of() : restartOnly(previous, next);
+                if (previous != null) {
+                    // On the files too: a later global change composes the next snapshot from them.
+                    config.retainTopology(previous.config());
+                    next.config().retainTopology(previous.config());
+                }
+                files = read;
+                current.set(next);
                 announceDevMode(previous, next);
-                return new ReloadResult.Reloaded(previous == null ? List.of() : restartOnly(previous, next));
+                return new ReloadResult.Reloaded(restart);
             }
         } catch (IOException | RuntimeException e) {
             return new ReloadResult.Failed(ConfigFailures.reason(e));

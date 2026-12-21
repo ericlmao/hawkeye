@@ -1,10 +1,12 @@
 package gg.moonrise.hawkeye.core.service.network;
 
+import gg.moonrise.hawkeye.config.file.NetworkSettings;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.bus.SyncBus;
 import gg.moonrise.hawkeye.core.repository.network.JobRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.query.QueryTargets;
+import gg.moonrise.hawkeye.core.service.query.ZoneQueries;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
@@ -22,6 +24,7 @@ import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -134,11 +137,12 @@ public final class NetworkJobService implements Enableable {
         if (storage.readyNow().isEmpty()) {
             return new DispatchOutcome.NotReady();
         }
-        String encoded = QueryCodec.encode(query);
         List<String> dispatched = new ArrayList<>();
         try {
-            for (Destination destination : destinations(query.servers())) {
+            for (Destination destination : destinations(query)) {
                 Shard shard = destination.shard();
+                String encoded = QueryCodec.encode(query,
+                        ZoneQueries.ownership(configProvider.get().network(), destination.scope()));
                 long now = clock.millis();
                 long id = shard.database().read(connection -> jobRepository.insert(connection,
                         shard.database().sql(), destination.server(), kind, serverName(), issuer, encoded, now));
@@ -156,10 +160,13 @@ public final class NetworkJobService implements Enableable {
         return dispatched.isEmpty() ? new DispatchOutcome.NoServers() : new DispatchOutcome.Dispatched(dispatched);
     }
 
-    private @NotNull List<Destination> destinations(@NotNull ServerScope scope) throws SQLException {
+    private @NotNull List<Destination> destinations(@NotNull LookupQuery query) throws SQLException {
+        ServerScope scope = query.servers();
+        NetworkSettings settings = configProvider.get().network();
         List<Destination> destinations = new ArrayList<>();
         for (Shard shard : storage.shards()) {
-            for (ServerNode server : targets.servers(shard)) {
+            Map<String, ServerNode> owners = new LinkedHashMap<>();
+            for (ServerNode server : targets.refresh(shard)) {
                 if (server.imported()) {
                     // An import node only numbers imported events: no server claims its jobs.
                     continue;
@@ -169,12 +176,32 @@ public final class NetworkJobService implements Enableable {
                     case ServerScope.Named named -> named.names().contains(server.name());
                     case ServerScope.Local local -> server.name().equals(serverName()) && shard.home();
                 };
-                if (selected) {
-                    destinations.add(new Destination(shard, server.name()));
+                if (!selected) {
+                    continue;
+                }
+                if (settings.zoned(server.scope())) {
+                    if (!ZoneQueries.owned(settings, server.scope(), server.name(), query).isEmpty()) {
+                        destinations.add(new Destination(shard, server.name(), server.scope()));
+                    }
+                } else {
+                    // Replicas of the same files must never replay a container adjustment twice.
+                    owners.merge(server.scope(), server, (first, next) ->
+                            preferred(shard, first, next));
                 }
             }
+            owners.values().forEach(owner -> destinations.add(new Destination(shard, owner.name(), owner.scope())));
         }
         return destinations;
+    }
+
+    private @NotNull ServerNode preferred(@NotNull Shard shard, @NotNull ServerNode first, @NotNull ServerNode next) {
+        if (shard.home() && first.name().equals(serverName())) {
+            return first;
+        }
+        if (shard.home() && next.name().equals(serverName())) {
+            return next;
+        }
+        return next.lastSeen() > first.lastSeen() ? next : first;
     }
 
     private void poll() {
@@ -235,7 +262,9 @@ public final class NetworkJobService implements Enableable {
             return CompletableFuture.completedFuture(new JobResult.Failed("this server cannot apply rollbacks"));
         }
         try {
-            return runner.run(job.kind(), QueryCodec.decode(job.query()), job.issuer() + "@" + job.issuerServer());
+            String ownership = ZoneQueries.ownership(configProvider.get().network(), storage.worldScope());
+            return runner.run(job.kind(), QueryCodec.decode(job.query(), ownership),
+                    job.issuer() + "@" + job.issuerServer());
         } catch (CodecException e) {
             return CompletableFuture.completedFuture(new JobResult.Failed("unreadable job: " + e.getMessage()));
         }
@@ -334,7 +363,7 @@ public final class NetworkJobService implements Enableable {
         return Objects.requireNonNullElse(cause.getMessage(), cause.getClass().getSimpleName());
     }
 
-    private record Destination(@NotNull Shard shard, @NotNull String server) {
+    private record Destination(@NotNull Shard shard, @NotNull String server, @NotNull String scope) {
     }
 
     private record WatchKey(@NotNull String shard, long id) {

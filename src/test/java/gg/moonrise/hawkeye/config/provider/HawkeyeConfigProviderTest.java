@@ -138,6 +138,21 @@ public class HawkeyeConfigProviderTest {
         }
         assertSame(before, provider.get());
 
+        for (String invalid : List.of("/", "//tppos", "{world} {x}", "tppos {wid}", "tp {x}\\nstop")) {
+            write(HawkeyeConfigProvider.CONFIG_FILE, "lookup:\n  teleport-command: \"" + invalid + "\"\n");
+            assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
+            assertSame(before, provider.get());
+        }
+
+        for (String zone : List.of("server: b, min-x: 0", "server: b, min-x: 4, max-x: 3",
+                "server: 'Bad name', min-x: 1")) {
+            write(HawkeyeConfigProvider.CONFIG_FILE, "network:\n  zones:\n"
+                    + "    - {scope: shared, server: a, world: world, max-x: 0}\n"
+                    + "    - {scope: shared, world: world, " + zone + "}\n");
+            assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
+            assertSame(before, provider.get());
+        }
+
         write(HawkeyeConfigProvider.CONFIG_FILE, "writer: [not, a, section]\n");
         assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
         assertSame(before, provider.get());
@@ -236,6 +251,15 @@ public class HawkeyeConfigProviderTest {
         assertEquals(StorageType.POSTGRESQL, provider.get().storage().type(), "only the shared sections change");
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertEquals(9, provider.get().lookup().pageSize(), "a reload of the files keeps the table's values");
+
+        write(HawkeyeConfigProvider.CONFIG_FILE, storage + "server:\n  name: renamed\nglobal-settings:\n  enabled: true\n");
+        ReloadResult.Reloaded renamed = assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
+        assertTrue(renamed.restartRequired().contains("server"), renamed.restartRequired()::toString);
+        table.put("lookup.page-size", "8");
+        assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
+        assertEquals("server", provider.get().server().name(), "a change of the table keeps the running server name");
+        table.put("lookup.page-size", "9");
+        assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
 
         assertEquals(List.of(), provider.checkGlobal(table, Map.of("lookup.page-size", "5")));
         assertEquals(1, provider.checkGlobal(Map.of("lookup.page-size", "abc"), Map.of("logging.chat", "false"))

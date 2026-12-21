@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.ui.lookup;
 import gg.moonrise.engine.message.Message;
 import gg.moonrise.hawkeye.config.message.ActionMessages;
 import gg.moonrise.hawkeye.config.message.LookupMessages;
+import gg.moonrise.hawkeye.core.service.lookup.EventDestination;
 import gg.moonrise.hawkeye.entity.action.ActionFamily;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
@@ -40,9 +41,10 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Renders one result line per event from {@code messages.yml}: a pure function of the messages, the
- * name of this server (events of other servers get a location that is not clickable), the current
+ * name of this server (events of other servers get a location that is not clickable by default), the current
  * time, the server's time zone, how a click opens a book and whether the viewer gets the give button.
  *
+ * @param teleport configured location command and viewer permission
  * @param lookup  the {@code lookup} messages
  * @param actions the {@code actions} messages
  * @param server  this server's name ({@code server.name})
@@ -53,7 +55,8 @@ import org.jetbrains.annotations.Nullable;
  *                with {@code hawkeye.give})
  */
 public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages actions, @NotNull String server,
-        @NotNull Instant now, @NotNull ZoneId zone, @NotNull BookOpener books, boolean give) {
+        @NotNull Instant now, @NotNull ZoneId zone, @NotNull BookOpener books, boolean give,
+        @NotNull TeleportLinks teleport) {
 
     /**
      * How long a book in a lookup line stays readable: a page is read within minutes, and a callback that
@@ -90,13 +93,14 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
      */
     public @NotNull Component line(@NotNull StoredEvent event) {
         Instant at = Instant.ofEpochMilli(event.epochMillis());
+        EventDestination destination = teleport.destinations().apply(event);
         return Message.of(lookup.getLine()).asComponent(
                 literal("time", Durations.format(Duration.between(at, now))),
                 literal("date", date(at)),
                 literal("actor", event.actor().name()),
                 Placeholder.component("action", action(event)),
-                Placeholder.component("location", location(event)),
-                literal("server", event.server()),
+                Placeholder.component("location", location(event, destination)),
+                literal("server", destination.label()),
                 literal("world", event.world()),
                 literal("x", Integer.toString(event.x())),
                 literal("y", Integer.toString(event.y())),
@@ -174,13 +178,19 @@ public record EventLines(@NotNull LookupMessages lookup, @NotNull ActionMessages
      * @return the location text
      */
     public @NotNull Component location(@NotNull StoredEvent event) {
-        String template = event.server().equals(server) ? lookup.getLocation() : lookup.getRemoteLocation();
-        return Message.of(template).asComponent(
+        return location(event, teleport.destinations().apply(event));
+    }
+
+    private @NotNull Component location(@NotNull StoredEvent event, @NotNull EventDestination destination) {
+        String template = destination.assigned() && destination.label().equals(server)
+                ? lookup.getLocation() : lookup.getRemoteLocation();
+        Component rendered = Message.of(template).asComponent(
                 literal("world", event.world()),
                 literal("x", Integer.toString(event.x())),
                 literal("y", Integer.toString(event.y())),
                 literal("z", Integer.toString(event.z())),
-                literal("server", event.server()));
+                literal("server", destination.label()));
+        return teleport.location(rendered, event, destination);
     }
 
     /**

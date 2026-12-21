@@ -546,7 +546,10 @@ one `server` row and one `import_state` row per source.
   the live writer issued for the same seconds. An import node never runs: `/hawkeye network` and network
   job destinations leave it out. Lookups filter by world scope, so imported events appear in ordinary
   lookups and rollbacks. The row is a plain insert (`ServerRepository.registerImport`): a taken name is
-  rejected by the unique key on every engine and the next suffix is tried.
+  rejected by the unique key on every engine and the next suffix is tried. A live registration refuses
+  an import node's name. Event IDs and `StoredEvent.server()` retain the original recorder, including for
+  item recovery. `EventLocations` resolves the displayed location and teleport destination separately so
+  ownership can change without renumbering events or invalidating a checkpoint.
 - **Reading the source.** `core.repository.coreprotect` (`source`, `schema`, `driver`, `reader`):
   `CoreProtectSources` finds the database from a
   folder (its `config.yml`, else `database.db`, else `database.duckdb`), a config or a database file, and
@@ -727,13 +730,37 @@ opens it before the Spring context (so a context that fails to start is a crash 
 
 - **One database, many servers.** Point every server at the same MySQL/MariaDB/PostgreSQL. Each
   registers its `server.name` and gets a node id; ids, dictionaries and worlds never collide. Every
-  server sees every other server's events within one flush interval.
+  server sees every other server's events within one flush interval. Concurrent starts serialize schema
+  migrations with a MySQL/MariaDB session lock or a PostgreSQL transaction advisory lock before reading
+  the version. This prevents a late starter replaying early DDL. Dictionary resolution can retry a
+  deadlock up to twice before handing the failure back to the writer. The same limit applies to the
+  database-only flag transaction after a rollback. InnoDB uses locking reads of both the segment and
+  its flags to pick up other owners' recently committed changes. Server and network settings stay
+  fixed across reloads so the writer, job runner and renderer share one identity.
 - **Shards.** A large network splits servers over several databases. A server writes only to its
-  home shard (`storage`) and lists the other shards under `network.shards` (read access). Lookups
+  home shard (`storage`) and lists the other shards under `network.shards` (read access plus job writes for remote rollbacks). Lookups
   with `s:<server>` or `s:#network` run on every shard that holds those servers, in parallel, and
-  the newest-first pages are merged by id.
+  the newest-first pages are merged by descending id, then ascending recorder name. A command or dialog
+  page cursor stores both. Each shard may have one row tied with the previous page's last id, so it reads
+  that row too and only keeps it if its recorder sorts later. The existing API's numeric cursor still
+  excludes every tie. A named lookup resolves each shard's registry inside that shard's read, isolating
+  failures. A finite archive count budget is split between a shard's disjoint filters.
+- **Zone ownership.** `network.zones` maps disjoint, inclusive world rectangles in a scope to server names.
+  `ZoneQueries` intersects the query with owned areas before counting, reading and planning. Unfiltered
+  local reads still see the entire scope. Named reads use the selected owners. Unassigned locations
+  remain visible in scope and network reads. `EventLocations` uses the server dictionary populated during
+  the read. For imports an unzoned scope is a definite destination only when its sole live registration
+  has that name. Otherwise the label is the scope and a router requiring `{server}` gets no click.
+- **Teleport.** With `lookup.teleport-command`, `TeleportLinks` strips nested click events from the rendered
+  location and gives a player with `hawkeye.teleport` one Adventure run-command event. Only the router
+  acts on click. X and Z are centred and Y is unchanged. With the option blank, message templates retain
+  their clicks. See [network deployment](multi-instance.md).
 - **Network jobs.** A server can only change its own worlds. `rollback`/`restore` with a server
-  filter becomes one `job` row per target server, in the target's shard. The target claims the row
+  filter becomes one `job` row per selected zone owner in its shard. Unzoned replicas share a single job
+  per scope and shard, preferring the issuer then the most recent heartbeat. Import and dev nodes cannot
+  claim jobs. Query version 3 carries a sorted representation of the scope's ownership map. A target
+  with a different map refuses it, as do older builds. A zoned server also refuses a pending unguarded
+  job. Scopes without zones retain versions 1 and 2. The target claims the row
   atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result (on the
   `Hawkeye-Maintenance` thread, never on the region thread that finished applying it); the issuer
   reports progress and the result to the sender.

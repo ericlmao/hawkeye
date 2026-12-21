@@ -45,6 +45,17 @@ public final class LookupSettings {
             "lower bound. 0 turns them off; at most 3, so lookups always keep a thread."})
     private int backgroundCounts = 2;
 
+    @Comment({"Player command for location clicks, including other servers and CoreProtect history.",
+            "Example: tppos {x} {y} {z} {world} (X and Z are block centres). Optional {server} names the owner.",
+            "Requires hawkeye.teleport and the command's own permission. Blank keeps the clicks in messages.yml."})
+    private String teleportCommand = "";
+
+    /** The configured command without the optional leading slash. */
+    public @NotNull String teleportCommand() {
+        String command = teleportCommand.strip();
+        return command.startsWith("/") ? command.substring(1) : command;
+    }
+
     /**
      * Validation problems.
      *
@@ -72,6 +83,12 @@ public final class LookupSettings {
         }
         if (backgroundCounts < 0 || backgroundCounts > 3) {
             problems.add("lookup.background-counts must be between 0 and 3");
+        }
+        String command = teleportCommand();
+        if (!teleportCommand.isBlank() && (!command.matches("[a-zA-Z0-9_.:-]+( .*)?")
+                || command.chars().anyMatch(Character::isISOControl)
+                || command.replaceAll("[{](server|world|x|y|z)[}]", "").matches(".*[{}].*"))) {
+            problems.add("lookup.teleport-command must be one player command using only {server}, {world}, {x}, {y}, {z}");
         }
         return problems;
     }

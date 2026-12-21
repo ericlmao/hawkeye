@@ -107,6 +107,11 @@ public class KillVictimsTest {
         assertEquals("Alex", victim(KillVictims.match(List.of(kill), Map.of(kill.id(), List.of(far, near)))
                 .getFirst()));
         assertNull(KillVictims.match(List.of(kill), Map.of(kill.id(), List.of(far, elsewhere))).getFirst().data());
+
+        StoredEvent collision = event(1, T, "creative", Action.ENTITY_KILL, LAVA);
+        StoredEvent sameId = event(4, T + 200, "creative", Action.SNAPSHOT_DEATH, STEVE);
+        assertEquals(List.of("Alex", "Steve"), KillVictims.match(List.of(kill, collision),
+                Map.of(kill.id(), List.of(near, sameId))).stream().map(KillVictimsTest::victim).toList());
     }
 
     private void death(Actor player, int x, int y, int z) {

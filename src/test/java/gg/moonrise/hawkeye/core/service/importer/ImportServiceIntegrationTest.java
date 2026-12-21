@@ -73,7 +73,7 @@ public class ImportServiceIntegrationTest {
         String[] user = credentials(uri);
         String prefix = prefix();
         MariaDbDataSource writer = new MariaDbDataSource("jdbc:mariadb://" + uri.getHost() + ":" + uri.getPort()
-                + uri.getPath());
+                + uri.getPath() + "?sslMode=disable");
         writer.setUser(user[0]);
         writer.setPassword(user[1]);
         try (Connection connection = writer.getConnection()) {

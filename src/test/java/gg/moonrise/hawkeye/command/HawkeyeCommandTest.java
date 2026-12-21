@@ -125,6 +125,9 @@ public class HawkeyeCommandTest {
         List<String> restart = TestPlugins.drain(console);
         assertEquals(2, restart.size(), restart.toString());
         assertTrue(restart.get(1).contains("server"), restart.get(1));
+        assertEquals(TestPlugins.awaitStorage().node().scope(),
+                TestPlugins.bean(HawkeyeConfigProvider.class).get().server().effectiveWorldScope(),
+                "queued events must stay in the registered scope until restart");
         assertTrue(restart.get(1).contains("commands.yml"), restart.get(1));
 
         TestPlugins.writeConfig(plugin, "server:\n  name: 'Not Valid!'\n");

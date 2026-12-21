@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.service.lookup.LookupCursor;
 import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
@@ -26,7 +27,7 @@ public class LookupSessionsTest {
 
     private static final LookupSession SESSION = new LookupSession(LookupQuery.at(new Area.Everywhere()), 8,
             new LookupTotal.Exact(20),
-            List.of(0L));
+            List.of(new LookupCursor(0)));
 
     private ServerMock server;
     private MutableClock clock;
@@ -72,17 +73,18 @@ public class LookupSessionsTest {
         PlayerMock alex = server.addPlayer("Alex");
         sessions.put(alex, SESSION);
         LookupSession newer = new LookupSession(LookupQuery.at(new Area.World("world")), 8, new LookupTotal.Exact(3),
-                List.of(0L));
+                List.of(new LookupCursor(0)));
         sessions.put(alex, newer);
 
-        assertEquals(Optional.empty(), sessions.update(alex, SESSION.query(), session -> session.withStart(2, 40L)));
+        assertEquals(Optional.empty(), sessions.update(alex, SESSION.query(),
+                session -> session.withStart(2, new LookupCursor(40))));
         assertEquals(Optional.empty(), sessions.update(alex, LookupQuery.at(new Area.World("world")),
-                session -> session.withStart(2, 40L)), "an equal query of another lookup");
+                session -> session.withStart(2, new LookupCursor(40))), "an equal query of another lookup");
         assertEquals(Optional.of(newer), sessions.get(alex));
         LookupSession counted = newer.withTotal(new LookupTotal.Exact(30));
         sessions.put(alex, counted);
-        assertEquals(2, sessions.update(alex, newer.query(), session -> session.withStart(2, 2L)).orElseThrow()
-                .knownPages());
+        assertEquals(2, sessions.update(alex, newer.query(), session -> session.withStart(2, new LookupCursor(2)))
+                .orElseThrow().knownPages());
         assertEquals(new LookupTotal.Exact(30), sessions.get(alex).orElseThrow().total(),
                 "an update applies to the latest state of the same lookup");
     }

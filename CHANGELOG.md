@@ -20,6 +20,11 @@ second release in a quarter).
 - Breaking for networks: schema version 10 adds the `setting` table, even with global settings off. Every server
   sharing a database must run this build or a newer one; an older build refuses the database when it starts (it
   logs an error and writes nothing). Update all servers of a database together.
+- Route coordinate clicks through a player's cross-server command with `lookup.teleport-command`. Supports
+  `{world}`, `{x}`, `{y}`, `{z}` and `{server}`. Blank keeps the existing click templates.
+- Optional `network.zones` assigns world rectangles to servers. Lookups use the owner for CoreProtect history
+  already imported and new rows. Named searches, rollbacks and restores respect zone boundaries. Zoned jobs
+  require matching maps and a build that understands job query version 3. See [deployment](docs/multi-instance.md).
 - Give an item back from a lookup: a result line that moved an item (a drop, pickup, craft, throw, break, trade or
   container transaction) ends its item with a `[give]` button for players with the new `hawkeye.give` permission
   (operators by default). Clicking it runs the new `/hawkeye give <event> [server]`, which gives the player that
@@ -186,6 +191,14 @@ second release in a quarter).
   until it is updated. Update all servers of a database together.
 
 ### Fixed
+
+- Concurrent starts on MySQL, MariaDB and PostgreSQL serialize schema upgrades. Writers retry dictionary
+  deadlocks. A live registration cannot take over an import node, and reload keeps the running identity and
+  network settings until restart.
+- Network rollbacks no longer replay the same change on multiple replicas of a shared scope. A failed
+  registry read no longer hides named results from healthy shards. Lookup pages and kill victim matching
+  distinguish equal event IDs on different shards. Concurrent rollbacks on MariaDB and MySQL preserve
+  both sets of markers when two zones share an archive segment.
 
 - Planning a rollback or restore no longer stops early when a page of the events it reads holds an event of an
   action this build does not know (written by a newer server sharing the database): the rest of the events were

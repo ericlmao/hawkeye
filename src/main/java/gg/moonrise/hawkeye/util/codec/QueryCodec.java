@@ -27,11 +27,13 @@ import org.jetbrains.annotations.NotNull;
  * {@code v=2} when the query has an item search ({@code n=}, {@code l=}), so a server built before item
  * searches refuses the job instead of running it without the search (a rollback of everything). Several worlds
  * ({@code area=worlds:a,b}) need no new version: a server built before them refuses the unknown area.
+ * Jobs in a zoned scope use {@code v=3} with the ownership map so incompatible targets fail closed.
  */
 public final class QueryCodec {
 
     private static final String VERSION = "1";
     private static final String ITEMS_VERSION = "2";
+    private static final String ZONED_VERSION = "3";
 
     private QueryCodec() {
     }
@@ -43,8 +45,18 @@ public final class QueryCodec {
      * @return the text
      */
     public static @NotNull String encode(@NotNull LookupQuery query) {
+        return encode(query, "");
+    }
+
+    /** Version 3 binds a zoned job to its dispatch-time ownership rules. Old readers reject it. */
+    public static @NotNull String encode(@NotNull LookupQuery query, @NotNull String ownership) {
         StringJoiner out = new StringJoiner("\n");
-        out.add("v=" + (query.items().isEmpty() ? VERSION : ITEMS_VERSION));
+        if (ownership.isEmpty()) {
+            out.add("v=" + (query.items().isEmpty() ? VERSION : ITEMS_VERSION));
+        } else {
+            out.add("v=" + ZONED_VERSION);
+            out.add("zones=" + escape(ownership));
+        }
         out.add("from=" + query.time().fromMillis());
         out.add("to=" + query.time().toMillis());
         out.add("area=" + area(query.area()));
@@ -70,6 +82,11 @@ public final class QueryCodec {
      * @throws CodecException when the text is not a valid encoded query
      */
     public static @NotNull LookupQuery decode(@NotNull String text) {
+        return decode(text, "");
+    }
+
+    /** A queued operation must never expand to other zones after a restart or a config mismatch. */
+    public static @NotNull LookupQuery decode(@NotNull String text, @NotNull String ownership) {
         Map<String, String> fields = new HashMap<>();
         for (String line : text.split("\n")) {
             int equals = line.indexOf('=');
@@ -77,7 +94,12 @@ public final class QueryCodec {
                 fields.put(line.substring(0, equals), line.substring(equals + 1));
             }
         }
-        if (!VERSION.equals(fields.get("v")) && !ITEMS_VERSION.equals(fields.get("v"))) {
+        if (ZONED_VERSION.equals(fields.get("v")) || !ownership.isEmpty()) {
+            if (ownership.isEmpty() || !ZONED_VERSION.equals(fields.get("v"))
+                    || !escape(ownership).equals(fields.get("zones"))) {
+                throw new CodecException("zone ownership differs between issuer and target");
+            }
+        } else if (!VERSION.equals(fields.get("v")) && !ITEMS_VERSION.equals(fields.get("v"))) {
             throw new CodecException("unsupported query version " + fields.get("v"));
         }
         try {

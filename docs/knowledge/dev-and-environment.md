@@ -7,8 +7,8 @@
   would repeat ids, and there is no cheap per-node lookup of used ranks. It writes straight into the archive
   (`EventStore.writeArchived`, one segment per batch) like the CoreProtect import, not through the live queue
   and the hot table.
-- Dev and import events render with `lookup.remote-location` (`EventLines.location` compares the event's server
-  with `server.name`), and `s:` does not filter by node (`QueryTargets.named` maps names to world scopes).
+- Dev nodes keep their remote labels. CoreProtect history uses the [position’s owner](multi-instance.md).
+  A named lookup selects the server’s zones or, without zones, its world scope.
 - Fake items and entities carry `DataVersion` 3955 (Minecraft 1.21.1) in 1.21.1 component shapes
   (`FakeItems`, `FakeEntities`), and real servers load them. `scripts/smoke/dev-data.txt` (it needs
   `dev-mode.enabled: true`, a fresh database and world, a flat overworld) passed on this Linux host on Paper
@@ -119,6 +119,11 @@
 - `ServerDatabaseIntegrationTest` is opt-in (env variables) and CI skips it, so its pins can go stale unnoticed:
   run it against the embedded MariaDB and PostgreSQL (architecture.md) after a storage change. Its place index
   catch-up pin was still 4 after version 8 made catch-up also count item texts (fixed to 4 + 4 on 2026-12-21).
+- `HawkeyeConfigProvider` composes a global-settings snapshot from the last files read (`files`), so whatever a
+  reload keeps from the running config (`HawkeyeConfig.retainTopology`: `server`, `network`) must be kept on
+  those files too, or the next table change publishes the renamed server before the restart.
+- A table problem names the key as the table does (`commands.root-aliases: ...`, `lookup.page-size must ...`):
+  the dialog finds the broken fields by that prefix (`SettingsDialogLayout.broken`).
 
 ## Environment facts (verified 2026-11-12)
 

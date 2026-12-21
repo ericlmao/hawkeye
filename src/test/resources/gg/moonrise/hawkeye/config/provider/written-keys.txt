@@ -66,6 +66,7 @@ lookup.flush-wait-millis
 lookup.session-minutes
 lookup.timeout-seconds
 lookup.background-counts
+lookup.teleport-command
 rollback.default-radius
 rollback.max-radius
 rollback.blocks-per-tick
@@ -85,6 +86,7 @@ network.channel
 network.poll-interval-seconds
 network.heartbeat-seconds
 network.shards
+network.zones
 archive.enabled
 archive.after-hours
 archive.interval-minutes

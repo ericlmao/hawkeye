@@ -1,8 +1,11 @@
 package gg.moonrise.hawkeye.core.service.query;
 
+import gg.moonrise.hawkeye.config.file.NetworkSettings;
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
@@ -10,11 +13,11 @@ import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 
@@ -32,6 +35,7 @@ public final class QueryTargets {
     public static final long CACHE_MILLIS = 30_000;
 
     private final @NotNull StorageManager storage;
+    private final @NotNull HawkeyeConfigProvider configProvider;
     private final @NotNull EventStore store;
     private final @NotNull Clock clock;
     private final Map<String, CachedServers> servers = new ConcurrentHashMap<>();
@@ -41,15 +45,18 @@ public final class QueryTargets {
      *
      * @param scope the server scope
      * @return one target per shard that can hold matching events, home first
-     * @throws SQLException when a shard's registry cannot be read
      */
-    public @NotNull List<Target> targets(@NotNull ServerScope scope) throws SQLException {
-        return switch (scope) {
-            case ServerScope.Local local -> List.of(new Target(storage.home(),
+    public @NotNull List<Shard> shards(@NotNull ServerScope scope) {
+        return scope instanceof ServerScope.Local ? List.of(storage.home()) : storage.shards();
+    }
+
+    /** Resolve names within the shard read so a broken registry becomes a warning for that shard alone. */
+    public @NotNull List<Target> targets(@NotNull Shard shard, @NotNull LookupQuery query) throws SQLException {
+        return switch (query.servers()) {
+            case ServerScope.Local local -> List.of(new Target(query,
                     new ShardScope.Scopes(Set.of(storage.worldScope()))));
-            case ServerScope.Network network -> storage.shards().stream()
-                    .map(shard -> new Target(shard, new ShardScope.All())).toList();
-            case ServerScope.Named named -> named(named.names());
+            case ServerScope.Network network -> List.of(new Target(query, new ShardScope.All()));
+            case ServerScope.Named named -> named(shard, query, named.names());
         };
     }
 
@@ -66,32 +73,50 @@ public final class QueryTargets {
         if (cached != null && now - cached.readAt() < CACHE_MILLIS) {
             return cached.servers();
         }
+        return refresh(shard);
+    }
+
+    /** Jobs and recovery by recorder must see all registrations, including recently created import nodes. */
+    public @NotNull List<ServerNode> refresh(@NotNull Shard shard) throws SQLException {
+        long now = clock.millis();
         List<ServerNode> fresh = store.servers(shard);
         servers.put(shard.name(), new CachedServers(fresh, now));
         return fresh;
     }
 
-    private @NotNull List<Target> named(@NotNull Set<String> names) throws SQLException {
+    private @NotNull List<Target> named(@NotNull Shard shard, @NotNull LookupQuery query,
+            @NotNull Set<String> names) throws SQLException {
+        NetworkSettings network = configProvider.get().network();
+        List<ServerNode> selected = servers(shard).stream().filter(node -> names.contains(node.name())).toList();
+        Set<String> whole = new HashSet<>();
+        for (ServerNode node : selected) {
+            // The give command addresses an import by recorder and id, even after a zone moves.
+            // Named lookups here are for the logical servers of the scope.
+            if (node.imported() || !network.zoned(node.scope())) {
+                whole.add(node.scope());
+            }
+        }
         List<Target> targets = new ArrayList<>();
-        for (Shard shard : storage.shards()) {
-            Set<String> scopes = servers(shard).stream()
-                    .filter(server -> names.contains(server.name()))
-                    .map(ServerNode::scope)
-                    .collect(Collectors.toSet());
-            if (!scopes.isEmpty()) {
-                targets.add(new Target(shard, new ShardScope.Scopes(scopes)));
+        if (!whole.isEmpty()) {
+            targets.add(new Target(query, new ShardScope.Scopes(whole)));
+        }
+        for (ServerNode node : selected) {
+            if (!whole.contains(node.scope())) {
+                ShardScope scope = new ShardScope.Scopes(Set.of(node.scope()));
+                ZoneQueries.owned(network, node.scope(), node.name(), query)
+                        .forEach(part -> targets.add(new Target(part, scope)));
             }
         }
         return targets;
     }
 
     /**
-     * One shard to read.
+     * One disjoint part of a shard read.
      *
-     * @param shard the shard
+     * @param query the requested filters clipped to the selected ownership area
      * @param scope which of its worlds
      */
-    public record Target(@NotNull Shard shard, @NotNull ShardScope scope) {
+    public record Target(@NotNull LookupQuery query, @NotNull ShardScope scope) {
     }
 
     private record CachedServers(@NotNull List<ServerNode> servers, long readAt) {

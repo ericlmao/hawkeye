@@ -29,7 +29,7 @@ public final class LookupMessages {
 
     @Comment({"One result. Placeholders: <time> (e.g. 3h12m), <date> (hover), <actor>, <action> (from the actions",
             "section), <location> (clickable), <server>, <world>, <x>, <y>, <z>, <rolled-back> (the marker below",
-            "or nothing)."})
+            "or nothing). <server> shows the position’s owner or, for unassigned imports, its scope."})
     private String line = "<gray><hover:show_text:'<date>'><time></hover></gray> <rolled-back><white><actor></white> "
             + "<action> <dark_gray><location></dark_gray>";
 

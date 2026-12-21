@@ -178,7 +178,7 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he lookup <parameters>` (`l`) | `hawkeye.lookup` | Searches the history, newest first |
 | `/he near [radius]` | `hawkeye.lookup` | What happened around you |
 | `/he page <page>` | `hawkeye.lookup` | Another page of the last lookup or inspection |
-| `/he tp <world> <x> <y> <z>` | `hawkeye.teleport` | Teleports to a result (click a location to run it) |
+| `/he tp <world> <x> <y> <z>` | `hawkeye.teleport` | Local teleport. Result clicks can use a [network command](docs/multi-instance.md) |
 | `/he give <event> [server]` | `hawkeye.give` | Gives you the item of a result (click its `[give]` button to run it) |
 | `/he rollback <parameters>` (`rb`) | `hawkeye.rollback` | Undoes changes; add `#preview` to see them first |
 | `/he restore <parameters>` (`rs`) | `hawkeye.rollback` | Redoes rolled-back changes |
@@ -326,14 +326,14 @@ reply tells you).
 
 | Section | Highlights |
 |---|---|
-| `server` | `name` (unique per database), `world-scope` (shared by servers that share world files) |
+| `server` | `name` (unique across the network), `world-scope` (one logical world namespace) |
 | `storage` | `type` (`SQLITE`, `MYSQL`, `MARIADB`, `POSTGRESQL`), connection, `parameters`, `table-prefix`, `pool-size` |
 | `writer` | `flush-interval-millis` (500), `batch-size`, `queue-capacity`, `shutdown-timeout-seconds` |
 | `logging` | One switch per category, `crop-growth-stages`, `liquid-tracking`, `attached-blocks`, `disabled-worlds`, `redacted-commands` |
-| `lookup` | `page-size`, `near-radius`, `max-radius`, session and timeout limits, `background-counts` (2) |
+| `lookup` | `page-size`, `near-radius`, `max-radius`, session and timeout limits, `background-counts` (2), `teleport-command` (blank) |
 | `rollback` | `default-radius`, `max-radius`, `blocks-per-tick`, `concurrent-chunks`, `max-events`, preview expiry, `confirm-seconds` |
 | `purge` | `retention-days` (0 keeps everything), `player-minimum-days` |
-| `network` | `bus` (`NONE` or `REDIS`), `redis-uri`, `poll-interval-seconds`, `shards` |
+| `network` | `bus` (`NONE` or `REDIS`), `redis-uri`, `poll-interval-seconds`, `shards`, `zones` |
 | `archive` | `enabled`, `segment-events` (262144), `settle-seconds` (60), `after-hours` (24), `interval-minutes` (1), `reclaim-space` (true: SQLite gives the space of archived events back to the file system) |
 | `error-reports` | `webhook-url` (a Discord webhook, empty for none), `webhook-errors`, `webhook-crashes`, `join-notice` |
 | `experimental` | `dialog-lookup`: lookups as a dialog (off by default) |
@@ -461,9 +461,26 @@ once.
    by its name.
 3. **Redis (optional).** With `network.bus: REDIS`, network rollbacks start at once. Without it, servers
    poll the database every `network.poll-interval-seconds`.
-4. **Shared worlds.** Servers that share world files (MultiPaper) set the same `server.world-scope`.
+4. **Shared worlds.** Give instances serving one logical world the same `server.world-scope` and home database.
+   A lookup without `s:` then sees all those instances, including imported history. Keep independent copies
+   separate even if the seed and the world names match. A network rollback picks one replica per shared scope
+   unless you configure separate zones.
 
-Purging and archiving run once per database, so every server can use the same configuration.
+For a network with a world split across servers, see the [zone and migration guide](docs/multi-instance.md).
+To route coordinate clicks through your existing cross-server command, put this in `config.yml` on each instance
+and run `/he reload`.
+
+```yaml
+lookup:
+  teleport-command: 'tppos {x} {y} {z} {world}'
+```
+
+Clicks run as the player, including local results, inspector lines, dialogs and CoreProtect imports. X and Z
+are block centres. Use `{server}` for a router that takes the owner explicitly. A command with this placeholder
+is unavailable when ownership is unknown. The player needs `hawkeye.teleport` to see configured links and
+the router's permission to execute them. Blank keeps the message templates' own clicks.
+
+Automatic purging and archiving run once per database. Use consistent retention and archive settings throughout.
 
 ## ► Importing from CoreProtect
 
@@ -475,6 +492,8 @@ Purging and archiving run once per database, so every server can use the same co
 `plugins/CoreProtect`). The import runs in the background while players stay online and reports progress
 every 30 seconds; `/he import status` shows it any time.
 
+- **Shared history.** Import once per shared database prefix and world scope. Configure [zones](docs/multi-instance.md)
+  to show the correct server on old and new results. Existing imports require no re-import.
 - **Any CoreProtect database:** SQLite, MySQL/MariaDB, DuckDB and ClickHouse. The connection comes from
   CoreProtect's `config.yml`, so you never type a password into a command.
 - **Read-only.** Your CoreProtect database is never changed, and nothing in Hawkeye is deleted.

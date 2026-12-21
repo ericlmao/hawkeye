@@ -39,6 +39,7 @@ public final class ServerRepository {
             @NotNull String scope, long now) throws SQLException {
         Optional<ServerNode> existing = byName(connection, sql, name);
         if (existing.isPresent()) {
+            requireLiveName(existing.get());
             try (PreparedStatement statement = connection.prepareStatement(
                     "UPDATE " + sql.tables().server() + " SET scope = ?, last_seen = ? WHERE name = ?")) {
                 statement.setString(1, scope);
@@ -57,6 +58,8 @@ public final class ServerRepository {
         }
         ServerNode node = byName(connection, sql, name)
                 .orElseThrow(() -> new SQLException("server " + name + " vanished right after registration"));
+        // A concurrent import can win the insert after the initial lookup.
+        requireLiveName(node);
         if (node.node() < 1 || node.node() > EventIds.MAX_NODE) {
             throw new SQLException("shard has no node id left for " + name + " (got " + node.node() + ", max "
                     + EventIds.MAX_NODE + ")");
@@ -161,6 +164,12 @@ public final class ServerRepository {
                 servers.add(read(rows));
             }
             return servers;
+        }
+    }
+
+    private static void requireLiveName(@NotNull ServerNode node) throws SQLException {
+        if (node.imported()) {
+            throw new SQLException("server.name '" + node.name() + "' belongs to imported history, choose another name");
         }
     }
 
