@@ -360,7 +360,7 @@ public final class HawkeyeConfigProvider implements Reloadable {
     private static void announceDevMode(@Nullable Snapshot previous, @NotNull Snapshot next) {
         if (next.config().devMode().enabled() && (previous == null || !previous.config().devMode().enabled())) {
             // INFO, never WARN: the error log files every WARN as a problem waiting for review.
-            log.info("Dev mode is on (config.yml: dev-mode.enabled): /hawkeye dev can write fake history into "
+            log.info("Dev mode is on (dev-mode.enabled): /hawkeye dev can write fake history into "
                     + "this database. It is for developing Hawkeye, never for a real server.");
         }
     }

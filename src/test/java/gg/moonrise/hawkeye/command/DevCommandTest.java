@@ -41,7 +41,7 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 public class DevCommandTest {
 
     private static final String DISABLED = "Dev mode is off. It is for developing Hawkeye, never for a real server: "
-            + "set dev-mode.enabled in config.yml and run /he reload.";
+            + "set dev-mode.enabled in config.yml and run /he reload (with global settings on: in /he settings).";
     private static final String DONE = "Fake data done: ";
 
     private ServerMock server;

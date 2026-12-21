@@ -585,7 +585,8 @@ Before changing anything, read:
 
 Dev mode is made for developing Hawkeye: experimenting with storage, baking fake data to try lookups,
 rollbacks and the archive at scale, and other experiments. It is not meant to be used on any real server, for
-any purpose. It is off by default; to turn it on, set this in `config.yml` and run `/he reload`:
+any purpose. It is off by default; to turn it on, set this in `config.yml` and run `/he reload` (with
+[global settings](#global-settings) on, switch `enabled` in the `dev-mode` section of `/he settings` instead):
 
 ```yaml
 dev-mode:
