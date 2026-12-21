@@ -227,16 +227,19 @@ public final class HawkeyeConfigProvider implements Reloadable {
     }
 
     /**
-     * Checks edits of the global settings before they are written to the database.
+     * Checks edits of the global settings before they are written to the database: the table as it will be after
+     * the write must be usable.
      *
-     * @param edits key to one line of YAML; the other keys keep their active value
-     * @return one message per problem, empty when the edited settings are valid
+     * @param table the table as last read: key to one line of YAML (a key it lacks keeps its active value)
+     * @param edits key to one line of YAML, written over the table
+     * @return one message per problem, empty when the edited table is valid
      */
-    public @NotNull List<String> checkGlobal(@NotNull Map<String, String> edits) {
+    public @NotNull List<String> checkGlobal(@NotNull Map<String, String> table, @NotNull Map<String, String> edits) {
         Snapshot base = filesSnapshot();
         Snapshot active = snapshot();
         Map<String, String> values = new LinkedHashMap<>(GlobalSettingsCodec.export(active.config(),
                 active.commands()));
+        values.putAll(table);
         values.putAll(edits);
         return switch (decode(base, values)) {
             case GlobalSettingsCodec.Decoded.Invalid invalid -> invalid.problems();

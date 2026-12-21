@@ -59,6 +59,7 @@ public class CommandPermissionsTest {
             entry("hawkeye network", new Row("hawkeye network", Permissions.NETWORK)),
             entry("hawkeye errors", new Row("hawkeye errors", Permissions.ERRORS)),
             entry("hawkeye errors reviewed", new Row("hawkeye errors reviewed", Permissions.ERRORS)),
+            entry("hawkeye settings", new Row("hawkeye settings", Permissions.SETTINGS)),
             entry("hawkeye dev generate <count> [days]", new Row("hawkeye dev generate 10", Permissions.DEV)),
             entry("hawkeye dev status", new Row("hawkeye dev status", Permissions.DEV)),
             entry("hawkeye dev cancel", new Row("hawkeye dev cancel", Permissions.DEV)));

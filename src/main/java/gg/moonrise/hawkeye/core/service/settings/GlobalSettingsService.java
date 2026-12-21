@@ -13,6 +13,7 @@ import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +51,7 @@ public final class GlobalSettingsService implements Enableable, Disableable {
     private volatile boolean stopped;
     private volatile boolean warnedSqlite;
     private volatile List<String> problems = List.of();
+    private volatile Map<String, String> table = Map.of();
 
     @Override
     public void onEnable() {
@@ -92,8 +94,17 @@ public final class GlobalSettingsService implements Enableable, Disableable {
     }
 
     /**
-     * Writes edited values to the table and applies them here, on the maintenance thread. The edits are checked
-     * with every other active value first; nothing is written when the result would not be valid.
+     * The table as it was last read.
+     *
+     * @return key to one line of YAML; empty before the first read and while global settings are not active
+     */
+    public @NotNull Map<String, String> tableValues() {
+        return table;
+    }
+
+    /**
+     * Writes edited values to the table and applies them here, on the maintenance thread. The edits are checked over
+     * the table as last read first; nothing is written when the table would then not be usable.
      *
      * @param edits  key to one line of YAML ({@code config.provider.GlobalSettingsCodec})
      * @param editor who edits (a player's name), stored with each row
@@ -101,7 +112,7 @@ public final class GlobalSettingsService implements Enableable, Disableable {
      */
     public @NotNull CompletableFuture<SettingsSaveOutcome> save(@NotNull Map<String, String> edits,
             @NotNull String editor) {
-        Map<String, String> copy = Map.copyOf(edits);
+        Map<String, String> copy = Collections.unmodifiableMap(new LinkedHashMap<>(edits));
         CompletableFuture<SettingsSaveOutcome> outcome = new CompletableFuture<>();
         try {
             executors.maintenance().execute(() -> {
@@ -134,6 +145,7 @@ public final class GlobalSettingsService implements Enableable, Disableable {
                         + "MARIADB or POSTGRESQL storage, so config.yml and commands.yml are used");
             }
             problems = List.of();
+            table = Map.of();
             GlobalResult cleared = configProvider.clearGlobal();
             if (cleared instanceof GlobalResult.Applied) {
                 log.info("Global settings are off: using config.yml and commands.yml");
@@ -162,6 +174,7 @@ public final class GlobalSettingsService implements Enableable, Disableable {
             rows.clear();
             rows.putAll(database.read(connection -> settings.all(connection, database.sql())));
         }
+        table = Collections.unmodifiableMap(new LinkedHashMap<>(rows));
         GlobalResult result = configProvider.applyGlobal(rows);
         report(result);
         return result;
@@ -175,7 +188,7 @@ public final class GlobalSettingsService implements Enableable, Disableable {
             return new SettingsSaveOutcome.Unavailable(status == GlobalSettingsStatus.ACTIVE
                     ? GlobalSettingsStatus.CONNECTING : status);
         }
-        List<String> refused = configProvider.checkGlobal(edits);
+        List<String> refused = configProvider.checkGlobal(table, edits);
         if (!refused.isEmpty()) {
             return new SettingsSaveOutcome.Rejected(refused);
         }
@@ -186,11 +199,13 @@ public final class GlobalSettingsService implements Enableable, Disableable {
                 return null;
             });
             log.info("{} changed the global settings: {}", editor, String.join(", ", edits.keySet()));
+            List<String> written = List.copyOf(edits.keySet());
             return switch (sync()) {
-                case GlobalResult.Applied applied ->
-                        new SettingsSaveOutcome.Saved(applied.changed(), applied.restartRequired());
-                case GlobalResult.Unchanged unchanged -> new SettingsSaveOutcome.Saved(List.of(), List.of());
-                case GlobalResult.Rejected rejected -> new SettingsSaveOutcome.Rejected(rejected.problems());
+                case GlobalResult.Applied applied -> new SettingsSaveOutcome.Saved(written, applied.restartRequired());
+                case GlobalResult.Unchanged unchanged -> new SettingsSaveOutcome.Saved(written, List.of());
+                // Written: another server changed a key between the last read and this write. The editor shows
+                // the table's problems with every screen.
+                case GlobalResult.Rejected rejected -> new SettingsSaveOutcome.Saved(written, List.of());
             };
         } catch (SQLException e) {
             log.warn("Could not save the global settings: {}", reason(e));

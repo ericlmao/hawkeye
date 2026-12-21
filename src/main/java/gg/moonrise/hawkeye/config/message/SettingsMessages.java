@@ -41,7 +41,7 @@ public final class SettingsMessages {
     @Comment("Button that closes the editor.")
     private String close = "<gray>Close";
 
-    @Comment("After saving. Placeholders: <count>, <keys> (the keys whose value changed).")
+    @Comment("After saving. Placeholders: <count>, <keys> (the keys written).")
     private String saved = "<green>Saved <white><count></white> setting(s) for every server: <white><keys>";
 
     @Comment("Saving changed nothing.")

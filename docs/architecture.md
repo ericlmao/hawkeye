@@ -763,6 +763,7 @@ opens it before the Spring context (so a context that fails to start is a crash 
   `HawkeyeConfigProvider.applyGlobal`, which publishes the files with the rows in place, or refuses them whole and
   keeps the previous snapshot. The last applied rows are cached in `global-settings-cache.yml` and applied in
   `@PostConstruct`, before the command registry reads the aliases. `/hawkeye settings` (`ui.settings`) writes
-  only changed keys, after `HawkeyeConfigProvider.checkGlobal` validated them with every other active value.
+  only changed keys, after `HawkeyeConfigProvider.checkGlobal` validated them over the table as last read, so a
+  save is refused, and nothing written, while another key of the table cannot be used.
 - **Leases.** Maintenance that must run once per shard (auto-purge, archiving) takes the `lease`
   row; the holder renews it, and another server takes over when it expires.

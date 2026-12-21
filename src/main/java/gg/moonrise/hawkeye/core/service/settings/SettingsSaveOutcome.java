@@ -10,7 +10,7 @@ public sealed interface SettingsSaveOutcome {
      * The values were written and are active on this server; the other servers read them within their
      * {@code global-settings.poll-seconds}.
      *
-     * @param changed         the keys whose active value changed
+     * @param changed         the keys written
      * @param restartRequired files whose changed values only apply after a restart ({@code commands.yml})
      */
     record Saved(@NotNull List<String> changed, @NotNull List<String> restartRequired) implements SettingsSaveOutcome {

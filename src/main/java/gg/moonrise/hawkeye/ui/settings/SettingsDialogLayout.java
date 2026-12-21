@@ -113,14 +113,14 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
     }
 
     /**
-     * What Save writes: the values of the fields that differ from the active ones.
+     * What Save writes: the values of the fields that differ from the stored ones.
      *
-     * @param entries the section's fields
-     * @param active  every shared key and its active value
-     * @param answers what the fields held
+     * @param entries  the section's fields
+     * @param baseline every shared key and its stored value (the table's, where it was read)
+     * @param answers  what the fields held
      * @return the changed values, and the keys whose text is not valid YAML
      */
-    public @NotNull Edits edits(@NotNull List<Entry> entries, @NotNull Map<String, String> active,
+    public @NotNull Edits edits(@NotNull List<Entry> entries, @NotNull Map<String, String> baseline,
             @NotNull DialogAnswers answers) {
         Map<String, String> changed = new LinkedHashMap<>();
         List<String> invalid = new ArrayList<>();
@@ -139,7 +139,7 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages) {
                     yield typed;
                 }
             };
-            String current = active.getOrDefault(entry.key(), "");
+            String current = baseline.getOrDefault(entry.key(), "");
             String normalized = GlobalSettingsCodec.normalized(current).orElse(current);
             value.filter(next -> !next.equals(normalized)).ifPresent(next -> changed.put(entry.key(), next));
         }

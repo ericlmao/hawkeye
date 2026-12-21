@@ -237,6 +237,10 @@ public class HawkeyeConfigProviderTest {
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertEquals(9, provider.get().lookup().pageSize(), "a reload of the files keeps the table's values");
 
+        assertEquals(List.of(), provider.checkGlobal(table, Map.of("lookup.page-size", "5")));
+        assertEquals(1, provider.checkGlobal(Map.of("lookup.page-size", "abc"), Map.of("logging.chat", "false"))
+                .size(), "a save is refused while another key of the table cannot be used");
+
         table.put("lookup.page-size", "0");
         GlobalResult.Rejected rejected = assertInstanceOf(GlobalResult.Rejected.class, provider.applyGlobal(table));
         assertTrue(rejected.problems().toString().contains("lookup.page-size"), rejected.problems().toString());

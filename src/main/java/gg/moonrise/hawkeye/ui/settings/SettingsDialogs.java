@@ -13,6 +13,7 @@ import gg.moonrise.hawkeye.ui.dialog.DialogScreen;
 import gg.moonrise.hawkeye.ui.dialog.DialogScreens;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -84,7 +85,10 @@ public final class SettingsDialogs {
         SettingsDialogLayout layout = layout();
         SettingsMessages messages = messages();
         Map<String, String> active = configProvider.activeGlobalValues();
-        SettingsDialogLayout.Edits edits = layout.edits(layout.entries(section, active), active, answers);
+        // Compared with the table, so typing the active value over a value the table holds but cannot use fixes it.
+        Map<String, String> baseline = new LinkedHashMap<>(active);
+        service.tableValues().forEach((key, value) -> baseline.replace(key, value));
+        SettingsDialogLayout.Edits edits = layout.edits(layout.entries(section, active), baseline, answers);
         if (!edits.invalid().isEmpty()) {
             showSection(player, section, lines(messages.getRejected(), edits.invalid()), answers);
             return;
