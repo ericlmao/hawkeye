@@ -234,6 +234,7 @@ rollback.too-large
 rollback.default-radius-used
 rollback.confirm-required
 rollback.nothing-to-confirm
+rollback.count-refused
 rollback.preview-shown
 rollback.no-preview
 rollback.preview-cancelled

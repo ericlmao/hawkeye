@@ -529,7 +529,7 @@ The hot table costs about 3 us a row for an item search (JDBC and the payload); 
 
 | Query | Plan |
 |---|---|
-| Inspector (one block) | `world = ? AND pos = ?` on `(world, pos)`, newest first |
+| Inspector (one block) | `world = ? AND pos = ?` on `(world, pos)`, newest first; a right-click on a double chest one such term per half, OR-ed |
 | Radius / rollback area | one `(world = ? AND pos BETWEEN ? AND ?)` term per chunk column, OR-ed; rows outside the exact radius are filtered in Java |
 | User | `actor IN (...)` on `(actor)` plus the id range |
 | Time only | primary key range |

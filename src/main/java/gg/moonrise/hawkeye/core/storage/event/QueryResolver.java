@@ -104,8 +104,15 @@ public final class QueryResolver {
                 if (ids.isEmpty()) {
                     return Optional.empty();
                 }
-                long position = BlockPositions.pack(block.x(), block.y(), block.z());
-                ids.forEach(id -> positions.add(EventFilter.WorldRange.of(id, position, position)));
+                positions.addAll(exactly(ids, block));
+            }
+            case Area.DoubleChest chest -> {
+                Set<Integer> ids = named(worlds, chest.first().world());
+                if (ids.isEmpty()) {
+                    return Optional.empty();
+                }
+                positions.addAll(exactly(ids, chest.first()));
+                positions.addAll(exactly(ids, chest.second()));
             }
         }
 
@@ -126,6 +133,12 @@ public final class QueryResolver {
                 Set.of(), actors, actorIds(connection, sql, query.excludedActors()), actions, types,
                 typeIds(connection, sql, query.excludedTypes()), query.rollbackState(), query.items(), query.text(),
                 containers));
+    }
+
+    private static @NotNull List<EventFilter.WorldRange> exactly(@NotNull Set<Integer> worlds,
+            @NotNull Area.Block block) {
+        long position = BlockPositions.pack(block.x(), block.y(), block.z());
+        return worlds.stream().map(id -> EventFilter.WorldRange.of(id, position, position)).toList();
     }
 
     private static @NotNull Set<Integer> named(@NotNull Map<Integer, WorldKey> worlds, @NotNull String name) {

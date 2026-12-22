@@ -32,7 +32,9 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - Whatever a run leaves open must be safe to run again. The next run sees neither what this one put where nor what is
   already flagged, so an event whose items are known to be gone is settled instead.
 - Bukkit's double chest inventory has the location of its left side only. Anything that looks up a chest by location
-  has to ask for `getRightSide()` as well.
+  has to ask for `getRightSide()` as well. The inspector asks for both halves (`InspectorService.transactions`) and
+  finds the other one from the clicked block's data alone (`DoubleChests.otherHalf`), because it can be in a chunk
+  that is not loaded or in another Folia region.
 - Setting a block of the same type keeps its block entity on Paper, with the name, lock and text it had. `WorldWriter`
   sets air first when a container or sign is to be a different one of the same type.
 - Looking into one slot of a chest nobody has opened generates its loot; `getContents()` does not. Setting another
