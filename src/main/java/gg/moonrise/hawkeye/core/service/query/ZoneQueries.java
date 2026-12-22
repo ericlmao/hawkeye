@@ -45,6 +45,7 @@ public final class ZoneQueries {
             case Area.Worlds worlds -> worlds.worlds().contains(zone.world()) ? Optional.of(bounds) : Optional.empty();
             case Area.Block block -> zone.contains(block.world(), block.x(), block.z())
                     ? Optional.of(block) : Optional.empty();
+            // Only the inspector asks for one, and it reads this server without zones.
             case Area.DoubleChest chest -> {
                 Optional<Area> first = intersect(zone, chest.first());
                 Optional<Area> second = intersect(zone, chest.second());
