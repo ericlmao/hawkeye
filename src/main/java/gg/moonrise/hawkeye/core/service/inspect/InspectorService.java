@@ -103,19 +103,14 @@ public final class InspectorService {
      * @return the query, on this server, over all time
      */
     public @NotNull LookupQuery transactions(@NotNull Block block) {
-        Area area = block.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE
-                ? bothHalves(block, DoubleChests.otherHalf(chest)) : area(block);
+        Area.Block clicked = area(block);
+        Area area = clicked;
+        if (block.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE) {
+            BlockFace side = DoubleChests.otherHalf(chest);
+            area = new Area.DoubleChest(clicked, new Area.Block(clicked.world(), clicked.x() + side.getModX(),
+                    clicked.y(), clicked.z() + side.getModZ()));
+        }
         return LookupQuery.at(area).withActions(CONTAINER_ACTIONS);
-    }
-
-    private static @NotNull Area.Box bothHalves(@NotNull Block block, @NotNull BlockFace other) {
-        int x = block.getX();
-        int y = block.getY();
-        int z = block.getZ();
-        int otherX = x + other.getModX();
-        int otherZ = z + other.getModZ();
-        return new Area.Box(block.getWorld().getName(), Math.min(x, otherX), y, Math.min(z, otherZ),
-                Math.max(x, otherX), y, Math.max(z, otherZ));
     }
 
     private static @NotNull Area.Block area(@NotNull Block block) {

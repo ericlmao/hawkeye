@@ -177,6 +177,10 @@ public final class QueryCodec {
                     + ":" + box.maxX() + ":" + box.maxY() + ":" + box.maxZ();
             case Area.Block block -> "block:" + escape(block.world()) + ":" + block.x() + ":" + block.y() + ":"
                     + block.z();
+            // Only the inspector asks for one, on its own server; as a box every build can read it.
+            case Area.DoubleChest chest -> area(new Area.Box(chest.first().world(), chest.first().x(),
+                    chest.first().y(), chest.first().z(), chest.second().x(), chest.second().y(),
+                    chest.second().z()));
         };
     }
 

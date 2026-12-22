@@ -93,6 +93,11 @@ public class NetworkLookupTest {
         assertEquals(List.of(filtered.withArea(new Area.Box("world", 7, BlockPositions.MIN_Y,
                 BlockPositions.MIN_HORIZONTAL, BlockPositions.MAX_HORIZONTAL, BlockPositions.MAX_Y,
                 BlockPositions.MAX_HORIZONTAL))), owned, "a zone narrows the area and keeps every filter");
+        Area.Block here = new Area.Block("world", 6, 64, 6);
+        Area.Block there = new Area.Block("world", 7, 64, 6);
+        assertEquals(List.of(filtered.withArea(there)), ZoneQueries.owned(TestPlugins.bean(HawkeyeConfigProvider.class)
+                .get().network(), "survival", "zone2", filtered.withArea(new Area.DoubleChest(there, here))),
+                "of a double chest across the border only the half in the zone");
         List<StoredEvent> remote = assertInstanceOf(LookupOutcome.Page.class,
                 lookups.page(query, 0, 10).get(20, TimeUnit.SECONDS)).events();
         assertEquals(List.of(7, 7), remote.stream().map(StoredEvent::x).toList());

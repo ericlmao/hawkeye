@@ -133,15 +133,18 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
     }
 
     /**
-     * The block a page is about, if it is about one. Both halves of a double chest are one: the half with the lower
-     * x or z stands for it, whichever was clicked.
+     * The block a page is about, if it is about one. A double chest goes by the half with the lower x or z, whichever
+     * was clicked.
      */
     private static @NotNull Optional<Area.Block> inspected(@NotNull PageView view) {
-        Area area = view.query().area();
-        if (area instanceof Area.Box box && box.isPair()) {
-            return Optional.of(new Area.Block(box.world(), box.minX(), box.minY(), box.minZ()));
-        }
-        return area instanceof Area.Block block ? Optional.of(block) : Optional.empty();
+        return switch (view.query().area()) {
+            case Area.Block block -> Optional.of(block);
+            case Area.DoubleChest chest -> Optional.of(chest.first());
+            case Area.Everywhere everywhere -> Optional.empty();
+            case Area.World world -> Optional.empty();
+            case Area.Worlds worlds -> Optional.empty();
+            case Area.Box box -> Optional.empty();
+        };
     }
 
     private @NotNull Component footer(@NotNull PageView view, TagResolver.Single @NotNull [] paging) {

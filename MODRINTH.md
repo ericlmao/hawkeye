@@ -222,7 +222,7 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 | `e:` | Except these types or players | `e:stone,Steve` |
 | `s:` | Other servers | `s:creative`, `s:#network` |
 | `#preview` | Show a rollback or restore to you only | |
-| `#count` | Count matches instead of listing them | |
+| `#count` | Count matches instead of listing them (lookups only) | |
 
 CoreProtect's action names such as `broke`, `placed` and `login` work too. See the
 [full list](https://github.com/ericlmao/hawkeye#parameters).

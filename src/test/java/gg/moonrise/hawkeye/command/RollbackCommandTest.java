@@ -195,7 +195,7 @@ public class RollbackCommandTest {
                 "rollback u:alex t:1h s:#network #count", "rollback u:alex t:1h #preview #count")) {
             commands.run(console, "hawkeye " + counted);
             assertEquals(List.of("#count and #sum only work in a lookup, so this " + counted.split(" ")[0]
-                    + " did not run. Count with /hawkeye lookup, or use #preview instead to see what would change."),
+                    + " did not run. Use /hawkeye lookup to count."),
                     TestPlugins.drain(console), counted);
             commands.run(console, "hawkeye confirm");
             assertEquals(List.of("You have no rollback or restore to confirm."), TestPlugins.drain(console), counted);

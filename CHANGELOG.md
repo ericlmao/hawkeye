@@ -227,7 +227,7 @@ second release in a quarter).
 
 - `/hawkeye rollback` and `/hawkeye restore` with `#count` (or `#sum`) no longer change the world. The flag was ignored
   and the rollback ran, also on other servers with `s:`. It is now refused with a message that names
-  `/hawkeye lookup` and `#preview` (new `messages.yml` key `rollback.count-refused`).
+  `/hawkeye lookup` (new `messages.yml` key `rollback.count-refused`).
 - Right-clicking either half of a double chest with the inspector shows the transactions of both. They are stored at
   one half, so the other one answered "No history for this block."
 - A rollback no longer duplicates or loses items:

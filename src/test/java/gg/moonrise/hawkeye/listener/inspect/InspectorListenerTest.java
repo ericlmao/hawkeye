@@ -31,8 +31,6 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
@@ -164,31 +162,37 @@ public class InspectorListenerTest {
                 "placing shows that spot instead of placing");
     }
 
-    /** Transactions are stored at one half, or at the other from when that one was a single chest. */
-    @ParameterizedTest
-    @CsvSource({"CHEST, NORTH, 1, 0", "TRAPPED_CHEST, EAST, 0, 1", "CHEST, SOUTH, -1, 0", "TRAPPED_CHEST, WEST, 0, -1"})
-    public void eitherHalfOfADoubleChestShowsTheTransactionsOfBoth(Material type, BlockFace facing, int x, int z) {
-        Block left = half(block(5, 64, 5, type), facing, Chest.Type.LEFT);
-        Block right = half(block(5 + x, 64, 5 + z, type), facing, Chest.Type.RIGHT);
-        deposit(left, "minecraft:diamond");
-        deposit(right, "minecraft:emerald");
-        deposit(block(5 + 2 * x, 64, 5 + 2 * z, Material.BARREL), "minecraft:dirt");
-        deposit(block(5 - x, 64, 5 - z, Material.BARREL), "minecraft:dirt");
+    @Test
+    public void eitherHalfOfADoubleChestShowsTheTransactionsOfBoth() {
+        List<BlockFace> facings = List.of(BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST);
+        for (int i = 0; i < facings.size(); i++) {
+            BlockFace facing = facings.get(i);
+            Material type = i % 2 == 0 ? Material.CHEST : Material.TRAPPED_CHEST;
+            // A left half's other half stands clockwise of the side it faces.
+            BlockFace side = facings.get((i + 1) % facings.size());
+            Block left = half(block(5, 64, 20 * i, type), facing, Chest.Type.LEFT);
+            Block right = half(block(5 + side.getModX(), 64, 20 * i + side.getModZ(), type), facing, Chest.Type.RIGHT);
+            deposit(left, "minecraft:diamond");
+            deposit(right, "minecraft:emerald");
+            deposit(left.getRelative(side.getOppositeFace()), "minecraft:dirt");
+            deposit(right.getRelative(side), "minecraft:dirt");
 
-        click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, left);
-        List<String> reply = AwaitReplies.reply(server, alex);
-        assertEquals(3, reply.size(), reply.toString());
-        assertEquals("----- Hawkeye " + Math.min(5, 5 + x) + " 64 " + Math.min(5, 5 + z) + " -----", reply.getFirst());
-        assertTrue(reply.stream().anyMatch(line -> line.contains("Alex added 1x diamond")), reply.toString());
-        assertTrue(reply.stream().anyMatch(line -> line.contains("Alex added 1x emerald")), reply.toString());
+            click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, left);
+            click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, right);
+            List<String> reply = AwaitReplies.reply(server, alex);
+            assertEquals(3, reply.size(), facing + ": " + reply);
+            assertEquals("----- Hawkeye " + Math.min(left.getX(), right.getX()) + " 64 "
+                    + Math.min(left.getZ(), right.getZ()) + " -----", reply.getFirst());
+            assertTrue(reply.stream().anyMatch(line -> line.contains("Alex added 1x diamond")), reply.toString());
+            assertTrue(reply.stream().anyMatch(line -> line.contains("Alex added 1x emerald")), reply.toString());
+            assertEquals(List.of(), AwaitReplies.quiet(server, alex), "both halves are one lookup");
 
-        click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, right);
-        assertEquals(List.of(), AwaitReplies.quiet(server, alex), "the same lookup a moment later");
-        // Off and on again forgets the last click.
-        inspector.toggle(alex.getUniqueId());
-        inspector.toggle(alex.getUniqueId());
-        click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, right);
-        assertEquals(reply, AwaitReplies.reply(server, alex));
+            // Off and on again forgets the last click.
+            inspector.toggle(alex.getUniqueId());
+            inspector.toggle(alex.getUniqueId());
+            click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, right);
+            assertEquals(withoutAges(reply), withoutAges(AwaitReplies.reply(server, alex)), facing.name());
+        }
     }
 
     @Test
@@ -222,6 +226,10 @@ public class InspectorListenerTest {
         chest.setType(type);
         block.setBlockData(chest);
         return block;
+    }
+
+    private static List<String> withoutAges(List<String> reply) {
+        return reply.stream().map(line -> line.replaceFirst("^\\d+s ", "")).toList();
     }
 
     private void deposit(Block at, String item) {

@@ -79,19 +79,10 @@ public sealed interface Area {
         public boolean contains(int x, int y, int z) {
             return x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ;
         }
-
-        /**
-         * Whether the box is two blocks side by side, as the inspector asks for a double chest.
-         *
-         * @return {@code true} for such a pair
-         */
-        public boolean isPair() {
-            return minY == maxY && (long) maxX - minX + maxZ - minZ == 1;
-        }
     }
 
     /**
-     * Exactly one block (the inspector, which asks for a {@link Box} of both halves of a double chest).
+     * Exactly one block (the inspector).
      *
      * @param world the world name
      * @param x     block x
@@ -99,5 +90,29 @@ public sealed interface Area {
      * @param z     block z
      */
     record Block(@NotNull String world, int x, int y, int z) implements Area {
+    }
+
+    /**
+     * Both halves of a double chest (the inspector). The order they are given in makes no difference, so a click on
+     * either half asks for the same area.
+     *
+     * @param first  the half with the lower x or z
+     * @param second the other half
+     */
+    record DoubleChest(@NotNull Block first, @NotNull Block second) implements Area {
+
+        /**
+         * Puts the halves in order.
+         *
+         * @param first  one half
+         * @param second the block beside it, at the same height
+         */
+        public DoubleChest {
+            if (second.x() < first.x() || second.z() < first.z()) {
+                Block lower = second;
+                second = first;
+                first = lower;
+            }
+        }
     }
 }
