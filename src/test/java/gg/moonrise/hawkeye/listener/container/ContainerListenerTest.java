@@ -126,6 +126,13 @@ public class ContainerListenerTest {
         assertEquals(List.of("Alex minecraft:iron_ingot", "Steve minecraft:gold_ingot"),
                 Recorded.at(30, Action.CONTAINER_DEPOSIT).stream().skip(1)
                         .map(event -> event.actor().name() + " " + event.subject()).toList());
+        click(player);
+        shared.removeItem(new ItemStack(Material.EMERALD, 5));
+        // Closed before the click was compared.
+        other.closeInventory();
+        server.getScheduler().performOneTick();
+        assertEquals("Alex", Recorded.onlyAt(30, Action.CONTAINER_WITHDRAW).actor().name());
+        other.openInventory(shared);
         player.closeInventory();
         assertEquals(1, listener.sessions());
         other.disconnect();
@@ -217,6 +224,11 @@ public class ContainerListenerTest {
 
         click(steve);
         right.addItem(new ItemStack(Material.DIAMOND, 5));
+        server.getScheduler().performOneTick();
+        // From half to half, which is nothing to record.
+        click(steve);
+        right.removeItem(new ItemStack(Material.DIAMOND, 4));
+        left.addItem(new ItemStack(Material.DIAMOND, 4));
         server.getScheduler().performOneTick();
         click(player);
         right.addItem(new ItemStack(Material.EMERALD, 3));

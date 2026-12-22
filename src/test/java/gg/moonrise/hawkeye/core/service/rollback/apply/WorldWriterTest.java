@@ -219,9 +219,10 @@ public class WorldWriterTest {
         assertTrue(limits.skips(11));
         assertFalse(limits.skips(12) || limits.skips(13));
 
-        // Put into the first barrel, and stolen: not what is there now.
-        assertEquals(List.of(), writer.apply(world, change("minecraft:emerald", 5, -4), run).settled());
-        assertEquals(List.of(), writer.apply(world, change("minecraft:stone", 6, -7), run).settled());
+        // Put into the first barrel, and stolen: not what is there now, nor what a second run should look for.
+        assertEquals(List.of(5L), writer.apply(world, change("minecraft:emerald", 5, -4), run).settled());
+        assertEquals(List.of(6L), writer.apply(world, change("minecraft:stone", 6, -7), run).settled());
+        assertTrue(limits.skips(5) && limits.skips(6));
         assertEquals(List.of(7L), writer.apply(world, change("minecraft:diamond", 7, -4), run).settled());
         assertEquals(6, count(barrel, Material.DIAMOND));
         assertEquals(6, count(barrel, Material.EMERALD));
@@ -243,8 +244,10 @@ public class WorldWriterTest {
         long sameSecond = EventIds.compose(second, 1, 3);
         assertEquals(0, run.outOfReach(half, diamond, half, sameSecond), "at one position ids follow time");
         assertEquals(10, run.outOfReach(half, diamond, other, sameSecond), "between two they follow the place");
+        assertEquals(0, run.elsewhere(half, diamond, other, sameSecond), "but nobody knows that it was elsewhere");
         assertEquals(0, run.outOfReach(half, diamond, other, EventIds.compose(second - 1_000, 1, 9)));
         assertEquals(10, run.outOfReach(half, diamond, other, EventIds.compose(second + 1_000, 1, 0)));
+        assertEquals(10, run.elsewhere(half, diamond, other, EventIds.compose(second + 1_000, 1, 0)));
     }
 
     @Test

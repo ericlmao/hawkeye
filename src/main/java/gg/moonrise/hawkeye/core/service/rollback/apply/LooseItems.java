@@ -55,8 +55,9 @@ final class LooseItems {
         LooseItems items = new LooseItems(new TreeMap<>());
         returned.slots().forEach(slot -> {
             ItemStack item = BlockInventories.item(block, slot);
-            if (!item.isEmpty()) {
-                items.items.put(slot.index(), item);
+            // An undo gets the contents of several containers in one list, so two can have been in the same slot.
+            if (!item.isEmpty() && items.items.putIfAbsent(slot.index(), item) != null) {
+                items.add(item, item.getAmount());
             }
         });
         for (PlannedChange.AdjustItems change : returned.changes()) {

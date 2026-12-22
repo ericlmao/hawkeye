@@ -11,7 +11,7 @@ import org.jetbrains.annotations.NotNull;
  * @param arriving what the containers held that come back, the one put there first
  * @param leaving  what the container that goes held when it was broken or placed: it leaves with it instead of moving
  *                 on into the one set here
- * @param present  when whatever else is in the container that goes was put there
+ * @param present  when whatever else is in the container that goes was put there, as far as that is known
  * @param goes     whether a container goes for good, for something that holds no items
  */
 public record ContainerSwap(@NotNull List<Returned> arriving, @NotNull List<Payload.Slot> leaving,
@@ -90,6 +90,18 @@ public record ContainerSwap(@NotNull List<Returned> arriving, @NotNull List<Payl
             long second = EventIds.slot(event);
             return (after == ALWAYS.after || EventIds.slot(after) < second)
                     && (before == ALWAYS.before || second < EventIds.slot(before));
+        }
+
+        /**
+         * Whether an event at another position lies outside it for sure.
+         *
+         * @param event the event id
+         * @return {@code true} when it does, {@code false} also for the seconds nobody can tell
+         */
+        public boolean excludesElsewhere(long event) {
+            long second = EventIds.slot(event);
+            return after != ALWAYS.after && second < EventIds.slot(after)
+                    || before != ALWAYS.before && EventIds.slot(before) < second;
         }
     }
 }

@@ -109,7 +109,7 @@ public class RollbackPlannerTest {
         PlannedChange.SetBlock restored = assertInstanceOf(PlannedChange.SetBlock.class,
                 planner.plan(RollbackMode.RESTORE, List.of(broke), ALL).changes().findFirst().orElseThrow());
         assertEquals(AIR, restored.state());
-        assertEquals(new ContainerSwap(List.of(), slots, new ContainerSwap.Span(Long.MIN_VALUE, 1), true),
+        assertEquals(new ContainerSwap(List.of(), slots, ContainerSwap.Span.ALWAYS, true),
                 restored.swap(), "what was in it goes with it again");
     }
 
@@ -133,8 +133,7 @@ public class RollbackPlannerTest {
                 planner.plan(RollbackMode.ROLLBACK, replacedTwice, ALL).changes().toList());
         assertEquals(List.of(
                 replaced(DIAMOND, new PlannedChange.ItemEvent(2, 1)),
-                swapped(CHEST, new ContainerSwap(List.of(), slots, new ContainerSwap.Span(Long.MIN_VALUE, 3), false),
-                        3, 4, 6, 7, 5),
+                swapped(CHEST, new ContainerSwap(List.of(), slots, ContainerSwap.Span.ALWAYS, false), 3, 4, 6, 7, 5),
                 adjust(DIAMOND, new PlannedChange.ItemEvent(8, 4))),
                 planner.plan(RollbackMode.RESTORE, replacedTwice, ALL).changes().toList());
 
@@ -144,7 +143,7 @@ public class RollbackPlannerTest {
                 item(5, Action.CONTAINER_WITHDRAW, DIAMOND, 3, null),
                 block(6, Action.BLOCK_BREAK, 0, 64, 0, "minecraft:barrel", AIR));
         assertEquals(List.of(
-                swapped(CHEST, coming(returned(slots, Long.MIN_VALUE, 3)), 3, 6),
+                swapped(CHEST, coming(6, returned(slots, Long.MIN_VALUE, 3)), 3, 6),
                 adjust(DIAMOND, new PlannedChange.ItemEvent(5, 3))),
                 planner.plan(RollbackMode.ROLLBACK, stolen, ALL).changes().toList());
 
@@ -153,20 +152,35 @@ public class RollbackPlannerTest {
         List<StoredEvent> robbed = List.of(broke,
                 item(5, Action.CONTAINER_DEPOSIT, DIAMOND, 3, null),
                 block(6, Action.BLOCK_BREAK, 0, 64, 0, "minecraft:barrel", AIR, new Payload.Inventory(more)));
-        assertEquals(List.of(swapped(CHEST, coming(returned(slots, Long.MIN_VALUE, 3),
+        assertEquals(List.of(swapped(CHEST, coming(6, returned(slots, Long.MIN_VALUE, 3),
                 returned(more, 3, 6, adjust(DIAMOND, new PlannedChange.ItemEvent(5, -3)))), 3, 6, 5)),
                 planner.plan(RollbackMode.ROLLBACK, robbed, ALL).changes().toList());
         assertEquals(List.of(
                 replaced(DIAMOND, new PlannedChange.ItemEvent(5, 3)),
                 swapped(AIR, new ContainerSwap(List.of(), List.of(slots.getFirst(), more.getFirst()),
-                        new ContainerSwap.Span(Long.MIN_VALUE, 3), true), 3, 6)),
+                        ContainerSwap.Span.ALWAYS, true), 3, 6)),
                 planner.plan(RollbackMode.RESTORE, robbed, ALL).changes().toList());
+
+        // Of another kind, it is another one, whatever it held.
+        List<StoredEvent> otherKind = List.of(broke, block(6, Action.BLOCK_BREAK, 0, 64, 0,
+                "minecraft:barrel[facing=up,open=false]", AIR, new Payload.Inventory(slots)));
+        assertEquals(List.of(swapped(CHEST, coming(6, returned(slots, Long.MIN_VALUE, 3), returned(slots, 3, 6)),
+                3, 6)),
+                planner.plan(RollbackMode.ROLLBACK, otherKind, ALL).changes().toList());
+
+        // Put into a chest that others set where the player had broken an empty one, and broken with it.
+        List<StoredEvent> ownDeposit = List.of(block(3, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR),
+                item(5, Action.CONTAINER_DEPOSIT, DIAMOND, 3, null),
+                block(6, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR, new Payload.Inventory(more)));
+        assertEquals(List.of(swapped(CHEST, coming(6, returned(more, 3, 6, adjust(DIAMOND,
+                new PlannedChange.ItemEvent(5, -3)))), 3, 6, 5)),
+                planner.plan(RollbackMode.ROLLBACK, ownDeposit, ALL).changes().toList());
 
         // Broken with exactly what the first one held: a rollback had put that one back in between.
         List<StoredEvent> again = List.of(broke,
                 item(5, Action.CONTAINER_WITHDRAW, DIAMOND, 1, null),
                 block(6, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR, new Payload.Inventory(slots)));
-        assertEquals(List.of(swapped(CHEST, coming(returned(slots, Long.MIN_VALUE, 6)), 3, 6),
+        assertEquals(List.of(swapped(CHEST, coming(6, returned(slots, Long.MIN_VALUE, 6)), 3, 6),
                 adjust(DIAMOND, new PlannedChange.ItemEvent(5, 1))),
                 planner.plan(RollbackMode.ROLLBACK, again, ALL).changes().toList());
 
@@ -176,20 +190,21 @@ public class RollbackPlannerTest {
                 block(1, Action.BLOCK_PLACE, 0, 64, 0, "minecraft:chest[type=right]", AIR),
                 item(2, Action.CONTAINER_WITHDRAW, DIAMOND, 3, null),
                 block(3, Action.BLOCK_BREAK, 0, 64, 0, "minecraft:chest[type=right]", AIR));
-        assertEquals(List.of(setBlock(0, 64, 0, AIR, 1, 3), adjust(DIAMOND, new PlannedChange.ItemEvent(2, 3))),
+        assertEquals(List.of(swapped(AIR, coming(3), 1, 3), adjust(DIAMOND, new PlannedChange.ItemEvent(2, 3))),
                 planner.plan(RollbackMode.ROLLBACK, beside, ALL).changes().toList());
 
         // A filled chest pasted over stone is another chest than the one that stands there when it is restored.
         List<StoredEvent> pasted = List.of(
                 block(1, Action.BLOCK_CHANGE, 0, 64, 0, CHEST, STONE, new Payload.Inventory(slots)));
-        assertEquals(List.of(swapped(CHEST, coming(returned(slots, 1, Long.MAX_VALUE)), 1)),
+        assertEquals(List.of(swapped(CHEST, new ContainerSwap(List.of(returned(slots, 1, Long.MAX_VALUE)),
+                List.of(), ContainerSwap.Span.ALWAYS, false), 1)),
                 planner.plan(RollbackMode.RESTORE, pasted, ALL).changes().toList());
 
         // Imported history has no contents with the break: they are withdrawals after it.
         List<StoredEvent> imported = List.of(
                 block(1, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR),
                 item(2, Action.CONTAINER_WITHDRAW, DIAMOND, 10, null));
-        assertEquals(List.of(setBlock(0, 64, 0, CHEST, 1), adjust(DIAMOND, new PlannedChange.ItemEvent(2, 10))),
+        assertEquals(List.of(swapped(CHEST, coming(1), 1), adjust(DIAMOND, new PlannedChange.ItemEvent(2, 10))),
                 planner.plan(RollbackMode.ROLLBACK, imported, ALL).changes().toList());
 
         // A container that only changes its state keeps what is in it.
@@ -503,7 +518,7 @@ public class RollbackPlannerTest {
 
         assertEquals(6, changes.size());
         assertEquals(setBlock(0, 63, 0, STONE, 5), changes.get(0));
-        assertEquals(setBlock(0, 64, 0, CHEST, 4), changes.get(1));
+        assertEquals(swapped(CHEST, coming(4), 4), changes.get(1));
         assertInstanceOf(PlannedChange.SpawnEntity.class, changes.get(2));
         assertArrayEquals(new byte[] {1}, ((PlannedChange.SpawnEntity) changes.get(2)).entity());
         assertInstanceOf(PlannedChange.AdjustItems.class, changes.get(3));
@@ -548,9 +563,9 @@ public class RollbackPlannerTest {
                 Arrays.stream(events).boxed().toList());
     }
 
-    /** Containers that come back where none stands now. */
-    private static ContainerSwap coming(ContainerSwap.Returned... containers) {
-        return new ContainerSwap(List.of(containers), List.of(), ContainerSwap.Span.ALWAYS, false);
+    /** Containers a rollback puts back where the last event left none: what is there now came later. */
+    private static ContainerSwap coming(long last, ContainerSwap.Returned... containers) {
+        return new ContainerSwap(List.of(containers), List.of(), new ContainerSwap.Span(last, Long.MAX_VALUE), false);
     }
 
     private static ContainerSwap.Returned returned(List<Payload.Slot> slots, long after, long before,

@@ -30,6 +30,7 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Container;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Item;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.AfterEach;
@@ -251,6 +252,7 @@ public class ContainerRollbackTest {
 
         assertEquals(27 * 64, count(barrel, Material.STONE));
         assertEquals(0, diamonds(barrel), "Alex has had them all along");
+        assertTrue(world.getEntitiesByClass(Item.class).isEmpty(), "nor dropped beside it");
     }
 
     @Test
@@ -262,14 +264,81 @@ public class ContainerRollbackTest {
         inventory(barrel).setItem(0, new ItemStack(Material.EMERALD, 6));
         TestPlugins.flush();
         run(alex, RollbackMode.ROLLBACK);
-        assertInstanceOf(RollbackOutcome.Applied.class, await(start(bob, RollbackMode.RESTORE,
-                everywhere().withActions(Set.of(Action.BLOCK_PLACE)))));
+        CompletableFuture<RollbackOutcome> bobs = start(bob, RollbackMode.RESTORE,
+                everywhere().withActions(Set.of(Action.BLOCK_PLACE)));
 
-        assertInstanceOf(RollbackOutcome.NothingToDo.class, undo(alex));
+        // Asked for before Bob's operation is over, and before a network job of Alex's own is sent.
+        CompletableFuture<RollbackOutcome> undo = rollbacks.undo(RollbackIssuer.of(alex), RollbackListener.NONE);
+        rollbacks.sendingJob(RollbackIssuer.of(alex).key()).accept(true);
+
+        assertInstanceOf(RollbackOutcome.Applied.class, await(bobs));
+        assertInstanceOf(RollbackOutcome.NothingToDo.class, await(undo));
 
         assertEquals(Material.BARREL, barrel.getType(), "the barrel Bob restored, not the air before it");
         assertEquals(10, diamonds(barrel));
         assertEquals(6, count(barrel, Material.EMERALD));
+    }
+
+    @Test
+    public void aStolenDepositIsNotTakenFromWhatOthersPutIntoTheNextContainer() throws Exception {
+        Block barrel = barrel(1);
+        deposited(alex, barrel, 10);
+        // Bob took them, and set a barrel with diamonds of his own where Alex broke the first one.
+        inventory(barrel).clear();
+        broke(alex, barrel);
+        barrel.setBlockData(Material.BARREL.createBlockData(), false);
+        inventory(barrel).addItem(new ItemStack(Material.DIAMOND, 12));
+        TestPlugins.flush();
+
+        run(alex, RollbackMode.ROLLBACK);
+        assertInstanceOf(RollbackOutcome.NothingToDo.class, run(alex, RollbackMode.ROLLBACK));
+
+        assertEquals(12, diamonds(barrel));
+        assertTrue(events(barrel).stream().allMatch(StoredEvent::rolledBack), "nothing is left for a third time");
+    }
+
+    @Test
+    public void anUndoTakesOutAgainWhatWasReturnedFromAmongOtherPeoplesItems() {
+        Block barrel = barrel(1);
+        inventory(barrel).addItem(new ItemStack(Material.EMERALD, 5));
+        broke(alex, barrel);
+        placed(alex, barrel);
+        // Bob's ten, four of which Alex took.
+        inventory(barrel).addItem(new ItemStack(Material.DIAMOND, 6));
+        withdrew(alex, barrel, 4);
+        TestPlugins.flush();
+        run(alex, RollbackMode.ROLLBACK);
+        assertEquals(10, diamonds(barrel));
+
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
+
+        assertEquals(6, diamonds(barrel), "Alex has the other four again");
+        assertEquals(0, count(barrel, Material.EMERALD));
+    }
+
+    @Test
+    public void anUndoReturnsWhatTwoContainersHeldInTheSameSlot() {
+        Block barrel = barrel(1);
+        inventory(barrel).setItem(0, new ItemStack(Material.DIAMOND, 10));
+        broke(alex, barrel);
+        // Someone else's barrel, which Alex took from and broke too.
+        inventory(barrel).setItem(0, new ItemStack(Material.EMERALD, 8));
+        barrel.setBlockData(Material.BARREL.createBlockData(), false);
+        recorder.container(Action.CONTAINER_WITHDRAW, Actors.of(alex), barrel.getLocation(),
+                new ItemStack(Material.EMERALD), 2);
+        TestPlugins.bean(BlockCapture.class).broken(Actors.of(alex), barrel);
+        gone(barrel);
+        TestPlugins.flush();
+        run(alex, RollbackMode.ROLLBACK);
+        assertEquals(10, count(barrel, Material.EMERALD));
+        inventory(barrel).removeItem(new ItemStack(Material.DIAMOND, 1));
+
+        run(alex, RollbackMode.RESTORE);
+        gone(barrel);
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
+
+        assertEquals(9, diamonds(barrel));
+        assertEquals(10, count(barrel, Material.EMERALD));
     }
 
     @Test
@@ -296,6 +365,14 @@ public class ContainerRollbackTest {
         first.accept(false);
         assertInstanceOf(RollbackOutcome.NothingToUndo.class, undo(alex), "the one sent is what they did last");
         assertEquals(0, diamonds(barrel));
+
+        CompletableFuture<RollbackOutcome> stillRunning = start(alex, RollbackMode.ROLLBACK, everywhere());
+        first = rollbacks.sendingJob(RollbackIssuer.of(alex).key());
+        assertInstanceOf(RollbackOutcome.Applied.class, await(stillRunning));
+        first.accept(true);
+        assertInstanceOf(RollbackOutcome.NothingToUndo.class, undo(alex), "asked for before the job");
+        run(alex, RollbackMode.RESTORE);
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex), "asked for after it");
     }
 
     @Test

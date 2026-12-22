@@ -28,6 +28,7 @@ public class ItemSelectionTest {
         // Ten of the twelve items came back from a container that stood here after the first event.
         assertEquals(List.of(2L, 3L), applied(List.of(-5, -4, 1), 12, 64, event -> event.event() == 1 ? 10 : 0));
         assertEquals(List.of(1L, 2L), applied(List.of(-2, -10), 12, 64, event -> event.event() == 1 ? 10 : 0));
+        assertEquals(List.of(), applied(List.of(-10, 5), 1, 64, event -> 1), "still nothing is owed for the rest");
     }
 
     private static List<Long> applied(List<Integer> deltas, int held, int room) {

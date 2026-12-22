@@ -142,8 +142,22 @@ public final class RunState {
      * @return the amount
      */
     int outOfReach(@NotNull Block block, @NotNull ItemStack kind, @NotNull Block at, long event) {
-        return arrivals(block).filter(arrival -> !(arrival.from.equals(Place.of(at)) ? arrival.span.contains(event)
+        return arrivals(block).filter(arrival -> !(arrival.isFrom(at) ? arrival.span.contains(event)
                 : arrival.span.containsElsewhere(event))).mapToInt(arrival -> arrival.count(block, kind)).sum();
+    }
+
+    /**
+     * How much of {@link #outOfReach} was elsewhere for sure; for the rest the event ids do not say.
+     *
+     * @param block the container
+     * @param kind  the kind of item
+     * @param at    where the event happened
+     * @param event the event id
+     * @return the amount
+     */
+    int elsewhere(@NotNull Block block, @NotNull ItemStack kind, @NotNull Block at, long event) {
+        return arrivals(block).filter(arrival -> arrival.isFrom(at) ? !arrival.span.contains(event)
+                : arrival.span.excludesElsewhere(event)).mapToInt(arrival -> arrival.count(block, kind)).sum();
     }
 
     private @NotNull Stream<Arrival> arrivals(@NotNull Block block) {
@@ -167,6 +181,10 @@ public final class RunState {
      */
     private record Arrival(@NotNull List<Payload.Slot> slots, @NotNull List<ItemStack> items, @NotNull Place from,
             ContainerSwap.@NotNull Span span) {
+
+        private boolean isFrom(@NotNull Block block) {
+            return from.equals(Place.of(block));
+        }
 
         private int count(@NotNull Block block, @NotNull ItemStack kind) {
             return Stream.concat(slots.stream().map(slot -> BlockInventories.item(block, slot)), items.stream())

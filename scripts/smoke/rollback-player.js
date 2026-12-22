@@ -166,8 +166,9 @@ async function replacedBarrel(feet) {
   run(`setblock ${at(target)} minecraft:air`);
 }
 
-// The bot breaks half a double chest, puts diamonds into the other half, and someone else takes those.
-async function rejoinedChest(feet) {
+// The bot breaks half a double chest, puts diamonds into the other half, and someone else takes those. Within one
+// second the event ids do not tell which came first, so only after a pause may the command be run twice.
+async function rejoinedChest(feet, pause) {
   const left = feet.offset(2, 0, -2);
   const right = feet.offset(3, 0, -2);
   run(`setblock ${at(left)} minecraft:chest[facing=north,type=left]`);
@@ -180,6 +181,7 @@ async function rejoinedChest(feet) {
   await bot.dig(bot.blockAt(right));
   await untilAir(right, true);
   run('kill @e[type=minecraft:item]');
+  await sleep(pause);
   const window = await bot.openContainer(bot.blockAt(left));
   await window.deposit(bot.registry.itemsByName.diamond.id, null, 10);
   window.close();
@@ -187,9 +189,12 @@ async function rejoinedChest(feet) {
   const deposits = await ask(`hawkeye lookup u:${NAME} a:+container t:10m r:#world #count`, /Matching events: \d+|No /);
   check('the bot put diamonds into the half that was left', deposits.endsWith('Matching events: 1'), deposits);
   run(`data merge block ${at(left)} {Items:[]}`);
-  await ask(`hawkeye rollback u:${NAME} t:10m r:#world`, /Finished the rollback|Nothing to/);
+  for (let i = 0; i < (pause ? 2 : 1); i++) {
+    await ask(`hawkeye rollback u:${NAME} t:10m r:#world`, /Finished the rollback|Nothing to/);
+  }
   const reply = await ask(`data get block ${at(right)}`, /has the following block data|not a block entity/);
-  check('the half that comes back keeps its own diamonds', /count: 10/.test(reply), reply);
+  check(`the half that comes back keeps its own diamonds, ${pause ? 'also the second time' : 'whatever the ids say'}`,
+      /count: 10/.test(reply), reply);
   run(`fill ${at(left)} ${at(right)} minecraft:air`);
   run('kill @e[type=minecraft:item]');
 }
@@ -272,16 +277,17 @@ async function main() {
     const feet = bot.entity.position.floored();
     await heldBlocks(feet);
     await replacedBarrel(feet);
-    await rejoinedChest(feet);
+    await rejoinedChest(feet, 0);
+    await rejoinedChest(feet, 2100);
     await openMinecart(feet);
     // An earlier run may have set some of these: setting a block that is already there is no event.
     run(`fill ${at(feet.offset(4, 0, 4))} ${at(feet.offset(7, 3, 7))} minecraft:air`);
     await edit(feet, 'stone', /No allowed region/, 0, 'a player\'s edit that a region refuses is not recorded');
     setting('FastAsyncWorldEdit/config.yml', /^region-restrictions: \w+$/m, 'region-restrictions: false');
-    setting('FastAsyncWorldEdit/config.yml', /^    max-blockstates: \d+$/m, '    max-blockstates: 10');
+    setting('FastAsyncWorldEdit/config.yml', /^    max-blockstates: \d+$/m, '    max-blockstates: 1');
     await ask('fawe reload', /reloaded/i);
     await edit(feet, 'oak_sign', /Too many block entities/, 0, 'a chunk that a limit refuses is not recorded');
-    // The box may lie in several chunks, each refused on its own.
+    // The box may lie in several chunks, each refused on its own: even the smallest part has more than one sign.
     for (const corner of [feet.offset(4, 0, 4), feet.offset(7, 0, 4), feet.offset(4, 3, 7), feet.offset(7, 3, 7)]) {
       const reply = await ask(`execute if block ${at(corner)} minecraft:oak_sign`, /Test (passed|failed)/);
       check('the refused signs are not there', reply.includes('failed'), at(corner));

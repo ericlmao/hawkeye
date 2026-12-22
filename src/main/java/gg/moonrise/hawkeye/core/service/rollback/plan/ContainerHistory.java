@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.service.rollback.plan;
 
 import gg.moonrise.hawkeye.core.service.rollback.RollbackMode;
+import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import java.util.ArrayList;
@@ -18,13 +19,14 @@ import org.jetbrains.annotations.Nullable;
  * block that holds items. A change from one container to another without recorded contents (weathered copper)
  * keeps the container and what is in it.
  *
- * <p>An item event at a time no container is known to stand there belongs to the container that went last,
- * when that one's contents are unknown (imported history writes the contents of a broken container as
- * withdrawals next to the break), else to a new container whose placement the query does not cover.
+ * <p>An item event at a time no container is known to stand there belongs to a new container whose placement the query
+ * does not cover; only a withdrawal belongs to the container that went last when that one's contents are unknown
+ * (imported history writes the contents of a broken container as withdrawals next to the break).
  *
  * @param current  item events of the container that stands there now and will be replaced
  * @param leaving  what that container held when it was placed (rollback) or broken (restore): it goes with it
- * @param present  when that container stood there
+ * @param present  when what is in the container there now was put there: for a rollback after the last block change,
+ *                 whoever placed it
  * @param between  item events of containers that came and went in between, placed with contents by one of the block
  *                 events: nothing of them is left to change
  * @param strays   item events of the other containers in between, one list each: what was stolen from them, or through
@@ -110,6 +112,8 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
         private boolean placedHere;
         private List<Payload.Slot> placedWith = List.of();
         private List<Payload.Slot> brokenWith = List.of();
+        /** The type of block it was when it broke. */
+        private String brokenAs = "";
         /** The block events it came and went with, as far as they are known. */
         private long since = Long.MIN_VALUE;
         private long until = Long.MAX_VALUE;
@@ -153,6 +157,7 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
             if (step.held) {
                 gone = standing != null ? standing : start(List.of());
                 gone.brokenWith = step.block.broken();
+                gone.brokenAs = step.block.before().split("\\[", 2)[0];
                 gone.until = step.block.id();
                 standing = null;
                 forgetTwin(gone);
@@ -164,15 +169,15 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
         }
 
         /**
-         * A container that breaks with exactly what an earlier one held, without having been placed, is that one: a
-         * rollback had put it back, which leaves no event, and its contents exist once.
+         * A container that breaks with exactly what an earlier one of its type held, without having been placed, is
+         * that one: a rollback had put it back, which leaves no event, and its contents exist once.
          */
         private void forgetTwin(@NotNull Lifetime broken) {
             if (!broken.robbed()) {
                 return;
             }
-            all.stream().filter(earlier -> earlier != broken && earlier.brokenWith.equals(broken.brokenWith))
-                    .findFirst().ifPresent(earlier -> {
+            all.stream().filter(earlier -> earlier != broken && earlier.brokenAs.equals(broken.brokenAs)
+                    && earlier.brokenWith.equals(broken.brokenWith)).findFirst().ifPresent(earlier -> {
                         earlier.items.addAll(broken.items);
                         earlier.until = broken.until;
                         all.remove(broken);
@@ -182,7 +187,8 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
         private void item(@NotNull StoredEvent item) {
             Lifetime owner = standing;
             if (owner == null) {
-                owner = gone != null && gone.brokenWith.isEmpty() ? gone : start(List.of());
+                owner = gone != null && gone.brokenWith.isEmpty() && item.action() == Action.CONTAINER_WITHDRAW ? gone
+                        : start(List.of());
             }
             owner.items.add(item);
         }
@@ -210,7 +216,9 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
                     leaving.addAll(lifetime.brokenWith);
                 }
             });
-            return new ContainerHistory(current, leaving, from == null ? ContainerSwap.Span.ALWAYS : from.span(),
+            // A restore finds what an earlier rollback put together from all of them.
+            return new ContainerHistory(current, leaving,
+                    rollback ? new ContainerSwap.Span(last, Long.MAX_VALUE) : ContainerSwap.Span.ALWAYS,
                     others.stream().filter(lifetime -> !lifetime.placedWith.isEmpty())
                             .flatMap(lifetime -> lifetime.items.stream()).toList(),
                     others.stream().filter(lifetime -> lifetime.placedWith.isEmpty() && !lifetime.robbed())

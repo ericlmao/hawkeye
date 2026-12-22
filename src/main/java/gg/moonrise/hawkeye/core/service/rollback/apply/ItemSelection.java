@@ -81,7 +81,10 @@ record ItemSelection(@NotNull List<PlannedChange.ItemEvent> applied, @NotNull Li
                 .filter(event -> event.delta() > 0 || outOfReach.applyAsInt(event) > 0).toList();
         Set<Long> left = of(limited, Math.max(0, held - foreign), space).left().stream()
                 .filter(event -> event.delta() < 0).map(PlannedChange.ItemEvent::event).collect(Collectors.toSet());
-        ItemSelection rest = of(events.stream().filter(event -> !left.contains(event.event())).toList(), held, space);
+        // Without those the others may come out ahead, but together they still put nothing in.
+        long delta = events.stream().mapToLong(PlannedChange.ItemEvent::delta).sum();
+        ItemSelection rest = of(events.stream().filter(event -> !left.contains(event.event())).toList(), held,
+                delta < 0 ? 0 : space);
         rest.left().forEach(event -> left.add(event.event()));
         return without(events, left, rest.delta());
     }

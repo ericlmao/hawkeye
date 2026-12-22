@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
@@ -403,10 +404,11 @@ public final class WorldWriter {
         }
         Unapplied.Reason obstacle = adjust.delta() > 0 ? Unapplied.Reason.NO_ROOM : Unapplied.Reason.ITEMS_GONE;
         int arriving = adjust.changes().stream().mapToInt(event -> Math.max(0, event.delta())).sum();
-        ItemSelection selection = ItemSelection.of(adjust.changes(), store.get().count(kind.get()),
-                store.get().room(kind.get(), arriving),
+        ToIntFunction<PlannedChange.ItemEvent> outOfReach =
                 event -> run.outOfReach(block, kind.get(), block, event.event())
-                        + otherHalf.map(half -> run.outOfReach(half, kind.get(), block, event.event())).orElse(0));
+                        + otherHalf.map(half -> run.outOfReach(half, kind.get(), block, event.event())).orElse(0);
+        ItemSelection selection = ItemSelection.of(adjust.changes(), store.get().count(kind.get()),
+                store.get().room(kind.get(), arriving), outOfReach);
         if (selection.delta() != 0) {
             store.get().beforeChange(openContainers);
             int moved = store.get().move(kind.get(), selection.delta());
@@ -419,6 +421,13 @@ public final class WorldWriter {
         List<Long> settled = selection.applied().stream().map(PlannedChange.ItemEvent::event).toList();
         if (selection.left().isEmpty()) {
             return new Outcome(effect, settled, null);
+        }
+        if (owed(selection.left()) <= 0 && selection.left().stream().filter(event -> event.delta() < 0)
+                .anyMatch(event -> outOfReach.applyAsInt(event) > 0 && outOfReach.applyAsInt(event)
+                        == run.elsewhere(block, kind.get(), block, event.event())
+                        + otherHalf.map(half -> run.elsewhere(half, kind.get(), block, event.event())).orElse(0))) {
+            // Gone before the ones that are here came back. The next run would not know that, and take these for them.
+            return writtenOff(effect, adjust, selection.left(), run);
         }
         int missing = Math.abs(selection.left().stream().mapToInt(PlannedChange.ItemEvent::delta).sum());
         return new Outcome(effect, settled, new Unapplied(obstacle, block.getWorld().getName(), block.getX(),
@@ -439,18 +448,28 @@ public final class WorldWriter {
         Set<Long> settled = new HashSet<>(outcome.settled());
         List<PlannedChange.ItemEvent> left = adjust.changes().stream()
                 .filter(event -> !settled.contains(event.event())).toList();
-        List<Long> events = left.stream().map(PlannedChange.ItemEvent::event).toList();
-        int owed = left.stream().mapToInt(PlannedChange.ItemEvent::delta).sum();
+        int owed = owed(left);
         if (owed <= 0) {
-            run.limits().skip(events);
-            return Outcome.done(outcome.effect(), adjust);
+            return writtenOff(outcome.effect(), adjust, left, run);
         }
         Optional<ItemStack> kind = BlockInventories.item(adjust);
         if (kind.isEmpty()) {
             return outcome;
         }
-        run.carry(block, new RunState.Carried(kind.get(), owed, events));
+        run.carry(block, new RunState.Carried(kind.get(), owed,
+                left.stream().map(PlannedChange.ItemEvent::event).toList()));
         return new Outcome(outcome.effect(), outcome.settled(), null);
+    }
+
+    private static int owed(@NotNull List<PlannedChange.ItemEvent> events) {
+        return events.stream().mapToInt(PlannedChange.ItemEvent::delta).sum();
+    }
+
+    /** Ends events whose items are gone for good: they are settled, and an undo does not create the items. */
+    private static @NotNull Outcome writtenOff(@NotNull Effect effect, @NotNull PlannedChange.AdjustItems adjust,
+            @NotNull List<PlannedChange.ItemEvent> left, @NotNull RunState run) {
+        run.limits().skip(left.stream().map(PlannedChange.ItemEvent::event).toList());
+        return Outcome.done(effect, adjust);
     }
 
     /** Only a rollback changes entities, so an undo has nothing to do for them. */

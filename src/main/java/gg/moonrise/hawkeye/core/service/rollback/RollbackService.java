@@ -17,6 +17,7 @@ import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -25,9 +26,9 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -74,6 +75,10 @@ public final class RollbackService implements Disableable {
     private final RollbackTurns turns = new RollbackTurns();
     private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final Map<String, LastOperation> lastOperations = new ConcurrentHashMap<>();
+    /** Numbers operations and network jobs in the order they were asked for. */
+    private final AtomicLong requests = new AtomicLong();
+    /** Per issuer the network jobs being sent, and the last one sent. */
+    private final Map<String, NavigableSet<Long>> networkJobs = new ConcurrentHashMap<>();
     private volatile boolean stopped;
 
     /**
@@ -190,7 +195,7 @@ public final class RollbackService implements Disableable {
             return done(new RollbackOutcome.NotReady());
         }
         LastOperation last = lastOperations.get(issuer.key());
-        if (last == null || last.jobsSince().get() > 0) {
+        if (last == null || networkJobs(issuer.key()).higher(last.request()) != null) {
             return done(new RollbackOutcome.NothingToUndo());
         }
         RollbackRequest request = new RollbackRequest(last.mode().opposite(), last.query(), issuer, false, listener);
@@ -214,20 +219,20 @@ public final class RollbackService implements Disableable {
      * @return hears whether the job was sent
      */
     public @NotNull Consumer<Boolean> sendingJob(@NotNull String issuer) {
-        LastOperation last = lastOperations.get(issuer);
-        if (last == null) {
-            return sent -> {
-                // Nothing to undo before, nothing after.
-            };
-        }
-        last.jobsSince().incrementAndGet();
+        long job = requests.incrementAndGet();
+        networkJobs(issuer).add(job);
         return sent -> {
             if (sent) {
-                lastOperations.remove(issuer, last);
+                // The hidden operation stays: an undo of it may be waiting its turn, and has to hear of others' work.
+                networkJobs(issuer).headSet(job).clear();
             } else {
-                last.jobsSince().decrementAndGet();
+                networkJobs(issuer).remove(job);
             }
         };
+    }
+
+    private @NotNull NavigableSet<Long> networkJobs(@NotNull String issuer) {
+        return networkJobs.computeIfAbsent(issuer, key -> new ConcurrentSkipListSet<>());
     }
 
     /**
@@ -268,6 +273,7 @@ public final class RollbackService implements Disableable {
      */
     private @NotNull CompletableFuture<RollbackOutcome> inTurn(@NotNull Shard home, @NotNull RollbackRequest request,
             @Nullable Only only) {
+        long number = requests.incrementAndGet();
         return turns.take(() -> {
             if (stopped) {
                 throw ChunkApplier.cutShort();
@@ -280,7 +286,7 @@ public final class RollbackService implements Disableable {
                 }
                 return switch (planning) {
                     case RollbackReader.Planning.Refused refused -> done(refused.outcome());
-                    case RollbackReader.Planning.Planned planned -> apply(home, request, planned.plan(), start);
+                    case RollbackReader.Planning.Planned planned -> apply(home, request, planned.plan(), number, start);
                 };
             });
         }, () -> notify(() -> request.listener().waiting(request.mode())));
@@ -306,7 +312,7 @@ public final class RollbackService implements Disableable {
     }
 
     private @NotNull CompletableFuture<RollbackOutcome> apply(@NotNull Shard home, @NotNull RollbackRequest request,
-            @NotNull RollbackPlan plan, long startNanos) {
+            @NotNull RollbackPlan plan, long number, long startNanos) {
         RollbackSettings settings = configProvider.get().rollback();
         RollbackFlags.Operation operation = flags.open(home, plan.mode().flagsRolledBack());
         UndoLimits limits = new UndoLimits();
@@ -317,11 +323,12 @@ public final class RollbackService implements Disableable {
                 .thenCompose(changed -> operation.finish().thenApply(events -> {
                     if (events.size() > 0) {
                         // Only the last to touch an event can undo it.
+                        Only undoable = new Only(events.filter(event -> !limits.skips(event)), limits);
+                        lastOperations.remove(request.issuer().key());
                         lastOperations.values().stream().map(LastOperation::undoable).forEach(earlier ->
                                 earlier.limits().supersede(events.filter(earlier.events()::contains), plan));
-                        Only undoable = new Only(events.filter(event -> !limits.skips(event)), limits);
                         lastOperations.put(request.issuer().key(),
-                                new LastOperation(request.mode(), request.query(), undoable, new AtomicInteger()));
+                                new LastOperation(request.mode(), request.query(), undoable, number));
                     }
                     if (changed.result() == null) {
                         throw new CompletionException(changed.error());
@@ -402,13 +409,13 @@ public final class RollbackService implements Disableable {
     /**
      * An issuer's last applied operation, for undo.
      *
-     * @param mode      the mode
-     * @param query     the query its events were found with
-     * @param undoable  the events it flagged, without those an undo leaves alone
-     * @param jobsSince network jobs the issuer began to send since, as long as they were not refused
+     * @param mode     the mode
+     * @param query    the query its events were found with
+     * @param undoable the events it flagged, without those an undo leaves alone
+     * @param request  its number among everything asked for: a later network job hides it
      */
     private record LastOperation(@NotNull RollbackMode mode, @NotNull LookupQuery query, @NotNull Only undoable,
-            @NotNull AtomicInteger jobsSince) {
+            long request) {
     }
 
     /**

@@ -191,10 +191,12 @@ public final class ContainerListener implements Listener, OpenContainers {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onClose(@NotNull InventoryCloseEvent event) {
         if (event.getPlayer() instanceof Player player) {
-            Session session = end(player.getUniqueId());
+            Session session = sessions.get(player.getUniqueId());
             if (session != null) {
+                // While it still counts as a viewer: what the others did must not be left to this comparison.
                 settle(sharing(session));
                 compare(player, session);
+                end(player.getUniqueId());
             }
         }
     }
@@ -314,11 +316,12 @@ public final class ContainerListener implements Listener, OpenContainers {
         }
         List<InventoryDiff.Delta> deltas = InventoryDiff.diff(session.snapshot, current);
         session.snapshot = current;
+        // Each from its own view: one of them may see a single chest where the other sees the double one, and has lost
+        // what this one moved from half to half. Clicks that cancel out may lie before and after another one opened it.
+        sharing(session).forEach(other -> other.snapshot = InventoryDiff.copy(other.inventory.getContents()));
         if (deltas.isEmpty()) {
             return;
         }
-        // Each from its own view: one of them may see a single chest where the other sees the double one.
-        sharing(session).forEach(other -> other.snapshot = InventoryDiff.copy(other.inventory.getContents()));
         if (session.location.getWorld() == null
                 || !recorder.enabled(LogCategory.CONTAINERS, session.location.getWorld())) {
             return;

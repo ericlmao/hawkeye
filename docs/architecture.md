@@ -768,8 +768,8 @@ step, in `core.service.rollback`:
   `UndoLimits`: items that were already gone from a container the operation replaced are not created again, what went
   with a container it removed comes back with that container, and an entity's event is only ever reversed by a
   rollback. An event that someone else's operation has changed since leaves the undo (`UndoLimits.supersede`), and a
-  block that operation set is left alone altogether. While an issuer's network job is being sent, their last operation
-  here cannot be undone (`RollbackService.sendingJob`); it can again when no server takes the job.
+  block that operation set is left alone altogether. An operation asked for before an issuer's latest network job
+  cannot be undone, whichever ends first (`RollbackService.sendingJob`); it can again when no server takes the job.
 - **Every planned change carries its events** (`PlannedChange.events`), and the change answers for each of them:
   settled, or left alone with a reason (`Unapplied`). Only settled events are flagged.
 - **Flags follow the world by about a second** (`RollbackFlags`): region threads hand over settled ids, the query
@@ -788,11 +788,12 @@ step, in `core.service.rollback`:
   deposits next to it do not account for it. A container of someone else's that the player both took items from and
   broke comes back with the contents of the break and those items together; what moved in it is reversed in its own
   contents (`LooseItems.reversed`) before they join the others. One that broke with exactly the contents of an earlier
-  one, without a placement in between, is that earlier one, put back by a rollback.
+  one of its type, without a placement in between, is that earlier one, put back by a rollback.
 - **Contents have a time** (`ContainerSwap.Span`). Everything a run puts into a container is remembered with the time
   it was in one before (`RunState`), and an item event takes only from what was there at its own time. An old deposit
-  that is missing so stays unapplied instead of being taken from the contents of a later container. The ids of one
-  second follow time at one position only, so between the halves of a double chest that second counts as unknown.
+  that is missing is not taken from the contents of a later container; it is settled, since the next run could not tell
+  the two apart. The ids of one second follow time at one position only, so between the halves of a double chest that
+  second counts as unknown: such an event stays as it is and is reported.
 - **Double chests** (`ChestHalves`). Blocks are set without physics, so the half next to a removed or returned one is
   split or joined here, as the server would, also across a chunk border: the neighbouring chunk is loaded when this
   region owns it. Items missing from one half are looked for in the other, but never among what the same operation put

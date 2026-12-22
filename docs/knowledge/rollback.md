@@ -22,7 +22,9 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   returns a withdrawal whose deposit is gone. `ContainerSwap.Span` compares event ids, which follow time at one
   position; between two positions the writer orders a second's events by place, not by time (`containsElsewhere`).
 - A rollback leaves no event. After break, rollback, undo and another break there are two unflagged breaks of one
-  barrel, and only their equal contents tell that it is one.
+  barrel, and only their equal type and contents tell that it is one.
+- Whatever a run leaves open must be safe to run again. The next run sees neither what this one put where nor what is
+  already flagged, so an event whose items are known to be gone is settled instead.
 - Bukkit's double chest inventory has the location of its left side only. Anything that looks up a chest by location
   has to ask for `getRightSide()` as well.
 - Setting a block of the same type keeps its block entity on Paper, with the name, lock and text it had. `WorldWriter`
@@ -91,7 +93,10 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   halves, or between a returned half and an item change at the other one, can take the returned items for the missing
   ones when the command is run again.
 - A container that was rolled back, changed and broken again counts as another one, so its unchanged part comes back
-  twice when both breaks are rolled back after an undo.
+  twice when both breaks are rolled back after an undo. Someone else's container of the same type that broke with
+  exactly the same items in the same slots counts as the first one, so its items do not come back.
+- Between the halves of a double chest the events of one second have no known order. A deposit that is missing and
+  happened in the same second as the break of the other half stays open, and a second run takes it from there.
 - What a player moves in an open container in the tick a FastAsyncWorldEdit edit replaces its contents can be recorded
   for both.
 - An entity that was placed and later destroyed comes back when both are rolled back.
