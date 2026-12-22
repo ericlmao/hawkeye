@@ -25,11 +25,12 @@ const starts = await Promise.all(
   <div class="search print:hidden">
     <Search />
     <nav class="hk-starts" aria-label="Often opened" hidden>
-      <div class="failed" role="status">
-        <p>
+      <div class="states" role="status">
+        <p data-for="failed">
           The search did not load. Your connection may be slow or interrupted. You can wait, <button type="button">reload the page</button> or
           pick one of these:
         </p>
+        <p data-for="nothing">No page has this word. Check the spelling, or pick one of these:</p>
       </div>
       <p class="title">Often opened</p>
       <ul role="list">{starts.map(({ href, title }) => <li><a href={href}>{title}</a></li>)}<li><a href={url('/#pages')}>Every page</a></li></ul>
@@ -44,28 +45,14 @@ const starts = await Promise.all(
 </div>
 
 <script>
+  import { completeSearch } from '../scripts/search';
+
   const starts = document.querySelector<HTMLElement>('.hk-starts');
   const frame = document.querySelector<HTMLElement>('site-search .search-container');
   if (starts && frame) {
     frame.append(starts);
     starts.hidden = false;
-    starts.querySelector('button')!.addEventListener('click', () => location.reload());
-
-    // Pagefind says "Searching for ..." for good when its index does not arrive, and shows nothing when it did not start.
-    const waiting = () => {
-      const input = frame.querySelector('input');
-      const message = frame.querySelector('.pagefind-ui__message')?.textContent ?? '';
-      return !input || (input.value.trim() !== '' && !frame.querySelector('.pagefind-ui__result') && !/^\s*(\d|No )/.test(message));
-    };
-    let timer: number | undefined;
-    const check = () => {
-      if (!waiting()) return frame.removeAttribute('data-failed');
-      clearTimeout(timer);
-      timer = window.setTimeout(() => frame.toggleAttribute('data-failed', waiting()), 4000);
-    };
-    frame.addEventListener('input', check);
-    new MutationObserver(check).observe(frame, { childList: true, subtree: true, characterData: true });
-    new MutationObserver(check).observe(frame.closest('dialog')!, { attributeFilter: ['open'] });
+    completeSearch(frame, starts);
   }
 
   const button = document.querySelector<HTMLElement>('[data-open-modal]');
@@ -93,7 +80,11 @@ const starts = await Promise.all(
   if (contents) {
     new MutationObserver(() => showCurrent(contents.parentElement, contents)).observe(contents, { subtree: true, attributeFilter: ['aria-current'] });
   }
-  document.querySelector('#starlight__mobile-toc')?.addEventListener('toggle', () => showCurrent(document.querySelector('mobile-starlight-toc .dropdown')));
+  const dropdown = document.querySelector<HTMLDetailsElement>('#starlight__mobile-toc');
+  dropdown?.addEventListener('toggle', () => showCurrent(dropdown.querySelector('.dropdown')));
+  dropdown?.addEventListener('focusout', event => {
+    if (event.relatedTarget && !dropdown.contains(event.relatedTarget as Node)) dropdown.open = false;
+  });
 </script>
 
 <style>
@@ -104,15 +95,16 @@ const starts = await Promise.all(
     color: var(--sl-color-gray-3);
     font-size: var(--sl-text-sm);
   }
-  .failed p {
+  .states p {
     display: none;
   }
-  :global([data-failed]) .failed p {
+  :global([data-search='failed']) .states [data-for='failed'],
+  :global([data-search='nothing']) .states [data-for='nothing'] {
     display: block;
     margin-bottom: 1.25rem;
     color: var(--sl-color-gray-2);
   }
-  .failed button {
+  .states button {
     padding: 0;
     border: 0;
     background: none;

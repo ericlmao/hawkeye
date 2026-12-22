@@ -51,7 +51,7 @@ Left-click it with the [inspector](/guide/inspector/) on. To see who placed all 
 
 ### Does this player find too many diamonds?
 
-`#count` gives the number of blocks and no list. Compare it with other players over the same time.
+Someone with x-ray finds far more than the others. `#count` gives the number of blocks and no list. Compare it with other players over the same time.
 
 ```mc
 /he lookup u:Steve i:diamond_ore,deepslate_diamond_ore a:-block t:1d #count
@@ -77,7 +77,8 @@ The lines show the text that was written.
 
 ### Who emptied this chest?
 
-Right-click the chest with the inspector on. If items were stolen from several chests, search for everything that was
+Right-click the chest with the inspector on. In release 26.4, click both halves of
+a double chest. If items were stolen from several chests, search for everything that was
 taken out around you:
 
 ```mc
@@ -134,7 +135,7 @@ line. You get a copy to hand over. Check first that nobody picked the originals 
 A rollback changes the world. Run each of these as a `/he lookup` first, or add `#preview` to see the result before it
 happens. [Rollbacks and restores](/guide/rollbacks/) explains what a rollback leaves alone.
 
-In release 26.4 and older, a rollback without `r:` stops 10 blocks around you, also when you give `u:`.
+Without `r:` and `u:`, a rollback stops 10 blocks around you. In release 26.4 it does that also when you give `u:`.
 
 ### Undo everything a griefer did
 
@@ -241,11 +242,13 @@ This finds what players wrote while they stood within 20 blocks of you.
 
 ### Who used a command?
 
+`text:` <NewerThan release="26.4" /> also takes a regular expression, which stands between two slashes.
+
 ```mc
 /he lookup a:command text:/^\/(op|give)\b/ t:30d
 ```
 
-The part between the slashes is a regular expression. This one finds `/op` and `/give`, and not `/gamemode`. Add
+This one finds `/op` and `/give`, and not `/gamemode`. Add
 `u:#console` to see only commands from the console. A command that somebody ran by clicking a sign is stored with
 `[sign]` in front. Leave out the `^` to find those too.
 
@@ -269,6 +272,8 @@ Each line is a join or a leave, with the position. `a:+session` shows only joins
 `r:#world_nether`.
 
 ### Search several worlds
+
+`w:` <NewerThan release="26.4" /> takes several names. In release 26.4, search each world with `r:#world`.
 
 ```mc
 /he lookup u:Steve t:1d w:world,world_the_end

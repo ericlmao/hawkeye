@@ -20,9 +20,10 @@ what the code does not show.
 - The front page only shows commands that do the same in the latest release and on `main`, or labels them.
 - `--hk-gutter` is the outer edge of both layouts. Starlight's menu, header and article widths are set from it, so the
   header stands still between the front page and the others.
-- Pagefind keeps saying "Searching" when its index does not arrive. `Header.astro` notices after four seconds and offers a
-  reload and a list of pages. It reads Pagefind's own markup, so try it again after an update of Starlight: block
-  `pagefind/index/` in the browser and search.
+- Pagefind keeps saying "Searching" when its index does not arrive, and for an unknown word it finds pages with a part of
+  it ("rolback" gave "r:"). `src/scripts/search.ts` notices both and shows a sentence and a list of pages. It reads
+  Pagefind's own markup, so try it again after an update of Starlight: block `pagefind/index/` in the browser and search,
+  then search for "rolback".
 - Search ranking: `termFrequency: 1` in `astro.config.mjs` put the wanted page first for 23 of 24 test queries, Starlight's
   own 0.1 for 21. Test with real queries after a change, for example "griefed house", "lost item" and "purge".
 - `h1#_top` belongs to Starlight's "On this page" script. The `data-pagefind-meta` in `PageTitle.astro` tells the search that

@@ -112,7 +112,7 @@ public final class HawkeyeHook {
 
 Look for the plugin first, in your `onEnable`:
 
-```java
+```java title="Java"
 if (getServer().getPluginManager().isPluginEnabled("Hawkeye")) {
     hook = HawkeyeHook.find();
 }
@@ -138,7 +138,7 @@ has it. `block.setType(...)` fires none, so you have to record that change yours
 
 ### Who did it
 
-```java
+```java title="Java"
 Actor player = Actor.player(uuid, name);
 Actor machine = Actor.source("mymachines");
 ```
@@ -446,7 +446,7 @@ The server that reads an item must run the same Minecraft version as the server 
 `HawkeyeApi.VERSION` is 1. It goes up with every change that breaks existing plugins. The compiler copies the number into
 your plugin, so your code always sees the version you compiled with. Read the one of the installed Hawkeye like this:
 
-```java
+```java title="Java"
 int installed = HawkeyeApi.class.getField("VERSION").getInt(null);
 ```
 
@@ -460,7 +460,7 @@ release. To keep your plugin working with the next version:
 
 There is no API method for this, but you can run the command in the console:
 
-```java
+```java title="Java"
 Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "hawkeye rollback u:Alex t:1h r:#global");
 ```
 

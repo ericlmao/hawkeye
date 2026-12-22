@@ -50,7 +50,8 @@ other language keeps its lines and scrolls inside its frame.
 ```
 ````
 
-Use `yaml` blocks with `title="plugins/Hawkeye/config.yml"` for configuration.
+Use `yaml` blocks with `title="plugins/Hawkeye/config.yml"` for configuration. Give every other block with long lines a title
+too: the copy button then stands in the title bar and covers no code.
 
 ### Pictures and clips
 

@@ -108,7 +108,7 @@ apply only once every key is right.
 On servers older than Paper 1.21.7, change the table in the database. It is called `hawkeye_setting` with the default
 `table-prefix`, and holds one row per key:
 
-```sql
+```sql title="SQL"
 UPDATE hawkeye_setting SET value = '12' WHERE name = 'lookup.page-size';
 ```
 

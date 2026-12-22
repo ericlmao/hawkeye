@@ -32,7 +32,7 @@ start with an empty history. The old file or database stays where it is.
    <Tabs syncKey="database">
    <TabItem label="MySQL">
 
-   ```sql
+   ```sql title="MySQL"
    CREATE DATABASE hawkeye;
    CREATE USER 'hawkeye'@'%' IDENTIFIED BY 'your-password';
    GRANT ALL PRIVILEGES ON hawkeye.* TO 'hawkeye'@'%';
@@ -41,7 +41,7 @@ start with an empty history. The old file or database stays where it is.
    </TabItem>
    <TabItem label="MariaDB">
 
-   ```sql
+   ```sql title="MariaDB"
    CREATE DATABASE hawkeye;
    CREATE USER 'hawkeye'@'%' IDENTIFIED BY 'your-password';
    GRANT ALL PRIVILEGES ON hawkeye.* TO 'hawkeye'@'%';
@@ -50,7 +50,7 @@ start with an empty history. The old file or database stays where it is.
    </TabItem>
    <TabItem label="PostgreSQL">
 
-   ```sql
+   ```sql title="PostgreSQL"
    CREATE USER hawkeye WITH PASSWORD 'your-password';
    CREATE DATABASE hawkeye OWNER hawkeye;
    ```

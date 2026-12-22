@@ -15,7 +15,7 @@ interface Props {
   sizes?: string;
 }
 const {
-  before, after, alt, caption, beforeLabel = 'Before the rollback', afterLabel = 'After', bare = false, eager = false,
+  before, after, alt, caption, beforeLabel = 'Before', afterLabel = 'After', bare = false, eager = false,
   sizes = '(min-width: 50rem) 47rem, 100vw',
 } = Astro.props;
 const picture = { widths: [640, 960, 1280, 1600], sizes, quality: 86, loading: eager ? 'eager' : 'lazy' } as const;

@@ -34,6 +34,10 @@ const section = sections.find(({ pages }) => pages.includes(entry.id))?.label;
 </script>
 
 <style>
+  /* A link to the page itself (from a search result) shows the page from its first line. */
+  h1 {
+    scroll-margin-top: 12rem;
+  }
   .head {
     padding-top: 1.25rem;
   }

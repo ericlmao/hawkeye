@@ -9,7 +9,7 @@ const { release } = Astro.props;
 ---
 
 {release === latestRelease && (
-  <a class="newer" href={url('/start/install/#features-that-are-not-released-yet')}>not released yet</a>
+  <a class="newer" data-pagefind-ignore href={url('/start/install/#features-that-are-not-released-yet')}>not released yet</a>
 )}
 
 <style>

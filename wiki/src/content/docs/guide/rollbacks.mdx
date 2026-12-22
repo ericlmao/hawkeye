@@ -73,8 +73,8 @@ ways to name a place.
 
 ### Confirm a rollback of everything
 
-A rollback or restore without `u:` and without a place waits for your answer if it would cover every world. Run
-`/he confirm` within 60 seconds (`rollback.confirm-seconds`) to start it. Your next rollback or restore drops the question.
+A rollback or restore without `u:` and without a place waits for your answer if it would cover every world
+<NewerThan release="26.4" />. Run `/he confirm` within 60 seconds (`rollback.confirm-seconds`) to start it. Your next rollback or restore drops the question.
 
 A player gets this question too when `rollback.default-radius` is 0. Hawkeye does not ask when you give `u:`, a world,
 `r:all` or `#preview`.
@@ -94,7 +94,7 @@ world you are in. Items, creatures and sign text are not drawn, but `[apply]` ch
 - A preview expires after 5 minutes (`rollback.preview-minutes`). It also ends when you leave the server or start another
   preview.
 - `/he apply` changes only the events you previewed. If someone else rolled some of them back in the meantime, it skips those
-  and tells you how many.
+  and tells you how many <NewerThan release="26.4" />. Release 26.4 applies the whole preview.
 
 `#preview` works for `/he restore` too. The console cannot preview, and neither can a rollback on other servers.
 
@@ -105,7 +105,7 @@ world you are in. Items, creatures and sign text are not drawn, but `[apply]` ch
 <Shot name="rollback-result" alt="Chat under the restored cottage: Finished the rollback, 933 blocks, 6 item stacks, 1 entity in 0.6 seconds" />
 
 A large rollback works chunk by chunk, nearest to you first, and reports its progress in chat. Only one rollback or
-restore runs on a server at a time <NewerThan release="26.4" />. If another one is running, yours waits and says so.
+restore runs on a server at a time <NewerThan release="26.4" />. If a rollback of someone else is running, yours waits and says so.
 
 Lookups show a rolled-back line struck through.
 
@@ -139,7 +139,8 @@ It takes the same parameters, follows the same rules for the place and reads onl
 form is `/he rs`. Two things differ:
 
 - It does not touch creatures and vehicles. Animals that a rollback brought back stay.
-- It puts recorded items back into containers even if someone has taken those items since. `/he undo` does not do that.
+- It puts recorded items back into containers even if someone has taken those items since. `/he undo` leaves
+  them out <NewerThan release="26.4" />. In release 26.4 it puts them back too.
 
 ## Undo your last rollback
 
@@ -206,10 +207,10 @@ With the permission `hawkeye.network`, `s:` sends a rollback or restore to other
 Each server applies its own part and reports back to you. A server that is offline does it when it starts again. Three
 things are different:
 
-- `r:10` and other areas around a point do not work with `s:`. Use a world or `r:all`.
+- `r:10` and other areas around a point do not work with `s:`. Use a world or `r:#global`.
 - There is no preview.
 - `/he undo` does not reach other servers. Send a restore with the same parameters instead. After a rollback with `s:`,
-  `/he undo` has nothing to reverse, not even an earlier rollback on your own server.
+  `/he undo` has nothing to reverse <NewerThan release="26.4" />. In release 26.4 it then reverses your earlier rollback on this server.
 
 [Several servers](/admin/network/) explains the setup, including one world split over several servers.
 
@@ -233,7 +234,8 @@ things are different:
 - Dye, wax and glow come back with a broken sign, but you cannot roll back the dye alone.
 - If the server crashes or is killed during a rollback or shortly after it, some places can be marked as rolled
   back although the world lost the change, or the other way round. Check containers by hand before you run the command
-  again, because items could come back twice. After a normal stop you can run the same command again for the rest.
+  again, because items could come back twice. After a normal stop
+  you can run the same command again for the rest <NewerThan release="26.4" />. In release 26.4, check the containers first then too.
 - Do not empty a container between a rollback, its undo and another rollback. The recorded items would
   come back a second time.
 

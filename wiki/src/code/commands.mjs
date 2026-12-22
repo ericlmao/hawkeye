@@ -2,12 +2,12 @@
 // types it off a phone would put a space there. Lines break at spaces, and after a comma when a part is longer than a line.
 import { h, select, toText } from '@astrojs/starlight/expressive-code/hast';
 
-/** Expressive Code plugin for `mc` blocks. The copy button copies the source, so it is not affected. */
+/** Expressive Code plugin for the blocks that wrap. The copy button copies the source, so it is not affected. */
 export const wholeParameters = {
   name: 'whole-parameters',
   hooks: {
     postprocessRenderedLine({ codeBlock, renderData }) {
-      const code = codeBlock.language === 'mc' && select('.code', renderData.lineAst);
+      const code = ['mc', 'text', 'txt'].includes(codeBlock.language) && select('.code', renderData.lineAst);
       if (!code) return;
       const line = [];
       let word;
@@ -38,7 +38,7 @@ export const wholeWords = {
     visit(code, context) {
       const [text] = code.children;
       if (code.children.length !== 1 || text.type !== 'text' || context.parent(code)?.tagName === 'pre') return;
-      if (!/[-/:]/.test(text.value) && text.value.length <= LONG) return;
+      if (/^[\w.]*$/.test(text.value) && text.value.length <= LONG) return;
       context.replaceNode(
         text,
         text.value.split(/(\s+)/).filter(Boolean).map(part =>

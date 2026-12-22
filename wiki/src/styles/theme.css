@@ -196,6 +196,12 @@ body {
   border-radius: 2px;
 }
 
+starlight-tabs [role='tab']:focus-visible,
+mobile-starlight-toc :is(summary, a):focus-visible,
+#starlight__search .pagefind-ui__button:focus-visible {
+  outline-offset: -3px;
+}
+
 /* One recorded change. Gold is one that was rolled back. */
 .hk-cell {
   flex: none;
@@ -246,7 +252,7 @@ html button.sl-menu-button.sl-menu-button {
   color: var(--sl-color-gray-3);
   font-size: 0.9375rem;
 }
-@media (min-width: 50rem) {
+@media (min-width: 50rem) and (pointer: fine) {
   .sidebar-content .top-level > li + li {
     margin-top: 1.5rem;
   }
@@ -287,6 +293,7 @@ html button.sl-menu-button.sl-menu-button {
 
 .right-sidebar {
   border: 0 !important;
+  overscroll-behavior: contain;
 }
 .right-sidebar-panel {
   padding: 3.25rem 1.25rem 1rem !important;
@@ -318,6 +325,10 @@ html button.sl-menu-button.sl-menu-button {
   font-stretch: 108%;
   letter-spacing: -0.012em;
   text-wrap: balance;
+}
+.sl-markdown-content :is(h2, h3) code:not(:where(.not-content *)) {
+  padding-block: 0;
+  font-size: 0.875em;
 }
 .sl-markdown-content .sl-heading-wrapper.level-h2:not(:where(.not-content *)) {
   margin-top: 3.25rem;
@@ -361,9 +372,21 @@ html button.sl-menu-button.sl-menu-button {
   text-indent: 0;
   overflow-wrap: anywhere;
 }
-/* In a sentence, the box around the code has a padding of its own. */
+/* In a sentence the parts stay inline: a comma after an inline block could start the next line. */
 :not(pre) > code > .whole {
-  max-width: calc(100% - 0.75rem);
+  display: inline;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+:not(pre) > code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+@media (max-width: 49.99rem) {
+  :not(pre) > code > .long {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 
 /* ---------- Tables (src/code/tables.mjs) ---------- */
@@ -426,12 +449,18 @@ html button.sl-menu-button.sl-menu-button {
   overflow-wrap: normal;
 }
 /* A column gets as narrow as its longest word, so a word may only break where it is no name and very long. */
-.hk-table .whole {
-  display: inline;
+.hk-table td code > .long {
+  overflow-wrap: normal;
   white-space: nowrap;
 }
-.hk-table td:not(:first-child) .long {
+.hk-table td:not(:first-child) code > .long {
+  overflow-wrap: anywhere;
   white-space: normal;
+}
+/* A second padding at every line end would widen the column. */
+.hk-table code {
+  -webkit-box-decoration-break: slice;
+  box-decoration-break: slice;
 }
 .sl-markdown-content .hk-table td:first-child code {
   background: none;
@@ -491,8 +520,8 @@ html button.sl-menu-button.sl-menu-button {
     padding: 0 !important;
   }
   /* Now a cell has the whole line, so only a word longer than that has to break. */
-  .hk-table .stack .whole {
-    display: inline-block;
+  .hk-table .stack td code > .long {
+    overflow-wrap: anywhere;
     white-space: normal;
   }
   .hk-table .stack td:empty {
@@ -535,10 +564,10 @@ mobile-starlight-toc .isMobile a {
 }
 /* The copy button stands in the title bar. Without one it covers the end of the first line, so it is opaque and the line
    can be scrolled out from under it. */
-.expressive-code .frame.has-title:not(.is-terminal) {
+.expressive-code .frame:is(.has-title, .is-terminal) {
   --button-spacing: 0rem;
 }
-.expressive-code .frame:not(.has-title) pre:not(.wrap) .code {
+.expressive-code .frame:not(.has-title, .is-terminal) pre:not(.wrap) .code {
   padding-inline-end: 3.5rem;
 }
 .expressive-code .copy button {
@@ -546,17 +575,17 @@ mobile-starlight-toc .isMobile a {
   height: 2.25rem;
   opacity: 1;
 }
-.expressive-code .frame.has-title .copy button {
+.expressive-code .frame:is(.has-title, .is-terminal) .copy button {
   background: none;
 }
 .expressive-code .copy button:not(:hover, :focus-visible, :active)::after {
   opacity: 0.6;
 }
-@media (max-width: 49.99rem) {
-  .expressive-code .frame.has-title:not(.is-terminal) {
+@media (max-width: 49.99rem), (pointer: coarse) {
+  .expressive-code .frame:is(.has-title, .is-terminal) {
     --button-spacing: -0.25rem;
   }
-  .expressive-code .frame:not(.has-title) {
+  .expressive-code .frame:not(.has-title, .is-terminal) {
     --button-spacing: 0.25rem;
   }
   .expressive-code .copy button {
@@ -574,6 +603,7 @@ mobile-starlight-toc .isMobile a {
   bottom: calc(100% + 0.625rem);
   margin: 0;
   font-weight: 500;
+  white-space: nowrap;
 }
 .expressive-code .copy .feedback::after {
   content: none;
@@ -683,9 +713,30 @@ mobile-starlight-toc .isMobile a {
 #starlight__search .pagefind-ui__search-input:focus-visible {
   outline-offset: -1px;
 }
-site-search .search-container:not([data-failed]):has(input:not(:placeholder-shown)) .hk-starts,
-site-search .search-container[data-failed] .pagefind-ui__drawer {
+site-search .search-container:not([data-search='empty'], [data-search='failed'], [data-search='nothing']):has(input:not(:placeholder-shown)) .hk-starts,
+site-search .search-container:is([data-search='empty'], [data-search='failed'], [data-search='nothing']) .pagefind-ui__drawer,
+#starlight__search .pagefind-ui__result-excerpt[hidden] {
   display: none;
+}
+/* While the field is empty its button is only transparent, and Tab would stop at it. */
+#starlight__search .pagefind-ui__search-clear.pagefind-ui__suppressed {
+  visibility: hidden;
+}
+#starlight__search .pagefind-ui__message {
+  overflow-wrap: anywhere;
+}
+/* On a phone the window has no outside to tap, so the field and Cancel stay while the results move. */
+@media (max-width: 49.99rem) {
+  #starlight__search .pagefind-ui__drawer {
+    max-height: calc(100dvh - 5.5rem);
+    margin-inline: -0.25rem;
+    padding: 0 0.25rem 1rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  site-search .search-container:not(:has(.pagefind-ui__search-input)) .hk-starts {
+    margin-top: 4.5rem;
+  }
 }
 
 /* ---------- Pictures ---------- */
@@ -768,8 +819,12 @@ hk-clip button,
 .hk-zoom .hint {
   display: none;
 }
+html:has(.hk-zoom[open]) {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
 /* On a phone the picture opens at more than twice the width of the screen, and a finger moves it. */
-@media (max-width: 49.99rem) {
+@media (max-width: 49.99rem), (max-height: 30rem) {
   .hk-zoom .hint {
     position: absolute;
     top: 0.75rem;
@@ -790,6 +845,8 @@ hk-clip button,
     display: grid;
     align-content: safe center;
     height: 100%;
+    /* Below "Swipe to see the rest" and Close. */
+    padding-top: 4.25rem;
     overflow: auto;
     overscroll-behavior: contain;
   }
@@ -800,12 +857,20 @@ hk-clip button,
     cursor: auto;
   }
 }
+@media (max-height: 30rem) and (min-width: 30rem) {
+  .hk-zoom img {
+    width: 100vw;
+  }
+}
 
 /* The search is a script. */
 @media (scripting: none) {
   .header site-search,
   .needs-script {
     display: none;
+  }
+  starlight-tabs [role='tabpanel'][hidden] {
+    display: block !important;
   }
 }
 

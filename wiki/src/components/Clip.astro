@@ -26,7 +26,7 @@ const poster = await getImage({ src: first, format: 'webp', width: Math.min(firs
       playsinline
       preload="none"
       controls></video>
-    <button type="button">Play</button>
+    <button type="button" data-pagefind-ignore>Play</button>
   </hk-clip>
   {caption && <figcaption>{caption}</figcaption>}
 </figure>
