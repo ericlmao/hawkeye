@@ -1,0 +1,46 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import PageIndex from '../components/home/PageIndex.astro';
+import Questions from '../components/home/Questions.astro';
+import Size from '../components/home/Size.astro';
+
+// `hero` makes Starlight render components/home/Hero.astro (astro.config.mjs) instead of a page title.
+const title = 'Hawkeye wiki: block logging and rollbacks for Paper and Folia';
+const description = 'How to install Hawkeye, look up who changed what, roll it back, import CoreProtect and run it across a network.';
+---
+
+<StarlightPage frontmatter={{ title: 'Hawkeye wiki', description, template: 'splash', hero: {}, head: [{ tag: 'title', content: title }], pagefind: false }}>
+  <div class="not-content">
+    <Questions />
+    <Size />
+    <PageIndex />
+  </div>
+</StarlightPage>
+
+<style is:global>
+  html[data-has-hero]:not([data-has-sidebar]) {
+    --home-gutter: max(1.25rem, (100vw - 82rem) / 2);
+    --sl-content-width: none;
+    --sl-content-pad-x: 0rem;
+    --sl-nav-pad-x: var(--home-gutter);
+  }
+  [data-has-hero] .content-panel {
+    padding: 0;
+  }
+  [data-has-hero] .sl-container > * + * {
+    margin-top: 0;
+  }
+  [data-has-hero] main {
+    padding-bottom: 0;
+  }
+  [data-has-hero] .site-line {
+    margin: 5rem var(--home-gutter) 0;
+  }
+  .home-title {
+    color: var(--sl-color-white);
+    font: 700 clamp(1.75rem, 1.3rem + 1.7vw, 2.5rem) / 1.1 var(--hk-font-display);
+    font-stretch: 110%;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+</style>

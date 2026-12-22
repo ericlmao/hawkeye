@@ -1,0 +1,103 @@
+---
+import { Image } from 'astro:assets';
+import Search from 'virtual:starlight/components/Search';
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+import { Icon } from '@astrojs/starlight/components';
+import { latestRelease, links, url } from '@site';
+import hawk from '../assets/hawk.png';
+---
+
+<div class="bar">
+  <a class="brand" href={url('/')} aria-label="Hawkeye wiki, front page">
+    <Image src={hawk} alt="" width={33} height={28} class="hawk" loading="eager" />
+    <span translate="no">Hawkeye</span>
+  </a>
+  <div class="search print:hidden"><Search /></div>
+  <div class="tools print:hidden">
+    <a class="text" href={links.download}>Download {latestRelease}</a>
+    <a class="icon" href={links.source} aria-label="Source code on GitHub"><Icon name="github" size="1.25rem" /></a>
+    <ThemeSelect />
+  </div>
+</div>
+
+<style>
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    height: 100%;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 2.75rem;
+    color: var(--sl-color-white);
+    font: 700 1.1875rem/1 var(--hk-font-display);
+    font-stretch: 112%;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+  }
+  .hawk {
+    image-rendering: pixelated;
+    width: 2.0625rem;
+    height: auto;
+  }
+  .search {
+    margin-inline-start: auto;
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-inline-end: -0.75rem;
+  }
+  /* On a narrow screen the menu of a page holds these. The front page has no menu. */
+  :global([data-has-sidebar]) .tools,
+  .text {
+    display: none;
+  }
+  .icon,
+  .text {
+    align-items: center;
+    height: 2.75rem;
+    color: var(--sl-color-gray-3);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .text {
+    font-size: var(--sl-text-sm);
+    font-weight: 500;
+  }
+  .icon {
+    display: inline-flex;
+    justify-content: center;
+    width: 2.75rem;
+  }
+  @media (hover: hover) {
+    .text:hover,
+    .icon:hover {
+      color: var(--sl-color-white);
+    }
+  }
+  @media (min-width: 50rem) {
+    .bar {
+      display: grid;
+      grid-template-columns: calc(var(--sl-sidebar-width) - 2 * var(--sl-nav-pad-x)) minmax(0, 1fr) auto;
+      gap: 2.5rem;
+    }
+    .search {
+      margin-inline-start: 0;
+    }
+    :global(html:not([data-has-sidebar])) .bar {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+    :global([data-has-sidebar]) .tools {
+      display: flex;
+    }
+    .text {
+      display: inline-flex;
+      margin-inline-end: 0.75rem;
+    }
+  }
+</style>

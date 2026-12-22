@@ -1,0 +1,299 @@
+---
+title: Recipes for common jobs
+description: Ready commands for everyday moderation, from an emptied chest or a griefed house to a lost item or a chat message.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+Copy a command and change the name, the time and the radius. `Steve`, `Builder` and `Griefer` stand for players.
+
+`r:` counts blocks around you, so stand at the place. `r:5` reaches from the bottom of the world to the top, and `r:5x3`
+only 3 blocks up and down. Without `r:`, a lookup searches the whole server.
+
+## Broken and placed blocks
+
+### Who broke this block?
+
+Turn on the inspector and right-click next to the gap. The chat shows the history of the empty spot.
+
+```mc
+/he inspect
+```
+
+For a larger hole, list all blocks that were broken around you in the last day:
+
+```mc
+/he lookup r:5 t:1d a:-block
+```
+
+### Who placed this block?
+
+Left-click it with the [inspector](/guide/inspector/) on. To see who placed all the TNT on the server this week:
+
+```mc
+/he lookup i:tnt a:+block t:7d
+```
+
+### Who was here first?
+
+`#oldest` <NewerThan release="26.4" /> starts with the first event, so you see who began to build here.
+
+```mc
+/he lookup r:10 a:+block #oldest
+```
+
+### What happened around me just now?
+
+`near` needs no parameters and shows the newest events within 5 blocks. Add a number for another radius.
+
+```mc
+/he near 10
+```
+
+### Does this player find too many diamonds?
+
+`#count` gives the number of blocks and no list. Compare it with other players over the same time.
+
+```mc
+/he lookup u:Steve i:diamond_ore,deepslate_diamond_ore a:-block t:1d #count
+```
+
+### Who opened this door or pressed this button?
+
+```mc
+/he lookup a:click r:5 t:2h
+```
+
+This finds clicks on doors, buttons, levers and similar blocks.
+
+### Who changed this sign?
+
+```mc
+/he lookup a:sign r:5
+```
+
+The lines show the text that was written.
+
+## Chests and items
+
+### Who emptied this chest?
+
+Right-click the chest with the inspector on. If several chests are affected, search for everything that was taken out
+around you:
+
+```mc
+/he lookup r:5 a:-container t:3d
+```
+
+### Who took diamonds?
+
+```mc
+/he lookup i:diamond a:-container t:1d
+```
+
+Use `a:+container` to see who put them in.
+
+### What did a player do with their ender chest?
+
+This also finds vaults, backpacks and other storage of plugins. Leave out `u:` to search the storage of all players. A
+rollback skips these events.
+
+```mc
+/he lookup u:Steve a:enderchest t:7d
+```
+
+### Find a lost named item
+
+`name:` <NewerThan release="26.4" /> takes a part of the name and ignores colours. The newest line shows who moved it
+last.
+
+```mc
+/he lookup name:excalibur
+```
+
+[Find and return items](/guide/find-items/) also searches by lore, enchantment and plugin data.
+
+### What did a player have when they died?
+
+Hover the line to see the items. Hawkeye saves the inventory at every death.
+
+```mc
+/he lookup u:Steve a:death-snapshot
+```
+
+### Give the items from a death back
+
+A death snapshot has no button. Search for the dropped stacks and click `[give]` <NewerThan release="26.4" /> on each
+line. You get a copy to hand over. Check first that nobody picked the originals up.
+
+```mc
+/he lookup u:Steve a:-item t:1h
+```
+
+## Undo damage
+
+A rollback changes the world. Run each of these as a `/he lookup` first, or add `#preview` to see the result before it
+happens. [Rollbacks and restores](/guide/rollbacks/) explains what a rollback leaves alone.
+
+### Undo everything a griefer did
+
+This covers every world of the server <NewerThan release="26.4" />. `t:` must reach back to a moment before the damage
+began.
+
+```mc
+/he rollback u:Griefer t:1d
+```
+
+In release 26.4 and older, a rollback without `r:` stops 10 blocks around you. Add `r:#global` there.
+
+### Repair a place, whoever did it
+
+This takes the area back to how it was an hour ago, so it also removes what honest players built since then. Keep a
+builder's work with `e:`.
+
+```mc
+/he rollback r:30 t:1h e:Builder
+```
+
+### Bring back only what was broken
+
+Blocks that Griefer placed stay, and items that were taken out of chests stay gone.
+
+```mc
+/he rollback u:Griefer t:1d a:-block
+```
+
+### Remove only what was placed
+
+Use it for cobblestone towers or rude words made of blocks.
+
+```mc
+/he rollback u:Griefer t:1d a:+block
+```
+
+### Bring back one chest
+
+Stand on the chest. `r:1x1` covers one block in each direction. That includes both halves of a double chest, and also
+any other container right beside it.
+
+```mc
+/he rollback a:container r:1x1 t:2d
+```
+
+Everything that was moved in these two days is undone. Add `u:Griefer` to undo one thief and keep what others did.
+
+### Repair creeper and fire damage
+
+When Hawkeye knows no player behind the damage, the cause has a name with `#`.
+
+```mc
+/he rollback u:#creeper r:20 t:1h
+```
+
+```mc
+/he rollback u:#fire r:50 t:6h
+```
+
+### Respawn killed animals
+
+This works for pets, horses and villagers too. They return to the place where they died. Kills imported from CoreProtect
+cannot be undone.
+
+```mc
+/he rollback a:kill u:Griefer t:1d
+```
+
+### Roll back inside a WorldEdit selection
+
+Select the area, then use `#we` <NewerThan release="26.4" />. See [WorldEdit and FAWE](/admin/worldedit/).
+
+```mc
+/he rollback #we t:2h
+```
+
+### Take back a wrong rollback
+
+```mc
+/he undo
+```
+
+This works for your last rollback until the server restarts. After that, use `/he restore` with the parameters of the
+rollback, and a longer `t:` if time has passed. Both leave animals and vehicles as they are.
+
+## Chat, commands and visits
+
+### Who said this?
+
+```mc
+/he lookup text:"free diamonds" t:7d
+```
+
+`text:` <NewerThan release="26.4" /> searches chat messages and commands. Upper and lower case do not matter.
+
+### What was said near this place?
+
+```mc
+/he lookup a:chat r:20 t:1h
+```
+
+This finds what players wrote while they stood within 20 blocks of you.
+
+### Who used a command?
+
+```mc
+/he lookup a:command text:/^\/(op|give)\b/ t:30d
+```
+
+The part between the slashes is a regular expression. This one finds `/op` and `/give`, and not `/gamemode`. Add
+`u:#console` to see only commands from the console. A command that somebody ran by clicking a sign is stored with
+`[sign]` in front. Leave out the `^` to find those too.
+
+### When was a player online?
+
+```mc
+/he lookup u:Steve a:session t:7d
+```
+
+Each line is a join or a leave, with the position. `a:+session` shows only joins.
+
+## Search a certain place or time
+
+### Search only the Nether
+
+```mc
+/he lookup u:Steve t:1d w:world_nether
+```
+
+`w:` <NewerThan release="26.4" /> takes world names, and the Tab key lists them. In release 26.4 and older, write
+`r:#world_nether`.
+
+### Search several worlds
+
+```mc
+/he lookup u:Steve t:1d w:world,world_the_end
+```
+
+### Search one day
+
+Two times with a minus between them are a range. This one leaves out the last 24 hours and stops after 48:
+
+```mc
+/he lookup u:Steve t:1d-2d
+```
+
+### Search everything except chat and commands
+
+`a:!` <NewerThan release="26.4" /> leaves an action out.
+
+```mc
+/he lookup u:Steve t:1h a:!chat,!command
+```
+
+### Search all servers of a network
+
+```mc
+/he lookup u:Griefer t:1d s:#network
+```
+
+You need the permission `hawkeye.network`, and the servers must [share a database](/admin/network/).
+
+[Parameters](/reference/parameters/) lists everything you can combine here.

@@ -1,0 +1,210 @@
+---
+title: Questions and problems
+description: Why a lookup finds nothing, why a rollback does nothing or waits, what error messages mean, and how to delete old history.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+If something is wrong, run `/he status` first. The line with the server name should end with `connected`, and "Dropped"
+should be 0.
+
+## Lookups
+
+### "No results found."
+
+Nothing in the history matches all your parameters. Check these in order:
+
+1. Remove `t:` or use a longer time. `t:30` means 30 seconds, because a number without a letter counts as seconds.
+2. Remove `r:` to search the whole server. It counts from where you stand.
+3. Check the spelling after `i:`. It takes the Minecraft name, such as `i:oak_planks`.
+4. Check that Hawkeye records this kind of event. It knows nothing from before it was installed, and hopper transfers
+   are off by default. The `logging` section of [config.yml](/reference/configuration/) can also switch off other events
+   and whole worlds.
+5. If the whole history is gone after a change to `server.name`, read the next question.
+
+### My history is gone after I renamed the server
+
+Nothing is deleted. Hawkeye treats a new `server.name` as a new server, and lookups show only the current one. Change
+the name back, or keep the new name and point it to the old history:
+
+```yaml title="plugins/Hawkeye/config.yml"
+server:
+  name: "survival"
+  world-scope: "server"
+```
+
+Write the old name into `world-scope`. If you never set one, it was `server`. Then restart. Lookups then no longer show
+what was recorded between the new name and this change.
+
+### "No history for this block."
+
+The inspector found no event at this position. That is normal for blocks from world generation. For a double chest,
+click the other half as well. Entities such as item frames have no block, see
+[Inspector](/guide/inspector/#what-the-inspector-cannot-show).
+
+### "Unknown parameter Steve"
+
+Every word needs a letter and a colon in front. Write `u:Steve` for a player and `t:2h` for a time.
+[Parameters](/reference/parameters/) lists all of them.
+
+### "The lookup took too long"
+
+A lookup stops after 30 seconds. Add `t:`, `u:` or `r:`, so that Hawkeye has less to read. Searches with `text:`,
+`ench:` or `data:` <NewerThan release="26.4" /> need this most. You can also raise `lookup.timeout-seconds`.
+
+### "Hawkeye's database is not ready yet"
+
+The server has just started, or the database cannot be reached. Try again after a moment. If it stays, `/he status`
+shows the reason.
+
+## Rollbacks
+
+### "Add a time, e.g. t:2h."
+
+A rollback always needs `t:`, so that nobody undoes the whole history by accident.
+
+### "Nothing to rollback."
+
+- The events are already rolled back. In a lookup they are struck through. `/he restore` makes them happen again.
+- The parameters find nothing. Run them with `/he lookup` first.
+- They find only events that cannot be reversed, such as chat, dropped items or ender chests.
+
+### Hawkeye asks me to run /hawkeye confirm
+
+The rollback names no player and no place, so it would change every world <NewerThan release="26.4" />. This happens in
+the console, with `s:`, or if `rollback.default-radius` is 0. Nothing has changed yet. If you want it, type
+`/he confirm` within 60 seconds. If not, add `u:` or `r:` and run it again.
+
+### "That would change N events (limit 2000000)"
+
+The rollback is larger than `rollback.max-events`. Give a shorter time, a player or an area, and work through it in
+parts. `0` in the configuration means no limit.
+
+### The reply says "no room for" and a number
+
+The container is full, so Hawkeye left the items out and did not drop them <NewerThan release="26.4" />. Make room and
+run the same command again. It only picks up what is missing. The other reasons are explained in [Rollbacks and
+restores](/guide/rollbacks/).
+
+### The griefer still has the stolen items
+
+A rollback fills the chest again and leaves player inventories alone. Take the items away yourself, or they exist twice.
+
+### "You have no rollback or restore to undo."
+
+Hawkeye remembers your last one only until the server restarts, and never one that you sent to other servers with `s:`.
+Run `/he restore` with the parameters of the rollback. Use a longer `t:` if time has passed.
+
+## Commands
+
+### The /he command does not exist
+
+1. Type `/plugins`. If Hawkeye is missing or red, it did not start. The reason is in `logs/latest.log`, and also in a
+   file in `plugins/Hawkeye/crash/` <NewerThan release="26.4" />.
+2. Check your permissions. Hawkeye hides commands from players who may not use them. Operators see all.
+3. On Paper 26.4, Hawkeye 26.4 records but has no commands, and the console says "The commands could not be registered".
+   Use a newer version of Hawkeye. [Server versions](/reference/versions/) has more about Minecraft 26.4.
+4. If only `/he` is missing, try `/hawkeye`. Another plugin may own the short name, or somebody took `he` out of
+   `commands.yml`.
+
+### My alias does not work
+
+- A new alias works after a restart. `/he reload` is not enough, but it checks the file and names a mistake, so run it
+  before you restart.
+- An alias has up to 32 characters: small letters, digits, `_` and `-`. Write it without a slash.
+- Each alias may be used only once.
+- `/co` works reliably only after CoreProtect is removed.
+
+[Messages and aliases](/reference/messages/) shows the format.
+
+### A setting has no effect
+
+Run `/he reload` after you edit `config.yml` or `messages.yml`. Changes to `server`, `storage`, `writer`, `network` and
+to `commands.yml` need a restart, and the reply tells you so. `archive.interval-minutes` needs one too, but the reply
+does not mention it.
+
+If a file has a mistake, the reply to `/he reload` names it and the previous settings stay active.
+
+With [global settings](/admin/global-settings/) <NewerThan release="26.4" /> on, most sections come from the database
+and Hawkeye ignores them in the file. Change them with `/he settings`.
+
+:::caution
+A server that starts with a mistake in `config.yml`, `messages.yml` or `commands.yml` runs with the default settings of
+all three. It then records into a local SQLite file, even if you use MySQL. For a database server, an environment
+variable that is named in the file but not set counts as a mistake too. Look for "Using the default configuration" in
+the console, repair the file and restart soon. What was recorded in between stays in `hawkeye.db`.
+:::
+
+## Database
+
+### "database is locked" or SQLITE_BUSY
+
+Only one program at a time can write to an SQLite file, and something else is using it.
+
+- Close database viewers and backup tools that have `hawkeye.db` open.
+- Never let two servers use the same SQLite file. Servers that share a history need MySQL, MariaDB or PostgreSQL.
+- On a busy server, release 26.4 can cause this itself while it packs old events. Newer versions do not.
+
+Hawkeye tries again by itself. Until then, the events wait in memory.
+
+### What happens when the database is down?
+
+Events wait in memory, up to 1,000,000 (`writer.queue-capacity`). Hawkeye writes them when the database is back. When
+the server stops first, it saves them to `plugins/Hawkeye/spool/` and writes them after the next start. Events are lost
+only if the queue is full or the server crashes, and "Dropped" in `/he status` counts the first kind.
+
+### "newer than this Hawkeye understands"
+
+A newer Hawkeye has used this database. Install that version, or go back to your backup. Until then this server records
+nothing. Update all servers that share a database together.
+
+### How do I delete old history?
+
+```mc
+/he purge t:90d
+```
+
+This deletes everything older than 90 days, forever. You need the permission `hawkeye.purge`. Players can only delete
+what is older than 30 days (`purge.player-minimum-days`). The console has no such limit. Add `r:#world_nether` to purge
+a single world, or `w:world_nether,world_the_end` for several <NewerThan release="26.4" />. A purge refuses all other
+parameters.
+
+:::danger
+There is no undo for a purge. Without a world, it covers every server that shares the database.
+:::
+
+To delete old history automatically, set an age. `0` keeps everything and is the default:
+
+```yaml title="plugins/Hawkeye/config.yml"
+purge:
+  retention-days: 90
+```
+
+Then run `/he reload`. The purge runs 5 minutes after a server start and then every 6 hours (`purge.interval-hours`), so
+it can take that long until the first one. It covers every server in the database.
+
+### The file is still large after a purge
+
+In release 26.4 and older, the SQLite file keeps its size and uses the free space for new events. Newer versions give
+most of the space back to the disk. [Databases and storage](/admin/storage/) explains when that does not work by itself.
+
+## Other questions
+
+### Does Hawkeye run on Spigot?
+
+No. It needs Paper or Folia. [Install Hawkeye](/start/install/) lists the versions.
+
+### Can players see that they are recorded?
+
+Hawkeye sends them no message. Without a permission they do not see the commands either.
+
+### Does Hawkeye store passwords?
+
+It stores the commands that players type. For `/login`, `/register`, `/changepassword` and some similar ones, it leaves
+out what comes after the name. If your login plugin uses another command, add it to `logging.redacted-commands` in
+[config.yml](/reference/configuration/) before you let players in.
+
+### I found a bug
+
+Report it on [GitHub](https://github.com/ericlmao/hawkeye/issues). Say which versions of Hawkeye and Paper you use, and
+what you typed. Add the newest file from `plugins/Hawkeye/errors/` or `crash/` if there is one, or the error from
+`logs/latest.log`. See [Error and crash files](/admin/errors/).

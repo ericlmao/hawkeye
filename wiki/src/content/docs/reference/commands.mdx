@@ -1,0 +1,122 @@
+---
+title: Commands and permissions
+description: Every Hawkeye command with its permission, its short form and what it does.
+---
+import NewerThan from '@components/NewerThan.astro';
+import Shot from '@components/Shot.astro';
+
+Every command starts with `/hawkeye` or `/he`. `/he help` lists them in the game.
+
+<Shot name="help" alt="Chat lists the Hawkeye commands with a short description of each" />
+
+`<value>` must be given, `[value]` can be left out. `[parameters]` are search parameters such as `u:Alex t:1h`:
+[Parameters](/reference/parameters/) lists them.
+
+## Search
+
+| Command | Short | Permission | What it does |
+|---|---|---|---|
+| `/he inspect` | `i` | `hawkeye.inspect` | Turns the [inspector](/guide/inspector/) on or off. Players only |
+| `/he lookup [parameters]` | `l` | `hawkeye.lookup` | [Searches](/guide/lookups/) the history |
+| `/he near [radius]` | | `hawkeye.lookup` | Lists what happened around you. 5 blocks without a radius (`lookup.near-radius`). Players only |
+| `/he page <page>` | | `hawkeye.lookup` | Opens a page of your last lookup or inspection |
+| `/he tp <world> <x> <y> <z>` | | `hawkeye.teleport` | Teleports you to a block on this server. A click on a location in a result does the same. Players only |
+| `/he give <event> [server]` <NewerThan release="26.4" /> | | `hawkeye.give` | Gives you the item of a result line. `<event>` is the number of the event, and the `[give]` button [fills it in](/guide/find-items/#give-an-item-back). Players only |
+
+## Roll back
+
+All of them need `hawkeye.rollback`. [Rollbacks and restores](/guide/rollbacks/) explains how they work.
+
+| Command | Short | What it does |
+|---|---|---|
+| `/he rollback <parameters>` | `rb` | Undoes the matching changes. `t:` is required |
+| `/he restore <parameters>` | `rs` | Makes rolled-back changes happen again. `t:` is required |
+| `/he rollback <parameters> #preview` | | Shows the result to you only, before anything changes. Works with `restore` too. Players only |
+| `/he apply` | | Applies your preview |
+| `/he cancel` | | Ends your preview |
+| `/he confirm` <NewerThan release="26.4" /> | | Starts a rollback or restore that waits for your confirmation because it covers every world |
+| `/he undo` | | Reverses your last rollback or restore |
+
+## Delete old history
+
+| Command | Permission | What it does |
+|---|---|---|
+| `/he purge t:<age>` | `hawkeye.purge` | Deletes all events older than this age, for example `t:90d` |
+| `/he purge t:<age> r:#<world>` | `hawkeye.purge` | Deletes them in one world only |
+| `/he purge t:<age> w:<worlds>` <NewerThan release="26.4" /> | `hawkeye.purge` | Deletes them in several worlds, separated by commas |
+
+:::danger[A purge cannot be undone]
+A purge deletes history for good. Without a world, it deletes from the whole database, so servers that share this database
+lose their old history too.
+:::
+
+In the game you can only purge events older than 30 days (`purge.player-minimum-days`). The console has no such limit. A
+purge takes no other parameters: `u:` or `a:` are refused. To delete old history on a schedule, see
+[Databases and storage](/admin/storage/).
+
+## Import from CoreProtect
+
+All of them need `hawkeye.import`. [Move from CoreProtect](/start/coreprotect/) has the steps.
+
+| Command | What it does |
+|---|---|
+| `/he import coreprotect [source]` | Copies CoreProtect's history. Without a source it reads `plugins/CoreProtect` |
+| `/he import status` | Shows how far the import is |
+| `/he import cancel` | Stops the import after the current batch |
+
+## Run the server
+
+| Command | Permission | What it does |
+|---|---|---|
+| `/he`, `/he help` | `hawkeye.help` | Shows the version, or the list of commands |
+| `/he status` | `hawkeye.admin` | Shows whether the database answers, how many events wait to be stored or were lost, the size and last run of the archive, and open network jobs. On SQLite also the size of the database file |
+| `/he reload` | `hawkeye.admin` | Reads `config.yml` and `messages.yml` again, and names the changes that need a restart |
+| `/he network` | `hawkeye.network` | Lists the [servers of your network](/admin/network/) and when each was last seen |
+| `/he errors` <NewerThan release="26.4" /> | `hawkeye.errors` | Lists [error and crash files](/admin/errors/) that nobody has reviewed |
+| `/he errors reviewed` | `hawkeye.errors` | Marks these files as reviewed and ends the notice on join |
+| `/he settings` <NewerThan release="26.4" /> | `hawkeye.settings` | Opens the [settings of all servers](/admin/global-settings/) in a window. Global settings must be on. Players only |
+
+## Dev mode
+
+These commands only work while `dev-mode.enabled` is `true` in `config.yml` <NewerThan release="26.4" />. They fill the
+database with made-up events, so keep them away from a real server. See [Dev mode and building](/dev/dev-mode/). All of them
+need `hawkeye.dev`.
+
+| Command | What it does |
+|---|---|
+| `/he dev generate <count> [days]` | Writes made-up events, spread over the last 30 days or the days you give |
+| `/he dev status` | Shows how far it is |
+| `/he dev cancel` | Stops it |
+
+## Permissions
+
+Operators have every permission. `hawkeye.*` gives all of them to a group.
+
+| Permission | Allows |
+|---|---|
+| `hawkeye.help` | `/he` and `/he help` |
+| `hawkeye.inspect` | `/he inspect` |
+| `hawkeye.lookup` | `/he lookup`, `/he near`, `/he page` |
+| `hawkeye.teleport` | `/he tp` and clicks on a location |
+| `hawkeye.give` | `/he give` and the `[give]` button |
+| `hawkeye.rollback` | `/he rollback`, `restore`, `confirm`, `apply`, `cancel`, `undo` |
+| `hawkeye.purge` | `/he purge` |
+| `hawkeye.import` | `/he import` |
+| `hawkeye.admin` | `/he status`, `/he reload` |
+| `hawkeye.network` | `/he network`, `s:` in lookups and rollbacks, and `/he give` for an item from another server |
+| `hawkeye.errors` | `/he errors`, and the notice when you join |
+| `hawkeye.settings` | `/he settings` |
+| `hawkeye.dev` | `/he dev` |
+
+A moderator who should look but not change anything needs `hawkeye.help`, `hawkeye.inspect`, `hawkeye.lookup` and perhaps
+`hawkeye.teleport`. Give these only to people you trust fully:
+
+- `hawkeye.give` creates items out of nothing.
+- `hawkeye.purge` deletes history.
+- `hawkeye.settings` changes the configuration of every server in the network.
+
+## Change or add short forms
+
+The short forms are in `plugins/Hawkeye/commands.yml`. You can give every command more of them and also replace `/he`.
+Restart the server after a change. [Messages and aliases](/reference/messages/#command-aliases) shows how. An alias needs
+the same permission as its command.

@@ -1,0 +1,83 @@
+import { readFileSync } from 'node:fs';
+import { satteri } from '@astrojs/markdown-satteri';
+import starlight from '@astrojs/starlight';
+import { defineConfig } from 'astro/config';
+import { hawkeyeDark, hawkeyeLight } from './src/code/themes.mjs';
+import { base, links, sections, site } from './src/site.mjs';
+
+const mc = JSON.parse(readFileSync(new URL('./src/code/mc.tmLanguage.json', import.meta.url), 'utf8'));
+
+/** Pages link from the site root ("/guide/lookups/"); GitHub Pages serves the site under `base`. */
+const prefixBase = {
+  name: 'prefix-base',
+  element: {
+    filter: ['a'],
+    visit(node, context) {
+      const href = node.properties?.href;
+      if (typeof href === 'string' && href.startsWith('/') && !href.startsWith('//') && !href.startsWith(`${base}/`)) {
+        context.setProperty(node, 'href', base + href);
+      }
+    },
+  },
+};
+
+export default defineConfig({
+  site,
+  base,
+  trailingSlash: 'always',
+  markdown: {
+    processor: satteri({ features: { smartPunctuation: false }, hastPlugins: [prefixBase] }),
+  },
+  integrations: [
+    starlight({
+      title: 'Hawkeye',
+      description: 'The wiki of Hawkeye, a block logging and rollback plugin for Paper and Folia servers.',
+      favicon: '/favicon.png',
+      customCss: ['./src/styles/fonts.css', './src/styles/theme.css'],
+      head: [
+        { tag: 'meta', attrs: { property: 'og:image', content: `${site}${base}/social.png` } },
+        { tag: 'meta', attrs: { property: 'og:image:alt', content: 'Hawkeye: block logging, rollbacks and network sync for Paper and Folia' } },
+      ],
+      social: [{ icon: 'github', label: 'Source code on GitHub', href: links.source }],
+      editLink: { baseUrl: `${links.source}/edit/main/wiki/` },
+      sidebar: sections.map(({ label, pages }) => ({ label, items: pages })),
+      tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
+      components: {
+        Footer: './src/components/Footer.astro',
+        Head: './src/components/Head.astro',
+        Header: './src/components/Header.astro',
+        Hero: './src/components/home/Hero.astro',
+        PageTitle: './src/components/PageTitle.astro',
+        Pagination: './src/components/Pagination.astro',
+        ThemeSelect: './src/components/ThemeToggle.astro',
+      },
+      expressiveCode: {
+        themes: [hawkeyeDark, hawkeyeLight],
+        shiki: { langs: [mc] },
+        defaultProps: { wrap: true, overridesByLang: { mc: { frame: 'none' } } },
+        styleOverrides: {
+          borderRadius: 'var(--hk-radius)',
+          borderColor: 'var(--sl-color-hairline-light)',
+          codeFontFamily: 'var(--sl-font-mono)',
+          codeFontSize: '0.875rem',
+          codeLineHeight: '1.7',
+          codePaddingBlock: '0.875rem',
+          codePaddingInline: '1.125rem',
+          uiFontFamily: 'var(--sl-font)',
+          uiFontSize: '0.8125rem',
+          frames: {
+            shadowColor: 'transparent',
+            editorTabBarBackground: 'var(--sl-color-gray-6)',
+            editorActiveTabBackground: 'var(--sl-color-gray-6)',
+            editorActiveTabForeground: 'var(--sl-color-gray-3)',
+            editorActiveTabIndicatorTopColor: 'transparent',
+            editorActiveTabIndicatorBottomColor: 'transparent',
+            editorTabBarBorderBottomColor: 'var(--sl-color-hairline-light)',
+            terminalTitlebarBackground: 'var(--sl-color-gray-6)',
+            terminalTitlebarBorderBottomColor: 'var(--sl-color-hairline-light)',
+          },
+        },
+      },
+    }),
+  ],
+});

@@ -1,0 +1,290 @@
+---
+title: Databases and storage
+description: Set up SQLite, MySQL, MariaDB or PostgreSQL for Hawkeye, keep the history small, and back it up.
+---
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
+
+A single server needs no setup. Hawkeye writes to an SQLite file, `plugins/Hawkeye/hawkeye.db`, from the first start.
+
+| Database | Version | Use it for |
+|---|---|---|
+| SQLite | Comes with Hawkeye | One server |
+| MySQL | 8 or newer | One or several servers |
+| MariaDB | 10.6 or newer | One or several servers |
+| PostgreSQL | 13 or newer | One or several servers |
+
+You need a database server if several Minecraft servers share one history, or if you want
+[global settings](/admin/global-settings/).
+
+:::caution[Choose before you collect history]
+Hawkeye has no command that moves its history from one database to another. When you change `storage.type` later, you
+start with an empty history. The old file or database stays where it is.
+:::
+
+## Connect a database server
+
+<Steps>
+
+1. Create a database and a user. The user needs all rights on this database, because Hawkeye creates and updates its
+   tables itself.
+
+   <Tabs syncKey="database">
+   <TabItem label="MySQL">
+
+   ```sql
+   CREATE DATABASE hawkeye;
+   CREATE USER 'hawkeye'@'%' IDENTIFIED BY 'your-password';
+   GRANT ALL PRIVILEGES ON hawkeye.* TO 'hawkeye'@'%';
+   ```
+
+   </TabItem>
+   <TabItem label="MariaDB">
+
+   ```sql
+   CREATE DATABASE hawkeye;
+   CREATE USER 'hawkeye'@'%' IDENTIFIED BY 'your-password';
+   GRANT ALL PRIVILEGES ON hawkeye.* TO 'hawkeye'@'%';
+   ```
+
+   </TabItem>
+   <TabItem label="PostgreSQL">
+
+   ```sql
+   CREATE USER hawkeye WITH PASSWORD 'your-password';
+   CREATE DATABASE hawkeye OWNER hawkeye;
+   ```
+
+   </TabItem>
+   </Tabs>
+
+2. Give Hawkeye the address and the login as environment variables. In a start script:
+
+   ```bash title="start.sh"
+   export HAWKEYE_DB_HOST='db.example.com'
+   export HAWKEYE_DB_USERNAME='hawkeye'
+   export HAWKEYE_DB_PASSWORD='your-password'
+   java -jar paper.jar
+   ```
+
+   `HAWKEYE_DB_HOST` is new <NewerThan release="26.4" />. In 26.4, write the address in `storage.host`. A `config.yml`
+   that 26.4 made still says `host: localhost`, also after an update. Change it to `'${HAWKEYE_DB_HOST}'` or to your
+   address.
+
+   If your host does not let you set environment variables, write the values into `host`, `username` and `password` in
+   `config.yml`.
+
+3. Set the type and give the server its own name.
+
+   <Tabs syncKey="database">
+   <TabItem label="MySQL">
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   server:
+     name: survival
+   storage:
+     type: MYSQL
+     database: hawkeye
+   ```
+
+   </TabItem>
+   <TabItem label="MariaDB">
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   server:
+     name: survival
+   storage:
+     type: MARIADB
+     database: hawkeye
+   ```
+
+   </TabItem>
+   <TabItem label="PostgreSQL">
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   server:
+     name: survival
+   storage:
+     type: POSTGRESQL
+     database: hawkeye
+   ```
+
+   </TabItem>
+   </Tabs>
+
+4. Restart the server and look for this line in the console. MariaDB shows as `MYSQL` here.
+
+   ```text
+   Connected to MYSQL as server 'survival' (node 1)
+   ```
+
+</Steps>
+
+If the console says `Using the default configuration:` instead, `config.yml` has a mistake or a variable is not set.
+Hawkeye then records into the SQLite file. Fix what the line names and restart.
+
+If the database does not answer, the server starts anyway. Hawkeye keeps trying and holds the events in memory until it
+is connected.
+
+For more than one server, continue with [several servers](/admin/network/).
+
+## Credentials and environment variables
+
+When Hawkeye connects, it replaces `${NAME}` in `host`, `port`, `username`, `password` and in the values of `parameters`
+with the environment variable `NAME`. The defaults read `HAWKEYE_DB_HOST`, `HAWKEYE_DB_USERNAME` and
+`HAWKEYE_DB_PASSWORD`. SQLite needs none of them.
+
+Always quote such a value:
+
+```yaml title="plugins/Hawkeye/config.yml"
+storage:
+  type: MYSQL
+  host: '${HAWKEYE_DB_HOST}'
+  port: 0
+  username: '${HAWKEYE_DB_USERNAME}'
+  password: '${HAWKEYE_DB_PASSWORD}'
+```
+
+| What you want | How to write it |
+|---|---|
+| A port that is not the default <NewerThan release="26.4" /> | `HAWKEYE_DB_HOST=db.example.com:3307`, and leave `port` at `0` |
+| An IPv6 address with a port | `HAWKEYE_DB_HOST=[::1]:5432` |
+| The port in its own variable <NewerThan release="26.4" /> | `port: '${HAWKEYE_DB_PORT}'`. A variable that is set but empty means `0`. |
+| No environment variables | Write the value itself, for example `host: localhost` |
+| A second database under `network.shards` | Its own variables, for example `'${HAWKEYE_SHARD_EU_HOST}'` and `'${HAWKEYE_SHARD_EU_PASSWORD}'`. A shard without a `host` reads `HAWKEYE_DB_HOST` too. |
+
+Port `0` means 3306 for MySQL and MariaDB, and 5432 for PostgreSQL. A port in the host and a different one in `port` is
+an error.
+
+Hawkeye never logs or shows the user name, the password, or a value in `parameters` that comes from a variable. If a
+database error would repeat one, the log shows `<redacted>` in its place. The address can appear in errors.
+
+### Encrypted connections
+
+Hawkeye connects to MySQL and MariaDB without encryption unless you turn it on. Do that when the database is reached
+over a network you do not control:
+
+```yaml title="plugins/Hawkeye/config.yml"
+storage:
+  parameters:
+    sslMode: verify-full
+```
+
+`parameters` goes to the database driver as it is. MySQL and MariaDB both use the MariaDB driver, so look up names in
+the MariaDB Connector/J documentation. PostgreSQL uses its own driver, where the setting is called `sslmode`.
+
+## The archive
+
+Hawkeye keeps new events in a normal database table, where one takes 70 bytes or more. Older events are packed together
+into compressed segments, which is what keeps the database small.
+
+- A segment is packed as soon as 262,144 events wait.
+- Events older than 24 hours are packed even if fewer wait, so a quiet server gets smaller segments.
+- One server per database does the packing and looks once a minute.
+
+Lookups, rollbacks, restores and purges read new and packed events the same way.
+The [`archive` keys](/reference/configuration/#archive) change the numbers above. With `archive.enabled: false`, new
+events stay in the table, and what is already packed stays readable.
+
+## How much space history takes
+
+| History | Events | Size | Per event |
+|---|---|---|---|
+| A real server over 59 days, mostly hoppers, pistons and blocks | 1.4 billion | about 1.5 GB | about 1.1 bytes |
+| 35 minutes of mass edits, imported from CoreProtect | 13.5 million | 3.9 MB (1.18 GB in CoreProtect) | under 1 byte |
+| History with many items | 1 million | about 13 MB | about 13 bytes |
+
+Repeated events cost almost nothing. Items with names, enchantments and contents cost the most. If your database grows
+faster than you like, set a [time limit](#how-long-to-keep-history), or turn off categories you never look up in
+[`logging`](/reference/configuration/#logging).
+
+### See how large it is
+
+```mc
+/he status
+```
+
+The `Archive` line shows how many events are packed and how much space they take. The lines below it are newer
+<NewerThan release="26.4" />: on SQLite, `Database file` shows the size of the file and how much of it is free.
+`Archiving` shows the age of the oldest event that waits and the last successful run. A red line after it means that
+packing fails, and names the error. [Install Hawkeye](/start/install/) explains the other lines.
+
+### The size of the SQLite file
+
+SQLite reuses the space of deleted events but does not make its file smaller. Hawkeye does that after each archiving run
+<NewerThan release="26.4" />. It keeps about 64 MiB free inside the file for new events. This needs `archive.enabled`
+and `archive.reclaim-space`, which are both on by default.
+
+A database that was created with Hawkeye 26.4 has to be rewritten once before it can shrink. Hawkeye does this by itself
+when all of this is true:
+
+- At least 1 GiB and at least a quarter of the file is free space, or the file holds at most 256 MiB of data.
+- It holds at most 4 GiB of data.
+- The disk has free space for twice the data plus 64 MiB.
+
+Lookups and writes wait meanwhile, a few seconds per 100 MB. The game goes on, and new events stay in memory. If a
+rewrite would help but the data is too large or the disk too full, the console says so once per start. You can then do
+it yourself with the server stopped:
+
+```bash
+sqlite3 plugins/Hawkeye/hawkeye.db "PRAGMA auto_vacuum=INCREMENTAL; VACUUM;"
+```
+
+## How long to keep history
+
+Hawkeye keeps everything by default. To delete old events automatically, set an age in days and reload:
+
+```yaml title="plugins/Hawkeye/config.yml"
+purge:
+  retention-days: 90
+```
+
+The purge runs five minutes after the server starts and then every six hours (`purge.interval-hours`), so a reload does
+not start one. One server per
+database does it, with its own `retention-days`. Set the same number on every server that shares the database, or use
+[global settings](/admin/global-settings/).
+
+To delete by hand, give an age, and one or more worlds if you like:
+
+```mc
+/he purge t:90d
+```
+
+```mc
+/he purge t:30d r:#world_nether
+```
+
+`w:world_nether,world_the_end` names several worlds <NewerThan release="26.4" />. A purge takes no other parameters. In
+game it only deletes events older than 30 days (`purge.player-minimum-days`). The console has no limit.
+
+:::danger[A purge cannot be undone]
+Without a world, a purge deletes the old events of every server in the database. With a world, it covers that world on
+every server with the same `world-scope`.
+:::
+
+## When the database is down
+
+The game goes on. Events wait in memory and are written when the database is back.
+
+- Up to 1,000,000 events fit (`writer.queue-capacity`). After that, new events are dropped, and `/he status` counts
+  them.
+- If you stop the server before the events are written, Hawkeye saves them in `plugins/Hawkeye/spool/` and writes them
+  on the next start. Do not delete that folder. If the server crashes, the events in memory are lost.
+- Lookups and rollbacks do not work until the database answers.
+
+## Backup and updates
+
+Make a backup before you update Hawkeye. A newer version can change the tables on its first start. An older version then
+refuses the database, so you cannot go back without the backup.
+
+- For SQLite, stop the server and copy `plugins/Hawkeye/hawkeye.db`. If `hawkeye.db-wal` and `hawkeye.db-shm` exist,
+  copy them too, because they belong to the database.
+- For a database server, use its own tool, such as `mysqldump`, `mariadb-dump` or `pg_dump`.
+- Copy `plugins/Hawkeye/spool/` as well if it has files in it.
+
+Servers that share a database have to be updated together. A server that still has the old version logs this at its next
+start and writes nothing until you update it:
+
+```text
+The database has schema version 10, newer than this Hawkeye understands; nothing will be written until Hawkeye is updated
+```

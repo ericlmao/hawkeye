@@ -1,0 +1,42 @@
+---
+import { Image } from 'astro:assets';
+import { still } from './media';
+
+interface Props {
+  name: string;
+  alt: string;
+  caption?: string;
+}
+const { name, alt, caption } = Astro.props;
+const image = still(name);
+---
+
+<figure class="hk-shot not-content">
+  <a href={image.src} data-zoom aria-label={`Enlarge: ${alt}`}>
+    <Image src={image} alt={alt} widths={[640, 960, 1280, image.width].filter(w => w <= image.width)} sizes="(min-width: 50rem) 47rem, 100vw" quality={88} />
+  </a>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  // One dialog for every picture of the page. Without scripts the link opens the full picture.
+  let dialog: HTMLDialogElement | undefined;
+
+  document.addEventListener('click', event => {
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-zoom]');
+    if (!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.className = 'hk-zoom';
+      dialog.innerHTML = '<button type="button" autofocus>Close</button><img alt="">';
+      dialog.addEventListener('click', () => dialog!.close());
+      document.body.append(dialog);
+    }
+    const image = dialog.querySelector('img')!;
+    image.src = link.href;
+    image.alt = link.querySelector('img')!.alt;
+    dialog.setAttribute('aria-label', image.alt);
+    dialog.showModal();
+  });
+</script>

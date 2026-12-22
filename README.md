@@ -14,6 +14,8 @@ lets your staff look it up, inspect it and roll it back, on one server or across
 a ground-up alternative to CoreProtect: same lookup parameters, one-command import of your CoreProtect
 history, and logs that take megabytes instead of gigabytes.
 
+**Wiki:** [ericlmao.github.io/hawkeye](https://ericlmao.github.io/hawkeye/), with screenshots and clips from the game.
+
 **Download:** [Modrinth](https://modrinth.com/plugin/hawkeye) ·
 [GitHub releases](https://github.com/ericlmao/hawkeye/releases) ·
 [dev builds](https://ci.moonrise.gg/job/hawkeye/job/main/lastSuccessfulBuild/)

@@ -1,0 +1,108 @@
+---
+title: Error and crash files
+description: Where Hawkeye writes its errors, how to review the files in game, and how to get them in Discord.
+---
+import { Steps } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
+
+When something goes wrong, Hawkeye prints one line in the console and writes the details to a file
+<NewerThan release="26.4" />. The end of the line names the file:
+
+```text
+[14:03:05 WARN]: [gg.moonrise.hawkeye.core.queue.event.EventWriter] Could not write 128 event(s), keeping them queued (attempt 1): [SQLITE_BUSY] The database file is locked (database is locked) (details in plugins/Hawkeye/errors/Error-2026-11-25-14-03.txt)
+```
+
+If the same problem happens again, the console stays quiet and the file gets another line, so a database that is down does
+not fill your console. Hawkeye 26.4 has no such files. Its errors are in `logs/latest.log`.
+
+## Which file means what
+
+| File in `plugins/Hawkeye/` | What happened | What to do |
+|---|---|---|
+| `errors/Error-<date>-<time>.txt` | A warning or an error while Hawkeye runs | Read the first entry, then check `/he status` |
+| `crash/Crash-<date>-<time>.txt` | Hawkeye had an error while starting, or one of its threads stopped | Act now, because Hawkeye may not be recording |
+
+If Hawkeye cannot start, it switches itself off and the server goes on without it. Nothing is recorded until you have
+fixed the cause and restarted.
+
+A file starts with the versions of Hawkeye, the server software, Minecraft, Java and the operating system, and a list of
+your plugins. After that comes each problem with the full error. Problems that first happened in the same minute share one
+file.
+
+A problem counts as new once per server start. Its first 100 repeats get a line each, after that one line a minute says
+how many there were. After a restart the same problem starts a new file.
+
+## Review the files in game
+
+When files wait, players with the permission `hawkeye.errors` see a line when they join:
+
+```text
+Hawkeye » 2 crash report(s) and 1 error report(s) wait to be reviewed: /hawkeye errors
+```
+
+Operators have this permission by default.
+
+| Command | What it does |
+|---|---|
+| `/he errors` | Lists the files that wait, each with its first problem |
+| `/he errors reviewed` | Marks all of them as read |
+
+Reviewed files move to `errors/reviewed/` and `crash/reviewed/`. If a reviewed problem comes back before the next restart,
+it is added to its old file and nobody is told again. Hawkeye never deletes these files, so you can.
+
+To turn off the line on join:
+
+```yaml title="plugins/Hawkeye/config.yml"
+error-reports:
+  join-notice: false
+```
+
+## Send errors to Discord
+
+A Discord webhook posts each new problem to a channel, with the file attached.
+
+<Steps>
+
+1. In Discord, open the settings of the channel, then Integrations and Webhooks. Create a webhook and copy its URL.
+
+2. Give the URL to the server as an environment variable, for example in your start script:
+
+   ```bash title="start.sh"
+   export HAWKEYE_WEBHOOK_URL='https://discord.com/api/webhooks/...'
+   ```
+
+3. Name the variable in the configuration, with the quotes:
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   error-reports:
+     webhook-url: '${HAWKEYE_WEBHOOK_URL}'
+     webhook-errors: true
+     webhook-crashes: true
+   ```
+
+4. Restart the server, so it gets the new variable. If you write the URL itself into `webhook-url`, `/he reload` is enough.
+
+</Steps>
+
+:::caution[Keep the URL secret]
+Anyone who has the URL can post in your channel. Hawkeye never writes it to a log.
+:::
+
+Each message has a title such as `Warning on survival`, so several servers can use one channel. The name comes from
+`server.name`.
+
+- Each problem is posted once per server start. Repeats are not posted.
+- `webhook-errors: false` leaves out errors and warnings, `webhook-crashes: false` leaves out crashes.
+- A failed start of Hawkeye is posted too.
+- The messages never ping anyone, even if a player's text contains `@everyone`.
+- A file larger than 1 MB is not attached.
+- There is no test command. If Discord refuses a message, the console says "Could not send a report to the Discord webhook"
+  and the reason.
+
+With [global settings](/admin/global-settings/), all servers share these values, and each one needs the variable.
+
+## Report a problem
+
+Open an issue on [GitHub](https://github.com/ericlmao/hawkeye/issues), attach the file and say what you did before it
+happened. Read the file first, because issues are public: it lists your plugins and may contain names of players and
+worlds. Hawkeye replaces the login of your database with `<redacted>`.

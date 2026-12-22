@@ -1,0 +1,9 @@
+---
+import Default from '@astrojs/starlight/components/Head.astro';
+import archivo from '@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2?url';
+import plex from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2?url';
+---
+
+<Default><slot /></Default>
+<link rel="preload" as="font" type="font/woff2" href={archivo} crossorigin />
+<link rel="preload" as="font" type="font/woff2" href={plex} crossorigin />

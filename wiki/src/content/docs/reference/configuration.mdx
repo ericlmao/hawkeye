@@ -1,0 +1,282 @@
+---
+title: config.yml
+description: Every key of Hawkeye's config.yml with its default, the values it accepts and what it does.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+Edit `plugins/Hawkeye/config.yml`, then run:
+
+```mc
+/he reload
+```
+
+The command needs `hawkeye.admin`. It reads `config.yml`, `messages.yml` and `commands.yml` again. The defaults suit a
+single server, so you can start without changing anything.
+
+## Changes that need a restart
+
+| Section | When a change applies |
+|---|---|
+| `server`, `storage`, `writer`, `network` | After a server restart |
+| `archive.interval-minutes` | After a server restart |
+| Every other key of `config.yml` | On `/he reload` |
+
+The reply to `/he reload` names the changed sections that still wait for a restart, for example
+`Restart the server to apply: storage`. It does not mention `archive.interval-minutes`. The aliases in `commands.yml`
+need a restart too, see [messages and aliases](/reference/messages/).
+
+With [global settings](/admin/global-settings/) on, `logging`, `lookup`, `rollback`, `purge`, `archive`,
+`error-reports`, `experimental` and `dev-mode` come from the database, and Hawkeye ignores those sections of the file.
+
+## How Hawkeye reads the file
+
+Hawkeye writes the file with all defaults on the first start. On every start and reload it adds keys that are missing
+and writes the file again, so after an update the new options are already there. Comments you add yourself, and keys
+Hawkeye does not know, are lost when it does that.
+
+A value outside the allowed range, a wrong type or broken YAML makes the whole file invalid. On `/he reload` the old
+settings stay active, and the reply says what is wrong:
+
+```text
+The configuration could not be reloaded and the previous one stays active: config.yml: lookup.page-size must be between 1 and 100
+```
+
+:::caution[A broken file at server start]
+At start there are no old settings to keep. If one of the three files is invalid, Hawkeye logs
+`Using the default configuration:` with the reason and runs with the defaults of all three. The default storage is
+SQLite, so events go to `plugins/Hawkeye/hawkeye.db` instead of your database server until you fix the file and restart.
+:::
+
+### Environment variables
+
+`${NAME}` in a value is replaced by the environment variable `NAME`. It works in:
+
+- `username`, `password` and the values of `parameters`, in `storage` and in every shard
+- `host` and `port` in the same places <NewerThan release="26.4" />
+- `network.redis-uri`
+- `error-reports.webhook-url`
+
+Put such a value in quotes, because Hawkeye cannot read the file without them. If a variable is not set, the file is
+invalid and the error names the variable. Variables in settings you do not use are not checked: SQLite needs no login,
+and `redis-uri` counts only with `bus: REDIS`.
+[Databases and storage](/admin/storage/#credentials-and-environment-variables) has examples.
+
+## server
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `name` | `server` | 1 to 32 of `a-z`, `0-9`, `_`, `-` | The name of this server in its database. `s:` and [network jobs](/admin/network/) use it. Every server that shares a database needs its own name. |
+| `world-scope` | empty | Empty, or the same characters as `name` | Servers with the same scope treat worlds with the same name as one world. Set it only for servers that [run the same world](/admin/network/). Empty means the server name. |
+
+:::caution[Pick the name before you record history]
+A new `name` makes this a new server. With an empty `world-scope`, a lookup without `s:` then no longer finds the
+history recorded under the old name.
+:::
+
+## storage
+
+The database this server writes to. [Databases and storage](/admin/storage/) shows a complete setup for each type.
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `type` | `SQLITE` | `SQLITE`, `MYSQL`, `MARIADB`, `POSTGRESQL` | The database engine. |
+| `sqlite-file` | `hawkeye.db` | Not empty for SQLite | The database file, relative to `plugins/Hawkeye/`. Missing folders in the path are created. |
+| `host` | `'${HAWKEYE_DB_HOST}'` | A host name or an address | The database server. It may carry the port: `db.example.com:3306` or `[::1]:5432`. In 26.4 the default is `localhost` and the port goes in `port`. |
+| `port` | `0` | 0 to 65535 | `0` uses the port in `host`, else 3306 (MySQL, MariaDB) or 5432 (PostgreSQL). Two different ports in `host` and `port` are an error. |
+| `database` | `hawkeye` | Not empty for a database server | The name of the database. |
+| `username` | `'${HAWKEYE_DB_USERNAME}'` | Any text | The database user. |
+| `password` | `'${HAWKEYE_DB_PASSWORD}'` | Any text | The password of that user. |
+| `parameters` | empty | Names and values | Extra settings for the database driver, such as `sslMode: verify-full`. |
+| `table-prefix` | `hawkeye_` | Up to 24 of `a-z`, `0-9`, `_` | The start of every table name. Servers that share a database need the same prefix. |
+| `pool-size` | `6` | 2 to 64 | The number of connections. One is for writing, the others are for lookups and rollbacks. SQLite uses at most 8, in 26.4 at most 4. |
+| `connection-timeout-millis` | `10000` | 250 or more | How long Hawkeye waits for a connection, in milliseconds. |
+
+## writer
+
+The queue between the game and the database. The defaults fit most servers.
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `flush-interval-millis` | `500` | 50 to 60000 | The longest time an event waits in memory before it is written. Other servers see it after that time. |
+| `batch-size` | `2000` | 1 to 50000 | Events per write. A full batch is written at once, without waiting for the interval. |
+| `queue-capacity` | `1000000` | At least `batch-size` | Events kept in memory while the database is slow or down. When it is full, new events are dropped and counted in `/he status`. The game never waits for it. |
+| `shutdown-timeout-seconds` | `15` | 1 or more | How long Hawkeye writes the queue when the server stops. The rest is saved in `plugins/Hawkeye/spool/` and written on the next start. |
+| `max-retry-delay-seconds` | `30` | 1 or more | The longest pause between two tries while the database does not take writes. |
+
+## logging
+
+Each switch is `true` or `false`. [What is recorded](/reference/recorded/) explains the categories in detail.
+
+| Key | Default | Records |
+|---|---|---|
+| `block-break` | `true` | Blocks broken by players |
+| `block-place` | `true` | Blocks placed by players |
+| `explosions` | `true` | TNT, creepers, beds, respawn anchors and other explosions |
+| `fire` | `true` | Blocks that burn and blocks that are lit |
+| `fluids` | `true` | Flowing water and lava. This is the busiest category. |
+| `pistons` | `true` | Blocks moved by pistons |
+| `natural` | `true` | Leaf decay, tree growth, snow and ice, spreading grass, vines and sculk, dying coral |
+| `buckets` | `true` | Filled and emptied buckets |
+| `signs` | `true` | Sign text |
+| `interactions` | `true` | Doors, trapdoors, gates, levers, buttons, repeaters, comparators, note blocks |
+| `entity-changes` | `true` | Blocks changed by endermen, falling blocks, sheep, withers, ravagers and silverfish, trampled farmland, cracked turtle eggs |
+| `containers` | `true` | Items that players put into containers or take out |
+| `hoppers` | `false` | Items moved by hoppers, droppers and hopper minecarts. Expect many events. |
+| `item-drops` | `true` | Dropped items |
+| `item-pickups` | `true` | Picked up items |
+| `kills` | `true` | Killed players and mobs |
+| `chat` | `true` | Chat messages |
+| `commands` | `true` | Commands run by players |
+| `sessions` | `true` | Joins, quits and kicks |
+| `crop-growth` | `true` | One event for a ripe crop or a newly grown block, under `#growth`. Rollbacks never change them. |
+| `crop-growth-stages` | `false` | Also every growth stage in between, which is several events per crop |
+| `dispensers` | `true` | Blocks and liquids that dispensers place or pick up |
+| `entities` | `true` | Placed, spawned and destroyed armour stands, boats, minecarts, paintings, item frames, end crystals, golems and withers, spawn eggs, mobs in buckets |
+| `entity-interactions` | `true` | Shearing, naming, leashing, taming and dyeing |
+| `crafting` | `true` | Crafted items |
+| `item-use` | `true` | Thrown or shot items and tools that broke |
+| `trades` | `true` | Trades with villagers and wandering traders |
+| `books` | `true` | Written and signed books, with their text |
+| `gamemodes` | `true` | Game mode changes |
+| `console-commands` | `true` | Commands from the console (`#console`) and the remote console (`#rcon`). Command blocks are not recorded. |
+| `join-snapshots` | `true` | A copy of the whole inventory when a player joins |
+| `quit-snapshots` | `true` | The same copy when they leave |
+| `teleport-snapshots` | `true` | The same copy when they teleport or change worlds, at most one per second within a world |
+| `death-snapshots` | `true` | The same copy when they die, before the items drop |
+| `virtual-containers` | `true` | Items in ender chests, player vaults, backpacks and other players' inventories. Rollbacks never change them. |
+| `worldedit` <NewerThan release="26.4" /> | `true` | Every block an edit changes, see [WorldEdit and FAWE](/admin/worldedit/) |
+
+Four more keys change how events are recorded:
+
+| Key | Default | Effect |
+|---|---|---|
+| `liquid-tracking` | `true` | Flowing water and lava count for the player who poured them, so `/he rollback u:<player>` removes the flow too. Off, they count as `#water` and `#lava`. |
+| `attached-blocks` | `true` | Torches, signs, rails and flowers that fall because their support is gone are recorded, under whoever removed the support. |
+| `disabled-worlds` | empty list | Names of worlds where nothing is recorded. |
+| `redacted-commands` | `login`, `l`, `register`, `reg`, `changepassword`, `changepass`, `unregister`, `2fa`, `totp` | Commands stored without their arguments, so passwords never reach the database. Write them without the slash. |
+
+```yaml title="plugins/Hawkeye/config.yml"
+logging:
+  disabled-worlds:
+  - minigames
+  redacted-commands: [login, l, register, reg, changepassword, changepass, unregister, 2fa, totp, msg]
+```
+
+Your own `redacted-commands` list replaces the default one. Keep the default names in it, as this example does, and add
+every other command of your auth plugin that takes a password.
+
+## lookup
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `page-size` | `8` | 1 to 100 | Results per page. |
+| `near-radius` | `5` | 0 or more | The radius of `/he near` without a number. |
+| `max-radius` | `250` | 0 or more | The largest `r:` a player may use in a lookup. `0` means no limit. The console has none. |
+| `flush-wait-millis` | `2000` | 0 or more | A lookup first writes the events still in the queue, so you see what just happened. This is the longest it waits for that. |
+| `session-minutes` | `15` | 1 or more | Minutes until Hawkeye forgets your last lookup. Each `/he page` starts the time again. |
+| `timeout-seconds` | `30` | 1 or more | A lookup that takes longer is cancelled, and you are told so. |
+| `background-counts` <NewerThan release="26.4" /> | `2` | 0 to 3 | How many query threads may count large results in the background. Page 1 shows a lower bound such as `160+`, later pages the exact number. `0` turns the count off. |
+| `teleport-command` <NewerThan release="26.4" /> | empty | One command, with `{x}`, `{y}`, `{z}`, `{world}`, `{server}` | The command a player runs when they click a location in a result. Empty keeps the clicks of `messages.yml`. See [several servers](/admin/network/). |
+
+## rollback
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `default-radius` | `10` | 0 or more | The radius around a player whose rollback names no place and no player (`r:`, `w:` or `u:`). `0` means every world <NewerThan release="26.4" />. In 26.4 every rollback without `r:` uses this radius, also with `u:`. |
+| `max-radius` | `250` | 0 or more | The largest `r:` a player may use in a rollback. `0` means no limit. The console has none. |
+| `blocks-per-tick` | `2000` | 1 or more | Blocks changed per chunk task. A lower number is easier on a busy server, and the rollback takes longer. |
+| `concurrent-chunks` | `4` | 1 to 64 | Chunks worked on at the same time. |
+| `max-events` | `2000000` | 0 or more | A rollback of more events is refused. `0` means no limit. |
+| `restore-containers` | `true` | `true`, `false` | Rollbacks put items back into containers, item frames and armour stands, and take them out. |
+| `restore-entities` | `true` | `true`, `false` | Rollbacks respawn killed and destroyed entities and remove placed ones. |
+| `preview-minutes` | `5` | 1 or more | A `#preview` nobody applies is cancelled after this time. |
+| `confirm-seconds` <NewerThan release="26.4" /> | `60` | 1 or more | How long a rollback of every world waits for `/he confirm`. Hawkeye does not ask when you write `r:all` or name a player with `u:`. |
+
+While `restore-entities` is off, Hawkeye does not store the data of killed and destroyed entities. Turning it on again
+later does not bring back entities that died in between.
+
+[Rollbacks and restores](/guide/rollbacks/) explains when these limits apply.
+
+## purge
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `retention-days` | `0` | 0 or more | Events older than this many days are deleted automatically. `0` keeps everything. |
+| `player-minimum-days` | `30` | 0 or more | In game, `/he purge` only deletes data older than this. The console has no limit. |
+| `batch-size` | `10000` | 100 to 1000000 | Rows deleted per step. Smaller steps lock the database for less time. |
+| `interval-hours` | `6` | 1 or more | Hours between two automatic purges. A new value counts after the next one. |
+
+Deleted history is gone, and on a shared database the purge covers every server. Read
+[how long to keep history](/admin/storage/#how-long-to-keep-history) first.
+
+## network
+
+Leave this section alone on a single server. [Several servers](/admin/network/) explains how to use it.
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `bus` | `NONE` | `NONE`, `REDIS` | How servers tell each other about network jobs. `NONE` checks the database, `REDIS` starts jobs at once. |
+| `redis-uri` | `redis://localhost:6379` | A `redis://` or `rediss://` address | The Redis server. Only used with `REDIS`. |
+| `channel` | `hawkeye` | 1 to 32 of `a-z`, `0-9`, `_`, `-` | The Redis channel prefix. Every server of the network uses the same. |
+| `poll-interval-seconds` | `5` | 1 or more | Seconds between checks of the database for jobs. |
+| `heartbeat-seconds` | `30` | 5 or more | Seconds between signs of life. `/he network` shows a server as offline after three missed ones. |
+| `shards` | empty list | See below | Databases that other servers write to. |
+| `zones` <NewerThan release="26.4" /> | empty list | See below | Which server owns which part of a world. |
+
+A shard has a `name` (1 to 32 of `a-z`, `0-9`, `_`, `-`, used once, and not `home`) and its own `storage` section with
+the keys [listed above](#storage).
+
+A zone has a `scope`, a `server`, a `world` and the inclusive block limits `min-x`, `max-x`, `min-z` and `max-z`. Leave
+out a limit to keep that side open. Zones of one world must not overlap, and all zones of a server must have the same
+`scope`.
+
+## archive
+
+The archive packs older events into compressed segments, so the database stays small.
+[Databases and storage](/admin/storage/#the-archive) explains it.
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `enabled` | `true` | `true`, `false` | Packs older events. |
+| `after-hours` | `24` | 1 or more | Events older than this are packed even when fewer than `segment-events` wait. |
+| `interval-minutes` | `1` | 1 or more | Minutes between two runs. A change needs a restart. |
+| `segment-events` | `262144` | 16384 to 1048576 | Events per segment. Larger segments take less space. |
+| `settle-seconds` | `60` | 5 to 3600 | Newer events are never packed, so late writes still land in order. |
+| `reclaim-space` <NewerThan release="26.4" /> | `true` | `true`, `false` | SQLite only: gives free space in the database file back to the disk. |
+
+## error-reports
+
+The whole section is new <NewerThan release="26.4" />. [Error and crash files](/admin/errors/) shows how to use it.
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `webhook-url` | empty | Empty, or an `https://` or `http://` address | A Discord webhook that gets the first time of every error and crash. The address holds a token, so keep it in an environment variable: `'${HAWKEYE_WEBHOOK_URL}'`. |
+| `webhook-errors` | `true` | `true`, `false` | Sends errors and warnings to the webhook. |
+| `webhook-crashes` | `true` | `true`, `false` | Sends crashes to the webhook. |
+| `join-notice` | `true` | `true`, `false` | Tells players with `hawkeye.errors` on join how many files wait for review. |
+
+## experimental
+
+These features <NewerThan release="26.4" /> are still being tried out. They may change or go away in any release.
+
+| Key | Default | Effect |
+|---|---|---|
+| `dialog-lookup` | `false` | Shows `/he lookup` and `/he near` to players as a dialog instead of chat lines. Needs Paper 1.21.7 or newer and a 1.21.6 or newer client. Everyone else keeps the chat. See [lookups](/guide/lookups/). |
+
+## dev-mode
+
+| Key | Default | Effect |
+|---|---|---|
+| `enabled` <NewerThan release="26.4" /> | `false` | Turns on the `/he dev` commands, which write fake history into your database. They are made for developing Hawkeye. |
+
+Leave this off on every real server. Fake events cannot be deleted on their own. [Dev mode](/dev/dev-mode/) has the
+details.
+
+## global-settings
+
+This section is new <NewerThan release="26.4" />. [Global settings](/admin/global-settings/) shows how to turn it on.
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `enabled` | `false` | `true`, `false` | Reads the shared sections and `commands.yml` from the database. Needs MySQL, MariaDB or PostgreSQL. |
+| `poll-seconds` | `5` | 1 to 3600 | Seconds between checks for changes made by another server. |

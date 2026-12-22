@@ -1,0 +1,86 @@
+---
+title: Inspector
+description: Click a block to see who placed or broke it, or a chest to see who took what. Every click, what it shows, and its limits.
+---
+import Clip from '@components/Clip.astro';
+import NewerThan from '@components/NewerThan.astro';
+import Shot from '@components/Shot.astro';
+
+```mc
+/he inspect
+```
+
+`/he i` does the same. Now every click on a block asks for its history. Type the command again to turn it off. It also
+ends when you leave the server or lose the permission `hawkeye.inspect`.
+
+<Clip name="inspector" alt="A staff member types /he inspect, left-clicks a block for its history and right-clicks a chest for what went in and out" caption="A left-click on the wool, then a right-click on the chest. The clip is sped up." />
+
+## What each click shows
+
+| Click | You see |
+|---|---|
+| Left-click a block | Everything recorded at this block |
+| Right-click a container | Items that went in and came out |
+| Right-click any other block | The spot in front of the side you clicked. Use it for a gap where a block is missing |
+| The same with a block in your hand <NewerThan release="26.4" /> | The spot your block would fill. The block is not placed |
+
+Chests, barrels, furnaces, hoppers, shulker boxes and similar blocks count as containers here. So do lecterns,
+jukeboxes, decorated pots, chiseled bookshelves and shelves.
+
+While the inspector is on, you cannot break or place blocks, and chests do not open. It also works in regions that a
+protection plugin has locked.
+
+## Read the answer
+
+<Shot name="inspector-block" alt="The inspector is on and the chat lists the history of the clicked block, with age, player and action on each line" />
+
+The newest event comes first. There is no time limit, so the list goes back to the first event Hawkeye has for this
+block, including history you imported from CoreProtect. Struck-through lines have been rolled back.
+
+Each page has 8 lines. Click the button for the next page below the list, or type a page number:
+
+```mc
+/he page 2
+```
+
+This works for 15 minutes after you last turned a page. You can change both numbers in
+[config.yml](/reference/configuration/): `lookup.page-size` and `lookup.session-minutes`.
+
+"No history for this block." means that Hawkeye has not recorded anything at this position. Blocks from world generation
+and blocks that were built before you installed Hawkeye look like this until somebody touches them.
+
+## Who took something from this chest
+
+<Shot name="inspector-chest" alt="The chat lists the transactions of a chest: who added and who removed which items, with a give button on the lines" />
+
+Right-click the chest. `added` means a player put items in, `removed` means they took them out. An event shows up right
+after the click that moved the item, so the chest does not have to be closed first.
+
+With the permission `hawkeye.give`, each line has a `[give]` button behind the item <NewerThan release="26.4" />. Click
+it to get a copy, for example to hand it back to the owner. The thief keeps the original. See [Find and return
+items](/guide/find-items/).
+
+:::note[Double chests]
+Hawkeye stores what happens in a double chest under one of its two halves. If a right-click shows "No history for this
+block.", click the other half.
+:::
+
+Left-click the chest instead to see who placed it.
+
+## What the inspector cannot show
+
+An ender chest holds the items of the player who opens it, so its block has no list of its own. Search by player:
+
+```mc
+/he lookup u:Steve a:enderchest
+```
+
+Item frames, armour stands and chest minecarts are entities, and the inspector answers only for blocks. Their events are
+stored at the position where they stand. Go there and search around you:
+
+```mc
+/he near
+```
+
+The inspector has no filters. To search by player, time or item, use a [lookup](/guide/lookups/). With `r:1x1` it covers
+the blocks next to you.

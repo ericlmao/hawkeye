@@ -1,0 +1,137 @@
+---
+import { url } from '@site';
+
+// CoreProtect's 1.18 GB is 303 times Hawkeye's 3.9 MB (README.md, "Compared with CoreProtect"): one square each.
+const CELLS = 303;
+const STEP = 12;
+const SIDE = 10;
+const squares = (columns: number) =>
+  Array.from({ length: CELLS }, (_, i) => `M${(i % columns) * STEP} ${Math.floor(i / columns) * STEP}h${SIDE}v${SIDE}h-${SIDE}z`).join('');
+const box = (columns: number) => `0 0 ${columns * STEP - (STEP - SIDE)} ${Math.ceil(CELLS / columns) * STEP - (STEP - SIDE)}`;
+const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }];
+---
+
+<section class="size">
+  <div class="words">
+    <h2 class="home-title">1.18 GB of CoreProtect history became 3.9 MB</h2>
+    <p>
+      The database held 13.5 million events. <code>/he import coreprotect</code> read it in 17.5 seconds, and lookups,
+      rollbacks and restores work on the packed copy directly.
+    </p>
+    <p>
+      It covered 35 minutes of mass edits, which is the history that packs best. Expect about 1.1 bytes per event from
+      an ordinary server: that is the average over 1.4 billion events from 59 days of play.
+    </p>
+    <p><a href={url('/start/coreprotect/')}>Move from CoreProtect</a></p>
+  </div>
+  <figure>
+    <p class="key"><span class="hk-cell" aria-hidden="true"></span>Hawkeye, 3.9 MB</p>
+    <div role="img" aria-label="303 equal squares stand for CoreProtect's 1.18 GB. One of them, in gold, is Hawkeye's 3.9 MB.">
+      {drawings.map(({ columns, kind }) => (
+        <svg class={kind} viewBox={box(columns)} aria-hidden="true">
+          <path class="all" d={squares(columns)} />
+          <path class="one" d={`M0 0h${SIDE}v${SIDE}h-${SIDE}z`} />
+        </svg>
+      ))}
+    </div>
+    <figcaption><span class="hk-cell dim" aria-hidden="true"></span>CoreProtect, 1.18 GB, at the same scale</figcaption>
+  </figure>
+</section>
+
+<script>
+  import gsap from 'gsap';
+  import { ScrollTrigger } from 'gsap/ScrollTrigger';
+
+  gsap.registerPlugin(ScrollTrigger);
+
+  // One gold square stands there first; scrolling lays the rest of CoreProtect's database out behind it.
+  gsap.matchMedia().add('(prefers-reduced-motion: no-preference)', () => {
+    gsap.fromTo(
+      '.size .all',
+      { clipPath: 'inset(0% 0% 100% 0%)' },
+      {
+        clipPath: 'inset(0% 0% 0% 0%)',
+        ease: 'none',
+        scrollTrigger: { trigger: '.size figure', start: 'top 80%', end: 'bottom 75%', scrub: 0.4 },
+      },
+    );
+  });
+</script>
+
+<style>
+  .size {
+    display: grid;
+    gap: 2.5rem;
+    padding: clamp(4.5rem, 10vw, 8rem) var(--home-gutter) 0;
+  }
+  p {
+    color: var(--sl-color-gray-2);
+    text-wrap: pretty;
+  }
+  .words p {
+    max-width: 36em;
+    margin-top: 1.25rem;
+  }
+  .words code {
+    font-family: var(--sl-font-mono);
+    font-size: 0.9em;
+    color: var(--sl-color-white);
+  }
+  .words a {
+    color: var(--sl-color-text-accent);
+    text-decoration-color: var(--hk-gold-line);
+    text-underline-offset: 0.22em;
+  }
+  figure {
+    margin: 0;
+  }
+  .key,
+  figcaption {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-size: 0.9375rem;
+  }
+  .key {
+    margin-bottom: 0.875rem;
+    color: var(--sl-color-white);
+    font-weight: 500;
+  }
+  figcaption {
+    margin-top: 0.875rem;
+    color: var(--sl-color-gray-3);
+  }
+  .dim {
+    background: var(--hk-cell-lit);
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .wide {
+    display: none;
+  }
+  .all {
+    fill: var(--hk-cell-lit);
+  }
+  .one {
+    fill: var(--hk-gold);
+  }
+  @media (min-width: 60rem) {
+    .size {
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      gap: clamp(2rem, 5vw, 5rem);
+      align-items: center;
+    }
+    figure {
+      order: -1;
+    }
+    .narrow {
+      display: none;
+    }
+    .wide {
+      display: block;
+    }
+  }
+</style>

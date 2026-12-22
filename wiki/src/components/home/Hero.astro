@@ -1,0 +1,148 @@
+---
+import { url } from '@site';
+import Compare from '../Compare.astro';
+---
+
+<section class="hero">
+  <div class="words">
+    <h1 id="_top">Find out who broke it, then put it back.</h1>
+    <p>
+      Hawkeye logs what players and mobs change on Paper and Folia servers. This wiki covers the staff commands, the
+      configuration and running it across a network.
+    </p>
+    <div class="ways">
+      <a class="main" href={url('/start/install/')}>Install Hawkeye</a>
+      <a class="other" href="#pages">Browse the pages</a>
+    </div>
+  </div>
+  <div class="scene">
+    <Compare
+      bare
+      eager
+      before="house-griefed"
+      after="house-restored"
+      alt="A timber cottage in a meadow. One side of the picture shows it blown open over a crater, the other shows it after the rollback, whole again"
+      beforeLabel="Griefed"
+      afterLabel="Rolled back"
+      sizes="(min-width: 60rem) 58vw, 100vw"
+    />
+    <p class="run"><code>/he rollback u:Griefer t:30m</code></p>
+  </div>
+</section>
+
+<script>
+  import gsap from 'gsap';
+
+  // The rollback once, on arrival: the handle crosses the picture and rests where both halves show.
+  gsap.matchMedia().add('(prefers-reduced-motion: no-preference)', () => {
+    const compare = document.querySelector<HTMLElement>('.hero hk-compare');
+    const input = compare?.querySelector('input');
+    if (!compare || !input) return;
+    const wipe = { at: 4 };
+    const show = () => compare.style.setProperty('--wipe', String(wipe.at));
+    show();
+    const demo = gsap
+      .timeline({ delay: 0.5, onUpdate: show })
+      .to(wipe, { at: 96, duration: 1.5, ease: 'power2.inOut' })
+      .to(wipe, { at: Number(input.value), duration: 0.9, ease: 'power3.inOut' }, '+=0.35');
+    const stop = () => demo.kill();
+    input.addEventListener('pointerdown', stop, { once: true });
+    input.addEventListener('input', stop, { once: true });
+    return stop;
+  });
+</script>
+
+<style>
+  .hero {
+    display: grid;
+    gap: 2.25rem;
+    padding-top: 2.5rem;
+  }
+  .words {
+    padding-inline: var(--home-gutter);
+  }
+  h1 {
+    color: var(--sl-color-white);
+    font: 760 clamp(2.5rem, 1.35rem + 4.6vw, 4.5rem) / 0.98 var(--hk-font-display);
+    font-stretch: 112%;
+    letter-spacing: -0.032em;
+    text-wrap: balance;
+  }
+  .words p {
+    max-width: 32em;
+    margin-top: 1.5rem;
+    color: var(--sl-color-gray-2);
+    font-size: 1.125rem;
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.5rem;
+    margin-top: 2rem;
+  }
+  .ways a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 3rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .main {
+    padding-inline: 1.375rem;
+    border-radius: var(--hk-radius);
+    background: var(--hk-gold-fill);
+    color: var(--hk-on-gold);
+    transition: background-color 140ms var(--hk-ease), transform 140ms var(--hk-ease);
+  }
+  .main:active {
+    transform: scale(0.98);
+  }
+  .other {
+    color: var(--sl-color-white);
+    text-decoration: underline 1px var(--hk-gold-line) !important;
+    text-underline-offset: 0.3em;
+  }
+  @media (hover: hover) {
+    .main:hover {
+      background: #ffc94d;
+    }
+    .other:hover {
+      text-decoration-color: currentcolor !important;
+    }
+  }
+  .scene :global(hk-compare) {
+    aspect-ratio: 16 / 10;
+  }
+  .run {
+    margin: 0;
+    padding: 0.8125rem var(--home-gutter);
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+    font-size: 0.9375rem;
+  }
+  .run code {
+    font-family: var(--sl-font-mono);
+  }
+  @media (min-width: 60rem) {
+    .hero {
+      grid-template-columns: calc(var(--home-gutter) + 32rem) minmax(0, 1fr);
+      align-items: center;
+      gap: clamp(1.5rem, 4vw, 4rem);
+      padding-top: 0;
+    }
+    .words {
+      padding-inline-end: 0;
+      padding-block: 2rem;
+    }
+    .scene :global(hk-compare) {
+      aspect-ratio: auto;
+      height: clamp(26rem, 100svh - var(--sl-nav-height) - 9rem, 44rem);
+    }
+    .run {
+      padding-inline: 1.25rem;
+    }
+  }
+</style>

@@ -1,0 +1,210 @@
+---
+title: What is recorded
+description: What Hawkeye records, the switch for each part, the action names for a search and what a rollback reverses.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+Hawkeye records everything on this page unless the table says "off". Each group has a switch in the `logging` section of
+`config.yml`:
+
+```yaml title="plugins/Hawkeye/config.yml"
+logging:
+  hoppers: false
+```
+
+Run `/he reload` after a change. A switch only affects new events, so what was not recorded cannot be found or rolled back
+later. To stop recording in a world, add it to `logging.disabled-worlds`.
+
+## Action names
+
+Use these names in [`a:`](/reference/parameters/#actions-a), for example `a:-block,kill`. `a:item` or `a:block` without a
+sign covers the whole group.
+
+### Blocks
+
+| Name | What happened | Also written as |
+|---|---|---|
+| `block` | A block was broken, placed or replaced | `blocks` `block-change` `changes` |
+| `-block` | Broken | `-blocks` `break` `broke` `remove` `destroy` `block-break` `block-remove` |
+| `+block` | Placed | `+blocks` `place` `placed` `block-place` |
+| `change` | One block turned into another: stripped logs, tilled soil, a filled cauldron | |
+| `sign` | A sign was written or edited | `signs` |
+| `click` | A door, lever, button or similar was used | `clicks` `interact` `interaction` `player-interact` `player-interaction` `player-click` |
+| `grow` | A crop became ripe or a plant grew a block | |
+
+### Items and containers
+
+| Name | What happened | Also written as |
+|---|---|---|
+| `container` | Items were put in or taken out | `containers` `chest` `transaction` `transactions` `container-change` |
+| `+container` | Put in | `container-add` `add-container` |
+| `-container` | Taken out | `remove-container` |
+| `virtual`, `+virtual`, `-virtual` | The same for ender chests, other players' inventories and plugin storage only | `enderchest` `ender-chest` `vault` `vaults` |
+| `item` | An item was dropped, picked up, crafted, thrown, worn out or traded | `items` |
+| `+item` | Picked up | `+items` `pickup` `pickups` |
+| `-item` | Dropped | `-items` `drop` `drops` |
+| `craft` | Crafted | |
+| `throw` | Thrown or shot | |
+| `trade` | Bought from a villager or wandering trader | |
+
+`container` includes the events of `virtual`. Worn-out tools have no name of their own: search for `a:item`.
+
+### Creatures and entities
+
+| Name | What happened | Also written as |
+|---|---|---|
+| `kill` | A creature or player died | `kills` `death` `deaths` `entity-kill` `entity-kills` `entity-death` `entity-deaths` |
+| `+entity` | A boat, minecart, armour stand, spawn egg creature or similar was placed | `spawn` `spawns` `entity-spawn` `entity-spawns` |
+| `-entity` | An entity was killed, destroyed or taken away | |
+| `entity` | All of these, and shearing, naming, leashing, taming and dyeing | |
+
+### Players
+
+| Name | What happened | Also written as |
+|---|---|---|
+| `chat` | A chat message | `chats` `message` `messages` |
+| `command` | A command | `commands` |
+| `session` | A player joined or left | `sessions` `connection` `connections` |
+| `+session` | Joined | `+sessions` `login` `logins` `+connection` |
+| `-session` | Left, with the reason for a kick | `-sessions` `logout` `logouts` `-connection` |
+| `book` | A book was written or signed | |
+| `gamemode` | A game mode changed | |
+| `snapshot` | An inventory was saved | `snapshots` |
+| `join-snapshot`, `quit-snapshot`, `teleport-snapshot`, `death-snapshot` | One kind of snapshot | |
+
+For `block`, `container`, `item`, `session` and `connection`, the sign may also stand at the end: `container-` is
+`-container`. A `#` in front of a name is allowed: `a:#block` is `a:block`.
+
+## What a rollback reverses
+
+| Reversed | Not reversed |
+|---|---|
+| Blocks: broken, placed, replaced | Clicks: a door that was opened stays open |
+| What a broken block held: items, sign text and other block data | Crop growth |
+| Sign edits | Dropped, picked up, crafted, thrown and traded items |
+| Items in containers, item frames and armour stands | Ender chests, other players' inventories, plugin storage |
+| Killed creatures and destroyed entities | Killed players |
+| Placed and spawned entities | Shearing, naming, leashing, taming and dyeing |
+| | Chat, commands, sessions, books, game modes, snapshots |
+
+A restore does the same in the other direction, but leaves entities alone. If a rollback finds nothing that it can reverse,
+it answers "Nothing to rollback."
+
+Creatures and destroyed entities only come back if `rollback.restore-entities` was on when they were lost and is on when you
+roll back. Kills imported from CoreProtect cannot be brought back. [Rollbacks and restores](/guide/rollbacks/) explains the
+rest.
+
+## Switches for blocks
+
+| Switch | What it records |
+|---|---|
+| `block-break` | Broken blocks with what they held, including both halves of doors, beds and tall plants |
+| `block-place` | Placed blocks, bone meal used by a player, plants put into or taken out of flower pots, portals lit by a player |
+| `buckets` | Water, lava and other bucket contents, poured or taken, and cauldrons |
+| `signs` | Sign text before and after, on both sides |
+| `interactions` | Doors, trapdoors, fence gates, levers, buttons, repeaters, comparators, note blocks and daylight detectors. Also harvested berries, sheared beehives and pumpkins, and dragon eggs that teleported: a rollback reverses these |
+| `explosions` | Blocks destroyed by TNT, creepers, beds and other explosions, with what they held |
+| `fire` | Blocks that burnt, fire that was lit and fire that spread |
+| `fluids` | Flowing water and lava, stone and obsidian that form, sponges |
+| `pistons` | Blocks that pistons moved or broke |
+| `natural` | Leaf decay, ice and snow, trees and huge mushrooms, grass, sculk, bamboo, kelp and twisting vines that spread, coral, concrete, portals, and cauldrons changed by weather or creatures |
+| `crop-growth` | Ripe crops, new melons, pumpkins, sugar cane, cactus, vines and amethyst buds |
+| `crop-growth-stages` | **Off.** Every growth step of a crop, if `crop-growth` is on. This makes several events for each plant |
+| `entity-changes` | Blocks changed by endermen, sheep, withers, ravagers and silverfish, falling blocks, trampled farmland and cracked turtle eggs |
+| `dispensers` | Liquids, shulker boxes and other blocks that dispensers placed or took |
+| `worldedit` <NewerThan release="26.4" /> | Blocks changed with [WorldEdit or FAWE](/admin/worldedit/) |
+
+With a broken block, Hawkeye stores its items and sign text. It also stores the mob of a spawner, the owner of a head,
+banner patterns, the sherds of a pot, the command of a command block, the block's name and lock, unopened loot, plugin
+data, and the dye, glow and wax of a sign <NewerThan release="26.4" />. Breaks that release 26.4 or older recorded do
+not have these.
+
+Two more settings decide who gets the blame:
+
+- `attached-blocks` records torches, signs, flowers, carpets, doors, rails and other blocks that fall when their support is
+  removed. The player who removed the support gets the blame.
+- `liquid-tracking` blames the player who poured water or lava for where it flows, for 30 minutes.
+
+## Switches for containers and items
+
+| Switch | What it records |
+|---|---|
+| `containers` | What each player put in or took out of chests, barrels, furnaces and other containers. Also jukeboxes, bookshelves, decorated pots, shelves, lecterns, chest minecarts and boats, pack animals, item frames and armour stands |
+| `hoppers` | **Off.** Items that hoppers, hopper minecarts and droppers move, and items that hoppers pick up from the ground. A busy server produces very many of these |
+| `virtual-containers` | Ender chests, inventories opened with commands such as `/invsee`, and storage of other plugins |
+| `item-drops` | Dropped items, also those of a player who died |
+| `item-pickups` | Items, arrows and tridents that were picked up |
+| `crafting` | Crafted items |
+| `item-use` | Thrown snowballs, eggs, ender pearls and potions, shot arrows and tridents, and tools, weapons and armour that wore out |
+| `trades` | What villagers and wandering traders sold |
+
+Container items are recorded right after the click that moved them. Sorting items inside a chest records nothing. A
+double chest is recorded at its left half. Minecarts, boats and animals are recorded at the block where they stood when
+they were opened.
+
+Menus of other plugins that move their own items around, such as shops, record nothing.
+
+## Switches for creatures and entities
+
+| Switch | What it records |
+|---|---|
+| `kills` | Killed creatures and players, with the killer or the cause |
+| `entities` | Placed, spawned, destroyed and taken entities: armour stands, boats, minecarts, paintings, item frames, end crystals, creatures from eggs and buckets, golems and withers that were built |
+| `entity-interactions` | Shearing, name tags, leads, taming and dyeing |
+
+## Switches for players
+
+| Switch | What it records |
+|---|---|
+| `chat` | Chat messages |
+| `commands` | Commands of players. A command that ran by clicking a sign is marked `[sign]` |
+| `console-commands` | Commands from the console and from RCON, but not from command blocks |
+| `books` | Written and signed books with their text |
+| `gamemodes` | Changes of the game mode and their cause |
+| `sessions` | Joins and leaves, with the reason for a kick |
+
+Commands with a password are stored without what follows the name. The list is `logging.redacted-commands` and holds
+`login`, `l`, `register`, `reg`, `changepassword`, `changepass`, `unregister`, `2fa` and `totp`. Add the commands of your
+own login plugin if they have other names.
+
+## Inventory snapshots
+
+A snapshot is a copy of a player's whole inventory with armour, off hand and the item on the cursor. Hover it in a lookup to
+see the items.
+
+| Switch | When it is taken |
+|---|---|
+| `join-snapshots` | When a player joins |
+| `quit-snapshots` | When a player leaves |
+| `teleport-snapshots` | Before a teleport, with the cause and the destination. At most one per second within a world |
+| `death-snapshots` | At death, before the items drop, with the death message |
+
+```mc
+/he lookup u:Alex a:death-snapshot
+```
+
+A rollback does not put a snapshot back into the inventory. To return single items, use
+[the `[give]` button](/guide/find-items/#give-an-item-back).
+
+## Causes that are not players
+
+When no player is to blame, the event has a cause that starts with `#`. Use it like a player name: `u:#creeper`, or
+`e:#hopper` to leave it out.
+
+| Cause | Stands for |
+|---|---|
+| `#creeper`, `#enderman`, `#zombie` and so on | The creature, by its type |
+| `#tnt`, `#explosion` | TNT nobody is known to have lit, other explosions |
+| `#fire`, `#lightning` | Fire, lightning |
+| `#water`, `#lava`, `#sponge` | Liquids that flowed, sponges that soaked them up |
+| `#piston`, `#dispenser`, `#hopper` | These blocks. Droppers count as `#dispenser` |
+| `#decay`, `#growth`, `#nature`, `#portal` | Leaves that fell, crops that grew, other natural changes, portals |
+| `#physics` | Blocks that fell because their support was gone |
+| `#dragon_egg` | A dragon egg that teleported and nobody is known to have clicked |
+| `#spawn_egg` | A creature from a spawn egg when nobody is known to have used it. For an egg from a dispenser the cause is `#dispenser` |
+| `#fall`, `#drowning` and so on | What killed a creature or player when nobody else did |
+| `#worldedit` | A WorldEdit change without a player |
+| `#console`, `#rcon` | Commands from the console or from RCON |
+| `#unknown` | The cause could not be found out |
+
+[Who gets the blame](/guide/rollbacks/#who-gets-the-blame) explains when a player is blamed for TNT, liquids and creepers.

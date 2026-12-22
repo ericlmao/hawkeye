@@ -8,6 +8,9 @@ second release in a quarter).
 
 ### Added
 
+- A wiki at <https://ericlmao.github.io/hawkeye/>: installing, a staff guide, the reference of every command,
+  parameter, action and setting, running networks, and the API, with screenshots and clips taken in game. Its
+  source is `wiki/`; `.github/workflows/wiki.yml` checks it on pull requests and publishes it from `main`.
 - Global settings: with the new `config.yml` option `global-settings.enabled` (off by default) and a MySQL,
   MariaDB or PostgreSQL storage, the `logging`, `lookup`, `rollback`, `purge`, `archive`, `error-reports`,
   `experimental` and `dev-mode` sections and all of `commands.yml` come from the new database table

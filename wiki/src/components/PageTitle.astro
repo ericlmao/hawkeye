@@ -1,0 +1,42 @@
+---
+import { sections } from '@site';
+
+const { entry } = Astro.locals.starlightRoute;
+const section = sections.find(({ pages }) => pages.includes(entry.id))?.label;
+---
+
+<div class="head">
+  {section && <p class="section"><span class="hk-cell" aria-hidden="true"></span>{section}</p>}
+  <h1 id="_top">{entry.data.title}</h1>
+  {entry.data.description && <p class="lede">{entry.data.description}</p>}
+</div>
+
+<style>
+  .head {
+    padding-top: 1.25rem;
+  }
+  .section {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+    font-weight: 500;
+  }
+  h1 {
+    margin-top: 0.75rem;
+    color: var(--sl-color-white);
+    font: 720 clamp(2.125rem, 1.6rem + 2vw, 2.875rem) / 1.08 var(--hk-font-display);
+    font-stretch: 110%;
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+  }
+  .lede {
+    max-width: 38em;
+    margin-top: 1rem;
+    color: var(--sl-color-gray-3);
+    font-size: 1.1875rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+</style>

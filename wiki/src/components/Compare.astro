@@ -1,0 +1,117 @@
+---
+import { Image } from 'astro:assets';
+import { still } from './media';
+
+interface Props {
+  before: string;
+  after: string;
+  alt: string;
+  caption?: string;
+  beforeLabel?: string;
+  afterLabel?: string;
+  /** Fills its parent instead of standing as a figure of a page. */
+  bare?: boolean;
+  eager?: boolean;
+  sizes?: string;
+}
+const {
+  before, after, alt, caption, beforeLabel = 'Before the rollback', afterLabel = 'After', bare = false, eager = false,
+  sizes = '(min-width: 50rem) 47rem, 100vw',
+} = Astro.props;
+const picture = { widths: [640, 960, 1280, 1600], sizes, quality: 86, loading: eager ? 'eager' : 'lazy' } as const;
+---
+
+<figure class:list={['hk-shot', 'not-content', { bare }]}>
+  <hk-compare style="--wipe: 50">
+    <Image src={still(before)} alt={alt} {...picture} fetchpriority={eager ? 'high' : 'auto'} />
+    <Image src={still(after)} alt="" class="after" {...picture} />
+    <span class="tag left" aria-hidden="true">{afterLabel}</span>
+    <span class="tag right" aria-hidden="true">{beforeLabel}</span>
+    <input type="range" min="0" max="100" value="50" aria-label={`Slide between "${beforeLabel}" and "${afterLabel}"`} />
+    <span class="line" aria-hidden="true"></span>
+  </hk-compare>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  class Compare extends HTMLElement {
+    connectedCallback() {
+      const input = this.querySelector('input')!;
+      input.addEventListener('input', () => this.style.setProperty('--wipe', input.value));
+    }
+  }
+  customElements.define('hk-compare', Compare);
+</script>
+
+<style>
+  hk-compare {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  hk-compare :global(img) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  hk-compare :global(.after) {
+    position: absolute;
+    inset: 0;
+    clip-path: inset(0 calc(100% - var(--wipe) * 1%) 0 0);
+  }
+  .line {
+    position: absolute;
+    inset-block: 0;
+    left: calc(var(--wipe) * 1%);
+    width: 2px;
+    margin-left: -1px;
+    background: var(--hk-gold-fill);
+    pointer-events: none;
+  }
+  .line::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2.5rem;
+    height: 2.5rem;
+    margin: -1.25rem;
+    border-radius: 0.3125rem;
+    background:
+      linear-gradient(90deg, transparent 13px, #1a1206 13px 15px, transparent 15px 19px, #1a1206 19px 21px, transparent 21px 25px, #1a1206 25px 27px, transparent 27px)
+        center / 100% 0.875rem no-repeat,
+      var(--hk-gold-fill);
+  }
+  input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: ew-resize;
+    touch-action: pan-y;
+  }
+  input:focus-visible ~ .line::after {
+    outline: 3px solid #faf7f2;
+    outline-offset: 2px;
+  }
+  .tag {
+    position: absolute;
+    bottom: 0.875rem;
+    padding: 0.25rem 0.625rem;
+    border-radius: var(--hk-radius);
+    background: rgb(18 14 11 / 0.82);
+    color: #faf7f2;
+    font: 500 0.8125rem/1.4 var(--sl-font);
+    pointer-events: none;
+  }
+  .left {
+    left: 0.875rem;
+  }
+  .right {
+    right: 0.875rem;
+  }
+</style>

@@ -1,0 +1,131 @@
+---
+title: Performance
+description: What Hawkeye costs your server, how to measure it on your own, and the benchmark figures with their limits.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+Two things run on the server thread, or on the region threads of Folia: Hawkeye notes each event in a queue in memory, and
+a rollback changes blocks. Its own threads do the rest. They write to the database, pack old events and read them for
+lookups, so a slow or missing database does not stop the game.
+
+## Measure your own server
+
+Paper has the profiler [spark](https://spark.lucko.me/) built in. Record some minutes at a busy time, because no benchmark
+knows your players, farms and plugins:
+
+```mc
+/spark profiler start
+```
+
+```mc
+/spark profiler stop
+```
+
+Open the link that spark gives you and search for `gg.moonrise.hawkeye`. In `/he status`, look at the `Queue` and
+`Dropped` lines. A queue that grows for minutes means that the database is too slow for your events.
+
+## If something is slow
+
+| What you see | What to change |
+|---|---|
+| The server lags during a large rollback | Lower `rollback.blocks-per-tick` (2000) or `rollback.concurrent-chunks` (4). The rollback then takes longer |
+| Many events, a fast growing database | Keep `logging.hoppers` and `logging.crop-growth-stages` off, as they are by default. `logging.fluids` is the busiest category that is on |
+| A lookup takes seconds | Add `t:`, `u:` or `r:`. Searching item names (`name:`) <NewerThan release="26.4" /> with fewer than three letters is slow, because the index does not help there |
+| Several large lookups at the same time are slow | Set `lookup.background-counts` <NewerThan release="26.4" /> to `0`. Page numbers of large results then stay estimates such as `12+` |
+| The queue grows | Check the connection to the database and the disk it uses. Turn off categories in `logging` that you never look up |
+
+[config.yml](/reference/configuration/) explains each key.
+
+## Cost of recording
+
+Measured on a real Paper 1.21.1 server, in microseconds of server-thread time for each action:
+
+| Action | Before | Now <NewerThan release="26.4" /> |
+|---|---:|---:|
+| Hopper moves cobblestone | 1.2 | 0.7 |
+| Hopper moves a named, enchanted sword | 35.8 | 0.8 |
+| Hopper moves a shulker box with 27 such swords | 129 | 0.7 |
+| A chest with 27 such swords burns | 962 | 19 |
+
+A tick has 50,000 microseconds. 1,000 recorded hopper moves in one tick would take less than one of its 50 milliseconds.
+Hoppers are not recorded by default. A test plugin fired the events here, so the figures do not include Paper's own work
+for a hopper.
+
+Other actions were only measured on a simulated server, MockBukkit. Its world is slower than Paper's, so use these figures
+to compare the two versions, not as the cost on your server:
+
+| Action | Before | Now |
+|---|---:|---:|
+| A player breaks a block | 86.0 µs | 7.6 µs |
+| An explosion, per block | 26.4 µs | 4.1 µs |
+| A hopper moves an item while hoppers are not recorded and 50 chests are open | 1.7 µs | 0.1 µs |
+| A rollback changes a block | 7.4 µs | 1.0 µs |
+
+## Lookups in a large history
+
+These times come from a copy of a real server's history: 1.4 billion events over 59 days, 1.56 GB in one SQLite file. They
+were measured shortly before the release of 26.4.
+
+| Lookup | Events it matches | First page | Exact count |
+|---|---:|---:|---:|
+| A quiet block in a busy area | 328 | 12 ms | 92 ms |
+| A very busy block | 6.1 million | 8 ms | 2.4 s |
+| `r:5` around the same block | 16.1 million | 19 ms | 5.9 s |
+| A very active player | 31.6 million | 6 ms | 7.3 s |
+
+For a player with an average amount of history (the median of 7,452 players), the first page took 3 ms.
+
+The first page does not wait for the exact count of a large result. It shows a lower number with a `+`, and the count goes
+on in the background. The data was already in memory, because each lookup ran several times. The first one after a start
+has to read from the disk and takes longer.
+
+Item names need more work. In a history of 10 million events, 7 million of them with items, finding a name that occurs four
+times took 0.5 seconds. The same search without the index took 15 seconds, and a two-letter search 12 seconds.
+
+## Large jobs
+
+| Work, on a generated history | Before | Now |
+|---|---:|---:|
+| Page of 1,000 events, oldest first, no filter | 414 ms | 44 ms |
+| Planning a rollback of 111,658 events | 3.0 s | 1.1 s |
+| Planning a rollback of 3,358 events of one player | 210 ms | 109 ms |
+| Packing 262,144 events for the archive | 9.7 s | 6.8 s |
+
+Planning means finding the events and working out the changes. It does not run on the server thread. After that, the
+blocks change in small portions.
+
+An import from CoreProtect with 13.5 million events took 17.5 seconds on an Apple M5, and 21 to 25 seconds when the same
+machine had other work.
+
+## When the database is slow or busy
+
+Measured with SQLite:
+
+| Situation | Before | Now |
+|---|---:|---:|
+| Processor time of the writing thread while the database is unreachable | 91% of a core | 0.05% |
+| Tries per second while every write fails | 14,233 | 0.5 |
+| Longest wait of a write while a purge runs | 15.5 s | 0.5 s |
+| Longest wait of a write during four large counts at once | 4.0 s | 0.25 s |
+
+These waits hit the writing thread. The game goes on, and events stay in the queue in the meantime.
+
+## Size of the history
+
+A real server needed 1.085 bytes per event. Items with names and enchantments need more, about 13 bytes per event in a
+history full of them. [Databases and storage](/admin/storage/#how-much-space-history-takes) has the table and says how to
+keep the database small.
+
+## How this was measured
+
+- The machine had 6 cores and other work to do at the same time. Each figure in a before and after table is the median of
+  three runs, with the two versions taking turns. Take differences below 20 percent as noise.
+- "Before" is a development build from two weeks after the release of 26.4. The figures for hoppers and the burning chest
+  compare with a later one.
+- All times with a database are from SQLite. MySQL, MariaDB and PostgreSQL were tested for correct results, not for speed,
+  and the network adds to every request there.
+- There are no figures for Folia.
+- CoreProtect was not timed here. Compare only the size of its database, on the page [Move from
+  CoreProtect](/start/coreprotect/#coreprotect-and-hawkeye-compared).
+
+The benchmarks are part of the source code. [Dev mode and building](/dev/dev-mode/#benchmarks) shows how to run them.

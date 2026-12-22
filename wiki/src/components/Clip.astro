@@ -1,0 +1,57 @@
+---
+import { getImage } from 'astro:assets';
+import { url } from '@site';
+import { still } from './media';
+
+interface Props {
+  name: string;
+  alt: string;
+  caption?: string;
+}
+const { name, alt, caption } = Astro.props;
+const first = still(`${name}-poster`);
+const poster = await getImage({ src: first, format: 'webp', width: Math.min(first.width, 1280), quality: 85 });
+---
+
+<figure class="hk-shot not-content">
+  <hk-clip>
+    <video
+      src={url(`/media/${name}.mp4`)}
+      poster={poster.src}
+      width={first.width}
+      height={first.height}
+      aria-label={alt}
+      muted
+      loop
+      playsinline
+      preload="none"></video>
+    <button type="button">Play</button>
+  </hk-clip>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<script>
+  // Plays while it is in view, unless the reader paused it or asked for less motion.
+  class Clip extends HTMLElement {
+    connectedCallback() {
+      const video = this.querySelector('video')!;
+      const button = this.querySelector('button')!;
+      let wanted = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const show = () => (button.textContent = video.paused ? 'Play' : 'Pause');
+      video.addEventListener('play', show);
+      video.addEventListener('pause', show);
+      const toggle = () => {
+        wanted = video.paused;
+        if (wanted) void video.play();
+        else video.pause();
+      };
+      button.addEventListener('click', toggle);
+      video.addEventListener('click', toggle);
+      new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting) video.pause();
+        else if (wanted) video.play().catch(() => {});
+      }, { threshold: 0.4 }).observe(video);
+    }
+  }
+  customElements.define('hk-clip', Clip);
+</script>

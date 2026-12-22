@@ -1,0 +1,468 @@
+---
+title: API for plugins
+description: Record your plugin's changes in Hawkeye and search the history from your own code.
+---
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
+
+With `HawkeyeApi`, your plugin can record what it does to blocks, containers and chat, so that staff can look it up and
+roll it back. It can also search the history and count events. The API fires no Bukkit events. It has no method for
+rollbacks, but your plugin can [run the command](#start-a-rollback-from-your-plugin).
+
+## Add the dependency
+
+The API is part of the plugin jar. There is no separate artifact for it. Download the jar from
+[Modrinth](https://modrinth.com/plugin/hawkeye) or [GitHub](https://github.com/ericlmao/hawkeye/releases), put it into your
+project, for example into `libs/`, and compile against it. You need Java 21 or newer. Do not pack Hawkeye's classes into
+your own jar.
+
+<Tabs syncKey="build">
+<TabItem label="Gradle">
+
+```kotlin title="build.gradle.kts"
+repositories {
+    mavenCentral()
+    maven("https://repo.papermc.io/repository/maven-public/")
+}
+
+dependencies {
+    compileOnly("io.papermc.paper:paper-api:1.21.1-R0.1-SNAPSHOT")
+    compileOnly(files("libs/Hawkeye-26.4.jar"))
+}
+```
+
+</TabItem>
+<TabItem label="Maven">
+
+Install the jar into your local repository once:
+
+```bash
+mvn install:install-file -Dfile=libs/Hawkeye-26.4.jar -DgroupId=gg.moonrise.hawkeye \
+    -DartifactId=hawkeye -Dversion=26.4 -Dpackaging=jar
+```
+
+```xml title="pom.xml"
+<dependency>
+    <groupId>gg.moonrise.hawkeye</groupId>
+    <artifactId>hawkeye</artifactId>
+    <version>26.4</version>
+    <scope>provided</scope>
+</dependency>
+```
+
+</TabItem>
+</Tabs>
+
+Then name Hawkeye in the description file of your plugin. Hawkeye then starts first, and your plugin can see its classes.
+
+<Tabs syncKey="descriptor">
+<TabItem label="plugin.yml">
+
+```yaml title="plugin.yml"
+softdepend: [Hawkeye]
+```
+
+Use `depend` if your plugin cannot run without Hawkeye.
+
+</TabItem>
+<TabItem label="paper-plugin.yml">
+
+```yaml title="paper-plugin.yml"
+dependencies:
+  server:
+    Hawkeye:
+      load: BEFORE
+      required: false
+      join-classpath: true
+```
+
+Set `required: true` if your plugin cannot run without Hawkeye.
+
+</TabItem>
+</Tabs>
+
+## Get the API
+
+Hawkeye registers the API in Bukkit's services manager when it is enabled. Keep everything that uses Hawkeye's classes in
+a class of its own. Your plugin then also loads on a server without Hawkeye.
+
+```java title="HawkeyeHook.java"
+import gg.moonrise.hawkeye.api.HawkeyeApi;
+import org.bukkit.Bukkit;
+
+public final class HawkeyeHook {
+
+    private final HawkeyeApi hawkeye;
+
+    private HawkeyeHook(HawkeyeApi hawkeye) {
+        this.hawkeye = hawkeye;
+    }
+
+    /** Returns null when Hawkeye could not start. */
+    public static HawkeyeHook find() {
+        HawkeyeApi hawkeye = Bukkit.getServicesManager().load(HawkeyeApi.class);
+        return hawkeye == null ? null : new HawkeyeHook(hawkeye);
+    }
+
+    public HawkeyeApi api() {
+        return hawkeye;
+    }
+}
+```
+
+Look for the plugin first, in your `onEnable`:
+
+```java
+if (getServer().getPluginManager().isPluginEnabled("Hawkeye")) {
+    hook = HawkeyeHook.find();
+}
+```
+
+`ready()` says whether the database is connected. You do not need it for recording, because events wait in memory until it
+is. Lookups fail before that.
+
+## Record events
+
+| Method | Records |
+|---|---|
+| `logPlacement(Actor actor, BlockState replaced, BlockData placed)` | A block your plugin placed |
+| `logRemoval(Actor actor, BlockState broken)` | A block your plugin removed, with the items of a container and the text of a sign |
+| `logContainer(Action action, Actor actor, Location container, ItemStack item, int amount)` | Items put into or taken out of a container |
+| `logMessage(Action action, Actor actor, Location location, String text)` | A chat message or a command |
+
+These methods only record. They do not change the world. They return at once and may run on any thread, but call them on
+the thread that owns the location, because Hawkeye reads the world there.
+
+Record only what Hawkeye cannot see itself. `player.breakBlock(block)` fires the normal Bukkit event, so Hawkeye already
+has it. `block.setType(...)` fires none, so you have to record that change yourself.
+
+### Who did it
+
+```java
+Actor player = Actor.player(uuid, name);
+Actor machine = Actor.source("mymachines");
+```
+
+Use `Actor.player` when your plugin acts for a player. `u:Alex` then finds the event, and a rollback of Alex reverses it.
+`Actor.source` is for everything else. The name becomes lower case, spaces become `_`, and `#` is put in front, so staff
+search for `u:#mymachines`. A name may have up to 64 characters with the `#`. A longer one throws an
+`IllegalArgumentException`.
+
+### Blocks
+
+Take the state before you change the block:
+
+```java title="Machines.java"
+import gg.moonrise.hawkeye.api.HawkeyeApi;
+import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.actor.Actor;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+
+public final class Machines {
+
+    private static final Actor MACHINE = Actor.source("mymachines");
+
+    private final HawkeyeApi hawkeye;
+
+    public Machines(HawkeyeApi hawkeye) {
+        this.hawkeye = hawkeye;
+    }
+
+    public void placeFor(Player player, Block block, Material material) {
+        BlockState before = block.getState();
+        block.setType(material);
+        hawkeye.logPlacement(Actor.player(player.getUniqueId(), player.getName()), before, block.getBlockData());
+    }
+
+    public void mine(Block block) {
+        BlockState before = block.getState();
+        block.setType(Material.AIR);
+        hawkeye.logRemoval(MACHINE, before);
+    }
+
+    public void takeOut(Location chest, ItemStack item) {
+        // Take the items out of the chest here.
+        hawkeye.logContainer(Action.CONTAINER_WITHDRAW, MACHINE, chest, item, item.getAmount());
+    }
+}
+```
+
+These events are rolled back like the events of a player.
+
+- `logPlacement` does not record what the new block holds. Record items you put into it with `logContainer`.
+- When a waterlogged block is removed, `logRemoval` records that water stays behind.
+
+### Containers and messages
+
+- `logContainer` takes `Action.CONTAINER_DEPOSIT` or `Action.CONTAINER_WITHDRAW`. Any other action throws an
+  `IllegalArgumentException`. The count comes from `amount`, not from the item stack. An empty stack or an amount of 0 is
+  ignored.
+- `logMessage` takes `Action.CHAT` or `Action.COMMAND`. An action without text, such as `BLOCK_BREAK`, throws an
+  `IllegalArgumentException`.
+
+### Which settings apply
+
+Worlds in `logging.disabled-worlds` are not recorded through the API either. The other switches under `logging` do not
+apply: your events are recorded even if the server owner has turned off chat or block logging.
+
+:::caution[Leave out secrets yourself]
+`logging.redacted-commands` only works for commands that players type. Text you pass to `logMessage` is stored as it is, so
+remove passwords and tokens first.
+:::
+
+## Search the history
+
+`parse` reads the same [parameters](/reference/parameters/) that staff type. `lookup` returns the events.
+
+```java title="RecentBreaks.java"
+import gg.moonrise.hawkeye.api.HawkeyeApi;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import java.util.List;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
+
+public final class RecentBreaks {
+
+    private final Plugin plugin;
+    private final HawkeyeApi hawkeye;
+
+    public RecentBreaks(Plugin plugin, HawkeyeApi hawkeye) {
+        this.plugin = plugin;
+        this.hawkeye = hawkeye;
+    }
+
+    public void show(Player viewer) {
+        switch (hawkeye.parse("a:-block t:1d r:10", viewer.getLocation())) {
+            case HawkeyeApi.QueryParse.Invalid invalid -> plugin.getLogger().warning(invalid.problem());
+            case HawkeyeApi.QueryParse.Parsed parsed -> hawkeye.lookup(parsed.query(), 0, 20)
+                    .whenComplete((events, error) ->
+                            viewer.getScheduler().run(plugin, task -> tell(viewer, events, error), null));
+        }
+    }
+
+    private void tell(Player viewer, List<StoredEvent> events, Throwable error) {
+        if (error != null) {
+            viewer.sendMessage("The history cannot be read right now.");
+            plugin.getLogger().warning("Lookup failed: " + error);
+            return;
+        }
+        for (StoredEvent event : events) {
+            viewer.sendMessage(event.actor().name() + " broke " + event.subject()
+                    + " at " + event.x() + " " + event.y() + " " + event.z());
+        }
+    }
+}
+```
+
+:::caution[Never wait for the result on the server thread]
+`join()` or `get()` on the server thread stops the server until the database has answered. The result arrives on a thread of
+Hawkeye, so go back to the server thread, or on Folia to the thread of the player or region, before you use Bukkit.
+:::
+
+### parse
+
+`parse(String parameters, Location origin)` returns `QueryParse.Parsed` with the query, or `QueryParse.Invalid` with a short
+text such as `radius_needs_position: r:10`. The text is for your log. Do not show it to players.
+
+- `origin` is the middle for `r:10`. It may be `null` when the text does not need it.
+- `cr:2`, `at:` and `box:` <NewerThan release="26.4" /> use `origin` too: `cr:2` as the middle, `at:` and `box:` for the
+  world. Without an `origin`, name the world of `at:` or `box:` with `w:`.
+- Without a place, the query covers all worlds of the server. The radius limits of `config.yml` do not apply.
+- `s:` works without a permission. If players can type the parameters, check `hawkeye.lookup` and `hawkeye.network`
+  yourself.
+- `#worldedit` <NewerThan release="26.4" /> is always refused here, because the API does not know whose selection you mean.
+- `#oldest` <NewerThan release="26.4" /> turns the order around. `#count` and `#preview` have no effect.
+
+### lookup
+
+`lookup(LookupQuery query, long cursor, int limit)` returns a `CompletableFuture<List<StoredEvent>>`, newest event first. It
+includes what happened just now, because Hawkeye writes the waiting events first.
+
+`cursor` is `0` for the first page. For the next page, pass the `id()` of the last event you got:
+
+```java title="AllEvents.java"
+import gg.moonrise.hawkeye.api.HawkeyeApi;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+
+public final class AllEvents {
+
+    private static final int PAGE = 500;
+
+    public static CompletableFuture<Void> read(HawkeyeApi hawkeye, LookupQuery query, long cursor,
+            Consumer<StoredEvent> each) {
+        return hawkeye.lookup(query, cursor, PAGE).thenCompose(page -> {
+            page.forEach(each);
+            return page.size() < PAGE ? CompletableFuture.completedFuture(null)
+                    : read(hawkeye, query, page.getLast().id(), each);
+        });
+    }
+}
+```
+
+There is no upper limit for `limit`, but the whole page is held in memory.
+
+### count
+
+`count(LookupQuery query)` returns a `CompletableFuture<Long>` with the exact number of matching events. Counting millions
+of events takes seconds. See [Performance](/admin/performance/#lookups-in-a-large-history).
+
+### When a lookup fails
+
+The future then ends with an `IllegalStateException`. In a later stage such as `whenComplete`, it can be wrapped in a
+`CompletionException`.
+
+| Message | Reason |
+|---|---|
+| `Hawkeye's database is not ready` | The database is not connected yet, or not any more |
+| `the lookup timed out` | It took longer than `lookup.timeout-seconds`, 30 by default. Narrow the query |
+| `busy` | Too many lookups at once. Try again later |
+| Anything else | The error of the database |
+
+On a network with [several databases](/admin/network/#use-more-than-one-database), a query with `s:` has two gaps. If one
+database does not answer, you get the events of the others and no error. If two databases hold an event with the same `id()`
+at the end of a page, the next page can miss one of them.
+
+## Build a query in code
+
+You can also make a `LookupQuery` without a text. Start with a place and narrow it down:
+
+```java title="ChestHistory.java"
+import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.TimeWindow;
+import java.time.Duration;
+import java.util.Set;
+import org.bukkit.Location;
+
+public final class ChestHistory {
+
+    public static LookupQuery lastWeek(Location chest) {
+        Area block = new Area.Block(chest.getWorld().getName(), chest.getBlockX(), chest.getBlockY(),
+                chest.getBlockZ());
+        return LookupQuery.at(block)
+                .withActions(Set.of(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW))
+                .withTime(TimeWindow.last(System.currentTimeMillis(), Duration.ofDays(7).toMillis()));
+    }
+}
+```
+
+| Part | Values |
+|---|---|
+| `Area` | `Everywhere()`, `World(name)`, `Worlds(names)` for two or more <NewerThan release="26.4" />, `Box(world, minX, minY, minZ, maxX, maxY, maxZ)` with inclusive limits, `Block(world, x, y, z)` |
+| `TimeWindow` | `ALL`, `last(nowMillis, ageMillis)`, `new TimeWindow(fromMillis, toMillis)` |
+| `RollbackState` for `withRollbackState` | `ANY`, `ACTIVE` for events that are not rolled back, `ROLLED_BACK` |
+
+For players, blocks, item searches and other servers, use `parse`. `withActions`, `withTime`, `withRollbackState` and
+`withArea` <NewerThan release="26.4" /> work on a parsed query too.
+
+## Read an event
+
+| `StoredEvent` | Value |
+|---|---|
+| `id()` | The number of the event. Higher means later |
+| `epochMillis()` | When it happened, in Unix milliseconds. It can be off by up to a second |
+| `server()` | The server that recorded it |
+| `world()`, `x()`, `y()`, `z()` | Where |
+| `actor()` | Who: `name()`, `kind()` (`PLAYER` or `SOURCE`) and `uuid()`, which is empty for a source |
+| `action()` | What: a value of `Action`, such as `BLOCK_BREAK` |
+| `subject()` | The block state, item or entity, such as `minecraft:oak_stairs[facing=east]` |
+| `secondaryValue()` | The other block state of a change: what was left after a break, or replaced by a placement. For container events, the kind of container <NewerThan release="26.4" /> |
+| `amount()` | How many items |
+| `rolledBack()` | Whether it is rolled back at the moment |
+| `payload()` | Extra data, if there is some |
+
+`payload()` returns an `Optional<Payload>`:
+
+| `Payload` | Holds |
+|---|---|
+| `Text` | A chat message, a command, the text of a book, a change of game mode, the reason of a kick, or the new name or colour of an entity |
+| `Sign` | The text of a sign before and after |
+| `Item` | One item with a name, enchantments or other data |
+| `Inventory` | The items a block held when it was broken or placed |
+| `Snapshot` | A player's inventory when they joined, left, teleported or died |
+| `VirtualItem` | The item and the name of an inventory that is no block, such as an ender chest |
+| `Entity` | A killed or removed entity |
+| `EntityRef` | The UUID of a placed or spawned entity |
+| `EntityInfo` <NewerThan release="26.4" /> | The UUID, name and maximum health of a named entity or a player |
+
+Items and entities are NBT in bytes. Paper wants them compressed with gzip, and newer events are stored without it. This
+class turns an event back into the item it moved. It uses `hasItem()` and `itemNbt()` <NewerThan release="26.4" />.
+
+```java title="EventItems.java"
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.payload.Payload;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.Optional;
+import java.util.zip.GZIPOutputStream;
+import org.bukkit.Material;
+import org.bukkit.inventory.ItemStack;
+
+public final class EventItems {
+
+    /** The stack a container or item event moved, or empty for every other event. */
+    public static Optional<ItemStack> of(StoredEvent event) {
+        if (!event.hasItem()) {
+            return Optional.empty();
+        }
+        Optional<byte[]> nbt = event.payload().flatMap(Payload::itemNbt);
+        if (nbt.isPresent()) {
+            return Optional.of(ItemStack.deserializeBytes(gzip(nbt.get())).asQuantity(event.amount()));
+        }
+        // A plain item has no payload.
+        return Optional.ofNullable(Material.matchMaterial(event.subject()))
+                .map(material -> ItemStack.of(material, event.amount()));
+    }
+
+    private static byte[] gzip(byte[] nbt) {
+        if (nbt.length > 1 && nbt[0] == 0x1f && nbt[1] == (byte) 0x8b) {
+            return nbt;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzip = new GZIPOutputStream(out)) {
+            gzip.write(nbt);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out.toByteArray();
+    }
+}
+```
+
+The server that reads an item must run the same Minecraft version as the server that recorded it, or a newer one.
+
+## Versions of the API
+
+`HawkeyeApi.VERSION` is 1. It goes up with every change that breaks existing plugins. The compiler copies the number into
+your plugin, so your code always sees the version you compiled with. Read the one of the installed Hawkeye like this:
+
+```java
+int installed = HawkeyeApi.class.getField("VERSION").getInt(null);
+```
+
+The interface `HawkeyeApi` and the types in `gg.moonrise.hawkeye.entity` are the API. All other packages can change in any
+release. To keep your plugin working with the next version:
+
+- Give a `switch` over `Area`, `Payload` or `Action` a `default` branch, because new values are added.
+- Do not call the constructor of `LookupQuery`. It gets a new parameter with every new filter.
+
+## Start a rollback from your plugin
+
+There is no API method for this, but you can run the command in the console:
+
+```java
+Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "hawkeye rollback u:Alex t:1h r:#global");
+```
+
+Call it on the server thread, on Folia in the global region scheduler. Always give a player, a time and `r:#global` or a
+world such as `r:#world_nether`. The result appears only in the console.
