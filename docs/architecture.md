@@ -702,6 +702,31 @@ out on purpose: the items a block holds (recorded slot by slot), and hives, camp
 and record leave the block when it breaks. A block that has nothing of its own (a plain chest, a mob's head) has no
 data stored.
 
+## WorldEdit edits
+
+WorldEdit and FastAsyncWorldEdit change blocks without Bukkit events. `integration.worldedit.WorldEditEdits` listens
+on WorldEdit's own event bus, where both post an `EditSessionEvent` per edit, undo and redo included, and joins at the
+stage next to the world, below masks and limits. It exists only when one of them is installed (`@ConditionalOnApi`;
+`paper-plugin.yml` joins their class path), and feeds one `core.service.capture.edit.EditLog` per edit:
+
+- **WorldEdit** sets blocks one by one through a chain of extents. `RecordingExtent` reads the block before, stamps
+  the events, lets the block be set and queues them only when it changed. Stamping first keeps what the change sets
+  off (a torch that pops off) after it.
+- **FastAsyncWorldEdit** hands whole chunks to processors on its own threads. `ChunkEdits` runs last of them and
+  compares the chunk before with what is set, sections as arrays of state numbers. It never touches the world.
+
+A block that held something becomes two events, a break with its contents and a place, because one event carries one
+payload; anything else is classified like every other change (`BlockChanges`). Setting the same state again is an
+event only when the contents differ. Contents come as block entity NBT, which `TileNbt` turns into the payload
+`BlockContents` would record: slots as items, a sign's text and style, and the block's own data as the item that
+places it. The server restores a name, lock, loot table, sherds, bees and campfire food only from item components, so
+`TileNbt` writes those too. A replaced block drops nothing, so bees and food are kept here, unlike for a broken one.
+
+An edit can produce events faster than any database takes them. `EventQueue.awaitRoom` holds FastAsyncWorldEdit's
+threads while the queue is more than half full, asked once per 256 blocks because several threads record at once. It
+never waits on a thread that runs the game, for an edit started on one (that thread may be waiting for the edit), or
+for a writer that took nothing for five seconds.
+
 ## Rollbacks
 
 A rollback, restore, applied preview or undo changes the world and the events' `flags` together. What keeps them in
@@ -716,8 +741,9 @@ step, in `core.service.rollback`:
   settled, or left alone with a reason (`Unapplied`). Only settled events are flagged.
 - **Flags follow the world by about a second** (`RollbackFlags`): region threads hand over settled ids, the query
   executor stores them, a failed write is repeated until the database answers. On shutdown the running operation is
-  stopped and its flags are stored before `onDisable` returns, which is before the server saves the worlds. A server
-  that is killed can still lose that last second, on either side.
+  stopped, with a log line that says to run it again for the rest, and its flags are stored before `onDisable`
+  returns, which is before the server saves the worlds. A server that is killed can still lose that last second, on
+  either side.
 - **An item event is made in full or not at all** (`ItemSelection`): with 57 diamonds in the only free slot, a
   returned 5 goes in and a returned 10 stays for later. Per container, items are taken out before others go in.
 - **Containers are told apart** (`ContainerHistory`). A broken and replaced barrel is two containers: the changes
@@ -734,6 +760,7 @@ step, in `core.service.rollback`:
 | Work | Thread |
 |---|---|
 | Capturing an event (block state strings, sign text, block data, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
+| Capturing a FastAsyncWorldEdit edit | FastAsyncWorldEdit's threads, which wait while the queue is more than half full ([WorldEdit edits](#worldedit-edits)) |
 | Queueing | Lock-free `EventQueue` (bounded; overflow is counted and reported, never blocks the game) |
 | Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`), resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |

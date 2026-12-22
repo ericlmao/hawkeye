@@ -118,6 +118,10 @@ public final class LoggingSettings {
             "backpacks, another player's inventory). Recorded where the player stands; rollbacks never change them."})
     private boolean virtualContainers = true;
 
+    @Comment({"Blocks changed with WorldEdit or FastAsyncWorldEdit (//set, //paste, brushes, //undo, ...), recorded",
+            "under the player who made the edit, or #worldedit without one. One event per changed block."})
+    private boolean worldedit = true;
+
     @Comment({"Blame flowing water and lava on the player who poured it (and on its flow), instead of #water or",
             "#lava, so /hawkeye rollback u:<player> also removes the flow."})
     private boolean liquidTracking = true;
@@ -175,6 +179,7 @@ public final class LoggingSettings {
             case TELEPORT_SNAPSHOTS -> teleportSnapshots;
             case DEATH_SNAPSHOTS -> deathSnapshots;
             case VIRTUAL_CONTAINERS -> virtualContainers;
+            case WORLDEDIT -> worldedit;
         };
     }
 

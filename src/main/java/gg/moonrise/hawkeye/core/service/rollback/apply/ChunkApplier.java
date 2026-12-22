@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -90,7 +91,7 @@ public final class ChunkApplier {
         jobs.add(job);
         // Checked after adding: a job that stop() did not see is one that sees it stopped.
         if (stopped) {
-            job.fail(new IllegalStateException("Hawkeye is shutting down"));
+            job.fail(cutShort());
         } else {
             job.start(workers);
         }
@@ -103,7 +104,16 @@ public final class ChunkApplier {
      */
     public void stop() {
         stopped = true;
-        jobs.forEach(job -> job.fail(new IllegalStateException("Hawkeye is shutting down")));
+        jobs.forEach(job -> job.fail(cutShort()));
+    }
+
+    /**
+     * The failure of an operation that the shutdown ended. Not a defect, so it is told apart from the others.
+     *
+     * @return the failure
+     */
+    public static @NotNull CancellationException cutShort() {
+        return new CancellationException("the server stopped before it finished, run it again for the rest");
     }
 
     /** One plan being applied. Its counters are touched by several region threads at once on Folia. */

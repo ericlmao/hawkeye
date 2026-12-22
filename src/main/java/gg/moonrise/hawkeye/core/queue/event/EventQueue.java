@@ -23,11 +23,16 @@ import org.jetbrains.annotations.NotNull;
  * batch is waiting, the flush interval passes or {@link #wake()} is called, and in {@link #pause} (while
  * the database is unreachable) until {@link #wake()} is called or the delay passes: a backed-up queue
  * does not end a pause, so the writer never spins on a queue it cannot drain. An event whose payload is still
- * to be encoded ({@link QueuedEvent}) is resolved by {@link #drain}, on the writer's thread.
+ * to be encoded ({@link QueuedEvent}) is resolved by {@link #drain}, on the writer's thread. A source on a thread
+ * of its own that produces events faster than they are written (a large FastAsyncWorldEdit edit) calls
+ * {@link #awaitRoom} so its events are not dropped.
  */
 @SpringComponent
 @RequiredArgsConstructor
 public final class EventQueue {
+
+    /** How long {@link #awaitRoom} waits for a writer that takes nothing. */
+    private static final long STALLED_NANOS = TimeUnit.SECONDS.toNanos(5);
 
     private final @NotNull HawkeyeConfigProvider configProvider;
     private final ConcurrentLinkedQueue<QueuedEvent> events = new ConcurrentLinkedQueue<>();
@@ -39,7 +44,12 @@ public final class EventQueue {
     private final Condition work = lock.newCondition();
     /** Signalled by {@link #wake()} only. */
     private final Condition woke = lock.newCondition();
+    /** Signalled when the writer took events while someone waits in {@link #awaitRoom}. */
+    private final Condition room = lock.newCondition();
+    private final AtomicInteger waitingForRoom = new AtomicInteger();
     private volatile boolean woken;
+    /** Whether the last wait for room ended without the writer taking anything. */
+    private volatile boolean stalled;
 
     /**
      * Queues an event for writing.
@@ -111,7 +121,48 @@ public final class EventQueue {
             size.decrementAndGet();
             batch.add(event.resolve());
         }
+        if (!batch.isEmpty()) {
+            signalRoom();
+        }
         return batch;
+    }
+
+    /**
+     * Waits while the queue is more than half full, so whoever fills it goes no faster than the writer. Gives up
+     * when the writer takes nothing for five seconds (the database is down), and then no longer waits until it
+     * takes events again: from then on a full queue drops events as {@link #offer} says. An interrupt ends the
+     * wait and stays set.
+     *
+     * <p>Only for threads that may be held up, never one that runs the game.
+     */
+    public void awaitRoom() {
+        awaitRoom(STALLED_NANOS);
+    }
+
+    /**
+     * {@link #awaitRoom()} with another patience.
+     *
+     * @param stalledNanos how long to wait for a writer that takes nothing
+     */
+    void awaitRoom(long stalledNanos) {
+        int enough = configProvider.get().writer().queueCapacity() / 2;
+        if (stalled || size.get() <= enough) {
+            return;
+        }
+        lock.lock();
+        waitingForRoom.incrementAndGet();
+        try {
+            while (!stalled && size.get() > enough) {
+                if (!room.await(stalledNanos, TimeUnit.NANOSECONDS)) {
+                    stalled = true;
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            waitingForRoom.decrementAndGet();
+            lock.unlock();
+        }
     }
 
     /**
@@ -134,6 +185,7 @@ public final class EventQueue {
                 all.add(event.resolve());
             }
         }
+        signalRoom();
         return new Remaining(all, withoutItems);
     }
 
@@ -211,6 +263,20 @@ public final class EventQueue {
         lock.lock();
         try {
             work.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Lets the threads in {@link #awaitRoom} look again. */
+    private void signalRoom() {
+        stalled = false;
+        if (waitingForRoom.get() == 0) {
+            return;
+        }
+        lock.lock();
+        try {
+            room.signalAll();
         } finally {
             lock.unlock();
         }

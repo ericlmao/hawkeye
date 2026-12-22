@@ -79,6 +79,9 @@ dependencies {
     compileOnly(libs.bundles.hawkeyeRuntime)
     // The error log's log4j filter: the server's log4j-core, as the oldest supported Paper ships it.
     compileOnly(libs.log4jCore)
+    // The WorldEdit integration, only registered when the server has WorldEdit or FastAsyncWorldEdit.
+    compileOnly(libs.fawe) { isTransitive = false }
+    compileOnly(libs.faweLibs) { isTransitive = false }
 
     "newerApiCompileOnly"(libs.paper)
     "newerApiCompileOnly"(libs.engine)

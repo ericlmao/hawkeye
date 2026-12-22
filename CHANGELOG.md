@@ -21,6 +21,11 @@ second release in a quarter).
 - Breaking for networks: schema version 10 adds the `setting` table, even with global settings off. Every server
   sharing a database must run this build or a newer one; an older build refuses the database when it starts (it
   logs an error and writes nothing). Update all servers of a database together.
+- WorldEdit and FastAsyncWorldEdit edits are recorded, block by block, under the player who made them (`#worldedit`
+  for the console and other plugins), so lookups find them and rollbacks reverse them: `//set`, `//replace`, `//paste`,
+  brushes, `//undo` and `//redo`, with the items, block data and sign text of what they replace and place. New switch
+  `logging.worldedit` (on). Needs WorldEdit 7.3 or FastAsyncWorldEdit 2.11.2 or newer. A large FastAsyncWorldEdit edit
+  slows down to the speed of the database instead of overflowing the write queue. Entities and biomes are not recorded.
 - Search chat and commands with `text:` (aliases `content:`, `message:`, `msg:`): a case-insensitive "contains",
   quoted phrases, several values for any of them, or `text:/regex/` (case-insensitive RE2 syntax, at most 256
   characters, always linear time: no lookaround or backreferences). It reads only `chat` and `command` actions;

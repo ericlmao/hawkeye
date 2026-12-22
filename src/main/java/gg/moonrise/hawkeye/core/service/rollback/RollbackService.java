@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -243,7 +244,7 @@ public final class RollbackService implements Disableable {
             @Nullable EventIdSet only) {
         return turns.take(() -> {
             if (stopped) {
-                throw new IllegalStateException("Hawkeye is shutting down");
+                throw ChunkApplier.cutShort();
             }
             long start = System.nanoTime();
             return read(home, request, only).thenCompose(planning -> {
@@ -328,7 +329,11 @@ public final class RollbackService implements Disableable {
 
     private @NotNull RollbackOutcome failed(@NotNull RollbackRequest request, @NotNull Throwable error) {
         Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-        log.warn("{} by {} failed", request.mode(), request.issuer().name(), cause);
+        if (cause instanceof CancellationException) {
+            log.warn("{} by {}: {}", request.mode(), request.issuer().name(), cause.getMessage());
+        } else {
+            log.warn("{} by {} failed", request.mode(), request.issuer().name(), cause);
+        }
         return new RollbackOutcome.Failed(Objects.requireNonNullElse(cause.getMessage(),
                 cause.getClass().getSimpleName()));
     }

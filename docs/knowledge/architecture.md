@@ -201,6 +201,13 @@
   1.21.1. Lessons: mineflayer's `withdraw` sometimes takes the whole stack and puts the rest back (a removal of
   16 and a deposit of 11), so count items net; the lookup command is itself logged, so a `text:` check needs
   `a:chat`; `setblock` refuses a block that is already there, so clear it first in a reused world.
+- `scripts/smoke/worldedit.txt` needs WorldEdit or FastAsyncWorldEdit in `plugins/`; see
+  [rollback.md](rollback.md#worldedit-edits).
+- `scripts/smoke/rollback-player.js` (same bot, 1.21.1 with FastAsyncWorldEdit) places and breaks a shulker box and
+  a head, edits as a player, and stops the server in the middle of a rollback of 49 withdrawals. Lessons: the bot
+  must not be an operator, since operators have `fawe.limit.unlimited` and skip FastAsyncWorldEdit's limits; without
+  operator rights `region-restrictions` refuses every edit; mineflayer reports a dug block before the server broke
+  it, so ask the server; slimes kill a survival bot in a flat world, so set `difficulty peaceful`.
 - `scripts/smoke/run.py <server-dir> <scenario> [java]` boots a real Paper server from the console, runs a
   scenario (`command => expected output`) and fails on a missing reply or a Hawkeye error in the log. The next
   command follows after 3 s, or once the expected text has come, for which it waits up to 60 s (a rollback, a

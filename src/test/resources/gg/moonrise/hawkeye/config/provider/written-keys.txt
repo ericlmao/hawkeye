@@ -55,6 +55,7 @@ logging.quit-snapshots
 logging.teleport-snapshots
 logging.death-snapshots
 logging.virtual-containers
+logging.worldedit
 logging.liquid-tracking
 logging.attached-blocks
 logging.disabled-worlds

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
@@ -14,6 +15,7 @@ import gg.moonrise.hawkeye.entity.event.QueuedEvent;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -113,6 +115,28 @@ public class EventQueueTest {
         assertNotNull(events.get(0).data(), "an encoded payload is kept");
         assertNull(events.get(1).data(), "past the deadline, a payload not encoded yet is left out");
         assertEquals(0, queue.size());
+    }
+
+    @Test
+    public void aSourceWaitsWhileTheQueueIsHalfFullButNotForAWriterThatStopped() throws InterruptedException {
+        int half = config.get().writer().queueCapacity() / 2;
+        for (int i = 0; i <= half; i++) {
+            queue.offer(new Deferred(i));
+        }
+        Thread source = Thread.ofPlatform().daemon().start(queue::awaitRoom);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (source.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertTrue(source.isAlive(), "more than half full: the source is held up");
+        queue.drain(1);
+        source.join(TimeUnit.SECONDS.toMillis(3));
+        assertFalse(source.isAlive(), "goes on as soon as the writer took events, not when its patience ends");
+
+        queue.offer(new Deferred(0));
+        queue.awaitRoom(1);
+        assertTimeoutPreemptively(Duration.ofSeconds(3), () -> queue.awaitRoom(),
+                "a writer that takes nothing is not waited for again");
     }
 
     /** An event whose payload is encoded by {@link #prepare} or {@link #resolve}. */

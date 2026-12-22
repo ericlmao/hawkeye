@@ -70,5 +70,7 @@ public enum LogCategory {
     /** A copy of the whole inventory a player died with. */
     DEATH_SNAPSHOTS,
     /** Items players put into and take out of ender chests, plugin inventories and other players' inventories. */
-    VIRTUAL_CONTAINERS
+    VIRTUAL_CONTAINERS,
+    /** Blocks changed by WorldEdit and FastAsyncWorldEdit edits. */
+    WORLDEDIT
 }

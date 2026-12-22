@@ -30,6 +30,7 @@ history, and logs that take megabytes instead of gigabytes.
 - [Error and crash files](#error-and-crash-files)
 - [Running several servers](#running-several-servers)
 - [Importing from CoreProtect](#importing-from-coreprotect)
+- [WorldEdit and FastAsyncWorldEdit](#worldedit-and-fastasyncworldedit)
 - [Server versions](#server-versions)
 - [API for other plugins](#api-for-other-plugins)
 - [Contributing](#contributing)
@@ -339,6 +340,7 @@ whoever broke the wall.
 | Attached blocks | Torches, signs, rails, redstone, flowers and anything else that falls when its support goes |
 | Explosions | Every destroyed block, blamed on the player who lit, placed, clicked or hit the cause, else the entity (`#creeper`) |
 | Fire, fluids, pistons | Burning, lighting, water and lava flow, stone and obsidian forming, sponges, pistons |
+| WorldEdit, FastAsyncWorldEdit | Every block an edit, paste, brush, undo or redo changes, with what the old and new block hold, under the player who made it, else `#worldedit` (`worldedit`) |
 | Natural | Leaf decay, melting, snow and ice, grass/vine/sculk spread, tree and mushroom growth, portals, cauldrons |
 | Crop growth | Ripe crops and newly grown blocks as one `#growth` event (`crop-growth-stages` records every stage) |
 | Signs | Edits with the text before and after, per side |
@@ -576,6 +578,21 @@ counts every skipped row by reason.
 (`com.clickhouse:clickhouse-jdbc:0.10.0`, classifier `all`).
 
 </details>
+
+## ► WorldEdit and FastAsyncWorldEdit
+
+Install either one next to Hawkeye; there is nothing to set up. Each changed block is one event (two when a block
+that held something is replaced: broken with its contents, then placed), so you look an edit up and roll it back like
+anything else: `/he rollback u:Alex t:10m r:#world`. Good to know:
+
+- A FastAsyncWorldEdit edit that fills more than half of the write queue (`writer.queue-capacity`) continues at the
+  speed the database writes, instead of losing events. Only the edit waits, not the server. If the database stops
+  answering, the edit goes on after five seconds and events that no longer fit are dropped and counted in `/he status`.
+- WorldEdit works on the server thread, where Hawkeye never waits. One edit larger than the queue has room for
+  (1,000,000 blocks by default) loses the rest, counted the same way.
+- Entities and biomes an edit pastes or removes aren't recorded.
+- With `fast-placement: false` in FastAsyncWorldEdit's `config.yml`, its edits aren't recorded; the console says so.
+- Turn it off with `logging.worldedit: false`.
 
 ## ► Server versions
 

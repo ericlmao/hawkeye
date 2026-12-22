@@ -7,6 +7,17 @@ load: POSTWORLD
 folia-supported: true
 description: Block and action logging with lookups, rollbacks and multi-server sync
 authors: [Moonrise Studios]
+# Optional: their edits are recorded (integration.worldedit). Their classes join this plugin's class path.
+dependencies:
+  server:
+    WorldEdit:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    FastAsyncWorldEdit:
+      load: BEFORE
+      required: false
+      join-classpath: true
 permissions:
   hawkeye.*:
     description: Every Hawkeye command
