@@ -78,6 +78,12 @@ public final class RollbackMessages {
     @Comment("Reply to /hawkeye confirm when no rollback or restore waits for it, or it waited too long.")
     private String nothingToConfirm = "<red>You have no rollback or restore to confirm.";
 
+    @Comment({"Reply to a rollback or restore with #count or #sum, which never runs. Placeholder: <mode>",
+            "(mode-rollback/-restore)."})
+    private String countRefused = "<red>#count and #sum only work in a lookup, so this <mode> did not run.</red> "
+            + "<gray>Count with <white>/hawkeye lookup</white>, or use <white>#preview</white> instead to see what "
+            + "would change.";
+
     @Comment("Reply when a preview is shown. Placeholders: <mode>, <blocks>, <minutes>.")
     private String previewShown = "<gray>Previewing <white><blocks></white> block(s). "
             + "<click:run_command:'/hawkeye apply'><green>[apply]</green></click> "

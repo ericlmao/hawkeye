@@ -9,7 +9,10 @@ public enum QueryFlag {
 
     /** {@code #preview}: show a rollback or restore to the sender only, then apply or cancel. */
     PREVIEW,
-    /** {@code #count} (or CoreProtect's {@code #sum}): report how many events match instead of listing them. */
+    /**
+     * {@code #count} (or CoreProtect's {@code #sum}): report how many events match a lookup instead of listing them;
+     * a rollback or restore with it is refused.
+     */
     COUNT,
     /** {@code #oldest} (or {@code #asc}): list a lookup's events oldest first. */
     OLDEST,

@@ -176,7 +176,7 @@ public class RollbackCommandTest {
     }
 
     @Test
-    public void aTimeIsRequiredButNoAreaAndEveryWorldWithoutAPlayerOrAreaWaitsForConfirm() {
+    public void aTimeIsRequiredButNoAreaACountIsRefusedAndEveryWorldWithoutAPlayerOrAreaWaitsForConfirm() {
         commands.run(alex, "hawkeye rollback u:alex");
         assertEquals(List.of("Add a time, e.g. t:2h."), TestPlugins.drain(alex));
         commands.run(alex, "hawkeye rollback");
@@ -189,6 +189,17 @@ public class RollbackCommandTest {
         Block near = broken(alex, 3, 64, 2, "minecraft:stone");
         Block far = broken(alex, 14, 64, 2, "minecraft:stone");
         TestPlugins.flush();
+
+        // A count reads like a question, so it never runs: not at once, after a confirm, elsewhere or as a preview.
+        for (String counted : List.of("rollback u:alex t:1h #count", "restore u:alex t:1h #sum", "rollback t:1h #count",
+                "rollback u:alex t:1h s:#network #count", "rollback u:alex t:1h #preview #count")) {
+            commands.run(console, "hawkeye " + counted);
+            assertEquals(List.of("#count and #sum only work in a lookup, so this " + counted.split(" ")[0]
+                    + " did not run. Count with /hawkeye lookup, or use #preview instead to see what would change."),
+                    TestPlugins.drain(console), counted);
+            commands.run(console, "hawkeye confirm");
+            assertEquals(List.of("You have no rollback or restore to confirm."), TestPlugins.drain(console), counted);
+        }
 
         // Neither r: nor u:: rollback.default-radius (10) around the player, who is told so.
         commands.run(alex, "hawkeye rollback t:1h");

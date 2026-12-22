@@ -238,7 +238,7 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 | `ct:` | Container transactions in these container blocks | `ct:chest`, `ct:barrel,shulker_box` |
 | `text:` | Chat and commands containing a text, or matching `/regex/` | `text:griefer`, `text:"good game"`, `text:/^\/tp\b/` |
 | `#preview` | Show a rollback or restore to you only | |
-| `#count` | Count matches instead of listing them (`#sum` works too) | |
+| `#count` | Count matches instead of listing them (`#sum` works too). Lookups only: a rollback or restore with it is refused | |
 | `#oldest` | List oldest first (`#asc` works too) | |
 | `#worldedit` | Your WorldEdit or FastAsyncWorldEdit selection is the area (`#we` works too) | |
 
