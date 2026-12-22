@@ -729,7 +729,9 @@ masks and limits, so what those refuse is not recorded: plain WorldEdit at the s
   queued as one entry (`QueuedEdit`) under one stamp, and the writer makes the events from it, a chunk section at a
   time. It never touches the world.
 
-Before either changes a container, what its viewers did so far is recorded, as before a rollback.
+Before plain WorldEdit changes a container, what its viewers did so far is recorded, as before a rollback.
+FastAsyncWorldEdit changes chunks on threads that must not touch an inventory, so what a player moves in a container
+in the very tick an edit replaces its contents can be recorded for both.
 
 A block that held something becomes two events, a break with its contents and a place, because one event carries one
 payload; anything else is classified like every other change (`BlockChanges`). Setting the same state again is an
@@ -765,7 +767,9 @@ step, in `core.service.rollback`:
   since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone, and within
   `UndoLimits`: items that were already gone from a container the operation replaced are not created again, what went
   with a container it removed comes back with that container, and an entity's event is only ever reversed by a
-  rollback. An event that someone else's operation has changed since leaves the undo (`UndoLimits.supersede`).
+  rollback. An event that someone else's operation has changed since leaves the undo (`UndoLimits.supersede`), and a
+  block that operation set is left alone altogether. While an issuer's network job is being sent, their last operation
+  here cannot be undone (`RollbackService.sendingJob`); it can again when no server takes the job.
 - **Every planned change carries its events** (`PlannedChange.events`), and the change answers for each of them:
   settled, or left alone with a reason (`Unapplied`). Only settled events are flagged.
 - **Flags follow the world by about a second** (`RollbackFlags`): region threads hand over settled ids, the query
@@ -780,18 +784,27 @@ step, in `core.service.rollback`:
   What else is in the new one moves along; it drops at the block when there is no room. So does an item that was to
   return to the new one and found no room there (`RunState.carry`). A container that a rollback turns into another kind
   of block (a placed chest into air) goes with what is in it. A deposit someone already took out of the replaced
-  container is settled, not looked for in the one that comes back. A container of someone else's that the player both
-  took items from and broke comes back with the contents of the break and those items together.
+  container is settled, not looked for in the one that comes back, and a withdrawal is returned only as far as the
+  deposits next to it do not account for it. A container of someone else's that the player both took items from and
+  broke comes back with the contents of the break and those items together; what moved in it is reversed in its own
+  contents (`LooseItems.reversed`) before they join the others. One that broke with exactly the contents of an earlier
+  one, without a placement in between, is that earlier one, put back by a rollback.
+- **Contents have a time** (`ContainerSwap.Span`). Everything a run puts into a container is remembered with the time
+  it was in one before (`RunState`), and an item event takes only from what was there at its own time. An old deposit
+  that is missing so stays unapplied instead of being taken from the contents of a later container. The ids of one
+  second follow time at one position only, so between the halves of a double chest that second counts as unknown.
 - **Double chests** (`ChestHalves`). Blocks are set without physics, so the half next to a removed or returned one is
   split or joined here, as the server would, also across a chunk border: the neighbouring chunk is loaded when this
   region owns it. Items missing from one half are looked for in the other, but never among what the same operation put
-  back there (`RunState.restored`).
+  back there (`RunState.returned`). When both halves go, nothing is moved into the second for safety: it goes with
+  what is in it, and an undo finds the contents of each half with its own block.
 - **Order within a chunk:** items of containers about to be replaced, blocks, respawned entities, items taken out,
   containers that go for good, items put in, removals. A placed half of a double chest so stays until the deposits in
   it are taken out, and is gone before anything is returned to the other half.
 - **Viewers.** Before a container changes, `OpenContainers` records what its viewers did so far and takes the change
   out of their session, so nobody is recorded as depositing what a rollback returned. For a double chest that means
-  both halves: one of them may have been opened as a chest of its own.
+  both halves: one of them may have been opened as a chest of its own. The same goes for a minecart or boat with a
+  chest that a rollback removes.
 
 ## Threading
 

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import gg.moonrise.hawkeye.core.service.rollback.apply.RunState;
 import gg.moonrise.hawkeye.core.service.rollback.apply.WorldWriter;
+import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
@@ -251,7 +252,7 @@ public class CaptureBenchmark {
         for (int index = 0; index < ROLLED_BACK; index++) {
             changes.add(new PlannedChange.SetBlock(BlockPositions.pack(index % 100, 64 + index / 10_000,
                     (index / 100) % 100), states.get(index % states.size()), new byte[0], SignPatch.NONE,
-                    List.of(), List.of(), true, List.of((long) index)));
+                    ContainerSwap.NONE, true, List.of((long) index)));
         }
         measure("rolled-back block", ROLLED_BACK, () -> () -> {
             for (PlannedChange change : changes) {

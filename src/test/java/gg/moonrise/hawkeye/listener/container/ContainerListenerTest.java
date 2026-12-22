@@ -11,8 +11,8 @@ import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.util.List;
 import java.util.Map;
-import org.bukkit.Material;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Item;
@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockbukkit.mockbukkit.inventory.InventoryMock;
 
 public class ContainerListenerTest {
 
@@ -201,6 +202,34 @@ public class ContainerListenerTest {
         player.closeInventory();
         assertTrue(Recorded.at(91, Action.CONTAINER_DEPOSIT).isEmpty(),
                 "a hopper filling a chest that became half of a double chest after it was opened");
+    }
+
+    @Test
+    public void aHalfOpenedAloneAndTheDoubleChestItBecameRecordEachChangeOnce() {
+        PlayerMock steve = server.addPlayer("Steve");
+        InventoryMock left = (InventoryMock) chestAt(100);
+        InventoryMock right = (InventoryMock) chestAt(101);
+        player.openInventory(right);
+        steve.openInventory(HeldInventories.joined(left, right));
+        // Whoever opens a double chest is a viewer of both halves.
+        left.addViewer(steve);
+        right.addViewer(steve);
+
+        click(steve);
+        right.addItem(new ItemStack(Material.DIAMOND, 5));
+        server.getScheduler().performOneTick();
+        click(player);
+        right.addItem(new ItemStack(Material.EMERALD, 3));
+        // Before Alex's click was compared.
+        click(steve);
+        left.addItem(new ItemStack(Material.COAL, 2));
+        server.getScheduler().performOneTick();
+        player.closeInventory();
+        steve.closeInventory();
+
+        assertEquals(List.of("Steve minecraft:diamond 5", "Steve minecraft:coal 2", "Alex minecraft:emerald 3"),
+                Recorded.byX(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).stream()
+                        .map(event -> event.actor().name() + " " + event.subject() + " " + event.amount()).toList());
     }
 
     private Inventory chestAt(int x) {

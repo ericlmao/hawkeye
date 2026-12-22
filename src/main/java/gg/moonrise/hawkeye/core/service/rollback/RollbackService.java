@@ -27,7 +27,9 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -188,7 +190,7 @@ public final class RollbackService implements Disableable {
             return done(new RollbackOutcome.NotReady());
         }
         LastOperation last = lastOperations.get(issuer.key());
-        if (last == null) {
+        if (last == null || last.jobsSince().get() > 0) {
             return done(new RollbackOutcome.NothingToUndo());
         }
         RollbackRequest request = new RollbackRequest(last.mode().opposite(), last.query(), issuer, false, listener);
@@ -196,17 +198,34 @@ public final class RollbackService implements Disableable {
     }
 
     /**
-     * Forgets what the issuer did last, because it is no longer the last thing they did here (they are sending a
-     * network job) or nobody can undo it (a job's own issuer).
+     * Forgets what an issuer did last, when nobody can undo it (a network job's own issuer).
      *
      * @param issuer the issuer's key
-     * @return puts it back, unless they did something else since
      */
-    public @NotNull Runnable forgetLast(@NotNull String issuer) {
-        LastOperation last = lastOperations.remove(issuer);
-        return () -> {
-            if (last != null) {
-                lastOperations.putIfAbsent(issuer, last);
+    public void forgetLast(@NotNull String issuer) {
+        lastOperations.remove(issuer);
+    }
+
+    /**
+     * Keeps the issuer from undoing what they did last while they send a network job, which is the last thing they
+     * did if it gets anywhere. Operations of others are still taken into account in the meantime.
+     *
+     * @param issuer the issuer's key
+     * @return hears whether the job was sent
+     */
+    public @NotNull Consumer<Boolean> sendingJob(@NotNull String issuer) {
+        LastOperation last = lastOperations.get(issuer);
+        if (last == null) {
+            return sent -> {
+                // Nothing to undo before, nothing after.
+            };
+        }
+        last.jobsSince().incrementAndGet();
+        return sent -> {
+            if (sent) {
+                lastOperations.remove(issuer, last);
+            } else {
+                last.jobsSince().decrementAndGet();
             }
         };
     }
@@ -299,10 +318,10 @@ public final class RollbackService implements Disableable {
                     if (events.size() > 0) {
                         // Only the last to touch an event can undo it.
                         lastOperations.values().stream().map(LastOperation::undoable).forEach(earlier ->
-                                earlier.limits().supersede(events.filter(earlier.events()::contains)));
+                                earlier.limits().supersede(events.filter(earlier.events()::contains), plan));
                         Only undoable = new Only(events.filter(event -> !limits.skips(event)), limits);
                         lastOperations.put(request.issuer().key(),
-                                new LastOperation(request.mode(), request.query(), undoable));
+                                new LastOperation(request.mode(), request.query(), undoable, new AtomicInteger()));
                     }
                     if (changed.result() == null) {
                         throw new CompletionException(changed.error());
@@ -383,11 +402,13 @@ public final class RollbackService implements Disableable {
     /**
      * An issuer's last applied operation, for undo.
      *
-     * @param mode     the mode
-     * @param query    the query its events were found with
-     * @param undoable the events it flagged, without those an undo leaves alone
+     * @param mode      the mode
+     * @param query     the query its events were found with
+     * @param undoable  the events it flagged, without those an undo leaves alone
+     * @param jobsSince network jobs the issuer began to send since, as long as they were not refused
      */
-    private record LastOperation(@NotNull RollbackMode mode, @NotNull LookupQuery query, @NotNull Only undoable) {
+    private record LastOperation(@NotNull RollbackMode mode, @NotNull LookupQuery query, @NotNull Only undoable,
+            @NotNull AtomicInteger jobsSince) {
     }
 
     /**

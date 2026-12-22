@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.ToIntFunction;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -27,18 +29,20 @@ record ItemSelection(@NotNull List<PlannedChange.ItemEvent> applied, @NotNull Li
 
     /**
      * Selects the events, leaving out as few items as it can: the smallest event that makes the rest fit, or
-     * the largest one and then again.
+     * the largest one and then again. Events that together take items out never end up putting some in: with the
+     * deposit gone, the withdrawal next to it was made from that deposit, not from what the container is owed.
      *
      * @param events every event of the change
      * @param held   how many such items the container holds
-     * @param room   how many more it takes
-     * @return the selection; its {@code delta} lies between {@code -held} and {@code room}
+     * @param space  how many more it takes
+     * @return the selection; its {@code delta} lies between {@code -held} and {@code space}
      */
-    static @NotNull ItemSelection of(@NotNull List<PlannedChange.ItemEvent> events, int held, int room) {
+    static @NotNull ItemSelection of(@NotNull List<PlannedChange.ItemEvent> events, int held, int space) {
         long delta = events.stream().mapToLong(PlannedChange.ItemEvent::delta).sum();
-        if (delta >= -(long) held && delta <= room) {
+        if (delta >= -(long) held && delta <= space) {
             return new ItemSelection(events, List.of(), (int) delta);
         }
+        int room = delta < 0 ? 0 : space;
         TreeSet<PlannedChange.ItemEvent> in = new TreeSet<>(BY_SIZE);
         TreeSet<PlannedChange.ItemEvent> out = new TreeSet<>(BY_SIZE);
         events.forEach(event -> (event.delta() > 0 ? in : out).add(event));
@@ -54,7 +58,37 @@ record ItemSelection(@NotNull List<PlannedChange.ItemEvent> applied, @NotNull Li
             left.add(next.event());
             delta -= next.delta();
         }
+        return without(events, left, (int) delta);
+    }
+
+    /**
+     * Selects the events when some of the items there cannot be theirs.
+     *
+     * @param events     every event of the change
+     * @param held       how many such items the container holds
+     * @param space      how many more it takes
+     * @param outOfReach how many of the held items an event cannot have moved
+     * @return the selection
+     */
+    static @NotNull ItemSelection of(@NotNull List<PlannedChange.ItemEvent> events, int held, int space,
+            @NotNull ToIntFunction<PlannedChange.ItemEvent> outOfReach) {
+        int foreign = events.stream().filter(event -> event.delta() < 0).mapToInt(outOfReach).max().orElse(0);
+        if (foreign == 0) {
+            return of(events, held, space);
+        }
+        // First those events with only what they can reach, then all that are left with everything.
+        List<PlannedChange.ItemEvent> limited = events.stream()
+                .filter(event -> event.delta() > 0 || outOfReach.applyAsInt(event) > 0).toList();
+        Set<Long> left = of(limited, Math.max(0, held - foreign), space).left().stream()
+                .filter(event -> event.delta() < 0).map(PlannedChange.ItemEvent::event).collect(Collectors.toSet());
+        ItemSelection rest = of(events.stream().filter(event -> !left.contains(event.event())).toList(), held, space);
+        rest.left().forEach(event -> left.add(event.event()));
+        return without(events, left, rest.delta());
+    }
+
+    private static @NotNull ItemSelection without(@NotNull List<PlannedChange.ItemEvent> events,
+            @NotNull Set<Long> left, int delta) {
         return new ItemSelection(events.stream().filter(event -> !left.contains(event.event())).toList(),
-                events.stream().filter(event -> left.contains(event.event())).toList(), (int) delta);
+                events.stream().filter(event -> left.contains(event.event())).toList(), delta);
     }
 }

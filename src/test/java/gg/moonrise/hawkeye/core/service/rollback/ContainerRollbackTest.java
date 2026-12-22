@@ -21,7 +21,9 @@ import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.moss.paper.MossPaper;
 import gg.moonrise.moss.spring.Disableable;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -219,6 +221,84 @@ public class ContainerRollbackTest {
     }
 
     @Test
+    public void aContainerBrokenAgainAfterARollbackReturnsItsContentsOnce() {
+        Block barrel = barrel(1);
+        inventory(barrel).setItem(4, new ItemStack(Material.DIAMOND, 10));
+        broke(alex, barrel);
+        TestPlugins.flush();
+        run(alex, RollbackMode.ROLLBACK);
+        broke(bob, barrel);
+        TestPlugins.flush();
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
+        gone(barrel);
+
+        run(alex, RollbackMode.ROLLBACK);
+
+        assertEquals(10, diamonds(barrel), "both breaks are of the same barrel");
+    }
+
+    @Test
+    public void whatHadNoRoomInAContainerThatGoesIsNotCreatedByAnUndo() {
+        Block barrel = world.getBlockAt(1, Y, 0);
+        placed(alex, barrel);
+        withdrew(alex, barrel, 10);
+        fill(barrel, 0);
+        TestPlugins.flush();
+
+        run(alex, RollbackMode.ROLLBACK);
+        assertEquals(Material.AIR, barrel.getType());
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
+
+        assertEquals(27 * 64, count(barrel, Material.STONE));
+        assertEquals(0, diamonds(barrel), "Alex has had them all along");
+    }
+
+    @Test
+    public void anUndoLeavesABlockAloneThatSomeoneElseSetSince() {
+        Block barrel = barrel(1);
+        inventory(barrel).setItem(4, new ItemStack(Material.DIAMOND, 10));
+        broke(alex, barrel);
+        placed(alex, barrel);
+        inventory(barrel).setItem(0, new ItemStack(Material.EMERALD, 6));
+        TestPlugins.flush();
+        run(alex, RollbackMode.ROLLBACK);
+        assertInstanceOf(RollbackOutcome.Applied.class, await(start(bob, RollbackMode.RESTORE,
+                everywhere().withActions(Set.of(Action.BLOCK_PLACE)))));
+
+        assertInstanceOf(RollbackOutcome.NothingToDo.class, undo(alex));
+
+        assertEquals(Material.BARREL, barrel.getType(), "the barrel Bob restored, not the air before it");
+        assertEquals(10, diamonds(barrel));
+        assertEquals(6, count(barrel, Material.EMERALD));
+    }
+
+    @Test
+    public void aNetworkJobHidesTheLastOperationUntilItIsRefused() {
+        Block barrel = barrel(1);
+        withdrew(alex, barrel, 10);
+        TestPlugins.flush();
+        run(alex, RollbackMode.ROLLBACK);
+        Consumer<Boolean> first = rollbacks.sendingJob(RollbackIssuer.of(alex).key());
+        Consumer<Boolean> second = rollbacks.sendingJob(RollbackIssuer.of(alex).key());
+
+        first.accept(false);
+        assertInstanceOf(RollbackOutcome.NothingToUndo.class, undo(alex), "the second may still get there");
+        // Bob changes the same events in the meantime, back and forth.
+        run(bob, RollbackMode.RESTORE);
+        run(bob, RollbackMode.ROLLBACK);
+        second.accept(false);
+        assertInstanceOf(RollbackOutcome.NothingToDo.class, undo(alex), "Bob was the last to touch them");
+        assertEquals(10, diamonds(barrel));
+
+        run(alex, RollbackMode.RESTORE);
+        first = rollbacks.sendingJob(RollbackIssuer.of(alex).key());
+        rollbacks.sendingJob(RollbackIssuer.of(alex).key()).accept(true);
+        first.accept(false);
+        assertInstanceOf(RollbackOutcome.NothingToUndo.class, undo(alex), "the one sent is what they did last");
+        assertEquals(0, diamonds(barrel));
+    }
+
+    @Test
     public void itemsThatDoNotFitStayAvailableForAnotherRollback() throws Exception {
         Block barrel = barrel(1);
         withdrew(alex, barrel, 10);
@@ -289,8 +369,14 @@ public class ContainerRollbackTest {
 
     private void broke(PlayerMock player, Block block) {
         TestPlugins.bean(BlockCapture.class).broken(Actors.of(player), block);
+        gone(block);
+    }
+
+    /** Leaves air. MockBukkit makes no inventory for a barrel set by its block data, so an empty one waits there. */
+    private static void gone(Block block) {
+        block.setType(Material.BARREL);
         inventory(block).clear();
-        block.setType(Material.AIR);
+        block.setBlockData(Material.AIR.createBlockData(), false);
     }
 
     private void placed(PlayerMock player, Block block) {

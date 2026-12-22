@@ -85,7 +85,7 @@ public final class ChunkApplier {
      */
     public @NotNull CompletableFuture<Result> apply(@NotNull RollbackPlan plan, int changesPerTask,
             int concurrentChunks, @NotNull Progress progress, @NotNull UndoLimits limits) {
-        Job job = new Job(plan.chunks(), Math.max(1, changesPerTask), progress, limits);
+        Job job = new Job(plan.chunks(), Math.max(1, changesPerTask), progress, RunState.of(plan, limits));
         int workers = Math.min(Math.max(1, concurrentChunks), plan.chunks().size());
         if (workers == 0) {
             return CompletableFuture.completedFuture(new Result(0, 0, 0, Unapplied.Report.NONE));
@@ -138,12 +138,12 @@ public final class ChunkApplier {
         private final AtomicBoolean warned = new AtomicBoolean();
 
         private Job(@NotNull List<ChunkPlan> chunks, int changesPerTask, @NotNull Progress progress,
-                @NotNull UndoLimits limits) {
+                @NotNull RunState run) {
             this.pending = new ConcurrentLinkedQueue<>(chunks);
             this.total = chunks.size();
             this.changesPerTask = changesPerTask;
             this.progress = progress;
-            this.run = new RunState(limits);
+            this.run = run;
         }
 
         private void start(int workers) {

@@ -204,9 +204,10 @@
 - `scripts/smoke/worldedit.txt` needs WorldEdit or FastAsyncWorldEdit in `plugins/`; see
   [rollback.md](rollback.md#worldedit-edits).
 - `scripts/smoke/rollback-player.js` (same bot, 1.21.1 with FastAsyncWorldEdit) places and breaks a shulker box and
-  a head, replaces a named barrel, looks into a minecart that is destroyed, edits as a player (allowed, refused by a
-  region, refused by a limit), and stops the server in the middle of a rollback of 49 withdrawals. It changes
-  Hawkeye's and FastAsyncWorldEdit's `config.yml` and puts both back. Lessons: the bot
+  a head, replaces a named barrel, breaks half a double chest and uses the other half, looks into a minecart that is
+  destroyed, edits as a player (allowed, refused by a region, refused by a limit), and stops the server in the middle
+  of a rollback of 49 withdrawals. It changes Hawkeye's and FastAsyncWorldEdit's `config.yml` and puts both back.
+  Lessons: a bot does in one second what the event ids of two positions cannot order; the bot
   must not be an operator, since operators have `fawe.limit.unlimited` and skip FastAsyncWorldEdit's limits; without
   operator rights `region-restrictions` refuses every edit, and block entities need
   `worldedit.anyblock.default-nbt`; mineflayer reports a dug block before the server broke

@@ -17,6 +17,13 @@ public non-sealed interface QueuedEdit extends Queued {
     int blocks();
 
     /**
+     * How many of them are in the parts not taken yet.
+     *
+     * @return the number
+     */
+    int left();
+
+    /**
      * Adds the events of its next part, some thousands at most, oldest first. Called on the writer's thread. It
      * never throws: a block that cannot be recorded is left out.
      *

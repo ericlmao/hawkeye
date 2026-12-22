@@ -158,8 +158,9 @@ public class EventQueueTest {
                 "the shutdown takes the rest of an edit begun before");
         queue.offer(new Edit(2, 7), true);
         queue.offer(new Deferred(3));
+        queue.drain(1);
         EventQueue.Remaining late = queue.drainAll(System.nanoTime());
-        assertEquals(7, late.editedLeft());
+        assertEquals(6, late.editedLeft(), "one of the seven was written");
         assertEquals(List.of(3), xs(late.events()), "a huge edit does not cost the events after it");
 
         long before = queue.dropped();
@@ -216,6 +217,11 @@ public class EventQueueTest {
         @Override
         public int blocks() {
             return blocks;
+        }
+
+        @Override
+        public int left() {
+            return blocks - taken;
         }
 
         @Override

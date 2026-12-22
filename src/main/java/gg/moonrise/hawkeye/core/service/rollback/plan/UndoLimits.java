@@ -20,6 +20,7 @@ public final class UndoLimits {
 
     private final Set<Long> skipped = ConcurrentHashMap.newKeySet();
     private final List<EventIdSet> superseded = new CopyOnWriteArrayList<>();
+    private final Set<Place> supersededBlocks = ConcurrentHashMap.newKeySet();
     private final Map<Place, List<Payload.Slot>> contents = new ConcurrentHashMap<>();
 
     /**
@@ -43,14 +44,33 @@ public final class UndoLimits {
 
     /**
      * Leaves events out of an undo because a later operation dealt with them: what it found and left in the world
-     * is noted in its own limits, not in these.
+     * is noted in its own limits, not in these. A block one of them changed is left out altogether, or the undo
+     * would set it, and fill it, as if the later operation had not been.
      *
      * @param events those of the undone operation's events the later one flagged
+     * @param plan   the later one's plan
      */
-    public void supersede(@NotNull EventIdSet events) {
-        if (events.size() > 0) {
-            superseded.add(events);
+    public void supersede(@NotNull EventIdSet events, @NotNull RollbackPlan plan) {
+        EventIdSet dealtWith = events.filter(event -> !skips(event));
+        if (dealtWith.size() == 0) {
+            return;
         }
+        superseded.add(dealtWith);
+        plan.chunks().forEach(chunk -> chunk.changes().stream()
+                .filter(change -> change instanceof PlannedChange.SetBlock
+                        && change.events().stream().anyMatch(dealtWith::contains))
+                .forEach(change -> supersededBlocks.add(new Place(chunk.world(), change.position()))));
+    }
+
+    /**
+     * Whether an undo leaves everything at a position alone.
+     *
+     * @param world    the world name
+     * @param position the packed position
+     * @return {@code true} when a later operation set the block there
+     */
+    public boolean superseded(@NotNull String world, long position) {
+        return !supersededBlocks.isEmpty() && supersededBlocks.contains(new Place(world, position));
     }
 
     /**

@@ -1,10 +1,13 @@
 package gg.moonrise.hawkeye.listener;
 
 import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Container;
+import org.bukkit.block.DoubleChest;
 import org.bukkit.entity.Entity;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.DoubleChestInventory;
@@ -85,8 +88,8 @@ public final class HeldInventories {
     }
 
     /**
-     * The inventory two chests share as a double chest, which MockBukkit does not join. It answers what finding it
-     * asks for and nothing else.
+     * The inventory two chests share as a double chest, which MockBukkit does not join. It answers what finding and
+     * reading it asks for and nothing else.
      *
      * @param left  Bukkit's left side
      * @param right the other one
@@ -98,6 +101,10 @@ public final class HeldInventories {
                     case "getLeftSide" -> left;
                     case "getRightSide" -> right;
                     case "getType" -> InventoryType.CHEST;
+                    case "getSize" -> left.getSize() + right.getSize();
+                    case "getHolder" -> new DoubleChest((DoubleChestInventory) proxy);
+                    case "getContents" -> Stream.of(left, right).flatMap(half -> Arrays.stream(half.getContents()))
+                            .toArray(ItemStack[]::new);
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
     }

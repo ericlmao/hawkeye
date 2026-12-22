@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.service.rollback.RollbackMode;
 import gg.moonrise.hawkeye.core.service.rollback.plan.ChunkPlan;
+import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
@@ -133,7 +134,7 @@ public class ChunkApplierTest {
 
     private static PlannedChange stone(int x) {
         return new PlannedChange.SetBlock(BlockPositions.pack(x, 64, 0), "minecraft:stone", new byte[0], SignPatch.NONE,
-                List.of(), List.of(), true, List.of((long) x));
+                ContainerSwap.NONE, true, List.of((long) x));
     }
 
     private int stones(int... xs) {

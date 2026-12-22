@@ -8,8 +8,11 @@ import gg.moonrise.hawkeye.core.service.capture.container.InventoryDiff;
 import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.moss.spring.SpringComponent;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -158,11 +161,18 @@ public final class ContainerListener implements Listener, OpenContainers {
         }
     }
 
+    /** Records what the viewers of a container did so far; what changes from now on is not theirs. */
     private void automatic(@NotNull Inventory inventory) {
-        ContainerLocations.of(inventory).ifPresent(this::automatic);
+        Set<Session> open = new LinkedHashSet<>();
+        ContainerLocations.of(inventory).map(this::at).ifPresent(open::addAll);
         if (inventory instanceof DoubleChestInventory chest) {
-            // The other half may have been opened while it was a chest of its own.
-            ContainerLocations.of(chest.getRightSide()).ifPresent(this::automatic);
+            ContainerLocations.of(chest.getRightSide()).map(this::at).ifPresent(open::addAll);
+        }
+        List.copyOf(open).forEach(session -> open.addAll(sharing(session)));
+        settle(open);
+        for (Session session : open) {
+            compare(session.player, session);
+            session.automatic = true;
         }
     }
 
@@ -183,7 +193,7 @@ public final class ContainerListener implements Listener, OpenContainers {
         if (event.getPlayer() instanceof Player player) {
             Session session = end(player.getUniqueId());
             if (session != null) {
-                settle(session.location, session);
+                settle(sharing(session));
                 compare(player, session);
             }
         }
@@ -246,7 +256,7 @@ public final class ContainerListener implements Listener, OpenContainers {
         if (session == null) {
             return;
         }
-        settle(session.location, session);
+        settle(sharing(session));
         if (session.automatic) {
             session.automatic = false;
             session.snapshot = InventoryDiff.copy(session.inventory.getContents());
@@ -265,25 +275,35 @@ public final class ContainerListener implements Listener, OpenContainers {
      * Records the change of a viewer whose click still waits for its comparison, before anything else changes the
      * container or takes a new snapshot. At most one viewer of a container ever waits, since every click settles
      * the one before it.
-     *
-     * @param except a session to leave out, or {@code null}
      */
-    private void settle(@NotNull Location location, @Nullable Session except) {
-        for (Session session : viewers.getOrDefault(Place.of(location), Set.of())) {
-            if (session != except && session.location.equals(location) && session.pending.getAndSet(false)) {
+    private void settle(@NotNull Collection<Session> open) {
+        for (Session session : open) {
+            if (session.pending.getAndSet(false)) {
                 compare(session.player, session);
             }
         }
     }
 
-    private void automatic(@NotNull Location location) {
-        settle(location, null);
-        for (Session session : viewers.getOrDefault(Place.of(location), Set.of())) {
-            if (session.location.equals(location)) {
-                compare(session.player, session);
-                session.automatic = true;
+    private @NotNull List<Session> at(@NotNull Location location) {
+        return viewers.getOrDefault(Place.of(location), Set.of()).stream()
+                .filter(session -> session.location.equals(location)).toList();
+    }
+
+    /**
+     * The other sessions that see some of the same slots. They need not be at the same place: whoever opened a chest
+     * before another one was put beside it still looks at that half alone.
+     */
+    private @NotNull Set<Session> sharing(@NotNull Session session) {
+        Set<Session> others = new LinkedHashSet<>(at(session.location));
+        List<Inventory> parts = session.inventory instanceof DoubleChestInventory chest
+                ? List.of(chest.getLeftSide(), chest.getRightSide()) : List.of(session.inventory);
+        for (Inventory part : parts) {
+            for (HumanEntity viewer : List.copyOf(part.getViewers())) {
+                Optional.ofNullable(sessions.get(viewer.getUniqueId())).ifPresent(others::add);
             }
         }
+        others.remove(session);
+        return others;
     }
 
     private void compare(@NotNull Player player, @NotNull Session session) {
@@ -297,11 +317,8 @@ public final class ContainerListener implements Listener, OpenContainers {
         if (deltas.isEmpty()) {
             return;
         }
-        for (Session other : viewers.getOrDefault(session.place, Set.of())) {
-            if (other != session && other.location.equals(session.location)) {
-                other.snapshot = current;
-            }
-        }
+        // Each from its own view: one of them may see a single chest where the other sees the double one.
+        sharing(session).forEach(other -> other.snapshot = InventoryDiff.copy(other.inventory.getContents()));
         if (session.location.getWorld() == null
                 || !recorder.enabled(LogCategory.CONTAINERS, session.location.getWorld())) {
             return;

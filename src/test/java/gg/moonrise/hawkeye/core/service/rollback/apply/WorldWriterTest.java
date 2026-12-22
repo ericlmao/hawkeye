@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.service.capture.text.SignText;
+import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
@@ -14,11 +15,13 @@ import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
 import gg.moonrise.hawkeye.entity.payload.SignStyle;
 import gg.moonrise.hawkeye.support.WaxableSign;
+import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.serialize.EntityBytes;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import gg.moonrise.hawkeye.util.serialize.PlainEntitySerializer;
 import io.papermc.paper.block.TileStateInventoryHolder;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -33,12 +36,15 @@ import org.bukkit.block.Jukebox;
 import org.bukkit.block.Sign;
 import org.bukkit.block.sign.Side;
 import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Zombie;
 import org.bukkit.entity.minecart.StorageMinecart;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +58,8 @@ public class WorldWriterTest {
     private ServerMock server;
     private World world;
     private WorldWriter writer;
+    /** Containers whose viewers were settled before a change, with whether an entity's was still there. */
+    private final List<Boolean> settled = new ArrayList<>();
 
     @BeforeEach
     public void setUp() {
@@ -59,7 +67,17 @@ public class WorldWriterTest {
         world = server.addSimpleWorld("world");
         // The writer touches only the world: no plugin context or database is needed.
         writer = new WorldWriter(MockBukkit.createMockPlugin("Hawkeye"), new EntityBytes(new PlainEntitySerializer()),
-                new HolderBlocks(), OpenContainers.NONE);
+                new HolderBlocks(), new OpenContainers() {
+                    @Override
+                    public void beforeChange(@NotNull Inventory inventory) {
+                        settled.add(!(inventory.getHolder() instanceof Entity entity) || entity.isValid());
+                    }
+
+                    @Override
+                    public void beforeBreak(@NotNull Block block) {
+                        throw new AssertionError("nothing is broken here");
+                    }
+                });
     }
 
     @AfterEach
@@ -72,7 +90,7 @@ public class WorldWriterTest {
         Block block = world.getBlockAt(1, 64, 1);
         block.setType(Material.DIRT);
         assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.SetBlock(position(1, 64, 1),
-                "minecraft:not_a_block", new byte[0], SignPatch.NONE, List.of(), List.of(), true, List.of(1L))));
+                "minecraft:not_a_block", new byte[0], SignPatch.NONE, ContainerSwap.NONE, true, List.of(1L))));
         assertEquals(Material.DIRT, block.getType());
     }
 
@@ -106,7 +124,7 @@ public class WorldWriterTest {
         SignStyle style = new SignStyle("light_blue", true, "red", false, true);
         assertEquals(WorldWriter.Effect.BLOCK, effect(new PlannedChange.SetBlock(position(5, 64, 2),
                 "minecraft:oak_sign[rotation=0,waterlogged=false]", new byte[0],
-                SignPatch.full(new SignSides(List.of("{\"text\":\"hello\"}"), List.of()), style), List.of(), List.of(),
+                SignPatch.full(new SignSides(List.of("{\"text\":\"hello\"}"), List.of()), style), ContainerSwap.NONE,
                 false, List.of(1L))));
 
         Sign written = (Sign) block.getState();
@@ -123,14 +141,14 @@ public class WorldWriterTest {
         ((Container) barrel.getState()).getInventory().addItem(new ItemStack(Material.STONE, 5));
 
         effect(new PlannedChange.SetBlock(position(6, 64, 0), "minecraft:barrel[facing=up,open=false]", new byte[0],
-                SignPatch.NONE, List.of(), List.of(), true, List.of(1L)));
+                SignPatch.NONE, ContainerSwap.NONE, true, List.of(1L)));
         assertNull(((Container) barrel.getState()).customName(), "another barrel of the same kind");
         assertEquals(5, count(barrel, Material.STONE), "what others put in stays");
 
         byte[] sticks = ItemBytes.serialize(new ItemStack(Material.STICK, 64));
         effect(new PlannedChange.SetBlock(position(6, 64, 0), "minecraft:barrel[facing=up,open=false]", new byte[0],
-                SignPatch.NONE, IntStream.range(0, 27).mapToObj(slot -> new Payload.Slot(slot, sticks)).toList(),
-                List.of(), true, List.of(1L)));
+                SignPatch.NONE, swap(IntStream.range(0, 27).mapToObj(slot -> new Payload.Slot(slot, sticks)).toList(),
+                List.of()), true, List.of(1L)));
         assertEquals(27 * 64, count(barrel, Material.STICK));
         assertEquals(5, world.getEntitiesByClass(Item.class).stream()
                 .mapToInt(item -> item.getItemStack().getAmount()).sum());
@@ -149,12 +167,84 @@ public class WorldWriterTest {
         assertNull(writer.apply(world, new PlannedChange.AdjustItems(position(7, 64, 0), "minecraft:diamond",
                 new byte[0], List.of(new PlannedChange.ItemEvent(3, 10)), true), run).unapplied());
         WorldWriter.Outcome replaced = writer.apply(world, new PlannedChange.SetBlock(position(7, 64, 0),
-                "minecraft:barrel[facing=up,open=false]", new byte[0], SignPatch.NONE, ten, ten, true,
+                "minecraft:barrel[facing=up,open=false]", new byte[0], SignPatch.NONE, swap(ten, ten), true,
                 List.of(1L, 2L)), run);
 
         assertEquals(List.of(1L, 2L, 3L), replaced.settled(), "or a repeat would add them to the barrel put back");
         assertEquals(10, count(barrel, Material.DIAMOND));
         assertEquals(26 * 64, count(barrel, Material.STONE));
+    }
+
+    @Test
+    public void whatIsOwedToAContainerThatGoesIsWhatItsDepositsDidNotBringIn() {
+        Block barrel = block(7, Material.BARREL);
+        UndoLimits limits = new UndoLimits();
+        RunState run = new RunState(limits);
+
+        // 64 put in and 32 of them taken out again; someone else has the rest.
+        WorldWriter.Outcome outcome = writer.apply(world, new PlannedChange.AdjustItems(position(7, 64, 0),
+                "minecraft:diamond", new byte[0], List.of(new PlannedChange.ItemEvent(1, -64),
+                new PlannedChange.ItemEvent(2, 32)), true), run);
+
+        assertEquals(List.of(1L, 2L), outcome.settled());
+        assertTrue(limits.skips(1) && limits.skips(2), "neither was made, so an undo reverses neither");
+        assertEquals(0, count(barrel, Material.DIAMOND));
+        assertTrue(run.takeCarried(barrel).isEmpty(), "the 32 came from the 64");
+    }
+
+    @Test
+    public void anItemChangeReachesOnlyTheContentsOfItsOwnTime() {
+        Block barrel = block(8, Material.BARREL);
+        ((Container) barrel.getState()).getInventory().addItem(new ItemStack(Material.STONE, 7));
+        byte[] diamonds = ItemBytes.serialize(new ItemStack(Material.DIAMOND, 10));
+        byte[] emeralds = ItemBytes.serialize(new ItemStack(Material.EMERALD, 10));
+        UndoLimits limits = new UndoLimits();
+        RunState run = new RunState(limits);
+
+        // The first barrel, then somebody's second one: five diamonds put into that one were stolen from it.
+        WorldWriter.Outcome swapped = writer.apply(world, new PlannedChange.SetBlock(position(8, 64, 0),
+                "minecraft:barrel[facing=up,open=false]", new byte[0], SignPatch.NONE, new ContainerSwap(List.of(
+                new ContainerSwap.Returned(List.of(new Payload.Slot(0, diamonds)), new ContainerSwap.Span(0, 10),
+                        List.of()),
+                new ContainerSwap.Returned(List.of(new Payload.Slot(0, emeralds)), new ContainerSwap.Span(10, 20),
+                        List.of(change("minecraft:diamond", 11, -5), change("minecraft:emerald", 12, -4),
+                                change("minecraft:gold_ingot", 13, 3)))),
+                List.of(), new ContainerSwap.Span(20, Long.MAX_VALUE), false), true, List.of(10L, 20L, 11L, 12L, 13L)),
+                run);
+
+        assertEquals(List.of(10L, 20L, 11L, 12L, 13L), swapped.settled());
+        assertEquals(10, count(barrel, Material.DIAMOND), "nothing of the first barrel's is missing in the second");
+        assertEquals(6, count(barrel, Material.EMERALD));
+        assertEquals(3, count(barrel, Material.GOLD_INGOT));
+        assertTrue(limits.skips(11));
+        assertFalse(limits.skips(12) || limits.skips(13));
+
+        // Put into the first barrel, and stolen: not what is there now.
+        assertEquals(List.of(), writer.apply(world, change("minecraft:emerald", 5, -4), run).settled());
+        assertEquals(List.of(), writer.apply(world, change("minecraft:stone", 6, -7), run).settled());
+        assertEquals(List.of(7L), writer.apply(world, change("minecraft:diamond", 7, -4), run).settled());
+        assertEquals(6, count(barrel, Material.DIAMOND));
+        assertEquals(6, count(barrel, Material.EMERALD));
+        assertEquals(7, count(barrel, Material.STONE));
+    }
+
+    @Test
+    public void theOtherHalfsEventsOfTheSameSecondDoNotReachWhatCameBack() {
+        // MockBukkit joins no chests; a rejoined half on a server: scripts/smoke/rollback-player.js.
+        Block half = block(8, Material.CHEST);
+        Block other = block(9, Material.CHEST);
+        long second = EventIds.EPOCH_MILLIS + 5_000;
+        long broken = EventIds.compose(second, 1, 7);
+        RunState run = new RunState(new UndoLimits());
+        run.returned(half, List.of(new Payload.Slot(0, ItemBytes.serialize(new ItemStack(Material.DIAMOND, 10)))),
+                new ContainerSwap.Span(Long.MIN_VALUE, broken));
+        ItemStack diamond = new ItemStack(Material.DIAMOND);
+
+        long sameSecond = EventIds.compose(second, 1, 3);
+        assertEquals(0, run.outOfReach(half, diamond, half, sameSecond), "at one position ids follow time");
+        assertEquals(10, run.outOfReach(half, diamond, other, sameSecond), "between two they follow the place");
+        assertEquals(0, run.outOfReach(half, diamond, other, EventIds.compose(second - 1_000, 1, 9)));
+        assertEquals(10, run.outOfReach(half, diamond, other, EventIds.compose(second + 1_000, 1, 0)));
     }
 
     @Test
@@ -277,6 +367,11 @@ public class WorldWriterTest {
         assertEquals(5, count(minecart.getInventory().getContents(), Material.DIAMOND));
         assertEquals(WorldWriter.Effect.NONE, adjust(11, 64, 11, "minecraft:emerald", -1));
         assertEquals(WorldWriter.Effect.NONE, adjust(11, 64, 12, "minecraft:diamond", 1));
+
+        settled.clear();
+        assertEquals(WorldWriter.Effect.ENTITY, effect(new PlannedChange.RemoveEntity(position(11, 64, 11),
+                minecart.getUniqueId(), 1)));
+        assertEquals(List.of(true), settled, "what drops out of it is not taken by whoever has it open");
     }
 
     @Test
@@ -307,6 +402,11 @@ public class WorldWriterTest {
         return total;
     }
 
+    private static PlannedChange.AdjustItems change(String material, long event, int delta) {
+        return new PlannedChange.AdjustItems(position(8, 64, 0), material, new byte[0],
+                List.of(new PlannedChange.ItemEvent(event, delta)), false);
+    }
+
     private WorldWriter.Effect adjust(int x, int y, int z, String material, int delta) {
         return effect(new PlannedChange.AdjustItems(position(x, y, z), material, new byte[0],
                 List.of(new PlannedChange.ItemEvent(1, delta)), false));
@@ -332,6 +432,11 @@ public class WorldWriterTest {
             }
         }
         return total;
+    }
+
+    private static ContainerSwap swap(List<Payload.Slot> arriving, List<Payload.Slot> leaving) {
+        return new ContainerSwap(List.of(new ContainerSwap.Returned(arriving, ContainerSwap.Span.ALWAYS, List.of())),
+                leaving, ContainerSwap.Span.ALWAYS, false);
     }
 
     private static long position(int x, int y, int z) {

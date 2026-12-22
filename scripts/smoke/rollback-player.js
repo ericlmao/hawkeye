@@ -166,6 +166,34 @@ async function replacedBarrel(feet) {
   run(`setblock ${at(target)} minecraft:air`);
 }
 
+// The bot breaks half a double chest, puts diamonds into the other half, and someone else takes those.
+async function rejoinedChest(feet) {
+  const left = feet.offset(2, 0, -2);
+  const right = feet.offset(3, 0, -2);
+  run(`setblock ${at(left)} minecraft:chest[facing=north,type=left]`);
+  run(`setblock ${at(right)} minecraft:chest[facing=north,type=right]{Items:[{Slot:3b,id:"minecraft:diamond",count:10}]}`);
+  run(`clear ${NAME}`);
+  run(`give ${NAME} minecraft:diamond 10`);
+  await until('the diamonds', () => bot.inventory.items().some(item => item.name === 'diamond'));
+  await sleep(1500);
+  await ask('hawkeye purge t:1s', /Purge done/);
+  await bot.dig(bot.blockAt(right));
+  await untilAir(right, true);
+  run('kill @e[type=minecraft:item]');
+  const window = await bot.openContainer(bot.blockAt(left));
+  await window.deposit(bot.registry.itemsByName.diamond.id, null, 10);
+  window.close();
+  await sleep(500);
+  const deposits = await ask(`hawkeye lookup u:${NAME} a:+container t:10m r:#world #count`, /Matching events: \d+|No /);
+  check('the bot put diamonds into the half that was left', deposits.endsWith('Matching events: 1'), deposits);
+  run(`data merge block ${at(left)} {Items:[]}`);
+  await ask(`hawkeye rollback u:${NAME} t:10m r:#world`, /Finished the rollback|Nothing to/);
+  const reply = await ask(`data get block ${at(right)}`, /has the following block data|not a block entity/);
+  check('the half that comes back keeps its own diamonds', /count: 10/.test(reply), reply);
+  run(`fill ${at(left)} ${at(right)} minecraft:air`);
+  run('kill @e[type=minecraft:item]');
+}
+
 // A minecart is destroyed while the bot has it open.
 async function openMinecart(feet) {
   const target = feet.offset(2, 0, 0);
@@ -244,7 +272,10 @@ async function main() {
     const feet = bot.entity.position.floored();
     await heldBlocks(feet);
     await replacedBarrel(feet);
+    await rejoinedChest(feet);
     await openMinecart(feet);
+    // An earlier run may have set some of these: setting a block that is already there is no event.
+    run(`fill ${at(feet.offset(4, 0, 4))} ${at(feet.offset(7, 3, 7))} minecraft:air`);
     await edit(feet, 'stone', /No allowed region/, 0, 'a player\'s edit that a region refuses is not recorded');
     setting('FastAsyncWorldEdit/config.yml', /^region-restrictions: \w+$/m, 'region-restrictions: false');
     setting('FastAsyncWorldEdit/config.yml', /^    max-blockstates: \d+$/m, '    max-blockstates: 10');

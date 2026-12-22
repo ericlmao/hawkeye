@@ -33,6 +33,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
@@ -179,17 +180,15 @@ public final class RollbackCommand implements PaperCommand {
             return;
         }
         // /hawkeye undo only reverses the last operation, which is now one that runs elsewhere, if it gets there.
-        Runnable putBack = rollbackService.forgetLast(RollbackIssuer.of(sender).key());
+        Consumer<Boolean> sent = rollbackService.sendingJob(RollbackIssuer.of(sender).key());
         JobKind kind = mode == RollbackMode.ROLLBACK ? JobKind.ROLLBACK : JobKind.RESTORE;
         String issuer = sender instanceof Player player ? player.getName() : RollbackIssuer.CONSOLE;
         JobWatcher watcher = (server, result) -> threads.runFor(sender, () -> tellJob(sender, mode, server, result));
         networkJobs.dispatch(kind, query, issuer, watcher).whenComplete((outcome, error) -> {
             DispatchOutcome reply = outcome != null ? outcome : new DispatchOutcome.Failed(
                     Objects.requireNonNullElse(error.getMessage(), error.getClass().getSimpleName()), true);
-            if (!(reply instanceof DispatchOutcome.Dispatched
-                    || reply instanceof DispatchOutcome.Failed failed && failed.sent())) {
-                putBack.run();
-            }
+            sent.accept(reply instanceof DispatchOutcome.Dispatched
+                    || reply instanceof DispatchOutcome.Failed failed && failed.sent());
             threads.runFor(sender, () -> {
                 switch (reply) {
                     case DispatchOutcome.Dispatched dispatched -> Message.of(messages().getNetworkDispatched())

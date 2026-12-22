@@ -1,12 +1,17 @@
 package gg.moonrise.hawkeye.core.service.rollback.apply;
 
+import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
+import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
+import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.entity.payload.Payload;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.block.Block;
 import org.bukkit.inventory.ItemStack;
@@ -21,7 +26,26 @@ public final class RunState {
 
     private final @NotNull UndoLimits limits;
     private final Map<Place, List<Carried>> carried = new ConcurrentHashMap<>();
-    private final Map<Place, List<Payload.Slot>> restored = new ConcurrentHashMap<>();
+    private final Map<Place, List<Arrival>> arrivals = new ConcurrentHashMap<>();
+    /** Where the run removes a container for good. */
+    private final Set<Place> going = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The state of a run of a plan.
+     *
+     * @param plan   the plan
+     * @param limits where undoing the run must differ from its events, filled while it goes on
+     * @return the state
+     */
+    static @NotNull RunState of(@NotNull RollbackPlan plan, @NotNull UndoLimits limits) {
+        RunState run = new RunState(limits);
+        plan.chunks().forEach(chunk -> chunk.changes().forEach(change -> {
+            if (change instanceof PlannedChange.SetBlock set && set.swap().goes()) {
+                run.going.add(new Place(chunk.world(), set.position()));
+            }
+        }));
+        return run;
+    }
 
     /**
      * Where undoing the run must differ from its events.
@@ -30,6 +54,16 @@ public final class RunState {
      */
     @NotNull UndoLimits limits() {
         return limits;
+    }
+
+    /**
+     * Whether this run removes the container at a block for good, so that nothing can be put there for safety.
+     *
+     * @param block the block
+     * @return {@code true} when it does
+     */
+    boolean goes(@NotNull Block block) {
+        return !going.isEmpty() && going.contains(Place.of(block));
     }
 
     /**
@@ -55,26 +89,66 @@ public final class RunState {
     }
 
     /**
-     * Notes the recorded items put back into half of a double chest.
+     * Notes recorded contents put back into a container.
      *
-     * @param half     the half
-     * @param contents its recorded slots
+     * @param block the container
+     * @param slots the contents
+     * @param span  when they were in it
      */
-    void restored(@NotNull Block half, @NotNull List<Payload.Slot> contents) {
-        restored.put(Place.of(half), contents);
+    void returned(@NotNull Block block, @NotNull List<Payload.Slot> slots, ContainerSwap.@NotNull Span span) {
+        arrived(block, new Arrival(slots, List.of(), Place.of(block), span));
     }
 
     /**
-     * How much of a kind of item this run put back into a half: that is not what is missing from the other half.
+     * Notes items that moved on from a container that was replaced.
      *
-     * @param half the half
-     * @param kind the kind of item
+     * @param from  where that one stood
+     * @param to    where they are now
+     * @param items the items
+     * @param span  when they were put into the replaced container
+     */
+    void movedOn(@NotNull Block from, @NotNull Block to, @NotNull List<ItemStack> items,
+            ContainerSwap.@NotNull Span span) {
+        arrived(to, new Arrival(List.of(), items, Place.of(from), span));
+    }
+
+    private void arrived(@NotNull Block block, @NotNull Arrival arrival) {
+        if (!arrival.slots.isEmpty() || !arrival.items.isEmpty()) {
+            arrivals.computeIfAbsent(Place.of(block), place -> new ArrayList<>(1)).add(arrival);
+        }
+    }
+
+    /**
+     * How much of a kind of item this run put back into a container: that is not what is missing from the other half
+     * of a double chest.
+     *
+     * @param block the container
+     * @param kind  the kind of item
      * @return the amount
      */
-    int restored(@NotNull Block half, @NotNull ItemStack kind) {
-        return restored.isEmpty() ? 0 : restored.getOrDefault(Place.of(half), List.of()).stream()
-                .map(slot -> BlockInventories.item(half, slot)).filter(kind::isSimilar)
-                .mapToInt(ItemStack::getAmount).sum();
+    int returned(@NotNull Block block, @NotNull ItemStack kind) {
+        return arrivals(block).filter(arrival -> arrival.items.isEmpty())
+                .mapToInt(arrival -> arrival.count(block, kind)).sum();
+    }
+
+    /**
+     * How much of a kind of item this run put into a container that an event cannot have moved, because it was
+     * elsewhere at the time.
+     *
+     * @param block the container
+     * @param kind  the kind of item
+     * @param at    where the event happened: at the container, or at the other half of its double chest
+     * @param event the event id
+     * @return the amount
+     */
+    int outOfReach(@NotNull Block block, @NotNull ItemStack kind, @NotNull Block at, long event) {
+        return arrivals(block).filter(arrival -> !(arrival.from.equals(Place.of(at)) ? arrival.span.contains(event)
+                : arrival.span.containsElsewhere(event))).mapToInt(arrival -> arrival.count(block, kind)).sum();
+    }
+
+    private @NotNull Stream<Arrival> arrivals(@NotNull Block block) {
+        return arrivals.isEmpty() ? Stream.empty()
+                : arrivals.getOrDefault(Place.of(block), List.of()).stream();
     }
 
     /**
@@ -87,10 +161,24 @@ public final class RunState {
     record Carried(@NotNull ItemStack kind, int amount, @NotNull List<Long> events) {
     }
 
-    private record Place(@NotNull UUID world, int x, int y, int z) {
+    /**
+     * Items this run put into a container: recorded contents, or items that moved on, and the place and time of the
+     * container they were in before.
+     */
+    private record Arrival(@NotNull List<Payload.Slot> slots, @NotNull List<ItemStack> items, @NotNull Place from,
+            ContainerSwap.@NotNull Span span) {
+
+        private int count(@NotNull Block block, @NotNull ItemStack kind) {
+            return Stream.concat(slots.stream().map(slot -> BlockInventories.item(block, slot)), items.stream())
+                    .filter(kind::isSimilar).mapToInt(ItemStack::getAmount).sum();
+        }
+    }
+
+    private record Place(@NotNull String world, long position) {
 
         private static @NotNull Place of(@NotNull Block block) {
-            return new Place(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ());
+            return new Place(block.getWorld().getName(),
+                    BlockPositions.pack(block.getX(), block.getY(), block.getZ()));
         }
     }
 }

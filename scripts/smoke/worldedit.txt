@@ -143,3 +143,21 @@ execute run /paste -o => asted
 execute run /gmask
 hawkeye rollback u:#worldedit t:1h r:#world
 execute if data block 24 -60 2 Items[{id:"minecraft:emerald",count:3}] unless data block 24 -60 2 Items[{id:"minecraft:diamond"}] => Test passed
+# 8. A double chest that goes takes along what others put in, and an undo returns it to the half it was in.
+fill 20 -60 6 24 -60 8 minecraft:air
+kill @e[type=minecraft:item]
+hawkeye purge t:1s => Purge done
+execute run /pos1 22,-60,7
+execute run /pos2 22,-60,7
+execute run /set minecraft:chest[facing=north,type=left] => Operation completed
+execute run /pos1 23,-60,7
+execute run /pos2 23,-60,7
+execute run /set minecraft:chest[facing=north,type=right] => Operation completed
+execute if block 22 -60 7 minecraft:chest[type=left] if block 23 -60 7 minecraft:chest[type=right] => Test passed
+item replace block 22 -60 7 container.4 with minecraft:diamond 5 => Replaced
+item replace block 23 -60 7 container.6 with minecraft:emerald 3 => Replaced
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 22 -60 7 minecraft:air if block 23 -60 7 minecraft:air unless entity @e[type=minecraft:item] => Test passed
+hawkeye undo => Finished the restore
+execute if data block 22 -60 7 Items[{Slot:4b,id:"minecraft:diamond",count:5}] unless data block 22 -60 7 Items[{id:"minecraft:emerald"}] => Test passed
+execute if data block 23 -60 7 Items[{Slot:6b,id:"minecraft:emerald",count:3}] unless data block 23 -60 7 Items[{id:"minecraft:diamond"}] => Test passed

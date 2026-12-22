@@ -297,7 +297,7 @@ public final class EventQueue {
                 case QueuedEdit edit -> {
                     editedBlocks.addAndGet(-edit.blocks());
                     if (late) {
-                        editedLeft += edit.blocks();
+                        editedLeft += edit.left();
                     } else {
                         while (edit.take(all)) {
                             // Part by part.

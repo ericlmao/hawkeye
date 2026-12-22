@@ -17,6 +17,12 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   without a place in the reply, and an undo leaves it out, or the items would exist twice.
 - One operation can touch both halves of a double chest, and `ItemStore` sees both as one inventory: what it just put
   into the one half must not count as what is missing from the other. `RunState` remembers it for the run.
+- Several containers can have stood in one place. Before items of one kind are summed, ask which container each event
+  belongs to and what that one held: a sum over all of them takes a missing deposit from someone else's contents, or
+  returns a withdrawal whose deposit is gone. `ContainerSwap.Span` compares event ids, which follow time at one
+  position; between two positions the writer orders a second's events by place, not by time (`containsElsewhere`).
+- A rollback leaves no event. After break, rollback, undo and another break there are two unflagged breaks of one
+  barrel, and only their equal contents tell that it is one.
 - Bukkit's double chest inventory has the location of its left side only. Anything that looks up a chest by location
   has to ask for `getRightSide()` as well.
 - Setting a block of the same type keeps its block entity on Paper, with the name, lock and text it had. `WorldWriter`
@@ -81,6 +87,13 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   what does not fit into the 27 slots of the other half drops there.
 - A chest that comes back without the other half of its double chest keeps the look of a half until a neighbouring
   block changes.
+- What a run put into one half of a double chest is remembered only while it runs. A server that stops between the two
+  halves, or between a returned half and an item change at the other one, can take the returned items for the missing
+  ones when the command is run again.
+- A container that was rolled back, changed and broken again counts as another one, so its unchanged part comes back
+  twice when both breaks are rolled back after an undo.
+- What a player moves in an open container in the tick a FastAsyncWorldEdit edit replaces its contents can be recorded
+  for both.
 - An entity that was placed and later destroyed comes back when both are rolled back.
 - `/hawkeye restore` with a query puts recorded items back even when someone took them since; `/hawkeye undo` does not.
 

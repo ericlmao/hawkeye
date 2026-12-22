@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.service.rollback.apply;
 
 import gg.moonrise.hawkeye.core.service.capture.container.InventorySpace;
 import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
+import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import io.papermc.paper.block.TileStateInventoryHolder;
@@ -202,6 +203,25 @@ final class BlockInventories {
         } catch (RuntimeException e) {
             log.debug("Could not restore slot {} at {}", slot.index(), block.getLocation(), e);
             return ItemStack.empty();
+        }
+    }
+
+    /**
+     * Reads the kind of item of a change.
+     *
+     * @param adjust the change
+     * @return one such item, or empty when this server cannot read it
+     */
+    static @NotNull Optional<ItemStack> item(@NotNull PlannedChange.AdjustItems adjust) {
+        try {
+            if (adjust.item().length > 0) {
+                return Optional.of(ItemBytes.deserialize(adjust.item()));
+            }
+            Material material = Material.matchMaterial(adjust.material());
+            return material == null || !material.isItem() ? Optional.empty() : Optional.of(new ItemStack(material));
+        } catch (RuntimeException e) {
+            log.debug("Could not read item {}", adjust.material(), e);
+            return Optional.empty();
         }
     }
 

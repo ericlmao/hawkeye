@@ -132,6 +132,11 @@ final class ChunkCopy implements QueuedEdit {
     }
 
     @Override
+    public int left() {
+        return sections.stream().mapToInt(section -> section.places().length).sum();
+    }
+
+    @Override
     public boolean take(@NotNull List<PendingEvent> events) {
         Section section = sections.poll();
         if (section != null) {
