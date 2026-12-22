@@ -8,6 +8,7 @@ import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.support.WaxableSign;
 import java.util.List;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
@@ -79,7 +80,7 @@ public class PistonListenerTest {
 
         Block pulling = piston(20);
         Block pulled = block(22, Material.STONE, PistonMoveReaction.MOVE);
-        Block sign = block(21, Material.OAK_SIGN, PistonMoveReaction.BREAK);
+        Block sign = WaxableSign.at(block(21, Material.OAK_SIGN, PistonMoveReaction.BREAK), Material.OAK_SIGN);
         ((Sign) sign.getState()).getSide(Side.FRONT).line(0, Component.text("Hi"));
         server.getPluginManager().callEvent(new BlockPistonRetractEvent(pulling, List.of(pulled, sign),
                 BlockFace.EAST));

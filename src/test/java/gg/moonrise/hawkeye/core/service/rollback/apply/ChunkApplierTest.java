@@ -131,8 +131,8 @@ public class ChunkApplierTest {
     }
 
     private static PlannedChange stone(int x) {
-        return new PlannedChange.SetBlock(BlockPositions.pack(x, 64, 0), "minecraft:stone", SignPatch.NONE, List.of(),
-                List.of(), List.of((long) x));
+        return new PlannedChange.SetBlock(BlockPositions.pack(x, 64, 0), "minecraft:stone", new byte[0], SignPatch.NONE,
+                List.of(), List.of(), List.of((long) x));
     }
 
     private int stones(int... xs) {

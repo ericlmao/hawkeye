@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The optional {@code data} of an event. Item and entity bytes are the NBT of Paper's own serialization
@@ -47,13 +48,25 @@ public sealed interface Payload {
     }
 
     /**
-     * A sign edit, or the text of a broken sign ({@code before} holds the text, {@code after} is empty).
-     * A blank side is an empty line list.
+     * A sign edit, or the text and style of a broken or placed sign ({@code before} holds the text, {@code after}
+     * is empty). A blank side is an empty line list.
      *
      * @param before the sides before the change
      * @param after  the sides after the change
+     * @param style  the sign's dye, glow and wax, or {@code null} when not recorded (an edit, which leaves them
+     *               alone; imported history; rows from earlier builds)
      */
-    record Sign(@NotNull SignSides before, @NotNull SignSides after) implements Payload {
+    record Sign(@NotNull SignSides before, @NotNull SignSides after, @Nullable SignStyle style) implements Payload {
+
+        /**
+         * A sign without a recorded style.
+         *
+         * @param before the sides before the change
+         * @param after  the sides after the change
+         */
+        public Sign(@NotNull SignSides before, @NotNull SignSides after) {
+            this(before, after, null);
+        }
     }
 
     /**
@@ -81,19 +94,48 @@ public sealed interface Payload {
     }
 
     /**
-     * The contents of a container block when it was broken, so a rollback can refill it.
+     * What a block held when it was broken or placed, so a rollback or restore can put it back: the items of a
+     * container, and the block's own data (a spawner's mob, a head's owner, a banner's patterns, a chest's name).
      *
      * @param slots the non-empty slots
+     * @param data  the NBT of an item carrying the block's data ({@code util.serialize.TileItems}), or empty for
+     *              none; no item of the block, so searches for items leave it out
      */
-    record Inventory(@NotNull List<Slot> slots) implements Payload {
+    record Inventory(@NotNull List<Slot> slots, byte @NotNull [] data) implements Payload {
 
         /**
          * Copies the slot list.
          *
          * @param slots the non-empty slots
+         * @param data  the block's data, or empty
          */
         public Inventory {
             slots = List.copyOf(slots);
+        }
+
+        /**
+         * Items alone.
+         *
+         * @param slots the non-empty slots
+         */
+        public Inventory(@NotNull List<Slot> slots) {
+            this(slots, new byte[0]);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Inventory inventory && slots.equals(inventory.slots)
+                    && Arrays.equals(data, inventory.data);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * slots.hashCode() + Arrays.hashCode(data);
+        }
+
+        @Override
+        public @NotNull String toString() {
+            return "Inventory[" + slots + ", " + data.length + " bytes]";
         }
     }
 

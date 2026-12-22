@@ -5,9 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.service.capture.text.SignText;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
+import gg.moonrise.hawkeye.entity.payload.SignStyle;
+import gg.moonrise.hawkeye.support.WaxableSign;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.serialize.EntityBytes;
 import gg.moonrise.hawkeye.util.serialize.PlainEntitySerializer;
@@ -63,7 +66,7 @@ public class WorldWriterTest {
         Block block = world.getBlockAt(1, 64, 1);
         block.setType(Material.DIRT);
         assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.SetBlock(position(1, 64, 1),
-                "minecraft:not_a_block", SignPatch.NONE, List.of(), List.of(), List.of(1L))));
+                "minecraft:not_a_block", new byte[0], SignPatch.NONE, List.of(), List.of(), List.of(1L))));
         assertEquals(Material.DIRT, block.getType());
     }
 
@@ -77,7 +80,7 @@ public class WorldWriterTest {
         sign.update(true, false);
 
         SignPatch patch = new SignPatch(new SignSides(List.of("{\"text\":\"hello\"}", "plain"), List.of()), true,
-                false);
+                false, null);
         assertEquals(WorldWriter.Effect.BLOCK, effect(new PlannedChange.SetSignText(position(2, 64, 2),
                 patch, List.of(1L))));
 
@@ -87,7 +90,22 @@ public class WorldWriterTest {
         assertEquals(Component.empty(), written.getSide(Side.FRONT).line(3));
         assertEquals(Component.text("kept"), written.getSide(Side.BACK).line(0));
         assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.SetSignText(position(3, 64, 2),
-                SignPatch.full(SignSides.EMPTY), List.of(1L))), "sign text needs a sign");
+                SignPatch.full(SignSides.EMPTY, null), List.of(1L))), "sign text needs a sign");
+    }
+
+    @Test
+    public void aSignSetAnewGetsItsDyeGlowAndWaxBack() {
+        // MockBukkit keeps the sign's state when its block data is set again.
+        Block block = WaxableSign.at(world.getBlockAt(5, 64, 2), Material.OAK_SIGN);
+        SignStyle style = new SignStyle("light_blue", true, "red", false, true);
+        assertEquals(WorldWriter.Effect.BLOCK, effect(new PlannedChange.SetBlock(position(5, 64, 2),
+                "minecraft:oak_sign[rotation=0,waterlogged=false]", new byte[0],
+                SignPatch.full(new SignSides(List.of("{\"text\":\"hello\"}"), List.of()), style), List.of(), List.of(),
+                List.of(1L))));
+
+        Sign written = (Sign) block.getState();
+        assertEquals(Component.text("hello"), written.getSide(Side.FRONT).line(0));
+        assertEquals(style, SignText.style(written));
     }
 
     @Test

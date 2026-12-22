@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.data.BlockData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -34,7 +35,7 @@ public final class BlockCapture {
     private final Map<Material, Boolean> holdsContents = new ConcurrentHashMap<>();
 
     /**
-     * Records the block's current state as broken: with its container items or sign text, and air (or
+     * Records the block's current state as broken: with its contents ({@link BlockContents}), and air (or
      * water, for a waterlogged block) as what remains. Air is ignored.
      *
      * @param actor who or what removes it
@@ -49,6 +50,19 @@ public final class BlockCapture {
                 block.getZ(), before.getAsString(), BlockChanges.remains(before), 0,
                 contents(block, before.getMaterial()));
         removed(actor, block);
+    }
+
+    /**
+     * Records a placed block, with what it was placed with: the items of a filled shulker box, a head's owner, a
+     * banner's patterns.
+     *
+     * @param actor    who placed it
+     * @param replaced the block's state before the placement; the block already stands in the world
+     */
+    public void placed(@NotNull Actor actor, @NotNull BlockState replaced) {
+        Block block = replaced.getBlock();
+        BlockData placed = block.getBlockData();
+        recorder.blockPlace(actor, replaced, placed, contents(block, placed.getMaterial()));
     }
 
     /**
@@ -86,8 +100,8 @@ public final class BlockCapture {
     }
 
     /**
-     * What a block about to be removed holds. Most broken blocks (stone, dirt, leaves) can hold nothing, so
-     * their state is not read at all.
+     * What a block about to be removed, or just placed, holds. Most blocks (stone, dirt, leaves) can hold
+     * nothing, so their state is not read at all.
      */
     private @Nullable DeferredPayload contents(@NotNull Block block, @NotNull Material material) {
         Boolean holds = holdsContents.get(material);

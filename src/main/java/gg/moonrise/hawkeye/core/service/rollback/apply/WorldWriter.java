@@ -5,12 +5,15 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.entity.payload.Payload;
+import gg.moonrise.hawkeye.entity.payload.SignStyle;
 import gg.moonrise.hawkeye.util.serialize.EntityBytes;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
+import gg.moonrise.hawkeye.util.serialize.TileItems;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,6 +22,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
+import org.bukkit.DyeColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -168,6 +172,9 @@ public final class WorldWriter {
                 || !set.contents().isEmpty() || !set.leaving().isEmpty());
         Map<Integer, ItemStack> staying = replaces ? takeOut(block, set.leaving()) : Map.of();
         block.setBlockData(data.get(), false);
+        if (set.data().length > 0) {
+            writeData(block, set.data());
+        }
         if (!set.sign().isEmpty()) {
             writeSign(block, set.sign());
         }
@@ -178,6 +185,15 @@ public final class WorldWriter {
             }
         }
         return Outcome.done(Effect.BLOCK, set);
+    }
+
+    /** Writes a spawner's mob, a head's owner, a banner's patterns; a block whose data cannot be read stays plain. */
+    private static void writeData(@NotNull Block block, byte @NotNull [] data) {
+        try {
+            TileItems.write(block, ItemBytes.deserialize(data));
+        } catch (RuntimeException e) {
+            log.warn("Could not restore the data of the {} at {}", block.getType(), block.getLocation(), e);
+        }
     }
 
     /** Empties a container about to be replaced: what is left once the items that go with it are taken off. */
@@ -231,6 +247,9 @@ public final class WorldWriter {
         if (patch.back()) {
             writeSide(sign.getSide(Side.BACK), patch.sides().back());
         }
+        if (patch.style() != null) {
+            writeStyle(sign, patch.style());
+        }
         sign.update(true, false);
         return true;
     }
@@ -238,6 +257,24 @@ public final class WorldWriter {
     private static void writeSide(@NotNull SignSide side, @NotNull List<String> lines) {
         for (int line = 0; line < SIGN_LINES; line++) {
             side.line(line, line < lines.size() ? component(lines.get(line)) : Component.empty());
+        }
+    }
+
+    private static void writeStyle(@NotNull Sign sign, @NotNull SignStyle style) {
+        SignSide front = sign.getSide(Side.FRONT);
+        front.setColor(color(style.frontColor()));
+        front.setGlowingText(style.frontGlowing());
+        SignSide back = sign.getSide(Side.BACK);
+        back.setColor(color(style.backColor()));
+        back.setGlowingText(style.backGlowing());
+        sign.setWaxed(style.waxed());
+    }
+
+    private static @NotNull DyeColor color(@NotNull String name) {
+        try {
+            return DyeColor.valueOf(name.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return DyeColor.BLACK;
         }
     }
 

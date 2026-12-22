@@ -8,8 +8,7 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
-import org.bukkit.block.Sign;
-import org.bukkit.inventory.BlockInventoryHolder;
+import org.bukkit.block.TileState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +30,7 @@ public class BlockContentsGateTest {
         MockBukkit.unmock();
     }
 
-    /** No placed block whose state holds items or sign text is ever skipped, for any block material. */
+    /** No placed block with a block entity (items, sign text, data of its own) is ever skipped, for any block material. */
     @Test
     public void everyMaterialWhosePlacedStateHoldsContentsCanHoldThem() {
         World world = server.addSimpleWorld("world");
@@ -44,7 +43,7 @@ public class BlockContentsGateTest {
             }
             block.setType(material);
             BlockState state = block.getState(false);
-            if (state instanceof Sign || state instanceof BlockInventoryHolder) {
+            if (state instanceof TileState) {
                 holding++;
                 if (!BlockContents.canHoldContents(material)) {
                     skipped.add(material);

@@ -335,7 +335,7 @@ whoever broke the wall.
 
 | Category | Details |
 |---|---|
-| Blocks | Breaks (with container contents and sign text), places, multi-block places, buckets and waterlogging |
+| Blocks | Breaks and places (with container contents, sign text and style, spawner mobs, head owners, banner patterns, names and plugin data), multi-block places, buckets and waterlogging |
 | Attached blocks | Torches, signs, rails, redstone, flowers and anything else that falls when its support goes |
 | Explosions | Every destroyed block, blamed on the player who lit, placed, clicked or hit the cause, else the entity (`#creeper`) |
 | Fire, fluids, pistons | Burning, lighting, water and lava flow, stone and obsidian forming, sponges, pistons |

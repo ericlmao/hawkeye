@@ -234,6 +234,11 @@ second release in a quarter).
   - A swap in a full container takes the old item out before the new one goes in, which used to be lost.
   - Events that were archived while a rollback read them were planned twice.
   - Changes the server refuses, in worlds that are not loaded or on blocks it does not know, are no longer flagged.
+- Rolling back a broken block brings back what it held beyond its state: a spawner's mob, a head's owner, a banner's
+  patterns, a pot's sherds, a command block's command, a name, a lock and the persistent data plugins keep in a block;
+  and a sign's dye, glow and wax. A placed block is recorded with the same, and with its items (a filled shulker box),
+  so a restore or undo sets it as it was. Blocks broken before this build have none of it recorded. The data rides in
+  the existing payloads: no schema change, and an older build reads the rest of the event.
 - Two players who click in the same container in the same tick each get their own transaction.
 - A network rollback that a restart cut short is reported when that server starts again, not an hour later.
 - New `messages.yml` keys in `rollback`: `unapplied`, `unapplied-place`, `unapplied-more`, `reason-no-room`,

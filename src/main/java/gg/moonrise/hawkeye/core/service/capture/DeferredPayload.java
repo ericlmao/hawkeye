@@ -5,6 +5,9 @@ import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
@@ -21,6 +24,8 @@ import org.jetbrains.annotations.Nullable;
  */
 @Slf4j
 public abstract sealed class DeferredPayload {
+
+    private static final byte[] NOTHING = {};
 
     private boolean done;
     private byte @Nullable [] encoded;
@@ -59,13 +64,14 @@ public abstract sealed class DeferredPayload {
     }
 
     /**
-     * A container's contents ({@link Payload.Inventory}), or nothing when no slot holds an item.
+     * What a block holds ({@link Payload.Inventory}), or nothing when no slot holds an item and there is no data.
      *
      * @param slots copies of the non-empty slots
+     * @param data  an item carrying the block's own data, or {@code null} for none
      * @return the payload
      */
-    public static @NotNull DeferredPayload inventory(@NotNull List<ItemSlot> slots) {
-        return new Slots(List.copyOf(slots), null);
+    public static @NotNull DeferredPayload inventory(@NotNull List<ItemSlot> slots, @Nullable ItemStack data) {
+        return new BlockHeld(List.copyOf(slots), data);
     }
 
     /**
@@ -76,7 +82,7 @@ public abstract sealed class DeferredPayload {
      * @return the payload
      */
     public static @NotNull DeferredPayload snapshot(@NotNull String detail, @NotNull List<ItemSlot> slots) {
-        return new Slots(List.copyOf(slots), detail);
+        return new Carried(List.copyOf(slots), detail);
     }
 
     /**
@@ -229,43 +235,53 @@ public abstract sealed class DeferredPayload {
         }
     }
 
-    private static final class Slots extends DeferredPayload {
+    private static final class BlockHeld extends DeferredPayload {
 
-        private final @Nullable String detail;
+        private @Nullable List<ItemSlot> slots;
+        private @Nullable ItemStack data;
+
+        BlockHeld(@NotNull List<ItemSlot> slots, @Nullable ItemStack data) {
+            this.slots = slots;
+            this.data = data;
+        }
+
+        @Override
+        @Nullable Payload build(@NotNull ItemEncoder items) {
+            List<Payload.Slot> built = serialized(Objects.requireNonNull(slots), items);
+            byte[] own = data == null ? NOTHING : serialized(data, items).orElse(NOTHING);
+            return built.isEmpty() && own.length == 0 ? null : new Payload.Inventory(built, own);
+        }
+
+        @Override
+        void release() {
+            slots = null;
+            data = null;
+        }
+    }
+
+    private static final class Carried extends DeferredPayload {
+
+        private final @NotNull String detail;
         private @Nullable List<ItemSlot> slots;
 
-        Slots(@NotNull List<ItemSlot> slots, @Nullable String detail) {
+        Carried(@NotNull List<ItemSlot> slots, @NotNull String detail) {
             this.slots = slots;
             this.detail = detail;
         }
 
         @Override
-        @Nullable Payload build(@NotNull ItemEncoder items) {
-            List<Payload.Slot> built = new ArrayList<>();
-            for (ItemSlot slot : Objects.requireNonNull(slots)) {
-                try {
-                    built.add(new Payload.Slot(slot.index(), items.serialize(slot.item())));
-                } catch (Exception | LinkageError | AssertionError | StackOverflowError e) {
-                    log.debug("Could not serialize a {} in slot {}; it is recorded without it", slot.item().getType(),
-                            slot.index(), e);
-                    if (detail != null) {
-                        // A snapshot's amount counts the items it holds.
-                        leaveOut(slot.item().getAmount());
-                    }
-                }
-            }
-            if (detail != null) {
-                return new Payload.Snapshot(detail, built);
-            }
-            return built.isEmpty() ? null : new Payload.Inventory(built);
+        @NotNull Payload build(@NotNull ItemEncoder items) {
+            List<ItemSlot> carried = Objects.requireNonNull(slots);
+            List<Payload.Slot> built = serialized(carried, items);
+            Set<Integer> kept = built.stream().map(Payload.Slot::index).collect(Collectors.toSet());
+            // A snapshot's amount counts the items it holds.
+            carried.stream().filter(slot -> !kept.contains(slot.index())).forEach(this::leaveOut);
+            return new Payload.Snapshot(detail, built);
         }
 
         @Override
-        @Nullable Payload withoutItems() {
-            if (detail == null) {
-                return null;
-            }
-            Objects.requireNonNull(slots).forEach(slot -> leaveOut(slot.item().getAmount()));
+        @NotNull Payload withoutItems() {
+            Objects.requireNonNull(slots).forEach(this::leaveOut);
             return new Payload.Snapshot(detail, List.of());
         }
 
@@ -275,10 +291,27 @@ public abstract sealed class DeferredPayload {
         }
     }
 
+    private static @NotNull List<Payload.Slot> serialized(@NotNull List<ItemSlot> slots, @NotNull ItemEncoder items) {
+        List<Payload.Slot> built = new ArrayList<>(slots.size());
+        for (ItemSlot slot : slots) {
+            serialized(slot.item(), items).ifPresent(bytes -> built.add(new Payload.Slot(slot.index(), bytes)));
+        }
+        return built;
+    }
+
+    private static @NotNull Optional<byte[]> serialized(@NotNull ItemStack item, @NotNull ItemEncoder items) {
+        try {
+            return Optional.of(items.serialize(item));
+        } catch (Exception | LinkageError | AssertionError | StackOverflowError e) {
+            log.debug("Could not serialize a {}; the event is recorded without it", item.getType(), e);
+            return Optional.empty();
+        }
+    }
+
     /**
      * Counts items of a slot left out; called under the lock {@link #encoded} or {@link #encodedWithoutItems} holds.
      */
-    final void leaveOut(int amount) {
-        leftOut += amount;
+    final void leaveOut(@NotNull ItemSlot slot) {
+        leftOut += slot.item().getAmount();
     }
 }

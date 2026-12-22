@@ -184,11 +184,9 @@ public final class PlanBuilder {
         }
         SignPatch edits = textBefore(history.subList(0, first));
         StoredEvent oldest = history.get(first);
-        SignPatch text = oldest.action() == Action.BLOCK_BREAK
-                && payload(oldest).orElse(null) instanceof Payload.Sign sign ? SignPatch.full(brokenText(sign))
-                : SignPatch.NONE;
-        return new PlannedChange.SetBlock(position, before(oldest), text.overriddenBy(edits), containers.arriving(),
-                containers.leaving(), events);
+        Held held = oldest.action() == Action.BLOCK_BREAK ? held(oldest) : Held.NOTHING;
+        return new PlannedChange.SetBlock(position, before(oldest), held.data(), held.sign().overriddenBy(edits),
+                containers.arriving(), containers.leaving(), events);
     }
 
     private static @NotNull PlannedChange restore(long position, @NotNull List<StoredEvent> history,
@@ -200,8 +198,18 @@ public final class PlanBuilder {
         StoredEvent newest = history.get(last);
         SignPatch edits = newest.action() == Action.BLOCK_BREAK ? SignPatch.NONE
                 : textAfter(history.subList(last + 1, history.size()));
-        return new PlannedChange.SetBlock(position, after(newest), edits, containers.arriving(), containers.leaving(),
-                events);
+        Held held = newest.action() == Action.BLOCK_BREAK ? Held.NOTHING : held(newest);
+        return new PlannedChange.SetBlock(position, after(newest), held.data(), held.sign().overriddenBy(edits),
+                containers.arriving(), containers.leaving(), events);
+    }
+
+    /** What the block an event broke or placed held beyond its items. */
+    private static @NotNull Held held(@NotNull StoredEvent event) {
+        return switch (payload(event).orElse(null)) {
+            case Payload.Sign sign -> new Held(NO_ITEM, SignPatch.full(textOf(sign), sign.style()));
+            case Payload.Inventory inventory -> new Held(inventory.data(), SignPatch.NONE);
+            case null, default -> Held.NOTHING;
+        };
     }
 
     /** A block change as the container history reads it. */
@@ -235,8 +243,8 @@ public final class PlanBuilder {
         return picker.patch();
     }
 
-    /** The text of a broken sign: recorded as "after" with an empty "before". */
-    private static @NotNull SignSides brokenText(@NotNull Payload.Sign sign) {
+    /** The text of a broken or placed sign: on one of the two sides of the change, the other one empty. */
+    private static @NotNull SignSides textOf(@NotNull Payload.Sign sign) {
         return sign.after().isEmpty() ? sign.before() : sign.after();
     }
 
@@ -321,8 +329,14 @@ public final class PlanBuilder {
         }
 
         private @NotNull SignPatch patch() {
-            return new SignPatch(new SignSides(front, back), frontSet, backSet);
+            return new SignPatch(new SignSides(front, back), frontSet, backSet, null);
         }
+    }
+
+    /** A block's own data and sign text. */
+    private record Held(byte @NotNull [] data, @NotNull SignPatch sign) {
+
+        private static final Held NOTHING = new Held(NO_ITEM, SignPatch.NONE);
     }
 
     private record BlockKey(@NotNull String world, long position) {

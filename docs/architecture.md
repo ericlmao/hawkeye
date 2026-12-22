@@ -116,8 +116,9 @@ All tables carry the configured prefix (default `hawkeye_`).
 - **`flags`.** Bit 0: rolled back. Archived events keep it in `segment_flag` instead. An event can be
   written already rolled back (`PendingEvent.rolledBack`: imported history whose source had undone it).
 - **`data`.** An optional payload, tagged by its first byte (`util.codec.PayloadCodec`): text (chat,
-  commands), sign sides (before and after), an item (only when the item has components), an inventory
-  snapshot (a broken container), an entity (for kill and removal rollback), or a player inventory
+  commands), sign sides (before and after; a broken or placed sign's dye, glow and wax follow them), an item (only
+  when the item has components), what a broken or placed block held (its slots, then its own data, see
+  [Block data](#block-data)), an entity (for kill and removal rollback), or a player inventory
   snapshot (tag 7: a detail text such as where a teleport went or the death message, then the
   non-empty slots by `PlayerInventory#getContents()` index, 41 for the cursor; `amount` holds the item
   count), or a virtual container item (tag 8: the inventory's label, then the item's raw NBT as the
@@ -690,6 +691,17 @@ segments, dictionary rows and one `server` row per run.
   but builds a world that never existed. Entity snapshots are about a tenth the size of real ones, so storage
   figures from fake data are indicative only.
 
+## Block data
+
+A block entity holds more than items and text: a spawner's mob, a head's owner, a banner's patterns, a name, a
+plugin's persistent data. `util.serialize.TileItems` copies it onto the item that places the block (`BlockStateMeta`,
+`SkullMeta`, `BannerMeta`), which `DeferredPayload` serializes like any other item, so the data is stored in Paper's
+version-safe form and never touches server internals. `BlockContents` reads it before a break and right after a
+player's placement; `WorldWriter` writes it back after the block state and before the sign text and the items. Left
+out on purpose: the items a block holds (recorded slot by slot), and hives, campfires and jukeboxes, whose bees, food
+and record leave the block when it breaks. A block that has nothing of its own (a plain chest, a mob's head) has no
+data stored.
+
 ## Rollbacks
 
 A rollback, restore, applied preview or undo changes the world and the events' `flags` together. What keeps them in
@@ -721,7 +733,7 @@ step, in `core.service.rollback`:
 
 | Work | Thread |
 |---|---|
-| Capturing an event (block state strings, sign text, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
+| Capturing an event (block state strings, sign text, block data, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
 | Queueing | Lock-free `EventQueue` (bounded; overflow is counted and reported, never blocks the game) |
 | Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`), resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |

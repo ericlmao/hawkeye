@@ -13,6 +13,7 @@ import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
+import gg.moonrise.hawkeye.entity.payload.SignStyle;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
@@ -39,6 +40,7 @@ public class RollbackPlannerTest {
     private static final String CHEST = "minecraft:chest[facing=north,type=single,waterlogged=false]";
     private static final String SIGN = "minecraft:oak_sign[rotation=0,waterlogged=false]";
     private static final String DIAMOND = "minecraft:diamond";
+    private static final byte[] NO_DATA = {};
     private static final PlanOptions ALL = new PlanOptions(true, true, null);
 
     private final RollbackPlanner planner = new RollbackPlanner(
@@ -124,14 +126,14 @@ public class RollbackPlannerTest {
                 item(8, Action.CONTAINER_DEPOSIT, DIAMOND, 4, null));
         assertEquals(List.of(
                 adjust(DIAMOND, new PlannedChange.ItemEvent(8, -4)),
-                new PlannedChange.SetBlock(position(0, 64, 0), CHEST, SignPatch.NONE, slots, List.of(),
-                        List.of(3L, 4L, 6L, 7L, 5L)),
+                new PlannedChange.SetBlock(position(0, 64, 0), CHEST, NO_DATA, SignPatch.NONE, slots,
+                        List.of(), List.of(3L, 4L, 6L, 7L, 5L)),
                 adjust(DIAMOND, new PlannedChange.ItemEvent(2, -1))),
                 planner.plan(RollbackMode.ROLLBACK, replacedTwice, ALL).changes().toList());
         assertEquals(List.of(
                 adjust(DIAMOND, new PlannedChange.ItemEvent(2, 1)),
-                new PlannedChange.SetBlock(position(0, 64, 0), CHEST, SignPatch.NONE, List.of(), slots,
-                        List.of(3L, 4L, 6L, 7L, 5L)),
+                new PlannedChange.SetBlock(position(0, 64, 0), CHEST, NO_DATA, SignPatch.NONE, List.of(),
+                        slots, List.of(3L, 4L, 6L, 7L, 5L)),
                 adjust(DIAMOND, new PlannedChange.ItemEvent(8, 4))),
                 planner.plan(RollbackMode.RESTORE, replacedTwice, ALL).changes().toList());
 
@@ -151,15 +153,41 @@ public class RollbackPlannerTest {
     }
 
     @Test
-    public void aBrokenSignGetsItsTextBack() {
+    public void aBrokenSignGetsItsTextAndStyleBack() {
         SignSides text = new SignSides(List.of(json("hello"), json("there")), List.of(json("back")));
-        StoredEvent broke = block(1, Action.BLOCK_BREAK, 0, 64, 0, SIGN, AIR, new Payload.Sign(SignSides.EMPTY, text));
+        SignStyle style = new SignStyle("red", true, "black", false, true);
+        StoredEvent broke = block(1, Action.BLOCK_BREAK, 0, 64, 0, SIGN, AIR, new Payload.Sign(text, SignSides.EMPTY,
+                style));
 
         PlannedChange.SetBlock set = assertInstanceOf(PlannedChange.SetBlock.class,
                 planner.plan(RollbackMode.ROLLBACK, List.of(broke), ALL).changes().findFirst().orElseThrow());
 
         assertEquals(SIGN, set.state());
-        assertEquals(SignPatch.full(text), set.sign());
+        assertEquals(SignPatch.full(text, style), set.sign());
+
+        // Edited before it broke: the older text, but still the style it broke with.
+        SignSides old = new SignSides(List.of(json("old")), List.of(json("back")));
+        StoredEvent edited = block(0, Action.SIGN_EDIT, 0, 64, 0, SIGN, null, new Payload.Sign(old, text));
+        assertEquals(List.of(new PlannedChange.SetBlock(position(0, 64, 0), SIGN, NO_DATA, SignPatch.full(old, style),
+                List.of(), List.of(), List.of(0L, 1L))),
+                planner.plan(RollbackMode.ROLLBACK, List.of(edited, broke), ALL).changes().toList());
+    }
+
+    @Test
+    public void aBlocksOwnDataComesBackWithTheBlockItWasRecordedFor() {
+        String head = "minecraft:player_head[rotation=0]";
+        byte[] first = {1};
+        byte[] second = {2};
+        List<StoredEvent> events = List.of(
+                block(1, Action.BLOCK_BREAK, 0, 64, 0, head, AIR, new Payload.Inventory(List.of(), first)),
+                block(2, Action.BLOCK_PLACE, 0, 64, 0, head, AIR, new Payload.Inventory(List.of(), second)));
+
+        assertEquals(List.of(new PlannedChange.SetBlock(position(0, 64, 0), head, first, SignPatch.NONE, List.of(),
+                List.of(), List.of(1L, 2L))), planner.plan(RollbackMode.ROLLBACK, events, ALL).changes().toList());
+        assertEquals(List.of(new PlannedChange.SetBlock(position(0, 64, 0), head, second, SignPatch.NONE, List.of(),
+                List.of(), List.of(1L, 2L))), planner.plan(RollbackMode.RESTORE, events, ALL).changes().toList());
+        assertEquals(List.of(setBlock(0, 64, 0, AIR, 2)),
+                planner.plan(RollbackMode.ROLLBACK, events.subList(1, 2), ALL).changes().toList());
     }
 
     @Test
@@ -175,15 +203,15 @@ public class RollbackPlannerTest {
 
         PlannedChange.SetSignText rollback = assertInstanceOf(PlannedChange.SetSignText.class,
                 planner.plan(RollbackMode.ROLLBACK, edits, ALL).changes().findFirst().orElseThrow());
-        assertEquals(new SignPatch(new SignSides(List.of(), List.of()), true, true), rollback.sign());
+        assertEquals(new SignPatch(new SignSides(List.of(), List.of()), true, true, null), rollback.sign());
 
         PlannedChange.SetSignText partial = assertInstanceOf(PlannedChange.SetSignText.class,
                 planner.plan(RollbackMode.ROLLBACK, edits.subList(1, 2), ALL).changes().findFirst().orElseThrow());
-        assertEquals(new SignPatch(new SignSides(List.of(json("a")), List.of()), true, false), partial.sign());
+        assertEquals(new SignPatch(new SignSides(List.of(json("a")), List.of()), true, false, null), partial.sign());
 
         PlannedChange.SetSignText restore = assertInstanceOf(PlannedChange.SetSignText.class,
                 planner.plan(RollbackMode.RESTORE, edits, ALL).changes().findFirst().orElseThrow());
-        assertEquals(new SignPatch(frontBBackC, true, true), restore.sign());
+        assertEquals(new SignPatch(frontBBackC, true, true, null), restore.sign());
     }
 
     @Test
@@ -198,7 +226,7 @@ public class RollbackPlannerTest {
                 planner.plan(RollbackMode.ROLLBACK, events, ALL).changes().findFirst().orElseThrow());
 
         assertEquals(SIGN, set.state());
-        assertEquals(SignPatch.full(before), set.sign());
+        assertEquals(SignPatch.full(before, null), set.sign());
         assertEquals(List.of(setBlock(0, 64, 0, AIR, 1, 2)), planner.plan(RollbackMode.RESTORE, events, ALL).changes()
                 .toList());
     }
@@ -213,7 +241,7 @@ public class RollbackPlannerTest {
         PlannedChange.SetBlock restored = assertInstanceOf(PlannedChange.SetBlock.class,
                 planner.plan(RollbackMode.RESTORE, events, ALL).changes().findFirst().orElseThrow());
         assertEquals(SIGN, restored.state());
-        assertEquals(new SignPatch(new SignSides(List.of(json("hi")), List.of()), true, false), restored.sign());
+        assertEquals(new SignPatch(new SignSides(List.of(json("hi")), List.of()), true, false, null), restored.sign());
         assertEquals(List.of(setBlock(0, 64, 0, AIR, 1, 2)), planner.plan(RollbackMode.ROLLBACK, events, ALL).changes()
                 .toList());
     }
@@ -445,7 +473,7 @@ public class RollbackPlannerTest {
     }
 
     private static PlannedChange.SetBlock setBlock(int x, int y, int z, String state, long... events) {
-        return new PlannedChange.SetBlock(position(x, y, z), state, SignPatch.NONE, List.of(), List.of(),
+        return new PlannedChange.SetBlock(position(x, y, z), state, NO_DATA, SignPatch.NONE, List.of(), List.of(),
                 Arrays.stream(events).boxed().toList());
     }
 

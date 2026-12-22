@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 
@@ -55,24 +56,28 @@ public sealed interface PlannedChange {
     }
 
     /**
-     * Sets a block state, then optionally its sign text and container contents.
+     * Sets a block state, then optionally its own data, its sign text and its container contents.
      *
      * @param position the packed position
      * @param state    the block state ({@code minecraft:oak_stairs[facing=east,...]})
+     * @param data     the NBT of an item carrying the block's own data (a spawner's mob, a head's owner), empty
+     *                 for none
      * @param sign     the sign text to write, {@link SignPatch#NONE} for none
      * @param contents the container slots to fill, empty for none
      * @param leaving  what the container this change replaces held when it was broken or placed, which leaves
      *                 with it instead of moving on into the container set here; empty for none
      * @param events   the events, among them item changes of containers that stood here in between
      */
-    record SetBlock(long position, @NotNull String state, @NotNull SignPatch sign, @NotNull List<Payload.Slot> contents,
-            @NotNull List<Payload.Slot> leaving, @NotNull List<Long> events) implements PlannedChange {
+    record SetBlock(long position, @NotNull String state, byte @NotNull [] data, @NotNull SignPatch sign,
+            @NotNull List<Payload.Slot> contents, @NotNull List<Payload.Slot> leaving,
+            @NotNull List<Long> events) implements PlannedChange {
 
         /**
          * Copies the lists.
          *
          * @param position the packed position
          * @param state    the block state
+         * @param data     the block's own data
          * @param sign     the sign text
          * @param contents the container slots
          * @param leaving  the replaced container's slots
@@ -82,6 +87,24 @@ public sealed interface PlannedChange {
             contents = List.copyOf(contents);
             leaving = List.copyOf(leaving);
             events = List.copyOf(events);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof SetBlock that && position == that.position && state.equals(that.state)
+                    && Arrays.equals(data, that.data) && sign.equals(that.sign) && contents.equals(that.contents)
+                    && leaving.equals(that.leaving) && events.equals(that.events);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Objects.hash(position, state, sign, contents, leaving, events) + Arrays.hashCode(data);
+        }
+
+        @Override
+        public @NotNull String toString() {
+            return "SetBlock[" + position + ", " + state + ", " + data.length + " bytes, " + sign + ", " + contents
+                    + ", " + leaving + ", " + events + "]";
         }
     }
 
