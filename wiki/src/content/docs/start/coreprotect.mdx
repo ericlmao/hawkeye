@@ -1,0 +1,171 @@
+---
+title: Move from CoreProtect
+description: Import your CoreProtect history into Hawkeye, keep the /co command, and see what carries over and what does not.
+---
+import { Steps } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
+
+```mc
+/he import coreprotect
+```
+
+This copies your CoreProtect history into Hawkeye while players stay online. It only reads the CoreProtect database and
+never changes it. The order of the steps matters, so read them once before you migrate.
+
+## Move in this order
+
+<Steps>
+
+1. If you also plan a Minecraft update, move to Hawkeye first. The import reads item data best on the version that
+   CoreProtect ran on.
+
+2. Stop the server. Put the Hawkeye jar into `plugins/` and take the CoreProtect jar out. Leave the folder
+   `plugins/CoreProtect/` where it is, because the import reads the database and the connection settings from there.
+
+3. Start the server and run `/he status`. The line with the server name must end with `connected`. If you want your own
+   `server.name` or a MySQL, MariaDB or PostgreSQL database, set it now and restart, before the import.
+
+4. Run `/he import coreprotect`. You need the permission `hawkeye.import`.
+
+5. Wait for "Import done". `/he import status` shows the progress at any time.
+
+6. Click an old block with the inspector, or look up something you remember, to see that the history is there.
+
+7. Let your staff keep typing `/co` with an [alias](#keep-the-co-command), and give them the [`hawkeye.*`
+   permissions](/reference/commands/). CoreProtect's permissions have no effect in Hawkeye.
+
+</Steps>
+
+Keep the old CoreProtect database until you are sure that you miss nothing.
+
+:::caution[Do not let both plugins record for long]
+Everything that happens while both run is recorded by Hawkeye and imported from CoreProtect as well. Lookups then show
+it twice, and a rollback of that time puts items into containers twice. If it has already happened, use `a:block` for
+rollbacks that reach into this time and hand items back yourself.
+:::
+
+## Choose what to import
+
+Without anything after it, the command reads `plugins/CoreProtect`. You can name another folder, a CoreProtect
+`config.yml`, or the database file itself. The path starts in the server folder:
+
+```mc
+/he import coreprotect old-server/plugins/CoreProtect
+```
+
+SQLite, MySQL, MariaDB, DuckDB and ClickHouse databases work. For a database server, Hawkeye takes the address and the
+password from CoreProtect's `config.yml`, so you never type them into a command.
+
+- Hawkeye cannot read a DuckDB file while CoreProtect is running on the same server. Take the CoreProtect jar out first.
+- If you moved the DuckDB file with CoreProtect's `duckdb-file` setting, give the path of the file in the command.
+- When several servers share one CoreProtect database, import it once and not from every server. See [Several
+  servers](/admin/network/).
+
+## Stop, continue and catch up
+
+`/he import cancel` stops after the current batch. Run the import again and it goes on from there, also after a crash.
+No row is ever imported twice, so a repeated command does no harm.
+
+If you imported while CoreProtect was still recording, run the import once more after you have removed it. Only the new
+rows come over.
+
+## What carries over
+
+| Comes over | Does not come over |
+|---|---|
+| Broken and placed blocks with their exact state, and clicks on blocks | Contents of shulker boxes, banner patterns, owners of player heads, texts of command blocks |
+| Items put into and taken out of containers, dropped, picked up, thrown, crafted, traded or worn out, with names, enchantments and other data | Ingredients used in crafting, items given to villagers |
+| Text on signs | Colour, glow and wax of signs |
+| Kills | The killed animal itself. A rollback cannot bring it back |
+| Placed and spawned entities, paintings, item frames, armour stands, end crystals, shearing, leashing | Other clicks on entities |
+| Chat, commands, joins and leaves | The list of earlier player names |
+| Whether something was already rolled back | Everything before 1 January 2025 |
+
+Keep the CoreProtect database if you need the events from before 2025.
+
+At the end, Hawkeye tells you how many rows it skipped, and why. Some skipped rows are normal. A row counts as "unknown"
+when CoreProtect's own database has no name for its world, block, item or entity any more, or when Hawkeye cannot store
+its position.
+
+Imported history works in lookups, the inspector and rollbacks like any other. Only `ct:` <NewerThan release="26.4" />
+does not find it, because an imported event does not say which kind of container it was.
+
+## Keep the /co command
+
+Add `co` to `root-aliases`:
+
+```yaml title="plugins/Hawkeye/commands.yml"
+root-aliases:
+- he
+- co
+```
+
+Run `/he reload` to check the file for mistakes, then restart the server. `/co lookup`, `/co i`, `/co rollback` and
+`/co restore` now run Hawkeye. This only works reliably once CoreProtect is gone, because both plugins ask for the same
+name.
+
+## What your staff has to relearn
+
+The parameters `u:`, `t:`, `r:`, `a:`, `i:` and `e:` mean the same. These habits are different:
+
+| In CoreProtect | In Hawkeye |
+|---|---|
+| `/co rollback Notch t:1h` | `u:` is needed: `/he rollback u:Notch t:1h` |
+| A rollback without `r:` covers 10 blocks around you | With `u:` it covers every world of the server <NewerThan release="26.4" />. Without `u:` it is 10 blocks too |
+| `r:#nether` | The full name of the world: `r:#world_nether` |
+| `r:#worldedit` or `r:#we` | `#we` on its own, without `r:` <NewerThan release="26.4" /> |
+| `t:2w,5d` | No commas: `t:2w5d` |
+| `/co l 2` for page 2 | `/he page 2` |
+| `a:item` includes chests | `a:item` is dropping, picking up, crafting, throwing, trading and wearing out. Use `a:container` for chests |
+| `f:/ban` finds commands that start with `/ban` | `text:/^\/ban/` <NewerThan release="26.4" />. It searches chat and commands, not signs |
+| `a:inventory`, `a:username` | Do not exist |
+| `#verbose`, `#silent`, `#summary`, `#optimize` | Do not exist, and the command is refused |
+| `/co purge` in the console keeps the last 24 hours | The console may delete history of any age. Check the number twice |
+
+## Servers without internet access
+
+SQLite, MySQL and MariaDB databases need nothing extra. For DuckDB and ClickHouse, Hawkeye downloads a driver the first
+time. If your server cannot reach the internet, download the file on another computer and put it into
+`plugins/Hawkeye/drivers/` under exactly this name:
+
+| Database | File name | Download from Maven Central |
+|---|---|---|
+| DuckDB | `duckdb_jdbc-1.4.5.0.jar` (about 80 MB) | `org.duckdb:duckdb_jdbc:1.4.5.0` |
+| ClickHouse | `clickhouse-jdbc-0.10.0-all.jar` (about 12 MB) | `com.clickhouse:clickhouse-jdbc:0.10.0`, classifier `all` |
+
+Hawkeye checks the file and refuses any other version.
+
+## Messages of the import
+
+| Message | What to do |
+|---|---|
+| "No CoreProtect database found at" and a path | The path is wrong, or the folder is empty. Paths start in the server folder |
+| "That CoreProtect configuration cannot be used" and a reason | Correct the named value in CoreProtect's `config.yml`, or give the path of the database file |
+| "CoreProtect is running on this server and keeps its DuckDB file open" | Take the CoreProtect jar out, restart, run the import again |
+| "CoreProtect has not finished migrating this database" | Start CoreProtect once more and let its update finish |
+| "About 40 row(s) were logged too recently" | CoreProtect was still writing. Run the import again after two minutes |
+| "Another server is importing this CoreProtect database" | Let the other server finish. Nothing is stored twice |
+| "This database was imported before from another engine" | You moved CoreProtect to or from ClickHouse after an earlier import. Hawkeye cannot continue from the new database |
+
+## CoreProtect and Hawkeye compared
+
+CoreProtect is the better choice if you need one of these:
+
+- It runs on Spigot and Fabric, and on Minecraft versions before 1.21.1. Hawkeye needs Paper or Folia 1.21.1 or newer.
+- It can keep its own data in DuckDB or ClickHouse. Hawkeye uses SQLite, MySQL, MariaDB or PostgreSQL.
+- It can roll back players' inventories, list earlier player names, and purge a single kind of block.
+
+Hawkeye is the better choice for these points:
+
+| Point | CoreProtect | Hawkeye |
+|---|---|---|
+| Size of the same 13.5 million events | 1.18 GB | 3.9 MB after the import, which took 17.5 seconds |
+| Several servers in one database | One server writes to it | Many servers write to it, and you can use more than one database |
+| Rollback on another server | No | Yes, with `s:` |
+| The newest events in a lookup | The last half second can be missing | Hawkeye writes them before it searches |
+| The database is down | Waiting events are lost if the server restarts or crashes | Hawkeye tries again, and a normal stop saves waiting events to disk. A crash loses them |
+| Dates | Until 2038 | Until 2094 |
+
+The first row is a best case: 35 minutes of mass edits, which pack very well. A real server with 1.4 billion events in
+59 days needs 1.085 bytes for each event. [Performance](/admin/performance/) and [Databases and
+storage](/admin/storage/) have more measurements.

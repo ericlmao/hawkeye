@@ -1,0 +1,78 @@
+---
+import NewerThan from '../NewerThan.astro';
+
+interface Props {
+  /** What to type, in one line. */
+  run: string;
+  /** The last release that does not know this command. */
+  newerThan?: string;
+}
+const { run, newerThan } = Astro.props;
+---
+
+<div class="command">
+  <p><code>{run.split(' ').map((part, i) => <>{i > 0 && ' '}<span class="whole">{part}</span></>)}</code> {newerThan && <NewerThan release={newerThan} />}</p>
+  <button type="button" data-copy={run} aria-label={`Copy ${run}`} hidden><span aria-live="polite">Copy</span></button>
+</div>
+
+<script>
+  // Without a script, or on a page without https, there is nothing to press.
+  if (navigator.clipboard) {
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+      const word = button.querySelector('span')!;
+      let timer: number | undefined;
+      button.hidden = false;
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(button.dataset.copy!);
+          word.textContent = 'Copied';
+        } catch {
+          word.textContent = 'Not copied';
+        }
+        clearTimeout(timer);
+        timer = window.setTimeout(() => (word.textContent = 'Copy'), 1800);
+      });
+    }
+  }
+</script>
+
+<style>
+  .command {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 3.25rem;
+    padding-inline: 1.25rem 0.5rem;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+  }
+  p {
+    margin: 0;
+    padding-block: 0.625rem;
+    font-size: 0.9375rem;
+    line-height: 1.6;
+  }
+  code:not(:last-child) {
+    margin-inline-end: 0.375rem;
+  }
+  code {
+    font-family: var(--sl-font-mono);
+  }
+  button {
+    flex: none;
+    min-width: 4.5rem;
+    min-height: 2.75rem;
+    border: 0;
+    border-radius: var(--hk-radius);
+    background: none;
+    color: var(--sl-color-text-accent);
+    font: 500 0.875rem/1 var(--sl-font);
+    cursor: pointer;
+  }
+  @media (hover: hover) {
+    button:hover {
+      background: var(--sl-color-accent-low);
+    }
+  }
+</style>

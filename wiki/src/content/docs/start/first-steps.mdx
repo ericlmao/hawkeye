@@ -1,0 +1,121 @@
+---
+title: Your first lookup and rollback
+description: A ten-minute walk on a test server. Break blocks, find out who did it, roll the damage back and undo the rollback.
+---
+import { Steps } from '@astrojs/starlight/components';
+import Compare from '@components/Compare.astro';
+
+Do this once on a test server, or in a corner of your world where nobody builds. You play the griefer and the moderator.
+You need operator rights and about ten minutes.
+
+<Compare
+  before="house-griefed"
+  after="house-restored"
+  alt="A timber house below a hill. On the right it has holes in the roof and walls and a crater in front, on the left a rollback has restored it"
+  caption="Drag the handle to compare."
+/>
+
+Replace `YourName` in the commands with your own player name.
+
+## Make some history
+
+<Steps>
+
+1. Place ten planks in a row on the ground.
+
+2. Place a single chest next to them and put a few items into it. Close it.
+
+3. Break four of the planks.
+
+4. Open the chest again and take some of the items out.
+
+</Steps>
+
+Hawkeye has recorded all of this. Recording is on from the first start.
+
+## Ask a block
+
+Turn the inspector on:
+
+```mc
+/he inspect
+```
+
+Left-click one of the planks that is still there. The chat shows who placed it and when.
+
+Then find a gap where a plank is missing. With an empty hand, right-click a plank beside the gap, on the side that faces
+the gap. Hawkeye shows the history of the empty spot. You see your name twice there, once for placing the plank and once
+for breaking it.
+
+Right-click the chest. Hawkeye lists what went in and what came out. The chest stays closed, because the inspector stops
+your clicks from doing anything else.
+
+Type `/he inspect` again to turn it off. [Inspector](/guide/inspector/) explains the other clicks.
+
+## Search with a command
+
+A lookup also works when you are far away from the block:
+
+```mc
+/he lookup u:YourName t:30m a:block
+```
+
+`u:` is the player, `t:` is how far back to search (here 30 minutes), and `a:` is the kind of action. Here `a:block`
+means blocks that were placed, broken or changed. The newest line comes first:
+
+```txt
+1m12s YourName broke oak_planks (100/64/-20/world)
+```
+
+Click the coordinates to teleport there. To see only the blocks you broke, put a minus in front of `block`:
+
+```mc
+/he lookup u:YourName t:30m a:-block
+```
+
+[Lookups](/guide/lookups/) covers pages, sorting and everything else a line can tell you.
+
+## Roll the damage back
+
+A rollback takes the same parameters as a lookup. `r:20` limits it to 20 blocks around you, and `#preview` shows the
+result without changing anything:
+
+```mc
+/he rollback u:YourName t:30m a:-block r:20 #preview
+```
+
+The four planks appear again, but only you can see them. Click `[apply]` in the chat, or type `/he apply`, to make it
+real. `[cancel]` ends the preview.
+
+The planks are back for everyone now. The chest is still missing its items, because `a:-block` only covers broken
+blocks. Bring them back as well:
+
+```mc
+/he rollback u:YourName t:30m a:-container r:20
+```
+
+Open the chest and count. Your own inventory still holds the items you took: a rollback repairs the world and never
+reaches into a player's inventory. Remember this when a real thief is still online.
+
+:::caution
+Without `a:`, a rollback takes back everything the player did in that time, including blocks they placed. In this test,
+all planks and the chest would disappear too. This is right for a griefer. When a builder made one mistake, say with
+`a:` what to take back.
+:::
+
+## Undo it
+
+```mc
+/he undo
+```
+
+This reverses your last rollback, so the chest loses the items again. If you type it a second time, it reverses the
+undo. Hawkeye remembers only your last operation, and only until the server restarts. [Rollbacks and
+restores](/guide/rollbacks/) shows how to reverse an older rollback.
+
+## On your real server
+
+Before you roll back real damage, run a lookup with the same parameters and read what it finds. If the list contains
+changes you want to keep, shorten `t:` or add `u:`, `a:` or `r:`. When you are still not sure, use `#preview`.
+
+[Recipes for common jobs](/guide/recipes/) has a ready command for the usual cases, from an emptied chest to a creeper.

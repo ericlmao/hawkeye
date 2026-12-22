@@ -26,6 +26,15 @@ updates:
       # 1.21.1 to 26.2 support. Both move by hand (docs/knowledge "Build facts").
       - dependency-name: io.papermc.paper:paper-api
 
+  - package-ecosystem: npm
+    directory: /wiki
+    schedule:
+      interval: monthly
+    groups:
+      wiki:
+        patterns:
+          - '*'
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

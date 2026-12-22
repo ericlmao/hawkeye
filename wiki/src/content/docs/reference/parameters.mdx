@@ -1,0 +1,231 @@
+---
+title: Parameters
+description: Every search parameter with its aliases, the values it takes, examples and the combinations Hawkeye refuses.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+```mc
+/he lookup u:Alex,Steve t:1d r:20 a:-block i:diamond_ore
+```
+
+Parameters filter the history. `/he lookup`, `/he rollback` and `/he restore` take the same ones, and an event must match
+all of them. Commas separate
+values of one parameter, and an event needs to match only one of those.
+
+## All parameters
+
+| Parameter | Also written as | Selects |
+|---|---|---|
+| [`u:`](#players-and-causes-u) | `user:` `users:` `p:` `player:` | Who did it |
+| [`t:`](#time-t) | `time:` | When |
+| [`a:`](#actions-a) | `action:` `actions:` | What was done |
+| [`i:`](#blocks-items-and-entities-i-and-e) | `include:` `b:` `block:` `blocks:` | Only these blocks, items or entities |
+| [`e:`](#blocks-items-and-entities-i-and-e) | `exclude:` | Everything except these types, players or causes |
+| [`r:`](#radius-r) | `radius:` | The area around you, or a world |
+| [`w:`](#worlds-w) <NewerThan release="26.4" /> | `world:` `worlds:` | Only these worlds |
+| [`at:`](#one-block-at) <NewerThan release="26.4" /> | `pos:` `position:` | One block |
+| [`box:`](#a-box-box) <NewerThan release="26.4" /> | `cuboid:` | A box between two corners |
+| [`cr:`](#chunks-cr) <NewerThan release="26.4" /> | `chunkradius:` `chunks:` | Whole chunks |
+| [`s:`](#servers-s) | `server:` `servers:` | Other servers of your network |
+| [`text:`](#chat-and-commands-text) <NewerThan release="26.4" /> | `content:` `message:` `msg:` | Chat messages and commands with this text |
+| [`name:`](#item-name-and-lore-name-and-lore) <NewerThan release="26.4" /> | `n:` `itemname:` | Items with this name |
+| [`lore:`](#item-name-and-lore-name-and-lore) <NewerThan release="26.4" /> | `l:` | Items with this lore |
+| [`ench:`](#enchantments-ench) <NewerThan release="26.4" /> | `enchant:` `enchantment:` `enchantments:` | Items with this enchantment |
+| [`data:`](#plugin-data-data) <NewerThan release="26.4" /> | `customdata:` `itag:` `itags:` | Items with this text in their custom data |
+| [`custom:`](#special-or-plain-items-custom) <NewerThan release="26.4" /> | `cu:` | Special items, or plain ones |
+| [`ct:`](#kind-of-container-ct) <NewerThan release="26.4" /> | `container:` `containers:` | The kind of container items went into or came out of |
+
+These words stand alone, without a colon and a value:
+
+| Word | Also written as | What it does |
+|---|---|---|
+| `#preview` | | Shows a rollback or restore before it runs. A lookup ignores it |
+| `#count` | `#sum` | Gives the number of events instead of a list. Lookups only: a rollback or restore with it is refused |
+| `#oldest` <NewerThan release="26.4" /> | `#asc` | Lists the oldest events first. Lookups only |
+| `#worldedit` <NewerThan release="26.4" /> | `#we` | Searches your [WorldEdit selection](#worldedit-selection-worldedit) |
+
+:::danger
+Release 26.4 ignores `#count` on a rollback or restore and runs it right away. To count first, use `/he lookup`.
+:::
+
+## Write parameters correctly
+
+- No space after the colon: `t:1h`, not `t: 1h`.
+- Put text with spaces or commas in double quotes. Quotes work in `name:`, `lore:`, `data:` and `text:`.
+- Upper and lower case matter only in world names.
+- When you give a parameter twice, both lists count: `u:Alex u:Steve` is `u:Alex,Steve`. For `t:`, `r:`, `at:`, `box:`,
+  `cr:`, `s:` and `custom:`, only the last one counts.
+- Hawkeye refuses a search with a part it does not understand and names that part.
+
+## Players and causes: `u:`
+
+| Form | Finds |
+|---|---|
+| `u:Alex` | What Alex did |
+| `u:Alex,Steve` | What either of them did |
+| `u:#creeper` | What creepers did when no player is to blame |
+
+Names that start with `#` are [causes that are not players](/reference/recorded/#causes-that-are-not-players). In a rollback,
+`u:` without a place covers every world of the server.
+
+## Time: `t:`
+
+| Form | Finds events from |
+|---|---|
+| `t:30m` | the last 30 minutes |
+| `t:3d12h` | the last 3 days and 12 hours |
+| `t:1.5h` | the last hour and a half |
+| `t:1h-2d` | between 2 days ago and 1 hour ago |
+
+The units are `w`, `d`, `h`, `m` (minutes) and `s`. A number without a unit means seconds. A lookup without `t:` searches
+the whole history. A rollback, a restore and a purge need `t:`, and a purge takes no range.
+
+## Actions: `a:`
+
+```mc
+/he lookup u:Alex t:1d a:-container,+container
+```
+
+A plus means added or placed, a minus means removed or broken, and no sign means both. A `!` leaves an action out
+<NewerThan release="26.4" />: `a:!chat` finds everything except chat, and `a:container,!+container` finds only what was taken
+out.
+
+[What is recorded](/reference/recorded/#action-names) lists every action name and its aliases.
+
+## Blocks, items and entities: `i:` and `e:`
+
+| Form | Finds |
+|---|---|
+| `i:diamond_ore,deepslate_diamond_ore` | Events with one of these blocks |
+| `i:cow a:kill` | Killed cows |
+| `i:mypack:ruby` | A type outside the `minecraft` namespace |
+| `e:stone,dirt` | Everything except stone and dirt |
+| `e:Steve` | Everything except what Steve did |
+| `e:#hopper` | Everything except what hoppers did |
+
+`i:` looks at the block that was broken or placed, the item that was moved or the entity that was hit. It does not look at
+the block that a new block replaced. An unknown type is refused.
+
+In `e:`, a word that is a type counts as a type. The other words count as players or causes.
+
+## Radius: `r:`
+
+| Form | Covers |
+|---|---|
+| `r:20` | 20 blocks from you to each side, from the bottom of the world to the top |
+| `r:20x5` | The same, but only 5 blocks up and down |
+| `r:10@100,64,-20` <NewerThan release="26.4" /> | 10 blocks around these coordinates |
+| `r:#world_nether` | This whole world |
+| `r:all` <NewerThan release="26.4" /> | Every world of this server. `r:#global` is the older name for it |
+
+The area is a square, not a circle. Players can go up to 250 blocks: `lookup.max-radius` sets this for lookups,
+`rollback.max-radius` for rollbacks and restores, and 0 removes the limit. It also limits the height in `r:20x5`. The
+console and command blocks have no limit, but no position either, so they need coordinates or a world.
+
+Without any place, a lookup searches every world. A rollback follows
+[its own rules](/guide/rollbacks/#how-far-a-rollback-reaches).
+
+## One block: `at:`
+
+`at:100,64,-20` finds what happened at this block. Together with `r:` or `cr:` it is the centre of the area:
+
+```mc
+/he lookup at:100,64,-20 r:15x5 t:1d
+```
+
+Coordinates are whole numbers. They count in the world you name with `w:`, otherwise in the world you are in. The console
+needs `w:` with one world.
+
+## A box: `box:`
+
+`box:0,60,0,40,90,40` covers all blocks between two opposite corners, the corners included. The order of the corners does
+not matter. For players, a side may be twice the radius limit plus 1 long, so 501 blocks by default. The height has no
+limit.
+
+## Chunks: `cr:`
+
+`cr:0` is the chunk you stand in, `cr:2` adds the 2 chunks around it on each side. Chunks are covered from the bottom of the
+world to the top. With the default radius limit of 250 blocks, 15 is the largest number.
+
+## WorldEdit selection: `#worldedit`
+
+`#worldedit` or `#we` searches your WorldEdit or FastAsyncWorldEdit selection. The selection must be a cuboid. The same
+size limit as for a box applies.
+
+```mc
+/he lookup #we t:1d a:block
+```
+
+## Worlds: `w:`
+
+`w:world,world_nether` keeps the search to these worlds. Write the names exactly as the folders are named, with the same
+upper and lower case. A `#` in front is allowed. An unknown world is refused, unless you search other servers with `s:`.
+
+## Servers: `s:`
+
+`s:creative` searches the server `creative`, and `s:#network` or `s:#all` searches all of them. You need the permission
+`hawkeye.network`. Only `r:#world`, `r:all` and `w:` can limit the place, because you do not stand on the other server.
+[Several servers](/admin/network/) explains the names.
+
+## Chat and commands: `text:`
+
+| Form | Finds |
+|---|---|
+| `text:discord.gg` | Messages and commands that contain this text |
+| `text:"buy now"` | The same with a space |
+| `text:hack,xray` | Either word |
+| `text:/^\/tp\b/` | What matches a [regular expression](https://github.com/google/re2/wiki/Syntax) |
+
+Upper and lower case do not matter. An expression has at most 256 characters and no lookaround or backreferences.
+[Lookups](/guide/lookups/#search-chat-and-commands) has examples.
+
+## Item name and lore: `name:` and `lore:`
+
+`name:excalibur` finds items whose custom name contains the text, `lore:"season one"` those with the text in a lore line.
+Case, colours and gradients do not matter. `name:crown,sceptre` finds either.
+
+These parameters and the next three look inside shulker boxes, bundles and inventory snapshots too. When you give several of
+them, one item must match all. [Find and return items](/guide/find-items/) shows how to use them.
+
+## Enchantments: `ench:`
+
+| Form | Finds |
+|---|---|
+| `ench:mending` | Any level |
+| `ench:sharpness=5` | Exactly level 5 |
+| `ench:sharpness>=4` | Level 4 and higher |
+| `ench:efficiency<=2` | Level 2 and lower |
+
+Enchanted books count too.
+
+## Plugin data: `data:`
+
+`data:crate_key` finds items with this text in a key or value of their custom data (`minecraft:custom_data`). Hawkeye reads
+the first 256 keys and values of an item.
+
+## Special or plain items: `custom:`
+
+`custom:yes` finds items with a name, lore, an enchantment or custom data. `custom:no` finds plain stacks, and only
+events that moved an item. `y` and `true`, or `n` and `false`, work too.
+
+## Kind of container: `ct:`
+
+`ct:chest,barrel` keeps items that were put into or taken out of these container blocks. It does not cover chest minecarts,
+item frames, armour stands or ender chests. Events recorded by release 26.4 or older, and imported ones, do not have this
+information.
+
+## Combinations that are refused
+
+| You gave | Why it does not work |
+|---|---|
+| Two of `r:`, `box:`, `cr:` and `#worldedit` | A search has one area |
+| `at:` with `box:`, `#worldedit`, `r:#world` or `r:all` | These have no centre to set |
+| `at:` with `r:10@1,64,1` | The centre is given twice |
+| `s:` with `r:10`, `at:`, `box:`, `cr:` or `#worldedit` | Another server cannot use an area around a point |
+| `s:` with `#preview` in a rollback or restore | A preview shows only this server |
+| A place in a world that `w:` leaves out, such as `r:#world w:world_nether` | No place is left |
+| `text:` with `name:`, `lore:`, `ench:`, `data:` or `custom:` | Chat and commands hold no items |
+| `custom:no` with `name:`, `lore:`, `ench:` or `data:` | A plain item has none of these |
+| `text:hi a:-block`, `text:hi ct:chest`, `ct:chest a:chat` | No action is left that could match |
+
+`/he purge` accepts only one `t:`, `w:`, `r:#world` and `r:all`.

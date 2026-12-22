@@ -1,0 +1,68 @@
+---
+import { sections } from '@site';
+
+const { entry } = Astro.locals.starlightRoute;
+const section = sections.find(({ pages }) => pages.includes(entry.id))?.label;
+---
+
+<div class="head">
+  {section && <p class="section" data-pagefind-ignore><span class="hk-cell" aria-hidden="true"></span>{section}</p>}
+  <h1 id="_top">{entry.data.title}</h1>
+  {/* The search window lists a page's sections under its title. With this it does not list the title as a section too. */}
+  <span hidden data-pagefind-meta={`url:${Astro.url.pathname}#_top`}></span>
+  {entry.data.description && <p class="lede">{entry.data.description}</p>}
+</div>
+
+<script>
+  // What is wider than its frame can be scrolled with the keyboard too, and only then is it a stop for Tab.
+  const measure = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      const scrolls = target.scrollWidth > target.clientWidth;
+      for (const [name, value] of Object.entries({ tabindex: '0', role: 'region', 'aria-label': names.get(target)! })) {
+        if (scrolls) target.setAttribute(name, value);
+        else target.removeAttribute(name);
+      }
+    }
+  });
+  const names = new Map<Element, string>();
+  document.querySelectorAll<HTMLElement>('.hk-table').forEach(frame => names.set(frame, `Table: ${frame.dataset.about}`));
+  document.querySelectorAll('.expressive-code pre').forEach((block, i) => {
+    const title = block.closest('figure')?.querySelector('.title')?.textContent;
+    names.set(block, title ? `Code ${i + 1}: ${title}` : `Code ${i + 1}`);
+  });
+  for (const frame of names.keys()) measure.observe(frame);
+</script>
+
+<style>
+  /* A link to the page itself (from a search result) shows the page from its first line. */
+  h1 {
+    scroll-margin-top: 12rem;
+  }
+  .head {
+    padding-top: 1.25rem;
+  }
+  .section {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+    font-weight: 500;
+  }
+  h1 {
+    margin-top: 0.75rem;
+    color: var(--sl-color-white);
+    font: 720 clamp(2.125rem, 1.6rem + 2vw, 2.875rem) / 1.08 var(--hk-font-display);
+    font-stretch: 110%;
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+  }
+  .lede {
+    max-width: 38em;
+    margin-top: 1rem;
+    color: var(--sl-color-gray-3);
+    font-size: 1.1875rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+</style>

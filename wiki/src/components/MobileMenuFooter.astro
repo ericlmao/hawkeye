@@ -1,0 +1,38 @@
+---
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
+import { Icon } from '@astrojs/starlight/components';
+import { latestRelease, links } from '@site';
+---
+
+<div class="foot">
+  <a class="download" href={links.download}>Download Hawkeye {latestRelease}</a>
+  <a class="icon" href={links.source} aria-label="Source code on GitHub"><Icon name="github" size="1.25rem" /></a>
+  <ThemeSelect />
+</div>
+
+<style>
+  .foot {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin: 1rem 0.5rem 0;
+    padding-block: 0.75rem;
+    border-top: 1px solid var(--sl-color-hairline-light);
+  }
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: var(--sl-color-gray-3);
+    text-decoration: none;
+  }
+  .download {
+    margin-inline-end: auto;
+    color: var(--sl-color-white);
+    font-weight: 500;
+  }
+  .icon {
+    justify-content: center;
+    width: 2.75rem;
+  }
+</style>

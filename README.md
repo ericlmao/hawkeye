@@ -14,6 +14,8 @@ lets your staff look it up, inspect it and roll it back, on one server or across
 a ground-up alternative to CoreProtect: same lookup parameters, one-command import of your CoreProtect
 history, and logs that take megabytes instead of gigabytes.
 
+**Wiki:** [ericlmao.github.io/hawkeye](https://ericlmao.github.io/hawkeye/), with screenshots and clips from the game.
+
 **Download:** [Modrinth](https://modrinth.com/plugin/hawkeye) ·
 [GitHub releases](https://github.com/ericlmao/hawkeye/releases) ·
 [dev builds](https://ci.moonrise.gg/job/hawkeye/job/main/lastSuccessfulBuild/)
@@ -184,10 +186,10 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he tp <world> <x> <y> <z>` | `hawkeye.teleport` | Local teleport. Result clicks can use a [network command](docs/multi-instance.md) |
 | `/he give <event> [server]` | `hawkeye.give` | Gives you the item of a result (click its `[give]` button to run it) |
 | `/he rollback <parameters>` (`rb`) | `hawkeye.rollback` | Undoes changes; add `#preview` to see them first |
-| `/he restore <parameters>` (`rs`) | `hawkeye.rollback` | Redoes rolled-back changes |
+| `/he restore <parameters>` (`rs`) | `hawkeye.rollback` | Redoes rolled-back changes (never entities) |
 | `/he confirm` | `hawkeye.rollback` | Runs a rollback or restore that asked you to confirm it |
 | `/he apply`, `/he cancel` | `hawkeye.rollback` | Applies or cancels your preview |
-| `/he undo` | `hawkeye.rollback` | Reverts your last rollback or restore |
+| `/he undo` | `hawkeye.rollback` | Reverts your last rollback or restore (never entities) |
 | `/he purge t:<age> [r:#world] [w:<worlds>]` | `hawkeye.purge` | Deletes data older than the age |
 | `/he import coreprotect [source]` | `hawkeye.import` | Imports a CoreProtect database |
 | `/he import status`, `/he import cancel` | `hawkeye.import` | Shows or stops the running import |
@@ -250,8 +252,8 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 | Group | Actions |
 |---|---|
 | Blocks | `block`, `+block`, `-block`, `change`, `sign`, `click`, `grow` |
-| Containers | `container`, `+container`, `-container` |
-| Ender chests and plugin inventories | `virtual`, `+virtual`, `-virtual`, `enderchest`, `vault` |
+| Containers, with ender chests and plugin inventories | `container`, `+container`, `-container` |
+| Only ender chests and plugin inventories | `virtual`, `+virtual`, `-virtual`, `enderchest`, `vault` |
 | Items | `item`, `+item`, `-item`, `craft`, `throw`, `trade` |
 | Entities | `kill`, `entity`, `+entity`, `-entity`, `spawn` |
 | Players | `chat`, `command`, `book`, `gamemode`, `session`, `+session`, `-session` |
@@ -314,8 +316,8 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
   frames, armour stands) have none, so `ct:` never matches them. Ender chests and plugin inventories are `virtual`
   actions, not containers.
 - Coordinates go in the sender's world, or the one world of `w:` (give `r:N@` or `at:`, not both); the console needs that `w:`
-  (`/he lookup at:10,64,-5 w:world`). `r:`, `box:`, `cr:` and `#worldedit` are kept to `lookup.max-radius` like
-  `r:` (a side of at most twice the radius plus one), any height. `#worldedit` needs WorldEdit or
+  (`/he lookup at:10,64,-5 w:world`). `r:`, `box:`, `cr:` and `#worldedit` are kept to `lookup.max-radius`
+  (`rollback.max-radius` for a rollback or restore) like `r:` (a side of at most twice the radius plus one), any height. `#worldedit` needs WorldEdit or
   FastAsyncWorldEdit installed (optional) and a cuboid selection. Only one kind of area at a time, and none with
   `s:`.
 - `a:!<action>` leaves actions out: `a:!chat,!command` is everything but chat and commands, `a:container,!+container`
@@ -330,7 +332,8 @@ CoreProtect's names (`broke`, `placed`, `login`, `drops`, a leading `#`) work to
 
 ## ► What is recorded
 
-Every category has a switch under `logging` in `config.yml`; everything except hoppers is on by default.
+Every category has a switch under `logging` in `config.yml`; everything except hoppers and
+`crop-growth-stages` is on by default.
 Changes without an obvious cause are blamed on whoever caused them: TNT lit by redstone on the player who
 placed it, a wither on its builder, flowing lava on whoever poured it, a torch that falls off a wall on
 whoever broke the wall.
@@ -345,7 +348,7 @@ whoever broke the wall.
 | Natural | Leaf decay, melting, snow and ice, grass/vine/sculk spread, tree and mushroom growth, portals, cauldrons |
 | Crop growth | Ripe crops and newly grown blocks as one `#growth` event (`crop-growth-stages` records every stage) |
 | Signs | Edits with the text before and after, per side |
-| Interactions | Doors, trapdoors, gates, levers, buttons, repeaters, comparators, note blocks, berries, flower pots and more |
+| Interactions | Doors, trapdoors, gates, levers, buttons, repeaters, comparators, note blocks, daylight detectors, berries and more |
 | Containers | Chests and other containers, minecarts, chest boats, pack animals, jukeboxes, bookshelves, pots, shelves, lecterns, item frames, armour stands |
 | Ender chests and plugin inventories | Ender chests, `/invsee` views and plugin storage such as vaults and backpacks (`virtual-containers`) |
 | Dispensers and hoppers | Blocks and liquids a dispenser places or picks up; hopper transfers (off by default, high volume) |
@@ -357,8 +360,8 @@ whoever broke the wall.
 | Sessions | Joins, quits with the kick reason, game mode changes |
 | Inventory snapshots | A player's whole inventory when they join, leave, teleport and die |
 
-**What a rollback reverses:** blocks, container items, item frame and armour stand items, killed and
-destroyed entities (respawned), and placed entities (removed). Everything else is history only.
+**What a rollback reverses:** blocks, sign text, container items, item frame and armour stand items, killed and
+destroyed entities (respawned, except players), and placed entities (removed). Everything else is history only.
 
 **What it refuses to do:** create or lose items. Rollbacks and restores on a server run one after the other, an
 applied preview skips what someone else rolled back in the meantime, and `/he undo` reverses only what your last
@@ -370,9 +373,11 @@ under [known limits](docs/knowledge/rollback.md#known-limits).
 ## ► Configuration
 
 `plugins/Hawkeye/` holds `config.yml`, `messages.yml` and `commands.yml`. New options are added to an
-existing file on start, and a file with a mistake keeps the previous configuration. `/he reload` applies
-everything except `server`, `storage`, `writer`, `network` and `commands.yml`, which need a restart (the
-reply tells you).
+existing file on start and on `/he reload`. A reload that finds a mistake in a file keeps the previous
+configuration. A start that finds one uses the defaults of all three files, SQLite included, until the file is
+fixed: check the log after editing `storage`. `/he reload` applies everything except `server`, `storage`,
+`writer`, `network` and `commands.yml`, which need a restart (the reply tells you), and
+`archive.interval-minutes`, which needs one too.
 
 | Section | Highlights |
 |---|---|

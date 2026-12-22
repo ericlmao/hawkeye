@@ -1,0 +1,154 @@
+---
+title: Dev mode and building
+description: Build Hawkeye, run its tests and benchmarks, and fill a test database with made-up events.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+## Build the plugin
+
+```bash
+git clone https://github.com/ericlmao/hawkeye.git
+cd hawkeye
+./gradlew build
+```
+
+This compiles the plugin, runs the tests and checks the jar. The jar is `build/libs/Hawkeye-<version>.jar`. Your own
+builds have a version that ends in `-SNAPSHOT`.
+
+You need Git, and Java 17 or newer to start Gradle. Gradle downloads the Java 25 it compiles with, if you do not have it.
+The jar itself runs on Java 21 and newer. All libraries come from Maven Central and PaperMC, so you need no account.
+
+If you only want to try the newest state, take a
+[development build](https://ci.moonrise.gg/job/hawkeye/job/main/lastSuccessfulBuild/).
+
+One jar runs on every supported version from 1.21.1. `src/main` is compiled against the API of Paper 1.21.1. Code that
+needs a newer API is in `src/newerApi` and is only loaded where that API exists.
+
+## Run the tests
+
+The build runs all tests. While you work, run one class:
+
+```bash
+./gradlew test --tests '<TestClass>'
+```
+
+The suite has almost 800 tests. When it was measured in December 2026, a run took about two and a half minutes on a shared
+machine with 6 cores, and the tests covered 90% of the lines and 82% of the branches. These variables change a run:
+
+| Variable | Effect |
+|---|---|
+| `HAWKEYE_TEST_FORKS` | How many test processes run at once. The default is half of the cores, at most 4, and fewer with little memory |
+| `HAWKEYE_TEST_HEAP` | Memory of each process. The default is `512m` |
+| `HAWKEYE_TEST_MYSQL`, `HAWKEYE_TEST_POSTGRES` | An empty database only for tests, as `mariadb://user:password@host:port/database` or `postgresql://...`. Without it, the tests against that database are skipped |
+| `HAWKEYE_TEST_COREPROTECT_MYSQL`, `HAWKEYE_TEST_COREPROTECT_CLICKHOUSE` | A database for the import tests, as `mariadb://user:password@host:port/database` or `http://user:password@host:port/database`. Skipped without it |
+| `HAWKEYE_TEST_COREPROTECT_DUCKDB` | `1` runs the import tests with DuckDB. They download its driver once |
+
+Read [docs/testing.md](https://github.com/ericlmao/hawkeye/blob/main/docs/testing.md) before you add a test. A new test has
+to catch a bug that no other test catches.
+
+### Test on a real server
+
+`scripts/smoke/run.py` starts a Paper server, types the commands of a scenario file into its console and checks the answers:
+
+```bash
+python3 -I scripts/smoke/run.py <server-dir> scripts/smoke/tnt-rollback.txt
+```
+
+`<server-dir>` holds `paper.jar`, `eula.txt` and `plugins/Hawkeye.jar`. Make a new server for this: scenarios change blocks
+and delete history. The scenario files are in
+[scripts/smoke](https://github.com/ericlmao/hawkeye/tree/main/scripts/smoke), and the first lines of each say what it needs.
+This one needs a flat world. The console output is saved as `smoke.log` in the server folder.
+
+## Dev mode
+
+Dev mode <NewerThan release="26.4" /> writes made-up events, so that you can try lookups, rollbacks and storage with a large
+history. It is off by default.
+
+:::danger[Never use it on a real server]
+Made-up events cannot be deleted on their own. To get rid of them, you delete the database or purge real events of the
+same time and world with them. A rollback that matches them changes blocks in your world.
+:::
+
+Turn it on in the config, then run `/he reload`:
+
+```yaml title="plugins/Hawkeye/config.yml"
+dev-mode:
+  enabled: true
+```
+
+With [global settings](/admin/global-settings/) on, switch `enabled` in the `dev-mode` section of `/he settings` instead.
+
+You need the permission `hawkeye.dev`, which operators have. This writes 5 million events spread over the last 60 days:
+
+```mc
+/he dev generate 5000000 60
+```
+
+Without a number of days, it is 30. A line shows the progress every 10 seconds. You can also ask for it, or stop the run
+after the current batch:
+
+```mc
+/he dev status
+```
+
+```mc
+/he dev cancel
+```
+
+Events that are already written stay. Turning dev mode off and running `/he reload` stops the run too.
+
+The events come from invented players who join, build, mine, use containers, fight, trade, chat and die. There is one player
+for every 2,000 events, at least 8 and at most 8,000. A run of 35 events or more has every action at least once. The events
+are around the spawn of up to 8 worlds. If you run the command as a player, those in your world are around you.
+
+Each run is stored under a server name of its own: `<server.name>-dev`, then `<server.name>-dev-2` and so on. Lookups show
+that name behind the world, as in `(120/64/-35/world@survival-dev)`. You cannot search for it with `s:`. A database has room
+for 1,023 names, and each run takes one.
+
+Do not use such a database to estimate how much space a real server needs. A made-up entity takes about a tenth of the
+space of a real one. See [How much space history takes](/admin/storage/#how-much-space-history-takes) instead.
+
+## Benchmarks
+
+A normal build skips the benchmarks. Set the variable of a benchmark and name its class to run it:
+
+```bash
+HAWKEYE_BENCH_CAPTURE=build/capture.txt ./gradlew test --tests '*CaptureBenchmark' --rerun
+```
+
+`--rerun` is needed, because Gradle does not see that a variable has changed. Use a folder on a real disk. On many systems
+`/tmp` is in memory and gives wrong times.
+
+| Benchmark | Variable | Measures |
+|---|---|---|
+| `CaptureBenchmark` | `HAWKEYE_BENCH_CAPTURE=<report file>` | Time on the server thread for recording and rollbacks |
+| `SegmentCodecBenchmark` | `HAWKEYE_BENCH_SEGMENT=<folder>` | Packing, reading and searching 262,144 events |
+| `ArchiveReadBenchmark`, then `RollbackPlanBenchmark` | `HAWKEYE_BENCH_ARCHIVE=<folder>` | Lookups, pages, counts and the planning of rollbacks on SQLite |
+| `SegmentRepackBenchmark` | `HAWKEYE_BENCH_REPACK=<hawkeye.db>` | Size and speed of the archive in a real database |
+| `WriterOutageBenchmark` | `HAWKEYE_BENCH_WRITER=<report file>` | Writing while the database is down or failing |
+| `ArchiveLockBenchmark` | `HAWKEYE_BENCH_LOCKS=<folder>` | Writing during a purge, an index update and lookups |
+| `StorageBenchmark` | `HAWKEYE_BENCH_EVENTS=<count>` and `HAWKEYE_BENCH_DIR=<folder>` | Writing a month of made-up events and the size they take |
+| `ItemTextBenchmark` | `HAWKEYE_BENCH_ITEM_EVENTS=<count>` and `HAWKEYE_BENCH_DIR=<folder>` | Searches for item names and lore in made-up events |
+| `ItemSearchBenchmark` | `HAWKEYE_BENCH_ITEM_DB=<folder>` | The same searches in a copy of the database that `ItemTextBenchmark` left |
+| `ImportBenchmark` | `HAWKEYE_BENCH_COREPROTECT=<database.db>` and `HAWKEYE_BENCH_DIR=<folder>` | An import from CoreProtect |
+| `ReplayBenchmark` | `HAWKEYE_REPLAY_DUMP=<folder>` and `HAWKEYE_BENCH_DIR=<folder>` | The size and lookups of a real CoreProtect history, [exported](https://github.com/ericlmao/hawkeye/tree/main/scripts/bench/reference-export) first |
+
+The benchmarks of storage and lookups need more memory than normal tests. Set `HAWKEYE_TEST_HEAP=3g` for them, and `4g` for
+`SegmentRepackBenchmark`. SQLite writes temporary files too: `SQLITE_TMPDIR` names a folder for them on a real disk.
+
+The [hopper-bench](https://github.com/ericlmao/hawkeye/tree/main/scripts/bench/hopper-bench) plugin measures hoppers on a
+real Paper server. The results are on [Performance](/admin/performance/).
+
+## Read before you change code
+
+| File | Holds |
+|---|---|
+| [AGENTS.md](https://github.com/ericlmao/hawkeye/blob/main/AGENTS.md) | The rules for every change |
+| [docs/architecture.md](https://github.com/ericlmao/hawkeye/blob/main/docs/architecture.md) | Storage format, archive, rollbacks, threads and networks |
+| [docs/knowledge/README.md](https://github.com/ericlmao/hawkeye/blob/main/docs/knowledge/README.md) | Index of verified facts about builds, databases, benchmarks and releases |
+| [docs/testing.md](https://github.com/ericlmao/hawkeye/blob/main/docs/testing.md) | Which tests are kept, and what to check before you remove one |
+| [docs/multi-instance.md](https://github.com/ericlmao/hawkeye/blob/main/docs/multi-instance.md) | One world on several servers, and the move from CoreProtect |
+| [CHANGELOG.md](https://github.com/ericlmao/hawkeye/blob/main/CHANGELOG.md) | Changes in each release |
+
+Report bugs and ideas in the [issue tracker](https://github.com/ericlmao/hawkeye/issues). Hawkeye is licensed under the
+[GPL 3.0](https://github.com/ericlmao/hawkeye/blob/main/LICENSE).

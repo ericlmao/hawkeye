@@ -1,0 +1,308 @@
+---
+title: Several servers
+description: Share one Hawkeye history between the servers of a network, search and roll back other servers, and split worlds.
+---
+import { Steps } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
+
+Give all your servers the same MySQL, MariaDB or PostgreSQL database, and give each server its own name. Your staff can
+then search and roll back every server from any of them: cross-server lookups need no extra plugin. Hawkeye goes on the
+Paper or Folia servers. It does not run on a proxy such as Velocity or BungeeCord.
+
+| Your network | What you need |
+|---|---|
+| Servers with different worlds, such as survival, creative and a lobby | [One shared database](#share-one-database). You are done after that |
+| Several servers that run the same world, for example with MultiPaper | Also the same [world scope](#servers-that-run-the-same-world) |
+| One world that is split over several servers by position | Also [zones](#split-one-world-over-several-servers) |
+| More history than one database should hold | Also [shards](#use-more-than-one-database) |
+
+## Share one database
+
+<Steps>
+
+1. Put the same version of Hawkeye on every server. The clocks of the machines must be right too, because events are
+   sorted by time.
+
+2. Create the database and set the login on every server, as shown in [databases and
+   storage](/admin/storage/#connect-a-database-server).
+
+3. Set this in the `config.yml` of the first server. On the other servers, only `name` is different.
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   server:
+     name: survival
+   storage:
+     type: MARIADB
+     database: hawkeye
+     table-prefix: hawkeye_
+   ```
+
+   A name has 1 to 32 characters: `a-z`, `0-9`, `_` and `-`.
+
+4. Restart every server, then look at the list:
+
+   ```mc
+   /he network
+   ```
+
+   ```text
+   ----- Hawkeye network -----
+   home/survival (node 1): online (12s ago)
+   home/creative (node 2): online (8s ago)
+   ```
+
+</Steps>
+
+Every server must be in the list, under its own name. `home` is the database this server writes to. The time is the last
+sign of life, which a server sends every 30 seconds. After three missed ones it shows as offline.
+
+:::danger[Never use a name twice]
+Two servers with the same name in one database give their events the same numbers, and the database keeps only one of
+them. You lose events without an error. Every server is called `server` until you change it, and a copied server folder
+brings the name of the old server with it.
+:::
+
+A new name makes a new server, and it does not see the history of the old name. [My history is gone after I renamed the
+server](/help/faq/#my-history-is-gone-after-i-renamed-the-server) shows the way back. One database has room for 1,023
+names. An old name keeps its place, and an import from CoreProtect takes one too.
+
+## Search other servers
+
+`s:` needs the permission `hawkeye.network`. Without `s:`, a lookup shows only the server you are on.
+
+| Parameter | Servers |
+|---|---|
+| `s:creative` | One server |
+| `s:creative,lobby` | Several servers |
+| `s:#network` | All of them. `s:#all` means the same |
+
+```mc
+/he lookup u:Griefer t:1d s:#network
+```
+
+A result from another server has its name behind the world: `(120/64/-310/world@creative)`. You can click it once you set
+a [teleport command](#teleport-to-results-on-other-servers). What happens on another server shows up here within about two
+seconds. A server you have just added can take 30 seconds until `s:` knows its name.
+
+## Roll back other servers
+
+```mc
+/he rollback u:Griefer t:1h s:#network
+```
+
+A server can only change its own worlds. Hawkeye therefore writes a job for each server into the database, and each one
+does its part:
+
+```text
+Sent the rollback to survival, creative; each server reports back when it is done.
+rollback done on creative: 214 block(s), 3 item stack(s), 0 entit(ies).
+```
+
+- Without `u:` and without a place, Hawkeye first asks you to
+  [confirm](/guide/rollbacks/#confirm-a-rollback-of-everything) <NewerThan release="26.4" />.
+- There is no preview and no undo for other servers, and `r:10` does not work with `s:`. [Rollbacks and
+  restores](/guide/rollbacks/#roll-back-other-servers) says what to do instead.
+- If a server stops in the middle of a job, it reports "the server stopped while applying it; run it again for the rest"
+  after its next start. Run the same command again.
+
+:::caution[An offline server does the job later]
+A job for a server that is offline stays in the database until this server starts, even if that takes days. The time
+window stays the one from your command. You get the result only within six hours, and only until you restart the server
+you sent it from. Look at `/he network` before you send a rollback to everyone.
+:::
+
+### Start jobs at once with Redis
+
+Servers look for new jobs every five seconds (`network.poll-interval-seconds`). With Redis they start at once. Set this on
+every server and restart:
+
+```yaml title="plugins/Hawkeye/config.yml"
+network:
+  bus: REDIS
+  redis-uri: 'redis://:${HAWKEYE_REDIS_PASSWORD}@redis.example.com:6379'
+  channel: hawkeye
+```
+
+The console then says `Connected to the Redis bus at` and the address. Redis carries only the signal. The jobs stay in the
+database, so nothing is lost when Redis is down: the servers go on checking every five seconds and connect to Redis again
+on their own.
+
+## Teleport to results on other servers
+
+Hawkeye cannot move a player to another server. If your network has a command that can, let Hawkeye use it for clicks on
+a location <NewerThan release="26.4" />:
+
+```yaml title="plugins/Hawkeye/config.yml"
+lookup:
+  teleport-command: 'tppos {x} {y} {z} {world}'
+```
+
+Set it on every server and run `/he reload`. A click on the block at 60000 64 -40000 in `world` now makes the player run
+`/tppos 60000.5 64 -39999.5 world`.
+
+| Placeholder | Value |
+|---|---|
+| `{x}` and `{z}` | The middle of the block, such as `60000.5` |
+| `{y}` | The height of the block |
+| `{world}` | The name of the world |
+| `{server}` | The name of the server that owns the place |
+
+- The player needs `hawkeye.teleport` to get the click, and also your command's own permission.
+- All clicks on a location use the command, also those for the server you are on. `/he tp` still teleports on this server
+  only.
+- If several servers have a world called `world`, your command needs `{server}` to choose the right one.
+- A location has no click when the world's name contains anything except letters, digits and `_ . : / -`. With `{server}`
+  in the command, it also has none when Hawkeye does not know the owner, for example for imported history outside all
+  [zones](#split-one-world-over-several-servers).
+- Leave the setting empty to get the normal clicks back.
+
+## Servers that run the same world
+
+Hawkeye keeps the history of each server apart, even if two worlds have the same name. If several servers run the same
+world files, give them the same scope and restart:
+
+```yaml title="plugins/Hawkeye/config.yml"
+server:
+  name: survival-1
+  world-scope: survival
+```
+
+Now the inspector, lookups without `s:` and rollbacks on each of these servers use the history of all of them. They have to
+share one database. An empty `world-scope` means the server's own name.
+
+If `s:` names several servers of one scope, only one of them does the rollback <NewerThan release="26.4" />, because they
+all work on the same files. Hawkeye takes the server you are on if it is one of them, else the one that gave the last sign
+of life.
+
+:::caution[The same seed is not the same world]
+Use one scope only if a position is the same block on all of its servers. Two separate worlds need two scopes, even with
+the same name and seed. Otherwise a rollback on one server brings in changes that happened on the other.
+:::
+
+Decide this before you collect history. After a change, lookups without `s:` no longer find what the server recorded under
+the old scope.
+
+## Split one world over several servers
+
+If each server runs a part of the same world, tell Hawkeye who owns which part <NewerThan release="26.4" />. This example
+cuts two worlds at X = 0 and gives the End to a third server:
+
+```yaml title="plugins/Hawkeye/config.yml"
+server:
+  name: zone1
+  world-scope: survival
+network:
+  zones:
+    - {scope: survival, server: zone1, world: world, max-x: -1}
+    - {scope: survival, server: zone2, world: world, min-x: 0}
+    - {scope: survival, server: zone1, world: world_nether, max-x: -1}
+    - {scope: survival, server: zone2, world: world_nether, min-x: 0}
+    - {scope: survival, server: end, world: world_the_end}
+```
+
+Copy the same `zones` to every server, and also to servers outside the scope if staff send rollbacks from there. Only
+`server.name` differs. Restart them all.
+
+- `min-x`, `max-x`, `min-z` and `max-z` are block positions and belong to the zone. Leave one out to keep that side open.
+- The Nether has its own coordinates. Use the borders your network software really uses there.
+- Zones of one world must not overlap. A server can have several zones, but only in one scope.
+
+Zones change how far a command reaches:
+
+| Command | Reach |
+|---|---|
+| Inspector, and lookups without `s:` | The whole scope |
+| Lookup with `s:zone2` | The positions of `zone2`, whichever server recorded the event. Imported history counts too |
+| Rollback, restore, preview and undo without `s:` | Only the zones of the server you are on |
+| Rollback and restore with `s:` | Each named server, only in its own zones |
+
+You can still search a place that no zone covers, but you cannot roll it back.
+
+:::danger[Set the zones before the first rollback]
+Without zones, Hawkeye takes the servers of one scope for copies of the same world. A rollback then changes positions on
+a server that does not own them.
+:::
+
+A server refuses a job when its zones differ from those of the sender. The other servers may be done by then, so read every
+reply before you send the command again. Wait until no job is open before you change the zones. `/he status` shows the
+running and awaited jobs.
+
+## Use more than one database
+
+You can spread a large network over several databases, called shards. Each server writes to one database, its `storage`,
+and lists the others:
+
+```yaml title="plugins/Hawkeye/config.yml"
+network:
+  shards:
+    - name: eu
+      storage:
+        type: MYSQL
+        host: '${HAWKEYE_SHARD_EU_HOST}'
+        database: hawkeye
+        username: '${HAWKEYE_SHARD_EU_USERNAME}'
+        password: '${HAWKEYE_SHARD_EU_PASSWORD}'
+        table-prefix: hawkeye_
+```
+
+Lookups with `s:` read all databases at the same time and show one list. Rollbacks with `s:` reach servers in other
+databases too.
+
+- Use every server name only once in the whole network, because `s:` finds a server by its name alone.
+- The database user of a shard needs to read all tables and to write to the table `hawkeye_job`.
+- Give each shard its own variables. One without a `host` reads `HAWKEYE_DB_HOST` <NewerThan release="26.4" />, so it would
+  be your own database again. Hawkeye 26.4 reads no variables in `host`: write the address itself there.
+- Servers of one world scope must share one database.
+- If a shard does not answer, you still get the other results, and a yellow line names the shard that is missing.
+
+## Move a network from CoreProtect
+
+[Move from CoreProtect](/start/coreprotect/) describes the import for one server. If each of your servers has its own
+CoreProtect database, do that on each of them.
+
+If several servers write to one CoreProtect database, import it once:
+
+<Steps>
+
+1. Make a backup of both databases. Write down which worlds the CoreProtect database holds and which server owns which
+   part, because CoreProtect does not store the server of an event.
+
+2. Set the scope and the zones of all servers, restart them and check `/he network`. All imported events go into the scope
+   of the server that runs the import. For one database with several worlds, use one scope and give each world to its server
+   with a zone.
+
+3. Run the import on one server of this scope:
+
+   ```mc
+   /he import coreprotect
+   ```
+
+4. Take CoreProtect off all servers. Wait two minutes, then run the import again. Repeat it until the reply no longer says
+   that rows were logged too recently.
+
+5. Test from another server with `/he lookup u:Alex s:zone2`. Click old blocks on both sides of each border, also in the
+   Nether, and click a result to test the teleport command.
+
+6. Try a network rollback and a restore on a few blocks that nobody needs, before you use it on real damage.
+
+</Steps>
+
+:::caution[Import a shared database into one scope only]
+Hawkeye remembers for each scope how far an import has come. An import from a server with another scope, or after you
+changed the scope, stores everything a second time.
+:::
+
+If two CoreProtect databases started as copies of the same file, for example from a server template, do not import both
+into one scope. Hawkeye takes them for the same database and continues the first import.
+
+You can add zones after the import. Old events then show the owner of their place, without a new import.
+
+## Keep the network running
+
+- Update all servers of one database together. After an update that changes the tables, an older Hawkeye [refuses the
+  database](/admin/storage/#backup-and-updates) at its next start and writes nothing.
+- One server per database deletes old events and packs the archive. It uses its own settings, so set the same `purge` and
+  `archive` values everywhere, or use [global settings](/admin/global-settings/).
+- `/he purge` without a world deletes old events of every server in the database.
+- An older Minecraft version cannot read items and entities that a newer one recorded. [Server
+  versions](/reference/versions/) has the details for networks with mixed versions.

@@ -908,7 +908,7 @@ written. A spool file still being written back from an earlier run stops there t
   reports progress and the result to the sender.
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every
-  `network.poll-interval`, so a lost message only costs latency, and `bus: none` works with polling
+  `network.poll-interval-seconds`, so a lost message only costs latency, and `bus: none` works with polling
   alone.
 - **Credentials.** `storage`, each shard's `storage` and `network.redis-uri` may read their secrets
   from environment variables (`${NAME}`, `config.env.EnvReferences`); the configuration object keeps

@@ -84,7 +84,8 @@ adding a test or reviewing one, load the `test-review` skill (`.claude/skills/te
 ## Documentation
 
 - Documentation is part of the change: update `README.md` (commands, permissions, configuration),
-  `CHANGELOG.md` (Keep a Changelog, under `Unreleased`) and the affected docs in the same commit.
+  `CHANGELOG.md` (Keep a Changelog, under `Unreleased`), the affected docs and the affected pages of the
+  public wiki (`wiki/README.md`) in the same commit.
 - When you learn something durable (a verified fact, a gotcha, an owner preference), record it in
   `docs/knowledge/README.md` in the same change. Keep docs a description of the current system, not
   a diary.

@@ -1,0 +1,68 @@
+---
+title: Server versions
+description: The Minecraft, Paper, Folia and Java versions Hawkeye runs on, and what older servers record differently.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+One jar runs on every supported version:
+
+| Minecraft | Java |
+|---|---|
+| 1.21.1 to 1.21.11 | 21 |
+| 26.1.2, 26.3 | 25 |
+
+Modrinth also offers the jar for 26.1, 26.1.1 and 26.2. They are not on the supported list.
+
+You need Paper, Folia or a server built on them, such as Purpur. Hawkeye does not load on Spigot or CraftBukkit.
+
+Hawkeye's own version numbers are the year and the quarter of the release. Hawkeye 26.4 came out in the last quarter of
+2026. The number has nothing to do with Minecraft 26.4.
+
+## Minecraft 26.4
+
+Minecraft 26.4 is not on the supported list yet. Hawkeye 26.4 starts there, but `/hawkeye` and `/he` do not exist. Newer
+builds register the commands <NewerThan release="26.4" />.
+
+If the commands are still missing for players, update LuckPerms. An old LuckPerms stops Paper 26.4 from sending the
+commands of any plugin.
+
+## What older servers record differently
+
+Hawkeye records everything in full on 26.3. An older server records the same actions, with these differences:
+
+| What | In full from | On older servers |
+|---|---|---|
+| Mobs that a dispenser releases from a bucket | 1.21.4 | Recorded under `#spawn_egg` instead of `#dispenser` |
+| Items on shelves | 1.21.9 | Shelves do not exist |
+| Crafted items | 1.21.11 | Counted from the click. For a shift-click the number is an estimate. |
+| Boats and minecarts destroyed without an attacker | 26.1.2 | The cause is `#unknown`, where newer servers name it, such as `#lava` |
+| Golems and withers built by a player | 26.2 | The blocks used for the build are not recorded as broken. A rollback removes the golem and leaves its place empty. |
+| Cushions | 26.3 | Cushions do not exist |
+
+Some features need a newer server or client:
+
+| Feature | Needs |
+|---|---|
+| Lookups as a dialog <NewerThan release="26.4" /> | Paper 1.21.7 and a 1.21.6 client. Everyone else gets chat lines. |
+| [`/he settings`](/admin/global-settings/) <NewerThan release="26.4" /> | Paper 1.21.7 and a 1.21.6 client |
+| [WorldEdit logging](/admin/worldedit/) <NewerThan release="26.4" /> | WorldEdit 7.3 or FastAsyncWorldEdit 2.11.2 |
+
+## Update Minecraft
+
+Keep your database when you move the server to a newer Minecraft version. Hawkeye stores items and entities with the
+version that wrote them, and the newer server converts them when it reads them.
+
+It does not work the other way round: an older server cannot read items and entities from a newer one. If the servers of
+your network run different versions, roll back container contents, kills and destroyed entities on a server at least as
+new as the one that recorded them.
+
+A rollback leaves a block or item alone if the server does not know it. The reply lists the first five such places
+<NewerThan release="26.4" />.
+
+For a [CoreProtect import](/start/coreprotect/), use a server with the Minecraft version that CoreProtect ran on.
+CoreProtect's item data has no version in it, so another version cannot read all of it.
+
+## Update Hawkeye
+
+Make a backup first, and update all servers that share a database together.
+[Backup and updates](/admin/storage/#backup-and-updates) explains why.

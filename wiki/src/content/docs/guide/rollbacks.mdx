@@ -1,0 +1,243 @@
+---
+title: Rollbacks and restores
+description: Undo griefing with a rollback, preview it first, redo it with a restore, and know what Hawkeye leaves alone.
+---
+import { Steps } from '@astrojs/starlight/components';
+import Clip from '@components/Clip.astro';
+import NewerThan from '@components/NewerThan.astro';
+import Shot from '@components/Shot.astro';
+
+```mc
+/he rollback u:Griefer t:1h
+```
+
+This reverts what Griefer changed in the last hour, in every world of this server. Broken blocks come back, placed blocks go
+away, stolen items return to their containers and killed animals respawn. You need the permission `hawkeye.rollback`. The
+short form is <span data-pagefind-weight="10">`/he rb`.</span>
+
+In release 26.4 the same command stops 10 blocks around you. Add `r:#global` there to cover every world.
+
+Look before you roll back:
+
+<Steps>
+
+1. Search with the parameters you want to use. Check that the list holds the damage and nothing else.
+
+   ```mc
+   /he lookup u:Griefer t:1h
+   ```
+
+2. Run the same parameters with `#preview`. Only you see the result.
+
+   ```mc
+   /he rollback u:Griefer t:1h #preview
+   ```
+
+3. Click `[apply]`. To change the parameters, click `[cancel]` and start again.
+
+4. If the result is wrong, take it back.
+
+   ```mc
+   /he undo
+   ```
+
+</Steps>
+
+<Clip name="rollback" alt="A cottage with half its roof and walls blown away grows back block by block after the command is typed" caption="Slowed down so that you can follow it. With the default settings the server put these 931&nbsp;blocks back in about a second." />
+
+A rollback takes the same parameters as a [lookup](/guide/lookups/), for example `a:container` for containers only or
+`e:Steve` to leave Steve's changes alone. `t:` is required.
+
+:::danger[In release 26.4, #count does not stop a rollback]
+`#count` belongs to lookups. Release 26.4 ignores it on a rollback or restore and changes the world. Newer builds refuse the
+command. Count with `/he lookup`.
+:::
+
+## How far a rollback reaches
+
+| You give | It covers |
+|---|---|
+| `u:` and no place <NewerThan release="26.4" /> | Every world of this server |
+| Neither `u:` nor a place, as a player | 10 blocks to each side of you, full height (`rollback.default-radius`) |
+| Neither `u:` nor a place, from the console, from a command block or with `s:` <NewerThan release="26.4" /> | Every world, after you confirm |
+| A place, such as `r:20` or `r:#world_nether` | That place |
+| `r:all` <NewerThan release="26.4" /> | Every world, without a question |
+
+Release 26.4 and older use the default radius also when you give `u:`, and need `r:#world` or `r:#global` from the console.
+
+Without `u:`, a rollback also undoes what other players built there, and natural changes such as trees that grew and leaves
+that fell. Add `u:` whenever you know who did it.
+
+Players may use a radius of up to 250 blocks (`rollback.max-radius`). [Parameters](/reference/parameters/) lists the other
+ways to name a place.
+
+### Confirm a rollback of everything
+
+A rollback or restore without `u:` and without a place waits for your answer if it would cover every world
+<NewerThan release="26.4" />. Run `/he confirm` within 60 seconds (`rollback.confirm-seconds`) to start it. Your next rollback or restore drops the question.
+
+A player gets this question too when `rollback.default-radius` is 0. Hawkeye does not ask when you give `u:`, a world,
+`r:all` or `#preview`.
+
+## Preview
+
+```mc
+/he rollback u:Griefer t:1h #preview
+```
+
+<Shot name="rollback-preview" alt="The blown-up cottage looks whole to the staff member. Chat says that 933 blocks are previewed, with the buttons apply and cancel and the time until it expires" />
+
+You alone see the blocks as they would be, and the world has not changed yet. A preview shows only blocks, and only in the
+world you are in. Items, creatures and sign text are not drawn, but `[apply]` changes them as well.
+
+- `/he apply` and `/he cancel` do the same as the buttons.
+- A preview expires after 5 minutes (`rollback.preview-minutes`). It also ends when you leave the server or start another
+  preview.
+- `/he apply` changes only the events you previewed. If someone else rolled some of them back in the meantime, it skips those
+  and tells you how many <NewerThan release="26.4" />. Release 26.4 applies the whole preview.
+
+`#preview` works for `/he restore` too. The console cannot preview, and neither can a rollback on other servers.
+
+<Clip name="preview" alt="A ruined cottage appears whole after the preview command, and turns back into the ruin after /he cancel" caption="A preview, then /he cancel. The clip is sped up." />
+
+## The result
+
+<Shot name="rollback-result" alt="Chat under the restored cottage: Finished the rollback, 933 blocks, 6 item stacks, 1 entity in 0.6 seconds" />
+
+A large rollback works chunk by chunk, nearest to you first, and reports its progress in chat. Only one rollback or
+restore runs on a server at a time <NewerThan release="26.4" />. If a rollback of someone else is running, yours waits and says so.
+
+Lookups show a rolled-back line struck through.
+
+### When some events stay as they were
+
+When a container is full, or the items to take out are gone, Hawkeye leaves the event as it was. The reply says how many
+there are and lists the first five places <NewerThan release="26.4" />:
+
+| Reason in the reply | What to do |
+|---|---|
+| `no room for 32` | Make room in the container and run the same rollback again |
+| `12 no longer there` | Someone took the items since. Look for them with `/he lookup at:<x>,<y>,<z>` |
+| `nothing there to put it in or take it from` | The container, item frame, armour stand or sign is gone. Put one there and run the rollback again |
+| `the world is not loaded` | Load the world and run the rollback again |
+| `it moved too far away` | The creature or vehicle left the area (Folia only). Remove it by hand |
+| `the server refused it` | The change failed, or this Minecraft version does not know the block or item. The console shows the first error, if there was one |
+
+You can safely run the same command again, because it only picks up what is still open. `t:` counts back from now, so
+give a longer time if you waited. If an undo left events out, run `/he restore` with the parameters of the rollback
+instead of a second undo.
+
+## Redo a rollback with a restore
+
+A restore makes changes happen again that were rolled back.
+
+```mc
+/he restore u:Griefer t:1h
+```
+
+It takes the same parameters, follows the same rules for the place and reads only events that are rolled back. The short
+form is `/he rs`. Two things differ:
+
+- It does not touch creatures and vehicles. Animals that a rollback brought back stay.
+- It puts recorded items back into containers even if someone has taken those items since. `/he undo` leaves
+  them out <NewerThan release="26.4" />. In release 26.4 it puts them back too.
+
+## Undo your last rollback
+
+```mc
+/he undo
+```
+
+This reverses your last rollback or restore, and only the events it changed <NewerThan release="26.4" />. What someone else
+rolled back or restored since stays as they left it.
+
+- Only the last operation counts, and Hawkeye forgets it when the server restarts. Use `/he restore` with the same
+  parameters for older ones.
+- A second `/he undo` reverses the undo.
+- Each player has their own last operation. The console and command blocks share one.
+- Like a restore, an undo leaves creatures and vehicles alone.
+
+## What a rollback changes
+
+It reverses blocks, sign edits, items in containers, item frames and armour stands, killed or destroyed creatures and
+vehicles, and entities that were placed. A block comes back with what it held: container items, sign text, and also a
+spawner's mob, a head's owner or a banner's patterns if the break was not recorded by release 26.4 or an older one.
+[What is recorded](/reference/recorded/#what-a-rollback-reverses) lists every action.
+
+Doors that were opened, dropped items, crop growth, ender chests and players' inventories stay as they are. Two
+settings let you exclude more: turn off `rollback.restore-containers` for items put into or taken out of containers, or
+`rollback.restore-entities` for creatures and vehicles.
+
+:::caution[The thief still has the items]
+A rollback puts stolen items back into the chest. It never takes them out of a player's inventory or ender chest. If you
+do not take them away yourself, the items exist twice.
+:::
+
+Hawkeye works block by block with the events that match. If Steve built something where Griefer broke a block, rolling back
+Griefer puts the old block in the place of Steve's. An undo removes it again but does not bring Steve's block back. Use
+a preview when others have worked there since.
+
+## Who gets the blame
+
+Damage counts for the player who caused it, so `u:Griefer` also finds:
+
+- the explosion of TNT that Griefer lit, or placed up to 6 hours before something else lit it
+- poured water and lava, and where it flowed for the next 30 minutes
+- torches, signs and other blocks that fell because the block that held them was broken
+- damage by creepers that Griefer lit and end crystals that Griefer hit
+
+What Hawkeye remembers about placed TNT and poured liquids is lost when the server restarts.
+
+When no player is known, the cause has a name with `#`. This rolls back creeper damage around you:
+
+```mc
+/he rollback u:#creeper r:30 t:1h
+```
+
+[What is recorded](/reference/recorded/#causes-that-are-not-players) lists these names.
+
+## Roll back other servers
+
+With the permission `hawkeye.network`, `s:` sends a rollback or restore to other servers of your network:
+
+```mc
+/he rollback u:Griefer t:1h s:#network
+```
+
+Each server applies its own part and reports back to you. A server that is offline does it when it starts again. Three
+things are different:
+
+- `r:10` and other areas around a point do not work with `s:`. Use a world or `r:#global`.
+- There is no preview.
+- `/he undo` does not reach other servers. Send a restore with the same parameters instead. After a rollback with `s:`,
+  `/he undo` has nothing to reverse <NewerThan release="26.4" />. In release 26.4 it then reverses your earlier rollback on this server.
+
+[Several servers](/admin/network/) explains the setup, including one world split over several servers.
+
+## What a rollback refuses
+
+- No `t:`. You must say how far back to go.
+- More than 2,000,000 events at once (`rollback.max-events`). Use a shorter time, a smaller area or a player.
+- A second rollback of yours while your first one still runs.
+
+## Known limits
+
+- When a rollback removes a chest that Griefer placed, it also removes what others put into it.
+  `/he undo` brings that back.
+- Items drop at the block when there is no container left to return them to, or no room for what others kept in a
+  container that is replaced. They despawn like any dropped item.
+- Items in minecarts, boats and pack animals are recorded at the block where the vehicle or animal stood when it was
+  opened. If it has moved, a rollback cannot find it.
+- If one half of a double chest was added or rebuilt between two item changes, the first run can report items as missing
+  that a second run finds.
+- A boat or armour stand that Griefer placed and later destroyed is there again after a rollback of both events.
+- Dye, wax and glow come back with a broken sign, but you cannot roll back the dye alone.
+- If the server crashes or is killed during a rollback or shortly after it, some places can be marked as rolled
+  back although the world lost the change, or the other way round. Check containers by hand before you run the command
+  again, because items could come back twice. After a normal stop
+  you can run the same command again for the rest <NewerThan release="26.4" />. In release 26.4, check the containers first then too.
+- Do not empty a container between a rollback, its undo and another rollback. The recorded items would
+  come back a second time.
+
+The `rollback` section of [config.yml](/reference/configuration/#rollback) sets the speed, the radius, the largest number of
+events, and how long a preview and a confirmation wait.

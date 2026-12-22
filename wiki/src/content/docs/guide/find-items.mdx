@@ -1,0 +1,133 @@
+---
+title: Find and return items
+description: Search the history for a special item by name, lore, enchantment or custom data, and give a lost item back.
+---
+import NewerThan from '@components/NewerThan.astro';
+import Shot from '@components/Shot.astro';
+
+```mc
+/he lookup name:excalibur
+```
+
+This finds every event with an item whose name contains "excalibur", and shows who moved, dropped or crafted it, when and
+where. Apart from `i:`, the parameters in the table below and the `[give]` button are new <NewerThan release="26.4" />.
+
+<Shot name="find-item" alt="Chat lists two events: Steve added a diamond sword and Griefer removed it. The tooltip names the sword Excalibur, with Looting 3, Sharpness 5 and Unbreaking 3" caption="Results show the type of an item. Hover it for the name and the enchantments." />
+
+## Choose what to search for
+
+| You know | Parameter | Example |
+|---|---|---|
+| The type | `i:` | `i:diamond_sword` |
+| A part of its name | `name:` | `name:excalibur` |
+| A part of its lore | `lore:` | `lore:"season one"` |
+| An enchantment | `ench:` | `ench:sharpness` or `ench:sharpness>=4` |
+| A tag that a plugin put on it | `data:` | `data:crate_key` |
+| Only that it is special, or that it is plain | `custom:` | `custom:yes` or `custom:no` |
+| The kind of container it was in | `ct:` | `ct:barrel` |
+
+Add `u:`, `t:`, `r:` and `a:` as in every [lookup](/guide/lookups/). For example, who took it out of a container:
+
+```mc
+/he lookup name:excalibur a:-container t:3d
+```
+
+When you give several of these parameters, one single item must match all of them. This finds an Excalibur with
+Sharpness V, and leaves out a chest that held an Excalibur and some other sharp sword:
+
+```mc
+/he lookup name:excalibur ench:sharpness>=5
+```
+
+Hawkeye also looks inside shulker boxes, bundles and loaded crossbows, into the contents of containers that were broken,
+and into [inventory snapshots](/reference/recorded/#inventory-snapshots). A snapshot in the results tells you who carried
+the item, and when.
+
+<Shot name="snapshot-hover" alt="The mouse is over an inventory snapshot, and a tooltip lists everything the player carried" />
+
+## Search by name or lore
+
+```mc
+/he lookup name:"Event Crown" t:7d
+```
+
+- `name:` reads the custom name, not the type. For ordinary diamonds use `i:diamond`.
+- Upper and lower case, colours and gradients do not matter.
+- Put text with spaces or commas in double quotes.
+- `name:crown,sceptre` finds either one.
+
+Texts with three or more letters are fast. Shorter ones make Hawkeye read every item.
+
+## Search by enchantment
+
+| Form | Finds |
+|---|---|
+| `ench:mending` | Mending at any level |
+| `ench:sharpness=5` | Exactly Sharpness V |
+| `ench:sharpness>=4` | Sharpness IV and higher |
+| `ench:efficiency<=2` | Efficiency II and lower |
+
+Enchanted books count too. `ench:mending,infinity` finds items with either enchantment. For enchantments from a data pack,
+write the namespace: `ench:mypack:frostbite`.
+
+## Search by plugin data
+
+Many plugins mark their items with custom data (`minecraft:custom_data`), for example crate keys or quest items. `data:`
+finds a text in any key or value of that data:
+
+```mc
+/he lookup data:crate_key u:Alex t:7d
+```
+
+## Special or plain items
+
+`custom:yes` finds items with a name, lore, an enchantment or custom data. `custom:no` finds plain stacks and leaves the
+special ones out:
+
+```mc
+/he lookup u:Griefer t:1d a:-container custom:no
+```
+
+A shulker box or bundle counts as plain only when everything inside it is plain. `custom:no` lists item movements only, not
+blocks.
+
+## Search one kind of container
+
+`ct:` keeps the items that went into or came out of one kind of container block. `i:` stays the item:
+
+```mc
+/he lookup i:diamond a:-container ct:barrel t:1d
+```
+
+It covers container blocks only. Chest minecarts, item frames, armour stands and ender chests are not among them. Events
+recorded by release 26.4 or older, and imported ones, do not have this information and are never found with `ct:`.
+
+## When a search is slow
+
+`ench:`, `data:`, `custom:` and short names have no index, so Hawkeye reads every item in the time and place you ask for.
+Add `t:` and `u:` to keep that small.
+
+## Give an item back
+
+Every line about an item that was moved, dropped, picked up, crafted, thrown, traded or worn out ends in `[give]`. Click
+it to get a copy in your own inventory, then hand it to the player. You need the permission `hawkeye.give`.
+
+The copy has the same name, enchantments and other properties as the item had at that moment. You get the amount of the
+event, up to 36 stacks. What does not fit into your inventory drops at your feet.
+
+- The original is not taken away. If a thief still has it, take it from them first, or it exists twice.
+- The console records who gave themselves what.
+- Snapshots have no button. Search for the item itself and use the button on that line.
+- An item from another server of your network also needs `hawkeye.network`.
+
+To put stolen items back into the chest they came from, roll back the theft instead:
+
+```mc
+/he rollback u:Griefer a:container t:1d
+```
+
+All item parameters work in a rollback too: `/he rollback name:"Event Crown" u:Griefer t:1d` returns only the crown. See
+[Rollbacks and restores](/guide/rollbacks/).
+
+To remove the button for everyone, set `lookup.item-give` in `messages.yml` to an empty text.
+[Messages and aliases](/reference/messages/) explains the file.

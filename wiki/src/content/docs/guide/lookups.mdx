@@ -1,0 +1,207 @@
+---
+title: Lookups
+description: Search what happened on your server by player, time, place, action or text, and read and page through the results.
+---
+import NewerThan from '@components/NewerThan.astro';
+import Shot from '@components/Shot.astro';
+
+```mc
+/he lookup u:Griefer t:1h
+```
+
+This lists what Griefer did in the last hour, in every world of this server, newest first. You need the permission
+`hawkeye.lookup`. The short form is `/he l`.
+
+## Build a search
+
+A search is a list of parameters. Each one is a short name, a colon and a value, without a space after the colon. The
+order does not matter.
+
+- An event must match every parameter you give. More parameters mean fewer results.
+- Commas separate several values of one parameter, and any of them may match: `u:Alex,Steve` finds both players.
+- `/he lookup` without parameters lists everything, newest first.
+
+Start with who (`u:`) and when (`t:`), then add what and where:
+
+| Question | Command |
+|---|---|
+| Who broke blocks near me? | `/he lookup r:10 t:1d a:-block` |
+| What did Alex take out of containers? | `/he lookup u:Alex t:3d a:-container` |
+| Who killed cows here? | `/he lookup r:30 t:2d a:kill i:cow` |
+| Which blocks did creepers destroy? | `/he lookup u:#creeper r:50 t:1d` |
+| What did Alex do, apart from chat and commands? <NewerThan release="26.4" /> | `/he lookup u:Alex t:1d a:!chat,!command` |
+
+In `a:`, a plus means added or placed and a minus means removed or broken. Without a sign you get both. Names that start
+with `#` are causes that are not players, such as `#creeper` or `#fire`.
+
+Press Tab while you type to get suggestions for parameter names, online players, actions, worlds and block names.
+
+[Parameters](/reference/parameters/) has every parameter with all its forms.
+[Recipes](/guide/recipes/) has ready commands for common jobs. To search for one special item, see
+[Find and return items](/guide/find-items/).
+
+## Read a result line
+
+<Shot name="lookup-results" alt="Chat lists eight events of the player Griefer, with the page number in the header and paging buttons under them" caption="The first page shows eight events by default. The header and the footer name the page when there is more than one." />
+
+A line reads: how long ago, who, what they did, where. `2h13m Griefer broke oak_planks (120/64/-310/world)` means that
+Griefer broke oak planks 2 hours and 13 minutes ago at x 120, y 64, z -310 in the world `world`.
+
+| Part of the line | What you can do with it |
+|---|---|
+| Time | Hover it for the exact date and time, in the server's time zone |
+| Block, item or entity | Hover it for the full id. A special item also shows its name and enchantments |
+| Killed player or named entity <NewerThan release="26.4" /> | Hover it for the type, the UUID and the maximum health, as far as they were recorded. Shift-click it to put the UUID into your chat box |
+| Written book, or book and quill | Click it to read it. This works for one hour after the lookup |
+| Inventory snapshot | Hover it for the list of items |
+| `[give]` <NewerThan release="26.4" /> | Click it to get that item again. See [Find and return items](/guide/find-items/#give-an-item-back) |
+| Location | Click it to teleport there. You need `hawkeye.teleport` |
+
+A line that is struck through was rolled back. A location that ends in `@creative` belongs to the server `creative`.
+Clicks to other servers need a setting: see [Several servers](/admin/network/).
+
+<Shot name="lookup-hover" alt="The mouse is over a sword in a result line, and a tooltip shows its id, its name and its enchantments" />
+
+## Turn pages
+
+Click `[Next page >]` and `[< Prev]` under the results, or type the page:
+
+```mc
+/he page 3
+```
+
+- Pages stay fixed. Events that happen while you read do not move the lines.
+- `/he page` works for 15 minutes after you last used it (`lookup.session-minutes`). Your next lookup or a click with the
+  inspector starts a new list.
+- A page holds 8 events (`lookup.page-size`, 1 to 100).
+
+On a large result the first page shows a lower bound such as `page 1 of 12+`, so it can answer at once. The plus means
+"at least". Hawkeye counts the rest in the background <NewerThan release="26.4" />, and the pages you open after that show the
+exact number. A line under the first page tells you whether this count is running. If it is not, the last page shows the
+exact number.
+
+## Count instead of listing
+
+Add `#count` to get one number. It always counts everything, so it is exact and can take longer than a page.
+
+```mc
+/he lookup u:Alex t:7d a:-block i:diamond_ore,deepslate_diamond_ore #count
+```
+
+## Show the oldest events first
+
+Add `#oldest` <NewerThan release="26.4" /> to start with the first event and read forward. New events land on the last
+page.
+
+```mc
+/he lookup u:Griefer t:1d #oldest
+```
+
+## Limit the time
+
+`t:` takes weeks, days, hours, minutes and seconds: `w`, `d`, `h`, `m`, `s`. Combine them without spaces.
+
+| Form | Finds events from |
+|---|---|
+| `t:2h` | the last 2 hours |
+| `t:3d12h` | the last 3 days and 12 hours |
+| `t:1h-2d` | between 2 days ago and 1 hour ago |
+
+`m` means minutes. There is no unit for months. Without `t:` a lookup searches the whole history.
+
+## Limit the place
+
+A lookup without a place searches every world of this server. For the blocks around you, use `/he near`. It covers
+5 blocks to each side of you (`lookup.near-radius`), from the bottom of the world to the top. A number sets another
+distance:
+
+```mc
+/he near 20
+```
+
+<Shot name="lookup-near" alt="Chat lists the latest events around the player after the command /he near" />
+
+With `r:` you add a radius to any search. `r:20` is a square that reaches 20 blocks to each side of you and covers the
+full height of the world. `r:20x5` reaches only 5 blocks up and down.
+
+There are more ways to name a place <NewerThan release="26.4" />:
+
+| Place | Parameter |
+|---|---|
+| One block | `at:100,64,-20` |
+| A radius around coordinates | `r:10@100,64,-20` |
+| A box between two corners | `box:0,0,0,50,100,50` |
+| Your chunk and the 2 chunks around it on each side, full height | `cr:2` |
+| Your WorldEdit or FastAsyncWorldEdit selection | `#worldedit` |
+
+Coordinates count in the world you are in, or in the one world you name with `w:`. Give only one kind of place in a
+search. Players may search up to 250 blocks away with `r:` (`lookup.max-radius`), and the other forms may not be wider
+than such a radius.
+
+### Search certain worlds
+
+`w:` <NewerThan release="26.4" /> keeps a search to the worlds you name. It works together with every other parameter.
+
+```mc
+/he lookup u:Alex w:world_nether,world_the_end t:1d
+```
+
+`r:#world_nether` does the same for one world. World names are case-sensitive. A world this server does not have is refused,
+and so is a radius in a world that `w:` leaves out.
+
+From the console, `r:10` cannot work because the console stands nowhere. Give a world, or coordinates with a world:
+
+```mc
+/he lookup at:10,64,-5 w:world
+```
+
+To search other servers of your network, add `s:creative` or `s:#network`. See [Several servers](/admin/network/).
+
+## Search chat and commands
+
+`text:` <NewerThan release="26.4" /> finds chat messages and commands that contain a text. Upper and lower case do not
+matter.
+
+```mc
+/he lookup text:"free diamonds" t:7d
+```
+
+<Shot name="text-search" alt="Chat lists messages and commands that contain the searched text, with the player and the time of each" />
+
+- Put a text with spaces or commas in double quotes. `text:hack,xray` finds either word.
+- Add `a:chat` or `a:command` to search only one of the two.
+- Between slashes, the text is a regular expression: `text:/^\/tp\b/` finds commands that start with `/tp`. Hawkeye uses
+  [RE2 syntax](https://github.com/google/re2/wiki/Syntax), which has no lookaround and no backreferences, up to 256
+  characters. Quote it when it contains spaces.
+- Commands listed in `logging.redacted-commands`, such as `/login`, are stored without their arguments, so you cannot
+  search for those.
+
+`text:` cannot be combined with the item parameters `name:`, `lore:`, `ench:`, `data:` and `custom:`.
+
+## Get results in a window
+
+This is an experiment and off by default <NewerThan release="26.4" />. With `experimental.dialog-lookup: true` in
+`config.yml`, `/he lookup` and `/he near` open a dialog with the same lines, page buttons and a Filters form. Run
+`/he reload` after the change.
+
+<Shot name="dialog-lookup" alt="A dialog window lists lookup results, with page, Filters and Close buttons under them" />
+
+The form has a field for each common parameter. The field "Other parameters" takes the rest, such as `text:` or
+`#oldest`.
+
+<Shot name="dialog-filters" alt="The filter form has fields for players, time, radius, worlds, actions, types and item name" />
+
+The dialog needs Paper 1.21.7 or newer and a player with Minecraft 1.21.6 or newer. The console, the inspector and `/he page`
+always answer in chat.
+
+## When a lookup finds nothing or fails
+
+- Nothing found: check the time first, then the area. Then check that Hawkeye records the action you look for.
+  Hopper transfers, for example, are off by default. See [What is recorded](/reference/recorded/).
+- "The lookup took too long": a lookup stops after 30 seconds (`lookup.timeout-seconds`). Add `t:`, `u:` or `r:` so that it
+  reads less. Text and item searches read the most.
+- "cannot be used together" or "leaves no action to search": two of your parameters exclude each other.
+  [Parameters](/reference/parameters/#combinations-that-are-refused) lists the combinations.
+
+When you have found the damage, put the same parameters behind `/he rollback`. Read
+[Rollbacks and restores](/guide/rollbacks/) first, because a rollback chooses its area differently from a lookup.

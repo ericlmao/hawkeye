@@ -1,0 +1,238 @@
+---
+import { url } from '@site';
+import Shot from '../Shot.astro';
+import Command from './Command.astro';
+
+const questions = [
+  {
+    ask: 'Who broke this block?',
+    run: '/he inspect',
+    answer: 'Turn the inspector on. With an empty hand, right-click a block beside the gap, on the side that faces the gap. If the block is still there, left-click it.',
+    page: '/guide/inspector/',
+    more: 'The inspector',
+    shot: 'inspector-block',
+    alt: 'Chat lists the history of a pink wool block: Griefer placed it 11 minutes ago, and before that Griefer broke the calcite that Steve had placed',
+  },
+  {
+    ask: 'Who emptied this chest?',
+    run: '/he inspect',
+    answer: 'Turn the inspector on and right-click the chest. The list shows what went in and what came out, with the player who moved it. The give buttons come with the next release.',
+    page: '/guide/inspector/',
+    more: 'The inspector',
+    shot: 'inspector-chest',
+    alt: 'Chat lists what happened in a chest: Steve added 12 diamonds and a diamond sword, and Griefer removed them six seconds later',
+  },
+  {
+    ask: 'Where did Excalibur go?',
+    run: '/he lookup name:excalibur a:container r:10 t:3d',
+    newerThan: '26.4',
+    answer: 'Search items by name, lore, enchantment or custom data, also inside shulker boxes and bundles. These searches come with the next release.',
+    page: '/guide/find-items/',
+    more: 'Find an item',
+    shot: 'find-item',
+    alt: 'Chat shows that Steve put a sword into a chest and Griefer took it out. The tooltip names it Excalibur',
+  },
+  {
+    ask: 'What would a rollback change?',
+    run: '/he rollback u:Griefer t:1h r:30 #preview',
+    answer: 'The preview shows the result to you alone. Apply it when it looks right, or cancel it and nothing has happened.',
+    page: '/guide/rollbacks/',
+    more: 'Rollbacks and previews',
+    shot: 'rollback-preview-radius',
+    alt: 'A previewed rollback: the cottage looks whole to the staff member, with the apply and cancel buttons in chat',
+  },
+];
+---
+
+<section class="questions">
+  <h2 class="home-title">Answer a report while the player is still in chat</h2>
+  <hk-questions>
+    <div class="list" role="tablist" aria-orientation="vertical" aria-label="Questions">
+      {questions.map(({ ask }, i) => (
+        <button type="button" role="tab" id={`ask-${i}`} aria-controls={`answer-${i}`} aria-selected={String(i === 0)} tabindex={i === 0 ? 0 : -1}>
+          {ask}
+        </button>
+      ))}
+    </div>
+    <div class="answers">
+      {questions.map(({ ask, run, newerThan, answer, page, more, shot, alt }, i) => (
+        <div class="answer" id={`answer-${i}`}>
+          <h3>{ask}</h3>
+          <Command run={run} newerThan={newerThan} />
+          <Shot name={shot} alt={alt} />
+          <p class="text">{answer} <a href={url(page)}>{more}</a></p>
+        </div>
+      ))}
+    </div>
+    <p class="all"><a href={url('/guide/recipes/')}>All recipes for common jobs</a></p>
+  </hk-questions>
+</section>
+
+<script>
+  // Beside each other on a wide screen the questions are tabs; on a narrow one every answer follows its question.
+  class Questions extends HTMLElement {
+    connectedCallback() {
+      const tabs = [...this.querySelectorAll<HTMLElement>('[role=tab]')];
+      const answers = [...this.querySelectorAll<HTMLElement>('.answer')];
+      const wide = matchMedia('(min-width: 60rem)');
+      let open = 0;
+
+      const show = () => {
+        tabs.forEach((tab, i) => {
+          tab.setAttribute('aria-selected', String(i === open));
+          tab.tabIndex = i === open ? 0 : -1;
+        });
+        answers.forEach((answer, i) => {
+          answer.hidden = wide.matches && i !== open;
+          if (wide.matches) {
+            answer.setAttribute('role', 'tabpanel');
+            answer.setAttribute('aria-labelledby', tabs[i].id);
+          } else {
+            answer.removeAttribute('role');
+            answer.removeAttribute('aria-labelledby');
+          }
+        });
+      };
+
+      tabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => {
+          open = i;
+          show();
+        });
+        tab.addEventListener('keydown', event => {
+          const to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[event.key];
+          if (to === undefined) return;
+          event.preventDefault();
+          open = (to + tabs.length) % tabs.length;
+          show();
+          tabs[open].focus();
+        });
+      });
+      wide.addEventListener('change', show);
+      this.dataset.ready = '';
+      show();
+    }
+  }
+  customElements.define('hk-questions', Questions);
+</script>
+
+<style>
+  .questions {
+    padding: clamp(4rem, 9vw, 7rem) var(--hk-gutter) 0;
+  }
+  hk-questions {
+    display: grid;
+    gap: 3rem;
+    margin-top: 2.5rem;
+  }
+  .all a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: var(--sl-color-white);
+    font-weight: 600;
+    text-decoration: underline 1px var(--hk-gold-line);
+    text-underline-offset: 0.3em;
+  }
+  @media (hover: hover) {
+    .all a:hover {
+      text-decoration-color: currentcolor;
+    }
+  }
+  .list {
+    display: none;
+  }
+  .answers {
+    display: grid;
+    gap: 3.5rem;
+  }
+  /* One size for every picture, so that the text under it stays put when another question opens. */
+  .answer :global(.hk-shot img) {
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    object-position: left bottom;
+  }
+  h3 {
+    margin-bottom: 1rem;
+    color: var(--sl-color-white);
+    font: 660 1.375rem/1.2 var(--hk-font-display);
+    font-stretch: 108%;
+  }
+  /* The command and what it answers are one piece. */
+  .answer :global(.command) {
+    border: 1px solid var(--sl-color-hairline-light);
+    border-bottom: 0;
+    border-radius: 4px 4px 0 0;
+  }
+  .answer :global(.hk-shot > a) {
+    border-radius: 0 0 4px 4px;
+  }
+  .text {
+    max-width: 40em;
+    margin-top: 1rem;
+    color: var(--sl-color-gray-2);
+    text-wrap: pretty;
+  }
+  .text a {
+    color: var(--sl-color-text-accent);
+    text-decoration-color: var(--hk-gold-line);
+    text-underline-offset: 0.22em;
+  }
+  @media (min-width: 60rem) {
+    hk-questions[data-ready] {
+      grid-template: auto 1fr / minmax(0, 4fr) minmax(0, 8fr);
+      gap: 1rem clamp(2rem, 4vw, 4rem);
+      align-items: start;
+    }
+    [data-ready] .answers {
+      grid-area: 1 / 2 / 3 / 3;
+    }
+    [data-ready] .list {
+      display: grid;
+    }
+    [data-ready] .all {
+      grid-area: 2 / 1;
+      padding-inline-start: 1.375rem;
+    }
+    [data-ready] h3 {
+      display: none;
+    }
+    button {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      width: 100%;
+      padding: 1.25rem 0;
+      border: 0;
+      border-bottom: 1px solid var(--sl-color-hairline-light);
+      background: none;
+      color: var(--sl-color-gray-3);
+      font: 640 1.375rem/1.2 var(--hk-font-display);
+      font-stretch: 108%;
+      text-align: start;
+      cursor: pointer;
+    }
+    button:first-child {
+      border-top: 1px solid var(--sl-color-hairline-light);
+    }
+    button::before {
+      content: '';
+      flex: none;
+      width: 0.625rem;
+      height: 0.625rem;
+      border-radius: 1px;
+      background: var(--hk-cell-lit);
+    }
+    [aria-selected='true'] {
+      color: var(--sl-color-white);
+    }
+    [aria-selected='true']::before {
+      background: var(--hk-gold);
+    }
+  }
+  @media (min-width: 60rem) and (hover: hover) {
+    button:hover {
+      color: var(--sl-color-white);
+    }
+  }
+</style>

@@ -1,0 +1,18 @@
+{
+  "name": "mc",
+  "scopeName": "source.mc",
+  "patterns": [
+    { "match": "^\\s*#\\s.*$", "name": "comment.line.mc" },
+    { "match": "^(\\s*/)([a-z]+)((?:\\s+(?:import coreprotect|import status|import cancel|dev generate|dev status|dev cancel|errors reviewed|[a-z]+)(?=\\s|$))?)",
+      "captures": { "1": { "name": "punctuation.definition.command.mc" }, "2": { "name": "entity.name.function.mc" }, "3": { "name": "entity.name.function.mc" } } },
+    { "match": "#(?:preview|count|sum|oldest|asc|worldedit|we)\\b", "name": "constant.language.mc" },
+    { "match": "<[^>\\s]+>|\\[[^\\]]+\\]", "name": "variable.parameter.mc" },
+    { "begin": "(?<=\\s|^)([a-z]+)(:)", "beginCaptures": { "1": { "name": "keyword.mc" }, "2": { "name": "keyword.mc" } }, "end": "(?=\\s|$)",
+      "patterns": [
+        { "match": "\"[^\"]*\"", "name": "string.quoted.mc" },
+        { "match": "/(?:[^/\\\\]|\\\\.)*/", "name": "string.regexp.mc" },
+        { "match": "<[^>\\s]+>", "name": "variable.parameter.mc" },
+        { "match": "[^\\s\"/<]+", "name": "string.unquoted.mc" }
+      ] }
+  ]
+}

@@ -1,0 +1,56 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+---
+
+<hk-theme-toggle>
+  <button type="button" aria-label="Switch between dark and light">
+    <Icon name="sun" size="1.25rem" class="to-light" />
+    <Icon name="moon" size="1.25rem" class="to-dark" />
+  </button>
+</hk-theme-toggle>
+
+<script>
+  // Starlight's ThemeProvider reads the same key before the first paint; without it the page follows the system.
+  const KEY = 'starlight-theme';
+
+  class ThemeToggle extends HTMLElement {
+    connectedCallback() {
+      this.querySelector('button')!.addEventListener('click', () => {
+        const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = next;
+        try {
+          localStorage.setItem(KEY, next);
+        } catch {
+          // Storage can be blocked; the choice then lasts for this page.
+        }
+      });
+    }
+  }
+  customElements.define('hk-theme-toggle', ThemeToggle);
+</script>
+
+<style>
+  hk-theme-toggle:not(:defined) {
+    visibility: hidden;
+  }
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border: 0;
+    background: none;
+    color: var(--sl-color-gray-3);
+    cursor: pointer;
+  }
+  @media (hover: hover) {
+    button:hover {
+      color: var(--sl-color-white);
+    }
+  }
+  :global([data-theme='light']) .to-light,
+  :global([data-theme='dark']) .to-dark {
+    display: none;
+  }
+</style>

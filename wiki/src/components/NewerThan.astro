@@ -1,0 +1,33 @@
+---
+import { latestRelease, url } from '@site';
+
+interface Props {
+  /** The last release without the feature. */
+  release: string;
+}
+const { release } = Astro.props;
+---
+
+{release === latestRelease && (
+  <a class="newer" data-pagefind-ignore href={url('/start/install/#features-that-are-not-released-yet')}>not released yet</a>
+)}
+
+<style>
+  /* Beats Starlight's link colour inside page content. */
+  a.newer.newer {
+    display: inline-block;
+    padding: 0 0.4375rem;
+    border: 1px solid var(--hk-gold-line);
+    border-radius: var(--hk-radius);
+    color: var(--sl-color-text-accent);
+    font: 500 0.75rem/1.5 var(--sl-font);
+    text-decoration: none;
+    vertical-align: 0.08em;
+    white-space: nowrap;
+  }
+  @media (hover: hover) {
+    a.newer.newer:hover {
+      background: var(--sl-color-accent-low);
+    }
+  }
+</style>

@@ -1,0 +1,98 @@
+---
+title: WorldEdit and FAWE
+description: Hawkeye records every block a WorldEdit or FastAsyncWorldEdit edit changes, so you can look edits up and roll them back.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+Hawkeye records what WorldEdit and FastAsyncWorldEdit (FAWE) change, block by block, under the name of the player who made
+the edit <NewerThan release="26.4" />. Put one of the two into `plugins/` next to Hawkeye. You do not have to set anything,
+unless FAWE has [`fast-placement` turned off](#fawe-edits-are-missing).
+
+You need WorldEdit 7.3 or FastAsyncWorldEdit 2.11.2, or a newer version. Hawkeye 26.4 does not record any edits.
+
+## Roll back an edit
+
+The builder can still use `//undo`. With Hawkeye you can also reverse an edit when the builder is offline or the undo
+history is gone.
+
+```mc
+/he lookup u:Alex t:10m a:block
+```
+
+```mc
+/he rollback u:Alex t:10m a:block #preview
+```
+
+Hawkeye stores an edit as normal broken and placed blocks. The rollback above therefore also takes back what Alex built by
+hand in these ten minutes. To hit only the edit, keep the time short and select the area again. `#we` limits the command to
+your selection:
+
+```mc
+/he rollback #we u:Alex t:10m a:block
+```
+
+The selection must be a cuboid of [a limited size](/reference/parameters/#worldedit-selection-worldedit).
+
+An edit without a player, from the console or from another plugin, is recorded under `#worldedit`:
+
+```mc
+/he lookup u:#worldedit t:1d
+```
+
+Rollbacks of more than 2,000,000 events are refused (`rollback.max-events`). For a larger edit, use several rollbacks
+that each cover a part of the area or of the time, or raise the limit.
+
+## What is recorded
+
+| Recorded | Not recorded |
+|---|---|
+| Every changed block of `//set`, `//replace`, `//paste`, brushes, `//undo`, `//redo` and other edits | Blocks that a mask, a region or a limit protects |
+| What the old block held: items, sign text and other block data | Entities that an edit pastes or removes |
+| What the new block holds | Biomes |
+
+- Each changed block is one event. It is two events when a block that held something is replaced by another one, or when a
+  block gets other contents: the old block is broken with what it held, then the new one is placed.
+- Setting a block that is already there is no event, unless its contents change.
+- With FAWE, a mask can protect a chest while the edit still puts the pasted items into it. Hawkeye records that change of
+  the contents.
+- Worlds in `logging.disabled-worlds` are left out.
+
+## Very large edits
+
+Hawkeye keeps changed blocks in memory until the database has them. There is room for 1,000,000 blocks by default
+(`writer.queue-capacity`).
+
+| Edit with | When it is larger than that |
+|---|---|
+| FAWE | As soon as more than half of the room is taken, the edit goes on at the speed of the database. Only the edit waits, not the server. If the database stops answering, the edit goes on after five seconds, and blocks that no longer fit are lost to the history. Its blocks have their own room, so nothing that players do is lost |
+| WorldEdit | It works on the server thread, where Hawkeye never waits. The blocks that no longer fit are lost to the history. They share the room with all other events, so what players do is lost too until there is room again |
+
+The edit itself is always complete. Only events are missing, so a later rollback leaves these blocks as they are. The
+`Dropped` line of `/he status` counts the missing events.
+
+For edits of more than a million blocks, use FAWE, or split the edit into parts. A higher `writer.queue-capacity` works
+too, but it needs more memory and a restart.
+
+Edits take little space, because the same block repeats so often. [Databases and
+storage](/admin/storage/#how-much-space-history-takes) has a measured example.
+
+## FAWE edits are missing
+
+Hawkeye can record FAWE only while `fast-placement` is `true`. If it is off, the console says so once:
+
+```text
+FastAsyncWorldEdit edits blocks one by one for Alex, so its edits are not recorded. Set fast-placement to true under limits in FastAsyncWorldEdit's config.yml to record them
+```
+
+Set `fast-placement: true` under `limits` in the `config.yml` of FastAsyncWorldEdit. A limit group can have its own value, so
+check the group of the player named in the message.
+
+## Turn it off
+
+```yaml title="plugins/Hawkeye/config.yml"
+logging:
+  worldedit: false
+```
+
+Run `/he reload`. Without the recording, Hawkeye cannot know that an edit emptied a container somebody had open. The items
+in it are then recorded as taken by that player.

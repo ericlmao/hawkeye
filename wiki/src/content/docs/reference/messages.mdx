@@ -1,0 +1,178 @@
+---
+title: Messages and aliases
+description: Translate or restyle Hawkeye's replies in messages.yml, and give commands other names in commands.yml.
+---
+import { Steps } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
+
+Every reply of Hawkeye in chat comes from a line in `plugins/Hawkeye/messages.yml`. Extra command names are in
+`plugins/Hawkeye/commands.yml`.
+
+| File | When a change applies |
+|---|---|
+| `messages.yml` | On `/he reload` |
+| `commands.yml` | After a server restart |
+
+Both follow the same rules as [config.yml](/reference/configuration/#how-hawkeye-reads-the-file): missing keys are
+added, your own comments are not kept, and a broken file leaves the old settings active.
+
+## Change a message
+
+<Steps>
+
+1. Find the line in `messages.yml`. Each one has a comment above it that lists its placeholders, except in `query` and
+   `actions`, which are described [below](#sections-of-messagesyml).
+2. Change the text. Keep it in quotes, because colons and `#` have a meaning in YAML.
+3. Run `/he reload`.
+
+</Steps>
+
+To get the default text back, delete the key and reload. Hawkeye writes it again.
+
+### Colours and formatting
+
+Messages use [MiniMessage](https://docs.advntr.dev/minimessage/format) tags:
+
+| You write | You get |
+|---|---|
+| `<red>Stop</red>` | Red text |
+| `<#7dd3fc>Hawkeye</#7dd3fc>` | Any hex colour |
+| `<bold>`, `<italic>`, `<strikethrough>` | Formatting |
+| `<hover:show_text:'Teleport'>here</hover>` | Text shown under the mouse |
+| `<click:run_command:'/he near'>here</click>` | A command that runs on click |
+
+Old colour codes such as `&a` and `§a` work too.
+
+### Placeholders
+
+A placeholder is a word in angle brackets that Hawkeye fills in, for example `<actor>` or `<total>`. Each message has
+its own. You can move, repeat or leave out a placeholder.
+
+In `lookup.line`, `<time>`, `<date>`, `<actor>`, `<server>`, `<world>`, `<x>`, `<y>` and `<z>` also work inside a click
+or hover tag.
+
+## Examples
+
+### Shorter lookup lines
+
+A result is built from three parts: `lookup.line` holds the whole line, `actions` holds what happened, and
+`lookup.location` holds the coordinates. The default line shows the date when you hover the age:
+
+```yaml title="plugins/Hawkeye/messages.yml"
+lookup:
+  line: "<gray><hover:show_text:'<date>'><time></hover></gray> <rolled-back><white><actor></white> <action> <dark_gray><location></dark_gray>"
+```
+
+This one shows the date itself and drops the coordinates, which also removes the click to teleport:
+
+```yaml title="plugins/Hawkeye/messages.yml"
+lookup:
+  line: "<gray><date></gray> <rolled-back><aqua><actor></aqua> <action>"
+```
+
+Keep `<rolled-back>` in front of the name. It strikes out the line of a change that was rolled back.
+
+### Translate what players did
+
+Each kind of event has its own text in `actions`. `<target>` is the block, item or entity and keeps its hover text.
+Leave the keys as they are and change the words:
+
+```yaml title="plugins/Hawkeye/messages.yml"
+actions:
+  block-break: "<red>hat abgebaut:</red> <white><target></white>"
+  container-withdraw: "<red>hat entnommen:</red> <white><amount>x <target></white>"
+```
+
+### Hide a part
+
+These keys may be empty (`''`). Hawkeye then leaves out that part:
+
+| Key | Empty removes |
+|---|---|
+| `lookup.item-give` <NewerThan release="26.4" /> | The `[give]` button after an item |
+| `lookup.footer-more` <NewerThan release="26.4" /> | `or /hawkeye page 3` at the end of the page line |
+| `lookup.counting-note`, `lookup.at-least-note` <NewerThan release="26.4" /> | The line that explains the `+` in `160+` |
+
+To hide the `[give]` button from some staff only, take the permission `hawkeye.give` away instead.
+
+## Sections of messages.yml
+
+| Section | Used for |
+|---|---|
+| `general` | `/he`, `/he help`, `/he reload`, `/he tp`, `/he give` and replies that several commands share |
+| `query` | Why a parameter was refused. Most lines take `<value>`, the text the player typed or the limit. |
+| `lookup` | Result pages, page buttons, item and entity hovers, inventory snapshots |
+| `actions` | What happened in a result line, one key per action |
+| `inspect` | The [inspector](/guide/inspector/) |
+| `rollback` | Rollback, restore, preview, undo, confirm and network jobs |
+| `purge` | `/he purge` |
+| `importing` | `/he import coreprotect` |
+| `status` | `/he status` and `/he network` |
+| `errors` <NewerThan release="26.4" /> | `/he errors` and the notice on join |
+| `lookup-dialog` <NewerThan release="26.4" /> | Lookups as a dialog |
+| `dev` <NewerThan release="26.4" /> | `/he dev` |
+| `settings` <NewerThan release="26.4" /> | `/he settings` |
+
+The lines in `actions` take these placeholders:
+
+| Placeholder | Holds |
+|---|---|
+| `<target>` | The block, item or entity |
+| `<amount>` | The number of items |
+| `<text>` | Chat, a command, sign lines, the text of a book, a new name, colour or game mode, the reason of a kick, a death message, where a teleport went, or the name of an ender chest or plugin inventory |
+| `<contents>` | An inventory snapshot, with its items in the hover |
+
+`general.help`, `status.status` and `dev.help` are lists, one entry per line in chat.
+
+### Default texts after an update
+
+An update adds new keys, but it does not change a text your file already has, even if you never edited it. Your
+`general.help` can therefore miss new commands. Delete the key and reload to get the new text.
+
+Five keys are the exception <NewerThan release="26.4" />: `lookup.header`, `lookup.footer`, `lookup.previous`,
+`lookup.next` and `inspect.header`. If they still hold the old default, Hawkeye replaces it.
+
+## Command aliases
+
+`commands.yml` gives `/hawkeye` and its subcommands more names. These are the defaults:
+
+```yaml title="plugins/Hawkeye/commands.yml"
+root-aliases:
+- he
+subcommand-aliases:
+  inspect:
+  - i
+  lookup:
+  - l
+  rollback:
+  - rb
+  restore:
+  - rs
+```
+
+`/hawkeye` always works. With this file, `/hawkeye lookup`, `/he lookup` and `/he l` are the same command.
+
+### Keep using /co
+
+Add `co` if your staff is used to CoreProtect, and restart the server:
+
+```yaml title="plugins/Hawkeye/commands.yml"
+root-aliases:
+- he
+- co
+```
+
+Then `/co i`, `/co l u:Alex` and `/co rb u:Alex t:1h` run Hawkeye. This is only reliable once CoreProtect is removed,
+because both plugins ask for `/co`. See [move from CoreProtect](/start/coreprotect/).
+
+### Rules for aliases
+
+- An alias has up to 32 characters: `a-z`, `0-9`, `_` and `-`.
+- Use each alias once. An alias that is listed twice, or that repeats the name of its own command, makes the file
+  invalid. `/he reload` finds such mistakes before you restart.
+- An alias for a subcommand that does not exist is ignored, with a warning in the console. The same happens to an
+  alias that is already the name of another subcommand.
+- To add names for another subcommand, add its name as a key, for example `near: [n]`.
+- An alias needs the same permission as its command.
+- With [global settings](/admin/global-settings/) on, the aliases come from the database and this file is ignored.
+  `messages.yml` always stays separate for each server.

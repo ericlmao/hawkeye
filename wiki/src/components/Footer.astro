@@ -1,0 +1,46 @@
+---
+import Default from '@astrojs/starlight/components/Footer.astro';
+import { links } from '@site';
+---
+
+<Default />
+<div class="site-line print:hidden" data-pagefind-ignore>
+  <span>Hawkeye is free software under the GPL 3.0.</span>
+  <div>
+    <a href={links.download}>Download</a>
+    <a href={links.source}>Source</a>
+    <a href={links.changelog}>Changelog</a>
+    <a href={links.issues}>Report a problem</a>
+  </div>
+</div>
+
+<style>
+  .site-line,
+  .site-line > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1.5rem;
+  }
+  .site-line {
+    justify-content: space-between;
+    margin-top: 2.5rem;
+    padding-block: 1.25rem 2rem;
+    border-top: 1px solid var(--sl-color-hairline-light);
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+  }
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: inherit;
+    text-decoration-color: var(--hk-gold-line);
+    text-underline-offset: 0.25em;
+  }
+  @media (hover: hover) {
+    a:hover {
+      color: var(--sl-color-white);
+    }
+  }
+</style>
