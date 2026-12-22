@@ -359,14 +359,14 @@ public final class Archive {
      * @param connection a connection
      * @param shard      the shard
      * @param filter     the filter
+     * @param wanted     the ids to return; no rows are built for the others
      * @return the archived events, in no particular order
      * @throws SQLException when reading fails
      */
     public @NotNull List<EventRow> findAll(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter) throws SQLException {
-        return reader.read(connection, shard, filter, 0, false, null);
+            @NotNull EventFilter filter, @NotNull LongPredicate wanted) throws SQLException {
+        return reader.readAll(connection, shard, filter, wanted);
     }
-
 
     /**
      * Counts archived events matching a filter, every candidate segment.

@@ -210,7 +210,8 @@ public class WorldWriterTest {
                         List.of(change("minecraft:diamond", 11, -5), change("minecraft:emerald", 12, -4),
                                 change("minecraft:gold_ingot", 13, 3)), List.of(new Payload.Slot(0,
                                 ItemBytes.serialize(new ItemStack(Material.EMERALD, 1)))))),
-                List.of(), new ContainerSwap.Span(20, Long.MAX_VALUE), false), true, List.of(10L, 20L, 11L, 12L, 13L)),
+                List.of(), new ContainerSwap.Span(20, Long.MAX_VALUE), false, List.of()), true,
+                List.of(10L, 20L, 11L, 12L, 13L)),
                 run);
 
         assertEquals(List.of(10L, 20L, 11L, 12L, 13L), swapped.settled());
@@ -438,7 +439,7 @@ public class WorldWriterTest {
 
     private static ContainerSwap swap(List<Payload.Slot> arriving, List<Payload.Slot> leaving) {
         return new ContainerSwap(List.of(returned(arriving)), List.of(returned(leaving)), ContainerSwap.Span.ALWAYS,
-                false);
+                false, List.of());
     }
 
     private static ContainerSwap.Returned returned(List<Payload.Slot> slots) {

@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.service.rollback.plan;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.util.List;
+import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -13,12 +14,14 @@ import org.jetbrains.annotations.NotNull;
  *                 on into the one set here
  * @param present  when whatever else is in the container that goes was put there, as far as that is known
  * @param goes     whether a container goes for good, for something that holds no items
+ * @param dropped  what the operation this one undoes dropped here because nothing could hold it: it goes, too
  */
 public record ContainerSwap(@NotNull List<Returned> arriving, @NotNull List<Returned> leaving,
-        @NotNull Span present, boolean goes) {
+        @NotNull Span present, boolean goes, @NotNull List<Dropped> dropped) {
 
-    /** No container on either side, or the same one on both. */
-    public static final ContainerSwap NONE = new ContainerSwap(List.of(), List.of(), Span.ALWAYS, false);
+    /** No container on either side. */
+    public static final ContainerSwap NONE = new ContainerSwap(List.of(), List.of(), Span.ALWAYS, false,
+            List.of());
 
     /**
      * Copies the lists.
@@ -27,10 +30,21 @@ public record ContainerSwap(@NotNull List<Returned> arriving, @NotNull List<Retu
      * @param leaving  what goes
      * @param present  when the rest was put in
      * @param goes     whether a container goes for good
+     * @param dropped  what lies on the ground
      */
     public ContainerSwap {
         arriving = List.copyOf(arriving);
         leaving = List.copyOf(leaving);
+        dropped = List.copyOf(dropped);
+    }
+
+    /**
+     * Recorded items a rollback dropped.
+     *
+     * @param entity the item entity
+     * @param amount how many of them: items of others can have merged with it since
+     */
+    public record Dropped(@NotNull UUID entity, int amount) {
     }
 
     /**

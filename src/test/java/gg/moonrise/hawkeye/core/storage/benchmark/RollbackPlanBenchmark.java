@@ -84,7 +84,7 @@ public class RollbackPlanBenchmark {
             throws SQLException {
         long count = store.count(harness.shard(), query, SCOPE);
         PlanBuilder builder = planner.builder(RollbackMode.ROLLBACK, options, new UndoLimits());
-        List<StoredEvent> events = store.findAll(harness.shard(), query, SCOPE);
+        List<StoredEvent> events = store.findAll(harness.shard(), query, SCOPE, id -> true);
         events.forEach(builder::add);
         if (events.size() != count) {
             throw new IllegalStateException("counted " + count + " events but read " + events.size());

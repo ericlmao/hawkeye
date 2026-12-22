@@ -29,10 +29,10 @@ import org.jetbrains.annotations.Nullable;
  *                 restore also takes out what a rollback had put into it, see {@code arriving}
  * @param present  when what is in the container there now was put there: for a rollback after the last block change,
  *                 whoever placed it
- * @param between  item events of containers that came and went in between of which nothing is left to change, for no
- *                 container stood there first that could take in what others had put into them
- * @param strays   item events of containers in between without any recorded contents, one list each: what was stolen
- *                 from them, or through them from the chest beside, still has to go back
+ * @param between  item events of containers that came and went in between with what they were placed with, where no
+ *                 container stood first that could take anything in: nothing of them is left to change
+ * @param strays   item events of the other containers in between where none stood first, one list each: what was
+ *                 stolen from them, or through them from the chest beside, still has to go back
  * @param result   item events of the container the operation puts there (or keeps there)
  * @param arriving what that container held when it was broken (rollback) or placed (restore), then what a rollback
  *                 also puts into it: what other people had in the containers broken there later
@@ -137,7 +137,7 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Held> 
 
         /** Whether what others had in it goes back: into the first container, or as it was someone else's. */
         private boolean returns(boolean intoContainer) {
-            return recorded() && (intoContainer || !placedHere);
+            return intoContainer || recorded() && !placedHere;
         }
     }
 
@@ -225,13 +225,19 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Held> 
             }
             // A restore finds what an earlier rollback put together from all of them.
             List<Held> together = rollback ? arriving : leaving;
-            others.stream().filter(lifetime -> lifetime.returns(first != null)).forEach(lifetime -> together.add(
-                    new Held(lifetime.brokenWith, lifetime.span(), lifetime.items, lifetime.placedWith)));
+            List<Lifetime> lost = new ArrayList<>();
+            for (Lifetime lifetime : others) {
+                if (!lifetime.returns(first != null)) {
+                    lost.add(lifetime);
+                } else if (lifetime.recorded() || !lifetime.items.isEmpty()) {
+                    together.add(new Held(lifetime.brokenWith, lifetime.span(), lifetime.items, lifetime.placedWith));
+                }
+            }
             return new ContainerHistory(current, leaving,
                     rollback ? new ContainerSwap.Span(last, Long.MAX_VALUE) : ContainerSwap.Span.ALWAYS,
-                    others.stream().filter(lifetime -> lifetime.recorded() && !lifetime.returns(first != null))
+                    lost.stream().filter(lifetime -> !lifetime.placedWith.isEmpty())
                             .flatMap(lifetime -> lifetime.items.stream()).toList(),
-                    others.stream().filter(lifetime -> !lifetime.recorded() && !lifetime.items.isEmpty())
+                    lost.stream().filter(lifetime -> lifetime.placedWith.isEmpty() && !lifetime.items.isEmpty())
                             .map(lifetime -> lifetime.items).toList(),
                     to == null ? List.of() : to.items, arriving);
         }

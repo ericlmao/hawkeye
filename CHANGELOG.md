@@ -238,23 +238,26 @@ second release in a quarter).
     again counts once. What others had in a replacement the player also broke goes into the container that comes
     back.
   - Items that do not fit into a full container, or are no longer there to take out, leave their event as it was
-    instead of flagging it. The reply lists the first five places, and the same command picks them up again.
+    instead of flagging it. The reply lists the first five places, and the same command picks them up again. A second
+    `/hawkeye undo` does not: it reverses the undo, so use `/hawkeye restore` with the same parameters.
   - `/hawkeye undo` reverses exactly the events the last operation changed, not everything its query matches, and
     nothing after a network rollback (that one runs on other servers). It does not create items again that someone
     had already taken, nor filled containers whose contents were gone, leaves out what someone else rolled back or
     restored since, together with the blocks they set, and puts back a container someone had set there before the
-    rollback.
+    rollback, with its name, lock and items. It reads only its own events into memory, however many others were
+    recorded in the same time.
   - Removing or returning half of a double chest splits or joins the other half, with the items on the right side,
     also when the other half is in a chunk that is not loaded.
   - What a container drops when someone else breaks it while it is open is no longer recorded as taken by its viewer.
     The same holds for minecarts, boats and animals with a chest. Two players at the same chest, one of whom opened
-    it before it became half of a double chest, no longer record each other's changes a second time.
+    it before it became half of a double chest, no longer record each other's changes a second time. This also holds
+    with `logging.block-break`, `explosions` or `entity-changes` off.
   - A swap in a full container takes the old item out before the new one goes in, which used to be lost.
   - Events that were archived while a rollback read them were planned twice.
   - Changes the server refuses, in worlds that are not loaded or on blocks it does not know, are no longer flagged.
 - Rolling back a broken block brings back what it held beyond its state: a spawner's mob, a head's owner, a banner's
-  patterns, a pot's sherds, a command block's command, a name, a lock and the persistent data plugins keep in a block;
-  and a sign's dye, glow, wax and plugin data. A placed block is recorded with the same, and with its items (a filled
+  patterns, a pot's sherds, a command block's command, a name, a lock, the loot table of a chest nobody has opened and
+  the persistent data plugins keep in a block; and a sign's dye, glow, wax and plugin data. A placed block is recorded with the same, and with its items (a filled
   shulker box), so a restore or undo sets it as it was. Blocks broken before this build have none of it recorded. The
   data rides in the existing payloads: no schema change, and an older build reads the rest of the event.
 - Two players who click in the same container in the same tick each get their own transaction.

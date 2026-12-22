@@ -161,3 +161,56 @@ execute if block 22 -60 7 minecraft:air if block 23 -60 7 minecraft:air unless e
 hawkeye undo => Finished the restore
 execute if data block 22 -60 7 Items[{Slot:4b,id:"minecraft:diamond",count:5}] unless data block 22 -60 7 Items[{id:"minecraft:emerald"}] => Test passed
 execute if data block 23 -60 7 Items[{Slot:6b,id:"minecraft:emerald",count:3}] unless data block 23 -60 7 Items[{id:"minecraft:diamond"}] => Test passed
+# 9. A barrel with a name and items set where an edit took one away, and one in place of an edit's hopper: a rollback
+# moves the items on or takes them along, and an undo brings both barrels back whole.
+fill 20 -60 10 24 -60 12 minecraft:air
+hawkeye purge t:1s => Purge done
+setblock 22 -60 11 minecraft:barrel => Changed the block
+execute run /pos1 22,-60,11
+execute run /pos2 22,-60,11
+execute run /set minecraft:air => Operation completed
+execute run /pos1 23,-60,11
+execute run /pos2 23,-60,11
+execute run /set minecraft:hopper => Operation completed
+setblock 22 -60 11 minecraft:barrel{CustomName:'"Bob"',Items:[{Slot:2b,id:"minecraft:diamond",count:5}]} => Changed the block
+setblock 23 -60 11 minecraft:barrel{CustomName:'"Bob"',Items:[{Slot:3b,id:"minecraft:emerald",count:3}]} => Changed the block
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 23 -60 11 minecraft:air if data block 22 -60 11 Items[{id:"minecraft:diamond",count:5}] unless data block 22 -60 11 CustomName => Test passed
+hawkeye undo => Finished the restore
+execute if data block 22 -60 11 CustomName if data block 22 -60 11 Items[{id:"minecraft:diamond",count:5}] => Test passed
+execute if data block 23 -60 11 CustomName if data block 23 -60 11 Items[{id:"minecraft:emerald",count:3}] => Test passed
+# 10. A chest whose loot was not generated yet stays that way: a rollback does not look into it.
+setblock 24 -60 11 minecraft:chest{LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:7L} => Changed the block
+data modify storage hawkeye:before loot set from block 24 -60 11
+execute run /pos1 24,-60,11
+execute run /pos2 24,-60,11
+execute run /copy => blocks affected
+say waiting, so the purge takes the undo with it
+say waiting, so the purge takes the undo with it
+hawkeye purge t:1s => Purge done
+execute run /set minecraft:air => Operation completed
+execute run /undo => ndid
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+data modify storage hawkeye:before loot set from block 24 -60 11 => Nothing changed
+setblock 24 -60 11 minecraft:barrel{Items:[{Slot:2b,id:"minecraft:diamond",count:5}]} => Changed the block
+execute run /paste -o => asted
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 24 -60 11 minecraft:barrel{Items:[{Slot:2b,id:"minecraft:diamond",count:5}]} unless data block 24 -60 11 Items[1] => Test passed
+hawkeye undo => Finished the restore
+data modify storage hawkeye:before loot set from block 24 -60 11 => Nothing changed
+# 11. A chest set where an edit took stone away, and broken by the next edit: a rollback to the stone drops what was in
+# it, and an undo takes that away again.
+setblock 21 -60 11 minecraft:stone => Changed the block
+kill @e[type=minecraft:item]
+say waiting, so the purge takes the last edits with it
+say waiting, so the purge takes the last edits with it
+hawkeye purge t:1s => Purge done
+execute run /pos1 21,-60,11
+execute run /pos2 21,-60,11
+execute run /set minecraft:air => Operation completed
+setblock 21 -60 11 minecraft:chest{Items:[{Slot:2b,id:"minecraft:diamond",count:6}]} => Changed the block
+execute run /set minecraft:air => Operation completed
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 21 -60 11 minecraft:stone if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:diamond",count:6}}] => Test passed
+hawkeye undo => Finished the restore
+execute if block 21 -60 11 minecraft:air unless entity @e[type=minecraft:item] => Test passed

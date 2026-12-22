@@ -78,7 +78,7 @@ public class EventStoreFindAllTest {
                     .skip(4_000).findFirst().orElseThrow();
             for (Map.Entry<String, LookupQuery> entry : queries(sample).entrySet()) {
                 LookupQuery query = entry.getValue();
-                List<StoredEvent> all = store.findAll(harness.shard(), query, ALL);
+                List<StoredEvent> all = store.findAll(harness.shard(), query, ALL, id -> true);
                 List<StoredEvent> paged = new ArrayList<>();
                 long cursor = 0;
                 while (true) {
@@ -94,6 +94,9 @@ public class EventStoreFindAllTest {
                 assertEquals(paged.stream().map(EventStoreFindAllTest::fields).toList(),
                         all.stream().map(EventStoreFindAllTest::fields).toList(), entry.getKey());
                 assertEquals(store.count(harness.shard(), query, ALL), all.size(), entry.getKey());
+                Set<Long> some = Set.copyOf(ids(all.stream().filter(event -> event.x() % 2 == 0).toList()));
+                assertEquals(ids(all).stream().filter(some::contains).toList(),
+                        ids(store.findAll(harness.shard(), query, ALL, some::contains)), entry.getKey() + ", some ids");
                 List<StoredEvent> newest = store.find(harness.shard(), query, ALL, 0, 10, true);
                 assertEquals(ids(all.reversed().subList(0, Math.min(10, all.size()))), ids(newest),
                         entry.getKey() + ", newest 10");
@@ -101,9 +104,9 @@ public class EventStoreFindAllTest {
 
             // The archiver packs events between the hot read and the archive read: both hold them for that read.
             LookupQuery everything = LookupQuery.at(new Area.Everywhere());
-            List<Long> once = ids(store.findAll(harness.shard(), everything, ALL));
+            List<Long> once = ids(store.findAll(harness.shard(), everything, ALL, id -> true));
             store.write(harness.shard(), node, "survival", numbered.subList(7_000, 7_500));
-            assertEquals(once, ids(store.findAll(harness.shard(), everything, ALL)), "each event once");
+            assertEquals(once, ids(store.findAll(harness.shard(), everything, ALL, id -> true)), "each event once");
             assertEquals(once.subList(0, 7_200), ids(store.find(harness.shard(), everything, ALL, 0, 7_200, false)));
         }
     }

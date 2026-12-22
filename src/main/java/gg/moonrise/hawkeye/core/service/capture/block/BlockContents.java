@@ -5,6 +5,7 @@ import gg.moonrise.hawkeye.core.service.capture.text.SignText;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
 import gg.moonrise.hawkeye.entity.payload.SignStyle;
+import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import gg.moonrise.hawkeye.util.serialize.TileItems;
 import java.util.ArrayList;
 import java.util.List;
@@ -82,6 +83,17 @@ public final class BlockContents {
         ItemStack data = data(state);
         return slots.isEmpty() && data == null ? Optional.empty()
                 : Optional.of(DeferredPayload.inventory(slots, data));
+    }
+
+    /**
+     * A block's own data without its items or text, as {@link Payload.Inventory#data} keeps it.
+     *
+     * @param block the block, still in the world
+     * @return the bytes, empty for a block without such data
+     */
+    public static byte @NotNull [] data(@NotNull Block block) {
+        ItemStack data = data(block.getState(false));
+        return data == null ? new byte[0] : ItemBytes.serialize(data);
     }
 
     private static @Nullable ItemStack data(@NotNull BlockState state) {

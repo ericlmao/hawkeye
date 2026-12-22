@@ -28,12 +28,13 @@ import org.bukkit.inventory.meta.BannerMeta;
 import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.loot.Lootable;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * A block's own data (a spawner's mob, a head's owner, a banner's patterns, a chest's name, a plugin's
- * persistent data) carried by the item that places the block. Going through an item keeps the data in the
- * form Paper serializes and its data fixers upgrade ({@link ItemBytes}), without touching server internals.
+ * A block's own data (a spawner's mob, a head's owner, a banner's patterns, a chest's name or the loot nobody has
+ * generated yet, a plugin's persistent data) carried by the item that places the block. Going through an item keeps the
+ * data in the form Paper serializes and its data fixers upgrade ({@link ItemBytes}), without touching server internals.
  *
  * <p>Left out on purpose: the items a block holds, which are recorded slot by slot, and the bees of a hive and
  * the food on a campfire, which leave the block when it breaks and would come back twice.
@@ -109,7 +110,7 @@ public final class TileItems {
             case Skull skull -> skull.getPlayerProfile() != null || skull.getNoteBlockSound() != null
                     || isMarked(skull);
             case Banner banner -> !banner.getPatterns().isEmpty() || isMarked(banner);
-            default -> isMarked(state);
+            default -> isMarked(state) || state instanceof Lootable loot && loot.getLootTable() != null;
         };
     }
 

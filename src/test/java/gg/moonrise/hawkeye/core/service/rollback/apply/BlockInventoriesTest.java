@@ -64,6 +64,10 @@ public class BlockInventoriesTest {
                 Map.of(0, cat)), "one record fits");
         assertEquals(Material.MUSIC_DISC_PIGSTEP, ((Jukebox) jukebox.getState()).getRecord().getType());
 
+        Block lectern = block(4, Material.LECTERN);
+        assertEquals(List.of(new ItemStack(Material.DIAMOND)), BlockInventories.fill(lectern,
+                List.of(slot(0, Material.DIAMOND)), Map.of()), "from a barrel that stood there in between");
+
         Block stone = block(3, Material.STONE);
         assertEquals(List.of(new ItemStack(Material.BOOK)),
                 BlockInventories.fill(stone, List.of(slot(0, Material.BOOK)), Map.of()), "nothing holds it");

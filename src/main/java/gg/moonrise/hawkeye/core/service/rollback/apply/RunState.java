@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.rollback.apply;
 
+import com.google.common.base.Suppliers;
 import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.block.Block;
@@ -96,7 +98,10 @@ public final class RunState {
      * @param span  when they were in it
      */
     void returned(@NotNull Block block, @NotNull List<Payload.Slot> slots, ContainerSwap.@NotNull Span span) {
-        arrived(block, new Arrival(slots, List.of(), Place.of(block), false, span, new ArrayList<>()));
+        if (!slots.isEmpty()) {
+            arrived(block, new Arrival(Suppliers.memoize(() -> slots.stream()
+                    .map(slot -> BlockInventories.item(block, slot)).toList()), true, Place.of(block), false, span));
+        }
     }
 
     /**
@@ -106,17 +111,30 @@ public final class RunState {
      * @param joined whether it was half of a double chest: players move items between the halves as they like, so
      *               they can have been put in through the other half at any time
      * @param to     where they are now
-     * @param items  the items
+     * @param items  the items, for this run state alone: it counts them down
      * @param span   when they were put into the replaced container
      */
     void movedOn(@NotNull Block from, boolean joined, @NotNull Block to, @NotNull List<ItemStack> items,
             ContainerSwap.@NotNull Span span) {
-        arrived(to, new Arrival(List.of(), items, Place.of(from), joined, span, new ArrayList<>()));
+        if (!items.isEmpty()) {
+            arrived(to, new Arrival(() -> items, false, Place.of(from), joined, span));
+        }
     }
 
     private void arrived(@NotNull Block block, @NotNull Arrival arrival) {
-        if (!arrival.slots.isEmpty() || !arrival.items.isEmpty()) {
-            arrivals.computeIfAbsent(Place.of(block), place -> new ArrayList<>(1)).add(arrival);
+        arrivals.computeIfAbsent(Place.of(block), place -> new ArrayList<>(1)).add(arrival);
+    }
+
+    /**
+     * Notes that items of the last arrivals had no room after all.
+     *
+     * @param block the container
+     * @param items the items that are not in it
+     */
+    void dropped(@NotNull Block block, @NotNull ItemStack items) {
+        int left = items.getAmount();
+        for (Arrival arrival : arrivals(block).toList().reversed()) {
+            left -= arrival.take(items, left);
         }
     }
 
@@ -129,8 +147,8 @@ public final class RunState {
      * @return the amount
      */
     int returned(@NotNull Block block, @NotNull ItemStack kind) {
-        return arrivals(block).filter(arrival -> arrival.items.isEmpty())
-                .mapToInt(arrival -> arrival.count(block, kind)).sum();
+        return arrivals(block).filter(Arrival::recorded)
+                .mapToInt(arrival -> arrival.count(kind)).sum();
     }
 
     /**
@@ -145,7 +163,7 @@ public final class RunState {
      */
     int outOfReach(@NotNull Block block, @NotNull ItemStack kind, @NotNull Block at, long event) {
         return arrivals(block).filter(arrival -> !arrival.reaches(at, event))
-                .mapToInt(arrival -> arrival.count(block, kind)).sum();
+                .mapToInt(arrival -> arrival.count(kind)).sum();
     }
 
     /**
@@ -160,7 +178,7 @@ public final class RunState {
     int elsewhere(@NotNull Block block, @NotNull ItemStack kind, @NotNull Block at, long event) {
         return arrivals(block).filter(arrival -> arrival.isFrom(at) ? !arrival.span.contains(event)
                 : !arrival.joined && arrival.span.excludesElsewhere(event))
-                .mapToInt(arrival -> arrival.count(block, kind)).sum();
+                .mapToInt(arrival -> arrival.count(kind)).sum();
     }
 
     /**
@@ -177,11 +195,7 @@ public final class RunState {
     int taken(@NotNull Block block, @NotNull ItemStack kind, int amount, @NotNull Block at, long event) {
         int left = amount;
         for (Arrival arrival : arrivals(block).filter(arrival -> arrival.reaches(at, event)).toList()) {
-            int part = Math.min(left, arrival.count(block, kind));
-            if (part > 0) {
-                arrival.taken.add(kind.asQuantity(part));
-                left -= part;
-            }
+            left -= arrival.take(kind, left);
         }
         return left;
     }
@@ -202,11 +216,17 @@ public final class RunState {
     }
 
     /**
-     * Items this run put into a container: recorded contents, or items that moved on, and the place and time of the
-     * container they were in before; less what the run took out again.
+     * Items this run put into a container and did not take out again, and the place and time of the container they
+     * were in before.
+     *
+     * @param items    the items left, read from the recorded contents once an event asks for them
+     * @param recorded whether they are recorded contents, not items that moved on
+     * @param from     where the container they were in stood
+     * @param joined   whether that was half of a double chest
+     * @param span     when they were in it
      */
-    private record Arrival(@NotNull List<Payload.Slot> slots, @NotNull List<ItemStack> items, @NotNull Place from,
-            boolean joined, ContainerSwap.@NotNull Span span, @NotNull List<ItemStack> taken) {
+    private record Arrival(@NotNull Supplier<List<ItemStack>> items, boolean recorded, @NotNull Place from,
+            boolean joined, ContainerSwap.@NotNull Span span) {
 
         private boolean isFrom(@NotNull Block block) {
             return from.equals(Place.of(block));
@@ -217,13 +237,23 @@ public final class RunState {
             return isFrom(at) ? span.contains(event) : joined || span.containsElsewhere(event);
         }
 
-        private int count(@NotNull Block block, @NotNull ItemStack kind) {
-            return count(Stream.concat(slots.stream().map(slot -> BlockInventories.item(block, slot)),
-                    items.stream()), kind) - count(taken.stream(), kind);
+        private int take(@NotNull ItemStack kind, int amount) {
+            if (amount <= 0) {
+                return 0;
+            }
+            int left = amount;
+            for (ItemStack item : items.get()) {
+                if (left > 0 && kind.isSimilar(item)) {
+                    int part = Math.min(left, item.getAmount());
+                    item.setAmount(item.getAmount() - part);
+                    left -= part;
+                }
+            }
+            return amount - left;
         }
 
-        private static int count(@NotNull Stream<ItemStack> items, @NotNull ItemStack kind) {
-            return items.filter(kind::isSimilar).mapToInt(ItemStack::getAmount).sum();
+        private int count(@NotNull ItemStack kind) {
+            return items.get().stream().filter(kind::isSimilar).mapToInt(ItemStack::getAmount).sum();
         }
     }
 

@@ -72,7 +72,8 @@ final class BlockInventories {
     }
 
     /**
-     * Takes everything out of a block, only this block's half of a double chest.
+     * Takes everything out of a block about to be replaced, only this block's half of a double chest. A chest whose
+     * loot was not generated yet holds nothing: its loot table goes with the block and comes back with its data.
      *
      * @param block the block
      * @return the items by slot
@@ -87,12 +88,14 @@ final class BlockInventories {
             }
         } else if (state instanceof TileStateInventoryHolder holder) {
             Inventory inventory = own(holder);
-            for (int slot = 0; slot < inventory.getSize(); slot++) {
-                ItemStack item = inventory.getItem(slot);
-                if (item != null && !item.isEmpty()) {
-                    items.put(slot, item.clone());
+            // Unlike a single slot, the contents as a whole do not generate the loot.
+            ItemStack[] contents = inventory.getContents();
+            for (int slot = 0; slot < contents.length; slot++) {
+                if (!isEmpty(contents[slot])) {
+                    items.put(slot, contents[slot].clone());
                 }
             }
+            // Generates the loot to throw it away: the server would drop it with the block.
             inventory.clear();
         }
         return items;
@@ -114,7 +117,7 @@ final class BlockInventories {
             List<ItemStack> rest = new ArrayList<>();
             contents.stream().map(slot -> item(block, slot)).filter(item -> !item.isEmpty()).forEach(rest::add);
             rest.addAll(staying.values());
-            if (state instanceof Jukebox jukebox && !rest.isEmpty()) {
+            if (state instanceof Jukebox jukebox && jukebox.getRecord().isEmpty() && !rest.isEmpty()) {
                 setRecord(jukebox, rest.removeFirst());
             }
             return rest;
@@ -124,10 +127,7 @@ final class BlockInventories {
         List<ItemStack> moved = new ArrayList<>();
         for (Payload.Slot slot : contents) {
             ItemStack item = item(block, slot);
-            if (slot.index() >= 0 && slot.index() < inventory.getSize()
-                    && isEmpty(inventory.getItem(slot.index()))) {
-                inventory.setItem(slot.index(), item);
-            } else if (!item.isEmpty()) {
+            if (!item.isEmpty() && !put(inventory, slot.index(), item)) {
                 moved.add(item);
             }
         }
@@ -164,7 +164,7 @@ final class BlockInventories {
 
     /** Puts an item into its slot, when that is free and takes it: a bookshelf ignores what is no book. */
     private static boolean put(@NotNull Inventory inventory, int slot, @NotNull ItemStack item) {
-        if (slot >= inventory.getSize() || !isEmpty(inventory.getItem(slot)) || !takes(inventory, item)) {
+        if (slot < 0 || slot >= inventory.getSize() || !isEmpty(inventory.getItem(slot)) || !takes(inventory, item)) {
             return false;
         }
         inventory.setItem(slot, item);

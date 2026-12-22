@@ -152,12 +152,14 @@ public final class ContainerListener implements Listener, OpenContainers {
         }
         automatic(inventory);
         // An entity that carries a container may have moved since it was opened.
-        for (HumanEntity viewer : List.copyOf(inventory.getViewers())) {
-            Session session = sessions.get(viewer.getUniqueId());
-            if (session != null && !session.automatic && session.inventory.equals(inventory)) {
-                compare(session.player, session);
-                session.automatic = true;
-            }
+        List<Session> moved = List.copyOf(inventory.getViewers()).stream()
+                .map(viewer -> sessions.get(viewer.getUniqueId()))
+                .filter(session -> session != null && !session.automatic && session.inventory.equals(inventory))
+                .toList();
+        settle(moved);
+        for (Session session : moved) {
+            compare(session.player, session);
+            session.automatic = true;
         }
     }
 

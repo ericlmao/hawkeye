@@ -157,7 +157,7 @@ public class ServerDatabaseIntegrationTest {
                     new ActorRepository(), servers), true);
             LookupQuery query = LookupQuery.at(new Area.Block("world", 1, 64, 1));
             assertEquals(15, store.count(reader, query, new ShardScope.All()));
-            assertEquals(9, store.findAll(reader, query, new ShardScope.Scopes(Set.of("survival"))).stream()
+            assertEquals(9, store.findAll(reader, query, new ShardScope.Scopes(Set.of("survival")), id -> true).stream()
                     .map(StoredEvent::server).distinct().count());
         } finally {
             try {

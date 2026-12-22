@@ -693,8 +693,8 @@ segments, dictionary rows and one `server` row per run.
 
 ## Block data
 
-A block entity holds more than items and text: a spawner's mob, a head's owner, a banner's patterns, a name, a
-plugin's persistent data. `util.serialize.TileItems` copies it onto the item that places the block (`BlockStateMeta`,
+A block entity holds more than items and text: a spawner's mob, a head's owner, a banner's patterns, a name, the loot
+table of a chest nobody has opened yet, a plugin's persistent data. `util.serialize.TileItems` copies it onto the item that places the block (`BlockStateMeta`,
 `SkullMeta`, `BannerMeta`), which `DeferredPayload` serializes like any other item, so the data is stored in Paper's
 version-safe form and never touches server internals. `BlockContents` reads it before a break and right after a
 player's placement; `WorldWriter` writes it back after the block state and before the sign text and the items. Left
@@ -766,9 +766,13 @@ step, in `core.service.rollback`:
 - **A preview is a picture.** Applying it reads its events again and drops those that another operation dealt with
   since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone, and within
   `UndoLimits`: items that were already gone from a container the operation replaced are not created again, what went
-  with a container it removed comes back with that container, a container someone had set there meanwhile comes back
-  although no event of the operation tells of it, and an entity's event is only ever reversed by a rollback. An event that someone else's operation has changed since leaves the undo (`UndoLimits.supersede`), and a
-  block that operation set is left alone altogether. An operation asked for before an issuer's latest network job
+  with a container it removed comes back with that container, every container it replaced comes back as it was found
+  (`UndoLimits.Displaced`: its state, name, lock and loot table, also when no event tells of it), what it dropped for
+  lack of room is taken away again as far as it still lies there, and an entity's event is only ever reversed by a
+  rollback. An event that someone else's operation has changed since leaves the undo (`UndoLimits.supersede`), and a
+  block that operation set is left alone altogether. The events are read by their ids: whatever else the server
+  recorded in the same time is read past and not kept in memory, since `rollback.max-events` counts only for the
+  operation itself. An operation asked for before an issuer's latest network job
   cannot be undone, whichever ends first (`RollbackService.sendingJob`); it can again when no server takes the job.
 - **Every planned change carries its events** (`PlannedChange.events`), and the change answers for each of them:
   settled, or left alone with a reason (`Unapplied`). Only settled events are flagged.
@@ -787,8 +791,11 @@ step, in `core.service.rollback`:
   container is settled, not looked for in the one that comes back, and a withdrawal is returned only as far as the
   deposits next to it do not account for it. Of a container that came and went in between, what others had in it goes
   into the one that comes back: its contents when it broke, with what the player moved in it reversed and without what
-  the player had placed it with (`LooseItems.reversed`). A restore takes out the same amount again. One that broke with exactly the contents of an earlier
-  one of its type, without a placement in between, is that earlier one, put back by a rollback.
+  the player had placed it with (`LooseItems.reversed`). A restore takes out the same amount again. Where the rollback
+  ends with a block that holds nothing, because the player's first change there came before that container, its contents
+  drop. One that broke with exactly the contents of an earlier one of its type, without a placement in between, is that
+  earlier one, put back by a rollback. What was put into a frame, a stand or a chest minecart that comes back is not a
+  container block's, though one stood in the same place before or after it.
 - **Contents have a time** (`ContainerSwap.Span`). Everything a run puts into a container is remembered with the time
   it was in one before (`RunState`), and an item event takes only from what was there at its own time. An old deposit
   that is missing is not taken from the contents of a later container; it is settled, since the next run could not tell
@@ -801,8 +808,12 @@ step, in `core.service.rollback`:
   back there (`RunState.returned`). When both halves go, nothing is moved into the second for safety: it goes with
   what is in it, and an undo finds the contents of each half with its own block.
 - **Order within a chunk:** items of containers about to be replaced, blocks, respawned entities, items taken out,
-  containers that go for good, items put in, removals. A placed half of a double chest so stays until the deposits in
-  it are taken out, and is gone before anything is returned to the other half.
+  containers that go for good, items put in, items of entities, removals. A placed half of a double chest so stays
+  until the deposits in it are taken out, and is gone before anything is returned to the other half. A restore puts a
+  deposit back before a chest beside it breaks again, for it may have been among the contents of that one: containers
+  that come back where none stands, items, the other blocks, containers that go.
+- **Room.** What does not fit into the half that is set goes into the other half of its double chest, and drops only
+  when that is full, too.
 - **Viewers.** Before a container changes, `OpenContainers` records what its viewers did so far and takes the change
   out of their session, so nobody is recorded as depositing what a rollback returned. For a double chest that means
   both halves: one of them may have been opened as a chest of its own. The same goes for a minecart or boat with a

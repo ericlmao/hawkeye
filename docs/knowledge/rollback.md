@@ -17,6 +17,8 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   places, breaks, fills, rolls back and undoes at random on MockBukkit blocks, and compares the items with what they
   must be, found six more within minutes. Compare in this order: only the player's own events, then others touching
   other kinds of items, then a repeat and an undo right after a rollback. `support.ChestWorld` joins chests for it.
+- The model has to move items between the halves of a double chest as players do. `addItem` fills the left half first,
+  so without that it never met a deposit recorded at one half and broken with the other.
 - What someone took out of a container that was itself replaced later is nowhere to take back. Its deposit is flagged
   without a place in the reply, and an undo leaves it out, or the items would exist twice.
 - One operation can touch both halves of a double chest, and `ItemStore` sees both as one inventory: what it just put
@@ -33,6 +35,10 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   has to ask for `getRightSide()` as well.
 - Setting a block of the same type keeps its block entity on Paper, with the name, lock and text it had. `WorldWriter`
   sets air first when a container or sign is to be a different one of the same type.
+- Looking into one slot of a chest nobody has opened generates its loot; `getContents()` does not. Setting another
+  block over such a chest drops the loot on Paper 26.3, so `BlockInventories.empty` clears it first, and
+  `WorldWriter` reads the block's data before that. MockBukkit has no loot tables: `scripts/smoke/worldedit.txt`,
+  section 10.
 - `ItemBlocks` is asked on a query thread. `Material#createBlockData().createBlockState()` makes a detached state
   without touching a world.
 
@@ -110,6 +116,15 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - What a player moves in an open container in the tick a FastAsyncWorldEdit edit replaces its contents can be recorded
   for both.
 - An entity that was placed and later destroyed comes back when both are rolled back.
+- Contents that drop because a rollback leaves no container for them lie at the block until someone takes them or they
+  despawn. An undo takes away only what still lies there and has not merged into another stack.
+- An undo returns the container as the rollback found it. When someone rolled back, emptied the container and undid the
+  rollback, running it again returns the recorded items again; so does applying a preview made before that.
+- Flags wait for the database. When it cannot be reached while the server stops in the middle of a rollback, they are
+  lost, and the log says that the same command would change those places a second time.
+- A click in a jukebox or on a shelf in the very tick a rollback changes it can be recorded with the wrong amount.
+- With `logging.worldedit` off, nothing settles what a viewer did before an edit replaces an open container: what
+  was in it is recorded as taken by the viewer.
 - `/hawkeye restore` with a query puts recorded items back even when someone took them since; `/hawkeye undo` does not.
 
 ## MockBukkit

@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.Chest;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -113,6 +114,77 @@ public class DoubleChestRollbackTest {
         assertEquals(0, diamonds());
     }
 
+    @Test
+    public void anUndoPutsADepositIntoTheHalfThatMadeRoomForIt() {
+        set(right, Material.AIR);
+        for (int slot = 0; slot < 27; slot++) {
+            own(left).setItem(slot, new ItemStack(Material.STONE, 64));
+        }
+        placed(right);
+        moved(left, 8);
+
+        rollback();
+        assertEquals(0, diamonds());
+        undo();
+
+        assertEquals(8, ChestWorld.count(right, Material.DIAMOND));
+    }
+
+    @Test
+    public void anUndoJoinsTheHalvesAgainAndKeepsWhatOthersHadInThem() {
+        set(left, Material.AIR);
+        set(right, Material.AIR);
+        set(left, "single");
+        recordPlaced(left);
+        own(left).setItem(0, new ItemStack(Material.DIAMOND, 4));
+        // Bob's four, and Bob's chest beside it.
+        set(left, "left");
+        set(right, "right");
+        broke(right);
+
+        rollback();
+        assertEquals(4, ChestWorld.count(right, Material.DIAMOND), "the half that is Bob's");
+        undo();
+
+        assertEquals(Material.CHEST, left.getType());
+        assertEquals(4, diamonds());
+    }
+
+    @Test
+    public void aRepeatedUndoFindsWhatTheUndoPutIntoTheHalfThatWasSetAgain() {
+        moved(left, 12);
+        own(left).clear();
+        own(right).setItem(0, new ItemStack(Material.DIAMOND, 12));
+        broke(left);
+        placed(left);
+
+        rollback();
+        assertEquals(0, diamonds());
+        undo();
+        assertEquals(12, diamonds());
+        undo();
+
+        assertEquals(0, diamonds());
+    }
+
+    @Test
+    public void whatHasNoRoomInAFullHalfGoesIntoTheOther() {
+        for (int slot = 0; slot < 27; slot++) {
+            own(left).setItem(slot, new ItemStack(Material.STONE, 64));
+        }
+        broke(left);
+        // Bob's next chest there, from which Alex stole five.
+        set(left, "left");
+        set(right, "right");
+        own(left).setItem(0, new ItemStack(Material.DIAMOND, 5));
+        moved(left, -5);
+        broke(left);
+
+        rollback();
+
+        assertEquals(5, ChestWorld.count(right, Material.DIAMOND));
+    }
+
     private void rollback() {
         TestPlugins.flush();
         await(rollbacks.run(new RollbackRequest(RollbackMode.ROLLBACK, LookupQuery.at(new Area.World("world")),
@@ -144,7 +216,7 @@ public class DoubleChestRollbackTest {
 
     private void broke(Block half) {
         TestPlugins.bean(BlockCapture.class).broken(Actors.of(alex), half);
-        half.setType(Material.AIR);
+        set(half, Material.AIR);
         Block other = half.equals(left) ? right : left;
         if (other.getType() == Material.CHEST) {
             set(other, "single");
@@ -154,8 +226,20 @@ public class DoubleChestRollbackTest {
     private void placed(Block half) {
         set(left, "left");
         set(right, "right");
+        recordPlaced(half);
+    }
+
+    private void recordPlaced(Block half) {
         TestPlugins.bean(EventRecorder.class).record(Action.BLOCK_PLACE, Actors.of(alex), half.getWorld(),
                 half.getX(), half.getY(), half.getZ(), half.getBlockData().getAsString(), "minecraft:air", 0, null);
+    }
+
+    private static void set(Block half, Material material) {
+        half.setType(material);
+    }
+
+    private static Inventory own(Block half) {
+        return ((Chest) half.getState()).getBlockInventory();
     }
 
     private void set(Block half, String type) {

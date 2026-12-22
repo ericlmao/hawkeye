@@ -16,6 +16,7 @@ import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.listener.HeldInventories;
+import gg.moonrise.hawkeye.support.ChestWorld;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.moss.paper.MossPaper;
@@ -256,6 +257,35 @@ public class ContainerRollbackTest {
     }
 
     @Test
+    public void anUndoTakesAwayWhatWasDroppedBecauseNoContainerStoodThereFirst() {
+        ChestWorld chests = new ChestWorld("chests");
+        server.addWorld(chests);
+        LookupQuery query = LookupQuery.at(new Area.World("chests"));
+        Block block = chests.getBlockAt(1, Y, 0);
+        block.setType(Material.DIRT);
+        TestPlugins.bean(BlockCapture.class).broken(Actors.of(alex), block);
+        // Bob's chest, which Alex broke after digging the dirt.
+        block.setType(Material.CHEST);
+        inventory(block).setItem(3, new ItemStack(Material.DIAMOND, 6));
+        TestPlugins.bean(BlockCapture.class).broken(Actors.of(alex), block);
+        block.setType(Material.AIR);
+        TestPlugins.flush();
+
+        await(start(alex, RollbackMode.ROLLBACK, query));
+        assertEquals(Material.DIRT, block.getType());
+        Item dropped = chests.getEntitiesByClass(Item.class).iterator().next();
+        assertEquals(new ItemStack(Material.DIAMOND, 6), dropped.getItemStack());
+        // Two more of someone's merge with them.
+        dropped.setItemStack(new ItemStack(Material.DIAMOND, 8));
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
+        assertEquals(2, dropped.getItemStack().getAmount());
+        await(start(alex, RollbackMode.ROLLBACK, query));
+
+        assertEquals(8, chests.getEntitiesByClass(Item.class).stream()
+                .mapToInt(item -> item.getItemStack().getAmount()).sum(), "Bob's six exist once");
+    }
+
+    @Test
     public void anUndoLeavesABlockAloneThatSomeoneElseSetSince() {
         Block barrel = barrel(1);
         inventory(barrel).setItem(4, new ItemStack(Material.DIAMOND, 10));
@@ -295,6 +325,42 @@ public class ContainerRollbackTest {
 
         assertEquals(12, diamonds(barrel));
         assertTrue(events(barrel).stream().allMatch(StoredEvent::rolledBack), "nothing is left for a third time");
+    }
+
+    @Test
+    public void aRepeatLeavesAloneWhatWasReturnedFromTheContainerThatStoodThereNext() {
+        Block barrel = barrel(1);
+        deposited(alex, barrel, 10);
+        // Bob takes the ten, and puts ten into the barrel Alex sets there next. Alex takes those and breaks it too.
+        inventory(barrel).clear();
+        broke(alex, barrel);
+        placed(alex, barrel);
+        withdrew(alex, barrel, 10);
+        broke(alex, barrel);
+        TestPlugins.flush();
+
+        run(alex, RollbackMode.ROLLBACK);
+        assertInstanceOf(RollbackOutcome.NothingToDo.class, run(alex, RollbackMode.ROLLBACK));
+
+        assertEquals(10, diamonds(barrel), "Bob's");
+    }
+
+    @Test
+    public void whatDropsBesideAFullContainerDoesNotHideThePlayersOwnDeposit() {
+        Block barrel = barrel(1);
+        fill(barrel, 1);
+        deposited(alex, barrel, 64);
+        broke(alex, barrel);
+        // Bob's own, in a barrel of his own at the same place.
+        barrel.setBlockData(Material.BARREL.createBlockData(), false);
+        inventory(barrel).addItem(new ItemStack(Material.DIAMOND, 64));
+        TestPlugins.flush();
+
+        run(alex, RollbackMode.ROLLBACK);
+
+        assertEquals(0, diamonds(barrel), "Alex got the sixty-four when the first one broke");
+        assertEquals(64, world.getEntitiesByClass(Item.class).stream().mapToInt(item -> item.getItemStack()
+                .getAmount()).sum(), "Bob's, for which the full barrel has no room");
     }
 
     @Test
@@ -348,8 +414,12 @@ public class ContainerRollbackTest {
         Block cleared = barrel(2);
         placed(alex, cleared);
         broke(alex, cleared);
-        // Bob's, in place of the one Alex broke and where Alex's own had been.
-        List<Block> bobs = List.of(replaced, cleared);
+        Block hopper = world.getBlockAt(3, Y, 0);
+        recorder.record(Action.BLOCK_PLACE, Actors.of(alex), world, 3, Y, 0,
+                "minecraft:hopper[enabled=true,facing=down]", "minecraft:air", 0, null);
+        gone(hopper);
+        // Bob's, in place of the one Alex broke, where Alex's own had been, and instead of Alex's hopper.
+        List<Block> bobs = List.of(replaced, cleared, hopper);
         bobs.forEach(barrel -> {
             barrel.setBlockData(Material.BARREL.createBlockData(), false);
             inventory(barrel).addItem(new ItemStack(Material.EMERALD, 5));

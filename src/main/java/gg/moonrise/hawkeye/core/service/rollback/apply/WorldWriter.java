@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.service.rollback.apply;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import gg.moonrise.hawkeye.core.service.capture.block.BlockContents;
 import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
@@ -9,6 +10,7 @@ import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignStyle;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.serialize.EntityBytes;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import gg.moonrise.hawkeye.util.serialize.TileItems;
@@ -30,6 +32,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.DyeColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -47,6 +50,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.sign.Side;
 import org.bukkit.block.sign.SignSide;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.InventoryHolder;
@@ -198,6 +202,11 @@ public final class WorldWriter {
             carried.forEach(items -> run.limits().skip(items.events()));
             carried = List.of();
         }
+        if (holders.holdsItems(block.getType())) {
+            // Before it is emptied, which ends the loot table of a chest nobody has opened.
+            run.limits().container(block.getWorld().getName(), set.position(), new UndoLimits.Displaced(
+                    block.getBlockData().getAsString(), BlockContents.data(block)));
+        }
         List<Payload.Slot> leaving = swap.leaving().stream()
                 .flatMap(returned -> LooseItems.reversed(block, returned).stream()).toList();
         TakenOut old = renewed && holders.holdsItems(block.getType()) || !carried.isEmpty()
@@ -205,11 +214,11 @@ public final class WorldWriter {
         // With nothing left to hold it, the rest goes too, and comes back with an undo.
         List<Payload.Slot> gone = !vanishes ? old.leaving()
                 : Stream.concat(old.leaving().stream(), old.staying().slots().stream()).toList();
+        if (!swap.dropped().isEmpty()) {
+            gone = Stream.concat(gone.stream(), pickUp(block, swap.dropped()).stream()).toList();
+        }
         if (!gone.equals(leaving)) {
             run.limits().contents(block.getWorld().getName(), set.position(), gone);
-        }
-        if (!swap.goes() && holders.holdsItems(block.getType())) {
-            run.limits().container(block.getWorld().getName(), set.position(), block.getBlockData().getAsString());
         }
         if (renewed) {
             clear(block, after);
@@ -250,13 +259,52 @@ public final class WorldWriter {
             contents.addAll(slots);
             run.returned(block, slots, returned.span());
         }
-        container.ifPresent(holder -> run.movedOn(block, joined, holder,
-                staying.values().stream().map(ItemStack::clone).toList(), swap.present()));
-        List<ItemStack> rest = BlockInventories.fill(block, contents, staying);
-        if (container.isPresent() && !container.get().equals(block)) {
-            rest = BlockInventories.add(container.get(), rest);
+        Block holder = container.orElse(block);
+        run.movedOn(block, joined, holder, staying.values().stream().map(ItemStack::clone).toList(), swap.present());
+        // The half to turn to when there is no room: the one that stays, or the one this chest is joined to now.
+        Optional<Block> other = holder.equals(block) ? ChestHalves.other(block).filter(half -> !run.goes(half))
+                : container;
+        String world = block.getWorld().getName();
+        long position = BlockPositions.pack(block.getX(), block.getY(), block.getZ());
+        drop(block, other, BlockInventories.fill(block, contents, Map.of()), holder, run)
+                .forEach(item -> run.limits().dropped(world, position,
+                        new ContainerSwap.Dropped(item.getUniqueId(), item.getItemStack().getAmount())));
+        drop(block, other, BlockInventories.fill(block, List.of(), staying), holder, run);
+    }
+
+    /** Puts what had no room into the other half of a double chest, and what has none there on the ground. */
+    private static @NotNull List<Item> drop(@NotNull Block block, @NotNull Optional<Block> other,
+            @NotNull List<ItemStack> items, @NotNull Block holder, @NotNull RunState run) {
+        List<ItemStack> rest = items.isEmpty() || other.isEmpty() ? items : BlockInventories.add(other.get(), items);
+        return rest.stream().map(item -> {
+            run.dropped(holder, item);
+            return block.getWorld().dropItem(block.getLocation().toCenterLocation(), item);
+        }).toList();
+    }
+
+    /**
+     * Takes away what the undone operation dropped here, as far as it still lies there.
+     *
+     * @return the items, for the operation that brings them back
+     */
+    private static @NotNull List<Payload.Slot> pickUp(@NotNull Block block,
+            @NotNull List<ContainerSwap.Dropped> dropped) {
+        List<Payload.Slot> found = new ArrayList<>();
+        for (ContainerSwap.Dropped items : dropped) {
+            if (!(block.getWorld().getEntity(items.entity()) instanceof Item item)
+                    || !Bukkit.isOwnedByCurrentRegion(item)) {
+                continue;
+            }
+            ItemStack stack = item.getItemStack();
+            int amount = Math.min(items.amount(), stack.getAmount());
+            found.add(new Payload.Slot(-1, ItemBytes.serialize(stack.asQuantity(amount))));
+            if (amount == stack.getAmount()) {
+                item.remove();
+            } else {
+                item.setItemStack(stack.asQuantity(stack.getAmount() - amount));
+            }
         }
-        rest.forEach(item -> block.getWorld().dropItem(block.getLocation().toCenterLocation(), item));
+        return found;
     }
 
     /**

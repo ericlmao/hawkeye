@@ -362,7 +362,8 @@ destroyed entities (respawned), and placed entities (removed). Everything else i
 **What it refuses to do:** create or lose items. Rollbacks and restores on a server run one after the other, an
 applied preview skips what someone else rolled back in the meantime, and `/he undo` reverses only what your last
 one changed. When a container is full, or the items to take out are gone, those events stay as they were and the
-reply lists the places. Run the same command again once there is room. The few cases it cannot tell apart are listed
+reply lists the places. Run the same command again once there is room. After an undo, use `/he restore` with the
+same parameters for that: a second `/he undo` reverses the undo. The few cases it cannot tell apart are listed
 under [known limits](docs/knowledge/rollback.md#known-limits).
 
 ## ► Configuration

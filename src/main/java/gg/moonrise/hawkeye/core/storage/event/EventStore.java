@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.function.LongPredicate;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 
@@ -199,14 +200,15 @@ public final class EventStore {
      * them). The same events as paging {@link #find} oldest first to the end, which reads the candidate segments
      * again for every page.
      *
-     * @param shard the shard
-     * @param query the query
-     * @param scope which of the shard's worlds
+     * @param shard  the shard
+     * @param query  the query
+     * @param scope  which of the shard's worlds
+     * @param wanted the ids to return; the others of the query are read past and not kept in memory
      * @return the events, oldest first
      * @throws SQLException when reading fails
      */
     public @NotNull List<StoredEvent> findAll(@NotNull Shard shard, @NotNull LookupQuery query,
-            @NotNull ShardScope scope) throws SQLException {
+            @NotNull ShardScope scope, @NotNull LongPredicate wanted) throws SQLException {
         return shard.database().read(connection -> {
             Optional<EventFilter> filter = queryResolver.resolve(connection, shard, query, scope);
             if (filter.isEmpty()) {
@@ -217,13 +219,13 @@ public final class EventStore {
             long at = 0;
             while (true) {
                 List<EventRow> page = hot(connection, sql, filter.get(), at, HOT_PAGE, false);
-                rows.addAll(page);
+                page.stream().filter(row -> wanted.test(row.id())).forEach(rows::add);
                 if (page.size() < HOT_PAGE) {
                     break;
                 }
                 at = page.getLast().id();
             }
-            rows.addAll(archive.findAll(connection, shard, filter.get()));
+            rows.addAll(archive.findAll(connection, shard, filter.get(), wanted));
             rows.sort(Comparator.comparingLong(EventRow::id));
             dropDuplicates(rows);
             return stored(connection, shard, rows);

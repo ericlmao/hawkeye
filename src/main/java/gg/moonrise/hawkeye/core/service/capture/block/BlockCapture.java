@@ -55,6 +55,18 @@ public final class BlockCapture {
     }
 
     /**
+     * Notes a removal nobody wants recorded: what leaves with a container is no more the work of someone who has it
+     * open than when the removal is recorded.
+     *
+     * @param block the block, still in the world
+     */
+    public void unrecorded(@NotNull Block block) {
+        if (canHold(block.getType())) {
+            viewers.beforeBreak(block);
+        }
+    }
+
+    /**
      * Records a placed block, with what it was placed with: the items of a filled shulker box, a head's owner, a
      * banner's patterns.
      *

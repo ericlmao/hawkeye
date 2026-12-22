@@ -12,13 +12,13 @@ import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
-import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.LongPredicate;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -89,13 +89,11 @@ public final class RollbackReader {
             }
             request.listener().started(mode, count);
         }
+        // The time around an earlier operation can hold far more events than the operation itself was allowed.
+        LongPredicate wanted = only == null ? id -> true : id -> only.contains(id) && !limits.skips(id);
         PlanBuilder builder = planner.builder(mode, options, limits);
         for (LookupQuery part : owned) {
-            for (StoredEvent event : store.findAll(home, part, scope)) {
-                if (only == null || only.contains(event.id()) && !limits.skips(event.id())) {
-                    builder.add(event);
-                }
-            }
+            store.findAll(home, part, scope, wanted).forEach(builder::add);
         }
         RollbackPlan plan = builder.build();
         return plan.isEmpty() ? new Planning.Refused(new RollbackOutcome.NothingToDo(mode))

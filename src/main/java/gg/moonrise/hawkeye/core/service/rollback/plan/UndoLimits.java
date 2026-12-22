@@ -22,7 +22,8 @@ public final class UndoLimits {
     private final List<EventIdSet> superseded = new CopyOnWriteArrayList<>();
     private final Set<Place> supersededBlocks = ConcurrentHashMap.newKeySet();
     private final Map<Place, List<Payload.Slot>> contents = new ConcurrentHashMap<>();
-    private final Map<Place, String> containers = new ConcurrentHashMap<>();
+    private final Map<Place, Displaced> containers = new ConcurrentHashMap<>();
+    private final Map<Place, List<ContainerSwap.Dropped>> drops = new ConcurrentHashMap<>();
 
     /**
      * Leaves events out of an undo.
@@ -97,26 +98,57 @@ public final class UndoLimits {
     }
 
     /**
-     * Notes a container that was replaced. The operation's events may not tell of it: someone can have set it there
-     * after what is rolled back.
+     * Notes recorded items that had no room and were dropped.
      *
      * @param world    the world name
-     * @param position the packed position
-     * @param state    its block state
+     * @param position the packed position of the container they belong to
+     * @param items    the item entity
      */
-    public void container(@NotNull String world, long position, @NotNull String state) {
-        containers.put(new Place(world, position), state);
+    public void dropped(@NotNull String world, long position, @NotNull ContainerSwap.Dropped items) {
+        drops.computeIfAbsent(new Place(world, position), place -> new CopyOnWriteArrayList<>()).add(items);
     }
 
     /**
-     * The container an undo leaves at a position where the events have none, with what is in it.
+     * What the operation dropped at a position; an undo takes it away again.
      *
      * @param world    the world name
      * @param position the packed position
-     * @return its block state, or empty when there was none
+     * @return the item entities
      */
-    public @NotNull Optional<String> container(@NotNull String world, long position) {
+    public @NotNull List<ContainerSwap.Dropped> dropped(@NotNull String world, long position) {
+        return drops.getOrDefault(new Place(world, position), List.of());
+    }
+
+    /**
+     * Notes a container that was replaced, as it was: the operation's events do not tell of one that someone set there
+     * after what is rolled back, nor of a chest that someone joined to it since.
+     *
+     * @param world     the world name
+     * @param position  the packed position
+     * @param container the container
+     */
+    public void container(@NotNull String world, long position, @NotNull Displaced container) {
+        containers.put(new Place(world, position), container);
+    }
+
+    /**
+     * The container an undo puts at a position instead of what the events say.
+     *
+     * @param world    the world name
+     * @param position the packed position
+     * @return the container, or empty when none was replaced there
+     */
+    public @NotNull Optional<Displaced> container(@NotNull String world, long position) {
         return Optional.ofNullable(containers.get(new Place(world, position)));
+    }
+
+    /**
+     * A container that was replaced.
+     *
+     * @param state its block state
+     * @param data  its name, lock and plugin data as an item's NBT, empty for none
+     */
+    public record Displaced(@NotNull String state, byte @NotNull [] data) {
     }
 
     private record Place(@NotNull String world, long position) {
