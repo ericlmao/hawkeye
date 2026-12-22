@@ -198,13 +198,18 @@ public final class WorldWriter {
             carried.forEach(items -> run.limits().skip(items.events()));
             carried = List.of();
         }
+        List<Payload.Slot> leaving = swap.leaving().stream()
+                .flatMap(returned -> LooseItems.reversed(block, returned).stream()).toList();
         TakenOut old = renewed && holders.holdsItems(block.getType()) || !carried.isEmpty()
-                ? takeOut(block, swap, carried, otherHalf, run) : TakenOut.NOTHING;
+                ? takeOut(block, leaving, carried, joined, run) : TakenOut.NOTHING;
         // With nothing left to hold it, the rest goes too, and comes back with an undo.
         List<Payload.Slot> gone = !vanishes ? old.leaving()
                 : Stream.concat(old.leaving().stream(), old.staying().slots().stream()).toList();
-        if (!gone.equals(swap.leaving())) {
+        if (!gone.equals(leaving)) {
             run.limits().contents(block.getWorld().getName(), set.position(), gone);
+        }
+        if (!swap.goes() && holders.holdsItems(block.getType())) {
+            run.limits().container(block.getWorld().getName(), set.position(), block.getBlockData().getAsString());
         }
         if (renewed) {
             clear(block, after);
@@ -217,8 +222,9 @@ public final class WorldWriter {
         if (!set.sign().isEmpty()) {
             writeSign(block, set.sign());
         }
-        refill(block, swap, vanishes ? Map.of() : old.staying().bySlot(), holds ? Optional.of(block) : otherHalf, run);
-        List<PlannedChange.AdjustItems> unreadable = swap.arriving().stream()
+        refill(block, joined.isPresent(), swap, vanishes ? Map.of() : old.staying().bySlot(),
+                holds ? Optional.of(block) : otherHalf, run);
+        List<PlannedChange.AdjustItems> unreadable = Stream.concat(swap.arriving().stream(), swap.leaving().stream())
                 .flatMap(returned -> returned.changes().stream())
                 .filter(change -> BlockInventories.item(change).isEmpty()).toList();
         if (unreadable.isEmpty()) {
@@ -233,18 +239,18 @@ public final class WorldWriter {
     /**
      * Puts recorded contents into a block that was just set, and the other items that were there where they can stay.
      */
-    private static void refill(@NotNull Block block, @NotNull ContainerSwap swap,
+    private static void refill(@NotNull Block block, boolean joined, @NotNull ContainerSwap swap,
             @NotNull Map<Integer, ItemStack> staying, @NotNull Optional<Block> container, @NotNull RunState run) {
         if (swap.arriving().isEmpty() && staying.isEmpty()) {
             return;
         }
         List<Payload.Slot> contents = new ArrayList<>();
         for (ContainerSwap.Returned returned : swap.arriving()) {
-            List<Payload.Slot> slots = LooseItems.reversed(block, returned, run.limits());
+            List<Payload.Slot> slots = LooseItems.reversed(block, returned);
             contents.addAll(slots);
             run.returned(block, slots, returned.span());
         }
-        container.ifPresent(holder -> run.movedOn(block, holder,
+        container.ifPresent(holder -> run.movedOn(block, joined, holder,
                 staying.values().stream().map(ItemStack::clone).toList(), swap.present()));
         List<ItemStack> rest = BlockInventories.fill(block, contents, staying);
         if (container.isPresent() && !container.get().equals(block)) {
@@ -290,14 +296,14 @@ public final class WorldWriter {
     /**
      * Empties a container about to be replaced, and takes over the items that had no room in it.
      */
-    private @NotNull TakenOut takeOut(@NotNull Block block, @NotNull ContainerSwap swap,
+    private @NotNull TakenOut takeOut(@NotNull Block block, @NotNull List<Payload.Slot> leaving,
             @NotNull List<RunState.Carried> carried, @NotNull Optional<Block> otherHalf, @NotNull RunState run) {
         Optional<ItemStore> store = BlockInventories.store(block);
         store.ifPresent(items -> items.beforeChange(openContainers));
         LooseItems items = LooseItems.of(store.isPresent() ? BlockInventories.empty(block) : Map.of());
         carried.forEach(more -> items.add(more.kind(), more.amount()));
-        List<Payload.Slot> found = new ArrayList<>(swap.leaving().size());
-        for (Payload.Slot recorded : swap.leaving()) {
+        List<Payload.Slot> found = new ArrayList<>(leaving.size());
+        for (Payload.Slot recorded : leaving) {
             ItemStack gone = BlockInventories.item(block, recorded);
             int left = gone.isEmpty() ? 0 : gone.getAmount() - items.take(gone, gone.getAmount());
             if (left > 0 && otherHalf.isPresent() && store.isPresent()) {
@@ -416,6 +422,7 @@ public final class WorldWriter {
                 store.get().move(kind.get(), selection.delta() > 0 ? -moved : moved);
                 return Outcome.left(obstacle, block.getWorld(), adjust);
             }
+            taken(block, otherHalf, kind.get(), selection, run);
         }
         Effect effect = selection.delta() == 0 ? Effect.NONE : Effect.ITEMS;
         List<Long> settled = selection.applied().stream().map(PlannedChange.ItemEvent::event).toList();
@@ -432,6 +439,22 @@ public final class WorldWriter {
         int missing = Math.abs(selection.left().stream().mapToInt(PlannedChange.ItemEvent::delta).sum());
         return new Outcome(effect, settled, new Unapplied(obstacle, block.getWorld().getName(), block.getX(),
                 block.getY(), block.getZ(), adjust.material(), missing, selection.left().size()));
+    }
+
+    /** Notes which of the items put back by this run were just taken out again. */
+    private static void taken(@NotNull Block block, @NotNull Optional<Block> otherHalf, @NotNull ItemStack kind,
+            @NotNull ItemSelection selection, @NotNull RunState run) {
+        int left = -selection.delta();
+        for (PlannedChange.ItemEvent event : selection.applied()) {
+            int part = Math.min(left, -event.delta());
+            if (part > 0) {
+                int rest = run.taken(block, kind, part, block, event.event());
+                if (otherHalf.isPresent()) {
+                    rest = run.taken(otherHalf.get(), kind, rest, block, event.event());
+                }
+                left -= part - rest;
+            }
+        }
     }
 
     /**

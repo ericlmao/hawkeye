@@ -11,8 +11,12 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   the same command again changes nothing.
 - Container events are stored at the left half of a double chest; the contents recorded with a break are the broken
   half's own 27 slots. `BlockInventories.empty`/`fill` work on the half, `ItemStore` on the whole chest.
-- Imported CoreProtect history has no contents with a break. It writes them as withdrawals next to it, which is why
-  an item event with no container standing belongs to the one that went last when its contents are unknown.
+- Imported CoreProtect history has no contents with a break. It writes them as withdrawals next to it, which is why a
+  withdrawal within a second of a break without contents belongs to the container that broke.
+- Hand-picked sequences stopped finding mistakes long before random ones did (2026-12-22). A throwaway model that
+  places, breaks, fills, rolls back and undoes at random on MockBukkit blocks, and compares the items with what they
+  must be, found six more within minutes. Compare in this order: only the player's own events, then others touching
+  other kinds of items, then a repeat and an undo right after a rollback. `support.ChestWorld` joins chests for it.
 - What someone took out of a container that was itself replaced later is nowhere to take back. Its deposit is flagged
   without a place in the reply, and an undo leaves it out, or the items would exist twice.
 - One operation can touch both halves of a double chest, and `ItemStore` sees both as one inventory: what it just put
@@ -85,6 +89,12 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - Hopper logging (off by default) records what a hopper tried to move, not what arrived.
 - A minecart, boat or donkey is found again only at the block where it was opened.
 - A rollback that removes a container removes what others put in it. An undo brings that back.
+- What others had put into a container that the player both placed and broke comes back only when a container stood
+  there before the player's. Otherwise nothing holds it: roll back the break alone to get it.
+- Item events are summed per position. When a single chest became half of a double chest between a deposit and a
+  withdrawal, they are stored at different halves: the first run reports the deposit as missing, a second one takes it.
+- When a double chest was broken and rebuilt half by half with items moved between the halves in the meantime, a
+  rollback or undo can leave some of the player's own items in it.
 - Chunks are changed one after the other. When a double chest across a chunk border loses the half in the first chunk,
   what does not fit into the 27 slots of the other half drops there.
 - A chest that comes back without the other half of its double chest keeps the look of a half until a neighbouring
@@ -110,3 +120,4 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   `getHolder(boolean)`. Open `HeldInventories.of(container)` for a player instead, and put the spawn at the block when
   the code under test asks the block's own inventory where it is.
 - `setBlockData` keeps the old block state object, so a block that turns from air into a chest holds nothing there.
+- It joins no double chests. `support.ChestWorld` does, for chests that face north.

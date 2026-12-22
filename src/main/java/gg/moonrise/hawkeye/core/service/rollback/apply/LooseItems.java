@@ -2,7 +2,6 @@ package gg.moonrise.hawkeye.core.service.rollback.apply;
 
 import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
-import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import java.util.Iterator;
@@ -40,16 +39,14 @@ final class LooseItems {
 
     /**
      * What a container that is gone held, with what moved in it reversed. Its contents are all there is to take from:
-     * a deposit they do not hold any more was taken by someone, so its event is done, and an undo leaves it out.
+     * of a deposit they do not hold any more in full, someone took the rest.
      *
      * @param block    where it stood
      * @param returned its recorded contents
-     * @param limits   notes the events an undo leaves out
      * @return the slots to put back
      */
-    static @NotNull List<Payload.Slot> reversed(@NotNull Block block, ContainerSwap.@NotNull Returned returned,
-            @NotNull UndoLimits limits) {
-        if (returned.changes().isEmpty()) {
+    static @NotNull List<Payload.Slot> reversed(@NotNull Block block, ContainerSwap.@NotNull Returned returned) {
+        if (returned.changes().isEmpty() && returned.brought().isEmpty()) {
             return returned.slots();
         }
         LooseItems items = new LooseItems(new TreeMap<>());
@@ -65,14 +62,14 @@ final class LooseItems {
             if (kind.isEmpty()) {
                 continue;
             }
-            ItemSelection selection = ItemSelection.of(change.changes(), items.count(kind.get()), Integer.MAX_VALUE);
-            if (selection.delta() < 0) {
-                items.take(kind.get(), -selection.delta());
+            if (change.delta() < 0) {
+                items.take(kind.get(), -change.delta());
             } else {
-                items.add(kind.get(), selection.delta());
+                items.add(kind.get(), change.delta());
             }
-            limits.skip(selection.left().stream().map(PlannedChange.ItemEvent::event).toList());
         }
+        returned.brought().stream().map(slot -> BlockInventories.item(block, slot)).filter(item -> !item.isEmpty())
+                .forEach(item -> items.take(item, item.getAmount()));
         return items.slots();
     }
 
@@ -114,10 +111,6 @@ final class LooseItems {
             }
         }
         return amount - left;
-    }
-
-    private int count(@NotNull ItemStack kind) {
-        return items.values().stream().filter(kind::isSimilar).mapToInt(ItemStack::getAmount).sum();
     }
 
     /**

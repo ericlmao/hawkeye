@@ -205,19 +205,18 @@ public class WorldWriterTest {
         WorldWriter.Outcome swapped = writer.apply(world, new PlannedChange.SetBlock(position(8, 64, 0),
                 "minecraft:barrel[facing=up,open=false]", new byte[0], SignPatch.NONE, new ContainerSwap(List.of(
                 new ContainerSwap.Returned(List.of(new Payload.Slot(0, diamonds)), new ContainerSwap.Span(0, 10),
-                        List.of()),
+                        List.of(), List.of()),
                 new ContainerSwap.Returned(List.of(new Payload.Slot(0, emeralds)), new ContainerSwap.Span(10, 20),
                         List.of(change("minecraft:diamond", 11, -5), change("minecraft:emerald", 12, -4),
-                                change("minecraft:gold_ingot", 13, 3)))),
+                                change("minecraft:gold_ingot", 13, 3)), List.of(new Payload.Slot(0,
+                                ItemBytes.serialize(new ItemStack(Material.EMERALD, 1)))))),
                 List.of(), new ContainerSwap.Span(20, Long.MAX_VALUE), false), true, List.of(10L, 20L, 11L, 12L, 13L)),
                 run);
 
         assertEquals(List.of(10L, 20L, 11L, 12L, 13L), swapped.settled());
         assertEquals(10, count(barrel, Material.DIAMOND), "nothing of the first barrel's is missing in the second");
-        assertEquals(6, count(barrel, Material.EMERALD));
+        assertEquals(5, count(barrel, Material.EMERALD), "ten, less four put in and one it was placed with");
         assertEquals(3, count(barrel, Material.GOLD_INGOT));
-        assertTrue(limits.skips(11));
-        assertFalse(limits.skips(12) || limits.skips(13));
 
         // Put into the first barrel, and stolen: not what is there now, nor what a second run should look for.
         assertEquals(List.of(5L), writer.apply(world, change("minecraft:emerald", 5, -4), run).settled());
@@ -225,7 +224,7 @@ public class WorldWriterTest {
         assertTrue(limits.skips(5) && limits.skips(6));
         assertEquals(List.of(7L), writer.apply(world, change("minecraft:diamond", 7, -4), run).settled());
         assertEquals(6, count(barrel, Material.DIAMOND));
-        assertEquals(6, count(barrel, Material.EMERALD));
+        assertEquals(5, count(barrel, Material.EMERALD));
         assertEquals(7, count(barrel, Material.STONE));
     }
 
@@ -438,8 +437,12 @@ public class WorldWriterTest {
     }
 
     private static ContainerSwap swap(List<Payload.Slot> arriving, List<Payload.Slot> leaving) {
-        return new ContainerSwap(List.of(new ContainerSwap.Returned(arriving, ContainerSwap.Span.ALWAYS, List.of())),
-                leaving, ContainerSwap.Span.ALWAYS, false);
+        return new ContainerSwap(List.of(returned(arriving)), List.of(returned(leaving)), ContainerSwap.Span.ALWAYS,
+                false);
+    }
+
+    private static ContainerSwap.Returned returned(List<Payload.Slot> slots) {
+        return new ContainerSwap.Returned(slots, ContainerSwap.Span.ALWAYS, List.of(), List.of());
     }
 
     private static long position(int x, int y, int z) {

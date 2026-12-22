@@ -22,6 +22,7 @@ public final class UndoLimits {
     private final List<EventIdSet> superseded = new CopyOnWriteArrayList<>();
     private final Set<Place> supersededBlocks = ConcurrentHashMap.newKeySet();
     private final Map<Place, List<Payload.Slot>> contents = new ConcurrentHashMap<>();
+    private final Map<Place, String> containers = new ConcurrentHashMap<>();
 
     /**
      * Leaves events out of an undo.
@@ -93,6 +94,29 @@ public final class UndoLimits {
      */
     public @NotNull Optional<List<Payload.Slot>> contents(@NotNull String world, long position) {
         return Optional.ofNullable(contents.get(new Place(world, position)));
+    }
+
+    /**
+     * Notes a container that was replaced. The operation's events may not tell of it: someone can have set it there
+     * after what is rolled back.
+     *
+     * @param world    the world name
+     * @param position the packed position
+     * @param state    its block state
+     */
+    public void container(@NotNull String world, long position, @NotNull String state) {
+        containers.put(new Place(world, position), state);
+    }
+
+    /**
+     * The container an undo leaves at a position where the events have none, with what is in it.
+     *
+     * @param world    the world name
+     * @param position the packed position
+     * @return its block state, or empty when there was none
+     */
+    public @NotNull Optional<String> container(@NotNull String world, long position) {
+        return Optional.ofNullable(containers.get(new Place(world, position)));
     }
 
     private record Place(@NotNull String world, long position) {

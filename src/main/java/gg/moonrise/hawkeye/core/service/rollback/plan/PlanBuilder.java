@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -131,7 +132,9 @@ public final class PlanBuilder {
                 itemBlocks);
         boolean rollback = mode == RollbackMode.ROLLBACK;
         String standing = rollback ? after(changes.getLast()) : before(changes.getFirst());
-        String coming = rollback ? before(changes.getFirst()) : after(changes.getLast());
+        String recorded = rollback ? before(changes.getFirst()) : after(changes.getLast());
+        String coming = itemBlocks.holdsItems(recorded) ? recorded
+                : limits.container(key.world(), position).orElse(recorded);
         boolean goes = itemBlocks.holdsItems(standing) && !itemBlocks.holdsItems(coming);
         for (PlannedChange.AdjustItems change : adjustments(position, containers.current(), true)) {
             // What was put in through half a double chest can lie in the other half, which is back by then.
@@ -139,7 +142,8 @@ public final class PlanBuilder {
         }
         List<Long> events = new ArrayList<>(ids(history));
         events.addAll(ids(containers.between()));
-        containers.arriving().forEach(held -> events.addAll(ids(held.items())));
+        Stream.concat(containers.arriving().stream(), containers.leaving().stream())
+                .forEach(held -> events.addAll(ids(held.items())));
         for (List<StoredEvent> lifetime : containers.strays()) {
             for (PlannedChange.AdjustItems stray : adjustments(position, lifetime, !rollback)) {
                 // What was stolen from a container that is gone belongs into the one a rollback puts back, and a
@@ -152,26 +156,36 @@ public final class PlanBuilder {
             }
         }
         List<ContainerSwap.Returned> arriving = arriving(key, containers.arriving());
-        ContainerSwap swap = arriving.isEmpty() && containers.leaving().isEmpty() && !goes
+        List<ContainerSwap.Returned> leaving = returned(position, containers.leaving());
+        ContainerSwap swap = arriving.isEmpty() && leaving.isEmpty() && !goes
                 && containers.present().equals(ContainerSwap.Span.ALWAYS) ? ContainerSwap.NONE
-                : new ContainerSwap(arriving, containers.leaving(), containers.present(), goes);
-        (goes ? chunk.goingContainers() : chunk.blocks()).add(setBlock(position, history, swap, events));
+                : new ContainerSwap(arriving, leaving, containers.present(), goes);
+        (goes ? chunk.goingContainers() : chunk.blocks()).add(setBlock(position, coming, history, swap, events));
         chunk.items().addAll(adjustments(position, containers.result(), false));
     }
 
     /** What the containers that come back held; for an undo, what the undone operation found in them. */
     private @NotNull List<ContainerSwap.Returned> arriving(@NotNull BlockKey key,
             @NotNull List<ContainerHistory.Held> recorded) {
-        List<ContainerSwap.Returned> arriving = recorded.stream().map(held -> new ContainerSwap.Returned(held.slots(),
-                held.span(), adjustments(key.position(), held.items(), false))).toList();
         return limits.contents(key.world(), key.position()).map(found -> List.of(new ContainerSwap.Returned(found,
-                arriving.size() == 1 ? arriving.getFirst().span() : ContainerSwap.Span.ALWAYS,
-                arriving.stream().flatMap(held -> held.changes().stream()).toList()))).orElse(arriving);
+                ContainerSwap.Span.ALWAYS, List.of(), List.of())))
+                .orElseGet(() -> returned(key.position(), recorded));
+    }
+
+    private static @NotNull List<ContainerSwap.Returned> returned(long position,
+            @NotNull List<ContainerHistory.Held> recorded) {
+        return recorded.stream().map(held -> new ContainerSwap.Returned(held.slots(), held.span(),
+                adjustments(position, held.items(), false, RollbackMode.ROLLBACK), held.brought())).toList();
+    }
+
+    private @NotNull List<PlannedChange.AdjustItems> adjustments(long position, @NotNull List<StoredEvent> events,
+            boolean replaced) {
+        return adjustments(position, events, replaced, mode);
     }
 
     /** The item events of one container, summed per kind of item. */
-    private @NotNull List<PlannedChange.AdjustItems> adjustments(long position, @NotNull List<StoredEvent> events,
-            boolean replaced) {
+    private static @NotNull List<PlannedChange.AdjustItems> adjustments(long position,
+            @NotNull List<StoredEvent> events, boolean replaced, @NotNull RollbackMode mode) {
         Map<ItemKey, List<PlannedChange.ItemEvent>> kinds = new LinkedHashMap<>();
         for (StoredEvent event : events) {
             // A rollback takes deposited items out and puts withdrawn ones back; a restore does the opposite.
@@ -218,8 +232,8 @@ public final class PlanBuilder {
         }
     }
 
-    private @NotNull PlannedChange.SetBlock setBlock(long position, @NotNull List<StoredEvent> history,
-            @NotNull ContainerSwap swap, @NotNull List<Long> events) {
+    private @NotNull PlannedChange.SetBlock setBlock(long position, @NotNull String state,
+            @NotNull List<StoredEvent> history, @NotNull ContainerSwap swap, @NotNull List<Long> events) {
         boolean rollback = mode == RollbackMode.ROLLBACK;
         // Read from the state to set: oldest first for a rollback, newest first for a restore.
         List<StoredEvent> order = rollback ? history : history.reversed();
@@ -239,8 +253,12 @@ public final class PlanBuilder {
                 .orElse(Held.NOTHING);
         boolean renewed = history.stream().anyMatch(event -> event.action() == Action.BLOCK_BREAK
                 || event.action() == Action.BLOCK_PLACE || changedWithData(event));
-        return new PlannedChange.SetBlock(position, rollback ? before(nearest) : after(nearest), held.data(),
-                held.sign().overriddenBy(edits), swap, renewed, events);
+        if (!state.equals(rollback ? before(nearest) : after(nearest))) {
+            // Someone else's container, which the events do not describe.
+            return new PlannedChange.SetBlock(position, state, NO_ITEM, SignPatch.NONE, swap, renewed, events);
+        }
+        return new PlannedChange.SetBlock(position, state, held.data(), held.sign().overriddenBy(edits), swap, renewed,
+                events);
     }
 
     /** Whether a change (a paste over a solid block) brought a block with data of its own. */

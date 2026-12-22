@@ -317,6 +317,57 @@ public class ContainerRollbackTest {
     }
 
     @Test
+    public void whatOthersHadInAPlayersOwnReplacementComesBackWithoutThePlayersShare() {
+        Block barrel = barrel(1);
+        broke(alex, barrel);
+        placed(alex, barrel);
+        // Three of Alex's eight are taken by someone, and five of Bob's emeralds are in there when Alex breaks it.
+        deposited(alex, barrel, 8);
+        inventory(barrel).removeItem(new ItemStack(Material.DIAMOND, 3));
+        inventory(barrel).addItem(new ItemStack(Material.EMERALD, 5));
+        broke(alex, barrel);
+        placed(alex, barrel);
+        TestPlugins.flush();
+
+        run(alex, RollbackMode.ROLLBACK);
+
+        assertEquals(5, count(barrel, Material.EMERALD));
+        assertEquals(0, diamonds(barrel), "Alex still has what was left of the eight");
+        // An undo takes out what the rollback had put in, not what Bob adds.
+        inventory(barrel).addItem(new ItemStack(Material.DIAMOND, 6));
+        inventory(barrel).addItem(new ItemStack(Material.EMERALD, 1));
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
+        assertEquals(6, diamonds(barrel));
+        assertEquals(1, count(barrel, Material.EMERALD));
+    }
+
+    @Test
+    public void anUndoLeavesTheContainerSomeoneHadSetThereMeanwhile() {
+        Block replaced = barrel(1);
+        broke(alex, replaced);
+        Block cleared = barrel(2);
+        placed(alex, cleared);
+        broke(alex, cleared);
+        // Bob's, in place of the one Alex broke and where Alex's own had been.
+        List<Block> bobs = List.of(replaced, cleared);
+        bobs.forEach(barrel -> {
+            barrel.setBlockData(Material.BARREL.createBlockData(), false);
+            inventory(barrel).addItem(new ItemStack(Material.EMERALD, 5));
+        });
+        TestPlugins.flush();
+        run(alex, RollbackMode.ROLLBACK);
+        assertEquals(5, count(replaced, Material.EMERALD));
+        assertEquals(Material.AIR, cleared.getType());
+
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
+
+        bobs.forEach(barrel -> {
+            assertEquals(Material.BARREL, barrel.getType());
+            assertEquals(5, count(barrel, Material.EMERALD));
+        });
+    }
+
+    @Test
     public void anUndoReturnsWhatTwoContainersHeldInTheSameSlot() {
         Block barrel = barrel(1);
         inventory(barrel).setItem(0, new ItemStack(Material.DIAMOND, 10));

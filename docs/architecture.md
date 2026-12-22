@@ -766,8 +766,8 @@ step, in `core.service.rollback`:
 - **A preview is a picture.** Applying it reads its events again and drops those that another operation dealt with
   since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone, and within
   `UndoLimits`: items that were already gone from a container the operation replaced are not created again, what went
-  with a container it removed comes back with that container, and an entity's event is only ever reversed by a
-  rollback. An event that someone else's operation has changed since leaves the undo (`UndoLimits.supersede`), and a
+  with a container it removed comes back with that container, a container someone had set there meanwhile comes back
+  although no event of the operation tells of it, and an entity's event is only ever reversed by a rollback. An event that someone else's operation has changed since leaves the undo (`UndoLimits.supersede`), and a
   block that operation set is left alone altogether. An operation asked for before an issuer's latest network job
   cannot be undone, whichever ends first (`RollbackService.sendingJob`); it can again when no server takes the job.
 - **Every planned change carries its events** (`PlannedChange.events`), and the change answers for each of them:
@@ -785,14 +785,15 @@ step, in `core.service.rollback`:
   return to the new one and found no room there (`RunState.carry`). A container that a rollback turns into another kind
   of block (a placed chest into air) goes with what is in it. A deposit someone already took out of the replaced
   container is settled, not looked for in the one that comes back, and a withdrawal is returned only as far as the
-  deposits next to it do not account for it. A container of someone else's that the player both took items from and
-  broke comes back with the contents of the break and those items together; what moved in it is reversed in its own
-  contents (`LooseItems.reversed`) before they join the others. One that broke with exactly the contents of an earlier
+  deposits next to it do not account for it. Of a container that came and went in between, what others had in it goes
+  into the one that comes back: its contents when it broke, with what the player moved in it reversed and without what
+  the player had placed it with (`LooseItems.reversed`). A restore takes out the same amount again. One that broke with exactly the contents of an earlier
   one of its type, without a placement in between, is that earlier one, put back by a rollback.
 - **Contents have a time** (`ContainerSwap.Span`). Everything a run puts into a container is remembered with the time
   it was in one before (`RunState`), and an item event takes only from what was there at its own time. An old deposit
   that is missing is not taken from the contents of a later container; it is settled, since the next run could not tell
-  the two apart. The ids of one second follow time at one position only, so between the halves of a double chest that
+  the two apart. What an event takes is struck off (`RunState.taken`), and what moved along from half of a double chest
+  can have been put in through either half. The ids of one second follow time at one position only, so between the halves of a double chest that
   second counts as unknown: such an event stays as it is and is reported.
 - **Double chests** (`ChestHalves`). Blocks are set without physics, so the half next to a removed or returned one is
   split or joined here, as the server would, also across a chunk border: the neighbouring chunk is loaded when this

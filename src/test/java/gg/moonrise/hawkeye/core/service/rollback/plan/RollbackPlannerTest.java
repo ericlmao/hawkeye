@@ -17,8 +17,9 @@ import gg.moonrise.hawkeye.entity.payload.SignStyle;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
-import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
+import gg.moonrise.hawkeye.util.event.EventIds;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -109,7 +110,8 @@ public class RollbackPlannerTest {
         PlannedChange.SetBlock restored = assertInstanceOf(PlannedChange.SetBlock.class,
                 planner.plan(RollbackMode.RESTORE, List.of(broke), ALL).changes().findFirst().orElseThrow());
         assertEquals(AIR, restored.state());
-        assertEquals(new ContainerSwap(List.of(), slots, ContainerSwap.Span.ALWAYS, true),
+        assertEquals(new ContainerSwap(List.of(), List.of(returned(slots, Long.MIN_VALUE, 1)),
+                ContainerSwap.Span.ALWAYS, true),
                 restored.swap(), "what was in it goes with it again");
     }
 
@@ -133,7 +135,8 @@ public class RollbackPlannerTest {
                 planner.plan(RollbackMode.ROLLBACK, replacedTwice, ALL).changes().toList());
         assertEquals(List.of(
                 replaced(DIAMOND, new PlannedChange.ItemEvent(2, 1)),
-                swapped(CHEST, new ContainerSwap(List.of(), slots, ContainerSwap.Span.ALWAYS, false), 3, 4, 6, 7, 5),
+                swapped(CHEST, new ContainerSwap(List.of(), List.of(returned(slots, Long.MIN_VALUE, 3)),
+                        ContainerSwap.Span.ALWAYS, false), 3, 4, 6, 7, 5),
                 adjust(DIAMOND, new PlannedChange.ItemEvent(8, 4))),
                 planner.plan(RollbackMode.RESTORE, replacedTwice, ALL).changes().toList());
 
@@ -155,10 +158,9 @@ public class RollbackPlannerTest {
         assertEquals(List.of(swapped(CHEST, coming(6, returned(slots, Long.MIN_VALUE, 3),
                 returned(more, 3, 6, adjust(DIAMOND, new PlannedChange.ItemEvent(5, -3)))), 3, 6, 5)),
                 planner.plan(RollbackMode.ROLLBACK, robbed, ALL).changes().toList());
-        assertEquals(List.of(
-                replaced(DIAMOND, new PlannedChange.ItemEvent(5, 3)),
-                swapped(AIR, new ContainerSwap(List.of(), List.of(slots.getFirst(), more.getFirst()),
-                        ContainerSwap.Span.ALWAYS, true), 3, 6)),
+        assertEquals(List.of(swapped(AIR, new ContainerSwap(List.of(), List.of(returned(slots, Long.MIN_VALUE, 3),
+                returned(more, 3, 6, adjust(DIAMOND, new PlannedChange.ItemEvent(5, -3)))),
+                        ContainerSwap.Span.ALWAYS, true), 3, 6, 5)),
                 planner.plan(RollbackMode.RESTORE, robbed, ALL).changes().toList());
 
         // Of another kind, it is another one, whatever it held.
@@ -206,6 +208,16 @@ public class RollbackPlannerTest {
                 item(2, Action.CONTAINER_WITHDRAW, DIAMOND, 10, null));
         assertEquals(List.of(swapped(CHEST, coming(1), 1), adjust(DIAMOND, new PlannedChange.ItemEvent(2, 10))),
                 planner.plan(RollbackMode.ROLLBACK, imported, ALL).changes().toList());
+
+        // Seconds later it is another container that someone set there: eight taken from it, and six put back.
+        long later = EventIds.compose(EventIds.EPOCH_MILLIS + 5_000, 1, 0);
+        List<StoredEvent> next = List.of(
+                block(1, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR),
+                item(later, Action.CONTAINER_WITHDRAW, DIAMOND, 8, null),
+                item(later + 1, Action.CONTAINER_DEPOSIT, DIAMOND, 6, null));
+        assertEquals(List.of(replaced(DIAMOND, new PlannedChange.ItemEvent(later, 8),
+                new PlannedChange.ItemEvent(later + 1, -6)), swapped(CHEST, coming(1), 1)),
+                planner.plan(RollbackMode.ROLLBACK, next, ALL).changes().toList());
 
         // A container that only changes its state keeps what is in it.
         List<StoredEvent> changed = List.of(
@@ -570,7 +582,7 @@ public class RollbackPlannerTest {
 
     private static ContainerSwap.Returned returned(List<Payload.Slot> slots, long after, long before,
             PlannedChange.AdjustItems... changes) {
-        return new ContainerSwap.Returned(slots, new ContainerSwap.Span(after, before), List.of(changes));
+        return new ContainerSwap.Returned(slots, new ContainerSwap.Span(after, before), List.of(changes), List.of());
     }
 
     /** A block that changed without being broken or placed. */
