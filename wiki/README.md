@@ -28,7 +28,7 @@ import Shot from '@components/Shot.astro';
 - Link to other pages from the site root, with the closing slash: `[rollbacks](/guide/rollbacks/#preview)`. The build
   adds the `/hawkeye` prefix.
 - The search only finds words that stand on a page. If people look for something under another name, use that name once in
-  a sentence.
+  a sentence. The titles of table columns do not count.
 - `npm run check` fails on a link, anchor or image that does not exist.
 
 ### Tables

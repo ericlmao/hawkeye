@@ -3,9 +3,10 @@
 
 const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
-/** Whether one of the texts holds the start of the word, also when the word is a plural: "ores" is in "diamond_ore". */
-const within = (word: string, texts: string[]) =>
-  [word, word.replace(/s$/, ''), word.replace(/es$/, '')].some(form => form.length > 2 && texts.some(text => text.includes(form.slice(0, 4))));
+/** Whether a text has a word, or its start when the word is long enough for that, also for a plural: "ores", "diamond_ore". */
+const has = (text: string[], word: string) =>
+  [word, word.replace(/s$/, ''), word.replace(/es$/, '')].some(form =>
+    form.length > 3 ? text.some(other => other.includes(form.slice(0, 4))) : form.length === 3 && text.includes(form));
 
 /** @param help the list of pages that stands under an empty field, with one sentence for each `data-search` state */
 export function completeSearch(frame: HTMLElement, help: HTMLElement) {
@@ -19,14 +20,14 @@ export function completeSearch(frame: HTMLElement, help: HTMLElement) {
     const query = field()?.value.trim();
     if (query === undefined) return undefined;
     if (query === '') return 'empty';
-    const nothing = words(query).length > 1 ? 'not-all' : 'nothing';
-    if (/^No /.test(message())) return nothing;
+    // Until it names the search, the message and the results belong to the one before.
+    if (!message().endsWith(query)) return undefined;
+    if (/^No /.test(message())) return /\s/.test(query) ? 'not-all' : 'nothing';
     if (!links().length) return undefined;
-    if (frame.querySelector('.pagefind-ui__loading')) return 'found';
     // Pagefind shortens an unknown word until something matches: "rolback" finds "r:".
-    const long = words(query).filter(word => word.length > 3);
-    const marked = [...frame.querySelectorAll('mark')].map(mark => mark.textContent!.toLowerCase());
-    return long.length && !long.some(word => within(word, marked)) ? nothing : 'found';
+    if (!/^[\p{L}\p{N}]{4,}$/u.test(query) || frame.querySelector('.pagefind-ui__loading')) return 'found';
+    const shown = [...frame.querySelectorAll('mark, .pagefind-ui__result-link')].flatMap(part => words(part.textContent!));
+    return has(shown, query.toLowerCase()) ? 'found' : 'nothing';
   };
 
   let timer: number | undefined;
@@ -35,7 +36,8 @@ export function completeSearch(frame: HTMLElement, help: HTMLElement) {
     const now = state();
     if (now) frame.dataset.search = now;
     else {
-      if (frame.dataset.search !== 'failed') delete frame.dataset.search;
+      // A sentence stays until there is another answer, so that the results under it do not flash up between two letters.
+      if (['empty', 'found'].includes(frame.dataset.search!)) delete frame.dataset.search;
       timer = window.setTimeout(() => (frame.dataset.search = 'failed'), 4000);
     }
     frame.querySelectorAll<HTMLElement>('.pagefind-ui__result').forEach(result => tidy(result, words(field()?.value ?? '')));
@@ -52,7 +54,7 @@ export function completeSearch(frame: HTMLElement, help: HTMLElement) {
   frame.addEventListener('click', event => {
     const target = event.target as Element;
     if (target.closest('.pagefind-ui__search-clear')) requestAnimationFrame(() => field()?.focus());
-    // From the keyboard, "Load more results" leads to the first new one.
+    // From the keyboard, "Load more pages" leads to the first new one.
     if (event.detail === 0 && target.closest('.pagefind-ui__button')) {
       const shown = frame.querySelectorAll('.pagefind-ui__result').length;
       const loaded = new MutationObserver(() => {
@@ -75,7 +77,7 @@ function tidy(result: HTMLElement, query: string[]) {
   const sections = [...result.querySelectorAll<HTMLElement>('.pagefind-ui__result-nested')];
   const fits = new Map(sections.map(section => {
     const title = words(section.querySelector('.pagefind-ui__result-link')!.textContent!);
-    return [section, query.filter(word => title.includes(word) || within(word, title)).length];
+    return [section, query.filter(word => title.includes(word) || has(title, word)).length];
   }));
   const sorted = [...sections].sort((a, b) => fits.get(b)! - fits.get(a)!);
   if (sorted.some((section, i) => section !== sections[i])) sections[0].before(...sorted);
@@ -94,8 +96,8 @@ function tidy(result: HTMLElement, query: string[]) {
       left -= cut;
     }
   }
-  // Pagefind cuts the text around a match and does not show that it did.
-  for (const text of result.querySelectorAll('.pagefind-ui__result-excerpt')) text.toggleAttribute('data-cut', /^\s*\p{Ll}/u.test(text.textContent!));
+  // Pagefind cuts the text around a match and does not show that it did. A parameter or a file name can be a real beginning.
+  for (const text of result.querySelectorAll('.pagefind-ui__result-excerpt')) text.toggleAttribute('data-cut', /^\s*\p{Ll}[^\s:.(]*\s/u.test(text.textContent!));
   const [page, ...others] = [...result.querySelectorAll<HTMLElement>('.pagefind-ui__result-excerpt')];
   if (page && !page.closest('.pagefind-ui__result-nested')) page.hidden = others.some(other => other.textContent === page.textContent);
 }

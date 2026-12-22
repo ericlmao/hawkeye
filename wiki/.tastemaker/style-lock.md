@@ -49,7 +49,7 @@ Both themes ship. The page follows the system until the reader picks one in the 
 - Tables turn into blocks when they are too narrow for their columns. They never widen the page.
 - Scrollbars take the theme's colours and are thin inside the page. Windows and Linux always draw them, so look at the
   site with them too.
-- A picture says "Tap to enlarge" where there is no pointer. What the game or the console printed has no copy button.
+- A picture says "Tap to enlarge" below 800 px and where there is no pointer. What the game or the console printed has no copy button.
 - What a finger has to hit is 44 px high. A control that needs a script appears with the script.
 
 ## Direction

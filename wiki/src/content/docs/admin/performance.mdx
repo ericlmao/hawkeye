@@ -102,7 +102,7 @@ machine had other work.
 
 ## When the database is slow or busy
 
-Measured with SQLite:
+Measured with SQLite in four situations:
 
 | Situation | Before | Now |
 |---|---:|---:|
@@ -123,8 +123,8 @@ keep the database small.
 
 - The machine had 6 cores and other work to do at the same time. Each figure in a before and after table is the median of
   three runs, with the two versions taking turns. Take differences below 20 percent as noise.
-- "Before" is a development build from two weeks after the release of 26.4. The figures for hoppers and the burning chest
-  compare with a later one.
+- "Before" is a development build from two weeks after the release of 26.4. The first table, from
+  a real Paper server, compares with a later one.
 - All times with a database are from SQLite. MySQL, MariaDB and PostgreSQL were tested for correct results, not for speed,
   and the network adds to every request there.
 - There are no figures for Folia.

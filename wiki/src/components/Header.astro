@@ -105,6 +105,7 @@ const starts = await Promise.all(
     still = window.setTimeout(markEnd, 100);
   };
   addEventListener('scroll', settle, { passive: true });
+  addEventListener('hashchange', settle);
   const follow = new MutationObserver(() => {
     showCurrent(contents?.parentElement ?? null, contents);
     settle();

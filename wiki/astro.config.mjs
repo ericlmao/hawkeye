@@ -27,7 +27,7 @@ const prefixBase = {
 const wholeFigures = {
   name: 'whole-figures',
   text(node, context) {
-    const value = node.value.replace(/(\d) (?=(?:million|billion|percent|seconds?|minutes?|hours?|days?|bytes?|blocks?|events?|[GMK]B|[mµ]?s)\b)/g, '$1\u00a0');
+    const value = node.value.replace(/(\d) (?=(?:million|billion|percent|(?:milli|micro)?seconds?|minutes?|hours?|days?|bytes?|blocks?|events?|[GMK]B|[mµ]?s)\b)/g, '$1\u00a0');
     if (value !== node.value && context.parent(node)?.tagName !== 'code') context.replaceNode(node, { type: 'text', value });
   },
 };

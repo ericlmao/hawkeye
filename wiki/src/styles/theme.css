@@ -775,6 +775,9 @@ site-search .search-container:is([data-search='empty'], [data-search='failed'], 
 }
 .hk-shot > a {
   display: block;
+  color: var(--sl-color-text-accent);
+  text-decoration: underline 1px var(--hk-gold-line);
+  text-underline-offset: 0.22em;
   cursor: zoom-in;
 }
 .hk-shot :is(img, video) {
@@ -847,17 +850,16 @@ hk-clip button,
 }
 html:has(.hk-zoom[open]) {
   overflow: hidden;
-  /* The backdrop does not reach the place of the scrollbar. */
-  background: #120e0b;
+  /* The backdrop does not reach the place of the scrollbar. This is its colour over the page. */
+  background: color-mix(in srgb, var(--sl-color-bg) 14%, rgb(8 6 5));
 }
 /* A phone has no pointer that would show it. */
 @media (max-width: 49.99rem), (hover: none) {
   .hk-shot > a::after {
     content: 'Tap to enlarge';
     display: block;
-    padding: 0.5rem 0.75rem;
+    padding: 0.5rem 1.25rem;
     border-top: 1px solid var(--sl-color-hairline-light);
-    color: var(--sl-color-gray-3);
     font: 0.8125rem/1.4 var(--sl-font);
   }
 }

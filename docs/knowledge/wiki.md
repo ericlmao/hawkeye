@@ -6,7 +6,8 @@ what the code does not show.
 ## Site
 
 - Astro with Starlight. Markdown goes through Starlight's own processor (Sätteri), so remark and rehype plugins do not
-  run. Three plugins of our own do: one in `astro.config.mjs` puts `/hawkeye` in front of links that start with `/`,
+  run. Four plugins of our own do: two in `astro.config.mjs` put `/hawkeye` in front of links that start with `/` and keep a
+  figure and its unit on one line,
   `src/code/tables.mjs` prepares tables for narrow screens, and `src/code/commands.mjs` keeps `a:-block` on one line. A
   container query reads `em` in the font size of its container, which is how one rule in `theme.css` serves every kind of
   table.
