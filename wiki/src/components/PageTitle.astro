@@ -7,9 +7,24 @@ const section = sections.find(({ pages }) => pages.includes(entry.id))?.label;
 
 <div class="head">
   {section && <p class="section"><span class="hk-cell" aria-hidden="true"></span>{section}</p>}
-  <h1 id="_top">{entry.data.title}</h1>
+  <h1 id="_top" data-keywords={entry.data.keywords} data-pagefind-index-attrs={entry.data.keywords && 'data-keywords'}>{entry.data.title}</h1>
   {entry.data.description && <p class="lede">{entry.data.description}</p>}
 </div>
+
+<script>
+  // A table that is wider than its frame can be scrolled with the keyboard too, and only then is it a stop for Tab.
+  const measure = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      const frame = target as HTMLElement;
+      const scrolls = frame.scrollWidth > frame.clientWidth;
+      for (const [name, value] of Object.entries({ tabindex: '0', role: 'region', 'aria-label': `Table: ${frame.dataset.about}` })) {
+        if (scrolls) frame.setAttribute(name, value);
+        else frame.removeAttribute(name);
+      }
+    }
+  });
+  document.querySelectorAll('.hk-table').forEach(frame => measure.observe(frame));
+</script>
 
 <style>
   .head {

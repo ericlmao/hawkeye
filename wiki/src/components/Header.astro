@@ -4,7 +4,17 @@ import Search from 'virtual:starlight/components/Search';
 import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
 import { Icon } from '@astrojs/starlight/components';
 import { latestRelease, links, url } from '@site';
+import { getEntry } from 'astro:content';
 import hawk from '../assets/hawk.png';
+
+// What the search window offers before anything is typed.
+const starts = await Promise.all(
+  ['guide/recipes', 'reference/commands', 'reference/parameters', 'guide/rollbacks', 'reference/configuration', 'help/faq'].map(async id => {
+    const entry = await getEntry('docs', id);
+    if (!entry) throw new Error(`The search window lists ${id}, which has no page`);
+    return { href: url(`/${id}/`), title: entry.data.title };
+  }),
+);
 ---
 
 <div class="bar">
@@ -12,7 +22,13 @@ import hawk from '../assets/hawk.png';
     <Image src={hawk} alt="" width={33} height={28} class="hawk" loading="eager" />
     <span translate="no">Hawkeye</span>
   </a>
-  <div class="search print:hidden"><Search /></div>
+  <div class="search print:hidden">
+    <Search />
+    <nav class="hk-starts" aria-label="Often opened" hidden>
+      <p>Often opened</p>
+      <ul role="list">{starts.map(({ href, title }) => <li><a href={href}>{title}</a></li>)}</ul>
+    </nav>
+  </div>
   <div class="tools print:hidden">
     <a class="text" href={links.download}>Download {latestRelease}</a>
     <a class="icon" href={links.source} aria-label="Source code on GitHub"><Icon name="github" size="1.25rem" /></a>
@@ -20,7 +36,60 @@ import hawk from '../assets/hawk.png';
   </div>
 </div>
 
+<script>
+  const starts = document.querySelector<HTMLElement>('.hk-starts');
+  const dialog = document.querySelector('site-search .search-container');
+  // On a wide screen the button shows its keys as well, and what it shows has to be in its name.
+  const button = document.querySelector<HTMLElement>('[data-open-modal]');
+  if (button && matchMedia('(min-width: 50rem)').matches) {
+    button.querySelector('kbd kbd')?.after(' ');
+    button.ariaLabel = button.textContent.replace(/\s+/g, ' ').trim();
+  }
+  if (starts && dialog) {
+    dialog.append(starts);
+    starts.hidden = false;
+  }
+
+  // The menu opens where the current page is, also when a link from outside led here.
+  const menu = document.getElementById('starlight__sidebar');
+  const showCurrent = () => {
+    const current = menu?.querySelector('[aria-current="page"]');
+    if (!menu || !current) return;
+    const { top, bottom } = current.getBoundingClientRect();
+    const frame = menu.getBoundingClientRect();
+    if (top < frame.top || bottom > frame.bottom) menu.scrollTop += top - frame.top - frame.height / 3;
+  };
+  showCurrent();
+  menu?.addEventListener('toggle', showCurrent);
+</script>
+
 <style>
+  .hk-starts {
+    margin-top: 1.25rem;
+  }
+  .hk-starts p {
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+  }
+  .hk-starts ul {
+    margin-top: 0.25rem;
+    padding: 0;
+    list-style: none;
+  }
+  .hk-starts a {
+    display: flex;
+    align-items: center;
+    min-height: 2.75rem;
+    border-top: 1px solid var(--sl-color-hairline-light);
+    color: var(--sl-color-white);
+    font-weight: 500;
+    text-decoration: none;
+  }
+  @media (hover: hover) {
+    .hk-starts a:hover {
+      color: var(--sl-color-text-accent);
+    }
+  }
   .bar {
     display: flex;
     align-items: center;
@@ -83,14 +152,12 @@ import hawk from '../assets/hawk.png';
   @media (min-width: 50rem) {
     .bar {
       display: grid;
-      grid-template-columns: calc(var(--sl-sidebar-width) - 2 * var(--sl-nav-pad-x)) minmax(0, 1fr) auto;
+      /* The search starts where the text of a page starts. */
+      grid-template-columns: calc(var(--hk-menu-width) + var(--sl-content-pad-x) - 2.5rem) minmax(0, 1fr) auto;
       gap: 2.5rem;
     }
     .search {
       margin-inline-start: 0;
-    }
-    :global(html:not([data-has-sidebar])) .bar {
-      grid-template-columns: auto minmax(0, 1fr) auto;
     }
     :global([data-has-sidebar]) .tools {
       display: flex;

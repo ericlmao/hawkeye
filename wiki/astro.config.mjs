@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { satteri } from '@astrojs/markdown-satteri';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
+import { tables } from './src/code/tables.mjs';
 import { hawkeyeDark, hawkeyeLight } from './src/code/themes.mjs';
 import { base, links, sections, site } from './src/site.mjs';
 
@@ -26,7 +27,7 @@ export default defineConfig({
   base,
   trailingSlash: 'always',
   markdown: {
-    processor: satteri({ features: { smartPunctuation: false }, hastPlugins: [prefixBase] }),
+    processor: satteri({ features: { smartPunctuation: false }, hastPlugins: [prefixBase, tables] }),
   },
   integrations: [
     starlight({
@@ -47,6 +48,7 @@ export default defineConfig({
         Head: './src/components/Head.astro',
         Header: './src/components/Header.astro',
         Hero: './src/components/home/Hero.astro',
+        MobileMenuFooter: './src/components/MobileMenuFooter.astro',
         PageTitle: './src/components/PageTitle.astro',
         Pagination: './src/components/Pagination.astro',
         ThemeSelect: './src/components/ThemeToggle.astro',
@@ -67,6 +69,7 @@ export default defineConfig({
           uiFontSize: '0.8125rem',
           frames: {
             shadowColor: 'transparent',
+            inlineButtonBorderOpacity: '0',
             editorTabBarBackground: 'var(--sl-color-gray-6)',
             editorActiveTabBackground: 'var(--sl-color-gray-6)',
             editorActiveTabForeground: 'var(--sl-color-gray-3)',

@@ -1,6 +1,7 @@
 ---
 title: Rollbacks and restores
 description: Undo griefing with a rollback, preview it first, redo it with a restore, and know what Hawkeye leaves alone.
+keywords: revert, undo grief, repair, fix, regenerate, rb
 ---
 import { Steps } from '@astrojs/starlight/components';
 import Clip from '@components/Clip.astro';
@@ -15,26 +16,42 @@ This undoes what Griefer changed in the last hour, in every world of this server
 away, stolen items return to their containers and killed animals respawn. You need the permission `hawkeye.rollback`. The
 short form is `/he rb`.
 
-<Clip name="rollback" alt="A cottage with half its roof and walls blown away grows back block by block after the command is typed" caption="Slowed down so that you can follow it. With the default settings the server put these 931 blocks back in about a second." />
+In release 26.4 the same command stops 10 blocks around you. Add `r:#global` there to cover every world.
 
 Look before you roll back:
 
 <Steps>
 
-1. Search with the parameters you want to use: `/he lookup u:Griefer t:1h`. Check that the list holds the damage and
-   nothing else.
-2. Run the same parameters with `#preview`: `/he rollback u:Griefer t:1h #preview`. Only you see the result.
+1. Search with the parameters you want to use. Check that the list holds the damage and nothing else.
+
+   ```mc
+   /he lookup u:Griefer t:1h
+   ```
+
+2. Run the same parameters with `#preview`. Only you see the result.
+
+   ```mc
+   /he rollback u:Griefer t:1h #preview
+   ```
+
 3. Click `[apply]`. To change the parameters, click `[cancel]` and start again.
-4. If the result is wrong, run `/he undo`.
+
+4. If the result is wrong, take it back.
+
+   ```mc
+   /he undo
+   ```
 
 </Steps>
+
+<Clip name="rollback" alt="A cottage with half its roof and walls blown away grows back block by block after the command is typed" caption="Slowed down so that you can follow it. With the default settings the server put these 931 blocks back in about a second." />
 
 A rollback takes the same parameters as a [lookup](/guide/lookups/), for example `a:container` for containers only or
 `e:Steve` to leave Steve's changes alone. `t:` is required.
 
-:::danger[A rollback ignores #count]
-`#count` and `#oldest` only work on lookups, so `/he rollback u:Griefer t:1d #count` changes the world. Count with
-`/he lookup`.
+:::danger[In release 26.4, #count does not stop a rollback]
+`#count` belongs to lookups. Release 26.4 ignores it on a rollback or restore and changes the world. Newer builds refuse the
+command. Count with `/he lookup`.
 :::
 
 ## How far a rollback reaches
@@ -144,7 +161,7 @@ rolled back or restored since stays as they left it.
 
 It reverses blocks, sign edits, items in containers, item frames and armour stands, killed or destroyed creatures and
 vehicles, and entities that were placed. A block comes back with what it held: container items, sign text, and also a
-spawner's mob, a head's owner or a banner's patterns if the break was recorded by a version newer than 26.4.
+spawner's mob, a head's owner or a banner's patterns if the break was not recorded by release 26.4 or an older one.
 [What is recorded](/reference/recorded/#what-a-rollback-reverses) lists every action.
 
 Doors that were opened, dropped items, crop growth, ender chests and players' inventories stay as they are. Two

@@ -1,5 +1,6 @@
 ---
 import { url } from '@site';
+import NewerThan from '../NewerThan.astro';
 import Shot from '../Shot.astro';
 
 const questions = [
@@ -24,6 +25,7 @@ const questions = [
   {
     ask: 'Where did Excalibur go?',
     run: '/he lookup name:excalibur a:container r:10 t:3d',
+    newerThan: '26.4',
     answer: 'Search items by name, lore, enchantment or custom data. Items inside shulker boxes and bundles are searched too.',
     page: '/guide/find-items/',
     more: 'Find an item',
@@ -32,7 +34,7 @@ const questions = [
   },
   {
     ask: 'What would a rollback change?',
-    run: '/he rollback u:Griefer t:1h #preview',
+    run: '/he rollback u:Griefer t:1h r:30 #preview',
     answer: 'The preview shows the result to you alone. Apply it when it looks right, or cancel it and nothing has happened.',
     page: '/guide/rollbacks/',
     more: 'Rollbacks and previews',
@@ -45,21 +47,26 @@ const questions = [
 <section class="questions">
   <h2 class="home-title">Answer a report while the player is still in chat</h2>
   <hk-questions>
-    <div class="list" role="tablist" aria-orientation="vertical" aria-label="Questions">
-      {questions.map(({ ask, run }, i) => (
-        <button type="button" role="tab" id={`ask-${i}`} aria-controls={`answer-${i}`} aria-selected={String(i === 0)} tabindex={i === 0 ? 0 : -1}>
-          <span class="ask">{ask}</span>
-          <code>{run}</code>
-        </button>
-      ))}
+    <div class="side">
+      <div class="list" role="tablist" aria-orientation="vertical" aria-label="Questions">
+        {questions.map(({ ask, run, newerThan }, i) => (
+          <button type="button" role="tab" id={`ask-${i}`} aria-controls={`answer-${i}`} aria-selected={String(i === 0)} tabindex={i === 0 ? 0 : -1}>
+            <span class="ask">{ask}</span>
+            <span class="run"><code>{run}</code> {newerThan && <NewerThan release={newerThan} plain />}</span>
+          </button>
+        ))}
+      </div>
+      <p class="all"><a href={url('/guide/recipes/')}>All recipes for common jobs</a></p>
     </div>
     <div class="answers">
-      {questions.map(({ ask, run, answer, page, more, shot, alt }, i) => (
+      {questions.map(({ ask, run, newerThan, answer, page, more, shot, alt }, i) => (
         <div class="answer" id={`answer-${i}`}>
           <h3>{ask}</h3>
           <p class="typed"><code>{run}</code></p>
           <Shot name={shot} alt={alt} />
-          <p class="text">{answer} <a href={url(page)}>{more}</a></p>
+          <p class="text">
+            {answer} {newerThan && <><code>name:</code> is <NewerThan release={newerThan} />.</>} <a href={url(page)}>{more}</a>
+          </p>
         </div>
       ))}
     </div>
@@ -116,11 +123,29 @@ const questions = [
 
 <style>
   .questions {
-    padding: clamp(4rem, 9vw, 7rem) var(--home-gutter) 0;
+    padding: clamp(4rem, 9vw, 7rem) var(--hk-gutter) 0;
   }
   hk-questions {
-    display: block;
+    display: grid;
+    gap: 3rem;
     margin-top: 2.5rem;
+  }
+  .side {
+    order: 1;
+  }
+  .all a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: var(--sl-color-white);
+    font-weight: 600;
+    text-decoration: underline 1px var(--hk-gold-line);
+    text-underline-offset: 0.3em;
+  }
+  @media (hover: hover) {
+    .all a:hover {
+      text-decoration-color: currentcolor;
+    }
   }
   .list {
     display: none;
@@ -161,13 +186,19 @@ const questions = [
   }
   @media (min-width: 60rem) {
     hk-questions[data-ready] {
-      display: grid;
       grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
       gap: clamp(2rem, 4vw, 4rem);
       align-items: start;
     }
+    [data-ready] .side {
+      order: 0;
+    }
     [data-ready] .list {
       display: grid;
+    }
+    [data-ready] .all {
+      margin-top: 1rem;
+      padding-inline-start: 1.375rem;
     }
     [data-ready] :is(h3, .typed) {
       display: none;
@@ -205,8 +236,9 @@ const questions = [
       border-radius: 1px;
       background: var(--hk-cell-lit);
     }
-    button code {
+    .run {
       padding-inline-start: 1.375rem;
+      line-height: 1.5;
     }
     [aria-selected='true'] {
       color: var(--sl-color-white);

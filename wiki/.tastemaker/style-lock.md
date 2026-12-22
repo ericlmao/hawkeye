@@ -17,6 +17,7 @@ Both themes ship. The page follows the system until the reader picks one in the 
 | Muted text | `#a99b8b` | `#665749` | 7.1, 6.6 |
 | Links and commands | `#f2b632` | `#744b00` | 10.5, 7.3 |
 | Gold cell, borders with meaning | `#f2b632` | `#b57a00` | 10.5, 3.5 (never text) |
+| Types and flags in code, notes | `#8fd0c2` | `#1d6657` | 10.9, 6.5 |
 | Main button | `#f2b632` with `#1a1206` text | the same | 10.2 |
 | Hairlines | `#33291f` | `#dfd3c1` | decorative |
 
@@ -33,7 +34,9 @@ Both themes ship. The page follows the system until the reader picks one in the 
 
 - 3 px corners, 4 px on captures. No shadows and no gradients. Hairlines separate; surfaces only mark code and search.
 - The motif is one square cell from the banner: a recorded change. Gold is one that was rolled back. It marks the page
-  you are on, the section label above a title, the open question and the size comparison. Nothing else uses it.
+  you are on, the section label above a title, the open question and the size comparison. Nothing else uses it, and the
+  other entries of the menu have no square at all.
+- The plain squares of the size comparison carry a `gray-4` outline of 3.2:1 or more. The fill alone is too weak.
 
 ## Structure
 
@@ -41,6 +44,9 @@ Both themes ship. The page follows the system until the reader picks one in the 
   edge (H2), four questions with captures (F5), the size comparison at true scale, the index of every page, one footer
   line (Ft2).
 - Other pages: Starlight's three columns.
+- One outer edge, `--hk-gutter`, for both: 20 px on a phone, 4% of the screen up to 64 px, then a centred grid of 82rem. The
+  header stands still between pages, and its search starts where the text of a page starts.
+- Tables turn into blocks when they are too narrow for their columns. They never widen the page.
 
 ## Direction
 

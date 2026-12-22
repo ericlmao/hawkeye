@@ -35,7 +35,7 @@ const groups = await Promise.all(
 
 <style>
   .pages {
-    padding: clamp(4.5rem, 10vw, 8rem) var(--home-gutter) 0;
+    padding: clamp(4.5rem, 10vw, 8rem) var(--hk-gutter) 0;
   }
   .group {
     display: grid;
@@ -86,21 +86,28 @@ const groups = await Promise.all(
     li:hover .name {
       text-decoration-color: var(--hk-gold);
     }
+    li:hover p {
+      color: var(--sl-color-gray-1);
+    }
   }
   p {
     color: var(--sl-color-gray-3);
+    transition: color 140ms var(--hk-ease);
     line-height: 1.5;
     text-wrap: pretty;
   }
   @media (min-width: 60rem) {
     .group {
-      grid-template-columns: minmax(0, 3fr) minmax(0, 9fr);
+      grid-template-columns: 11rem minmax(0, 1fr);
       gap: 2rem;
-      margin-top: 3rem;
+      margin-top: 2.5rem;
+      border-top: 1px solid var(--sl-color-hairline-light);
     }
     h3 {
       padding-top: 0.9375rem;
-      border-top: 1px solid var(--hk-gold);
+    }
+    li:first-child {
+      border-top: 0;
     }
     li {
       grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);

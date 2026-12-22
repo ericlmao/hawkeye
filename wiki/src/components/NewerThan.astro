@@ -1,20 +1,23 @@
 ---
-import { latestRelease, links } from '@site';
+import { latestRelease, url } from '@site';
 
 interface Props {
   /** The last release without the feature. */
   release: string;
+  /** Text only, for a place that is a link or a button already. */
+  plain?: boolean;
 }
-const { release } = Astro.props;
+const { release, plain = false } = Astro.props;
+const Tag = plain ? 'span' : 'a';
 ---
 
 {release === latestRelease && (
-  <a class="newer" href={links.devBuilds} title={`Not in ${release}. Get it from a development build, or wait for the next release.`}>newer than {release}</a>
+  <Tag class="newer" href={plain ? undefined : url('/start/install/#features-that-are-not-released-yet')}>not released yet</Tag>
 )}
 
 <style>
   /* Beats Starlight's link colour inside page content. */
-  a.newer.newer {
+  .newer.newer.newer {
     display: inline-block;
     padding: 0 0.4375rem;
     border: 1px solid var(--hk-gold-line);
@@ -26,7 +29,7 @@ const { release } = Astro.props;
     white-space: nowrap;
   }
   @media (hover: hover) {
-    a.newer.newer:hover {
+    a.newer.newer.newer:hover {
       background: var(--sl-color-accent-low);
     }
   }

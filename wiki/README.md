@@ -13,13 +13,14 @@ npm run check     # build, then check every link, anchor and image of the result
 
 ## Pages
 
-A page is one `.mdx` file in `src/content/docs/`; its path is its address. Add a new page to `sidebar` in
-`astro.config.mjs`, or it has no menu entry.
+A page is one `.mdx` file in `src/content/docs/`; its path is its address. Add a new page to `sections` in
+`src/site.mjs`, or it has no menu entry and `npm run check` fails.
 
 ```mdx
 ---
 title: Lookups
 description: Search what happened on your server, by player, time, place, action or item.
+keywords: logs, history, filter
 ---
 import Shot from '@components/Shot.astro';
 ```
@@ -27,7 +28,15 @@ import Shot from '@components/Shot.astro';
 - The title is the page's only first-level heading. Start with the content, then use `##` and `###`.
 - Link to other pages from the site root, with the closing slash: `[rollbacks](/guide/rollbacks/#preview)`. The build
   adds the `/hawkeye` prefix.
+- `keywords` is optional: words people search for that the page does not use.
 - `npm run check` fails on a link, anchor or image that does not exist.
+
+### Tables
+
+Write normal Markdown tables. On a narrow screen each row turns into a block of its own: the first column on top, the
+sentence that explains it below, and the other columns with their titles in small print. `src/code/tables.mjs` does this. It
+knows the explaining column by its title ("What it does", "Effect" and a few more), and the tables that compare two
+things and stay side by side by the title of their first column. Add a new title there.
 
 ### Commands and configuration
 
@@ -62,7 +71,9 @@ The wiki describes `main`. Mark what the latest release does not have yet, at it
 Search chat with `text:` <NewerThan release="26.4" />.
 ```
 
-The label disappears on its own when `latestRelease` in `src/site.mjs` moves on.
+Readers see the label "not released yet", which leads to an explanation on the Install page. It disappears on its own when
+`latestRelease` in `src/site.mjs` moves on. When a command also exists in the release but does something else there, say
+so in a sentence.
 
 ## Writing
 

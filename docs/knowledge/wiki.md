@@ -6,12 +6,19 @@ what the code does not show.
 ## Site
 
 - Astro with Starlight. Markdown goes through Starlight's own processor (Sätteri), so remark and rehype plugins do not
-  run. The one plugin in `astro.config.mjs` puts `/hawkeye` in front of links that start with `/`.
+  run. Two plugins of our own do: one in `astro.config.mjs` puts `/hawkeye` in front of links that start with `/`, and
+  `src/code/tables.mjs` prepares tables for narrow screens. A container query reads `em` in the font size of its
+  container, which is how one rule in `theme.css` serves three widths.
 - `src/site.mjs` holds the menu, the previous and next links, the page index of the front page and `latestRelease`.
-  Raise `latestRelease` with every release: the "newer than 26.4" labels of the older release then disappear.
+  Raise `latestRelease` with every release: the "not released yet" labels of the older release then disappear. Look for
+  sentences with "release 26.4" at the same time, and rewrite the explanation on the Install page.
 - The wiki describes `main`. A change to a command, permission, parameter, setting or default changes its page too.
 - `npm run check` builds and then checks every link, anchor, picture and heading of `dist/` (`scripts/check-site.mjs`).
   A missing capture fails the build.
+- The front page only shows commands that do the same in the latest release and on `main`, or labels them.
+- `--hk-gutter` is the outer edge of both layouts. Starlight's menu, header and article widths are set from it, so the
+  header stands still between the front page and the others.
+- Starlight sets its colours on `::backdrop` too. Overriding them on `:root` does not reach a dialog's backdrop.
 - The look is written down in `wiki/.tastemaker/style-lock.md`, the values are in `src/styles/theme.css`.
 
 ## Publishing

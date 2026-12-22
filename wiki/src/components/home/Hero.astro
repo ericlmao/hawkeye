@@ -7,12 +7,12 @@ import Compare from '../Compare.astro';
   <div class="words">
     <h1 id="_top">Find out who broke it, then put it back.</h1>
     <p>
-      Hawkeye logs what players and mobs change on Paper and Folia servers. This wiki covers the staff commands, the
-      configuration and running it across a network.
+      Hawkeye logs what players and mobs change on Paper and Folia servers. Here is the command for a griefed house or an
+      emptied chest, and how to set it all up.
     </p>
     <div class="ways">
       <a class="main" href={url('/start/install/')}>Install Hawkeye</a>
-      <a class="other" href="#pages">Browse the pages</a>
+      <a class="other" href={url('/guide/recipes/')}>Find a command</a>
     </div>
   </div>
   <div class="scene">
@@ -26,7 +26,7 @@ import Compare from '../Compare.astro';
       afterLabel="Rolled back"
       sizes="(min-width: 60rem) 80rem, 100vw"
     />
-    <p class="run"><code>/he rollback u:Griefer t:30m</code></p>
+    <p class="run"><code>/he rollback u:Griefer t:30m r:30</code></p>
   </div>
 </section>
 
@@ -59,7 +59,7 @@ import Compare from '../Compare.astro';
     padding-top: 2.5rem;
   }
   .words {
-    padding-inline: var(--home-gutter);
+    padding-inline: var(--hk-gutter);
   }
   h1 {
     color: var(--sl-color-white);
@@ -118,7 +118,7 @@ import Compare from '../Compare.astro';
   }
   .run {
     margin: 0;
-    padding: 0.8125rem var(--home-gutter);
+    padding: 0.8125rem var(--hk-gutter);
     background: var(--sl-color-gray-6);
     color: var(--sl-color-white);
     font-size: 0.9375rem;
@@ -128,7 +128,7 @@ import Compare from '../Compare.astro';
   }
   @media (min-width: 60rem) {
     .hero {
-      grid-template-columns: calc(var(--home-gutter) + 32rem) minmax(0, 1fr);
+      grid-template-columns: calc(var(--hk-gutter) + 32rem) minmax(0, 1fr);
       align-items: center;
       gap: clamp(1.5rem, 4vw, 4rem);
       padding-top: 0;

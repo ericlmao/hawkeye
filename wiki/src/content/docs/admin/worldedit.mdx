@@ -1,6 +1,7 @@
 ---
 title: WorldEdit and FAWE
 description: Hawkeye records every block a WorldEdit or FastAsyncWorldEdit edit changes, so you can look edits up and roll them back.
+keywords: fawe, fastasyncworldedit, selection
 ---
 import NewerThan from '@components/NewerThan.astro';
 
@@ -62,7 +63,7 @@ that each cover a part of the area or of the time, or raise the limit.
 Hawkeye keeps changed blocks in memory until the database has them. There is room for 1,000,000 blocks by default
 (`writer.queue-capacity`).
 
-| | When an edit is larger than that |
+| Edit with | When it is larger than that |
 |---|---|
 | FAWE | As soon as more than half of the room is taken, the edit goes on at the speed of the database. Only the edit waits, not the server. If the database stops answering, the edit goes on after five seconds, and blocks that no longer fit are lost to the history. Its blocks have their own room, so nothing that players do is lost |
 | WorldEdit | It works on the server thread, where Hawkeye never waits. The blocks that no longer fit are lost to the history. They share the room with all other events, so what players do is lost too until there is room again |

@@ -5,9 +5,10 @@ import { url } from '@site';
 const CELLS = 303;
 const STEP = 12;
 const SIDE = 10;
+const LINE = 0.6;
 const squares = (columns: number) =>
   Array.from({ length: CELLS }, (_, i) => `M${(i % columns) * STEP} ${Math.floor(i / columns) * STEP}h${SIDE}v${SIDE}h-${SIDE}z`).join('');
-const box = (columns: number) => `0 0 ${columns * STEP - (STEP - SIDE)} ${Math.ceil(CELLS / columns) * STEP - (STEP - SIDE)}`;
+const box = (columns: number) => `${-LINE / 2} ${-LINE / 2} ${columns * STEP - (STEP - SIDE) + LINE} ${Math.ceil(CELLS / columns) * STEP - (STEP - SIDE) + LINE}`;
 const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }];
 ---
 
@@ -29,12 +30,13 @@ const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }
     <div role="img" aria-label="303 equal squares stand for CoreProtect's 1.18 GB. One of them, in gold, is Hawkeye's 3.9 MB.">
       {drawings.map(({ columns, kind }) => (
         <svg class={kind} viewBox={box(columns)} aria-hidden="true">
-          <path class="all" d={squares(columns)} />
+          <path class="all" d={squares(columns)} stroke-width={LINE} />
           <path class="one" d={`M0 0h${SIDE}v${SIDE}h-${SIDE}z`} />
         </svg>
       ))}
     </div>
     <figcaption><span class="hk-cell dim" aria-hidden="true"></span>CoreProtect, 1.18 GB, at the same scale</figcaption>
+    <p class="case">The best case: 35 minutes of mass edits.</p>
   </figure>
 </section>
 
@@ -52,7 +54,7 @@ const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }
       {
         clipPath: 'inset(0% 0% 0% 0%)',
         ease: 'none',
-        scrollTrigger: { trigger: '.size figure', start: 'top 80%', end: 'bottom 75%', scrub: 0.4 },
+        scrollTrigger: { trigger: '.size figure', start: 'top 90%', end: 'center 70%', scrub: 0.4 },
       },
     );
   });
@@ -62,7 +64,7 @@ const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }
   .size {
     display: grid;
     gap: 2.5rem;
-    padding: clamp(4.5rem, 10vw, 8rem) var(--home-gutter) 0;
+    padding: clamp(4.5rem, 10vw, 8rem) var(--hk-gutter) 0;
   }
   p {
     color: var(--sl-color-gray-2);
@@ -103,6 +105,8 @@ const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }
   }
   .dim {
     background: var(--hk-cell-lit);
+    outline: 1px solid var(--sl-color-gray-4);
+    outline-offset: -1px;
   }
   svg {
     display: block;
@@ -112,8 +116,16 @@ const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }
   .wide {
     display: none;
   }
+  .case {
+    margin-top: 0.25rem;
+    padding-inline-start: 1.125rem;
+    color: var(--sl-color-gray-3);
+    font-size: 0.9375rem;
+  }
+  /* The outline carries the contrast, so that the gold one still stands out from the fill. */
   .all {
     fill: var(--hk-cell-lit);
+    stroke: var(--sl-color-gray-4);
   }
   .one {
     fill: var(--hk-gold);

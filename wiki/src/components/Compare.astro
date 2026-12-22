@@ -27,8 +27,9 @@ const picture = { widths: [640, 960, 1280, 1600], sizes, quality: 86, loading: e
     <Image src={still(after)} alt="" class="after" {...picture} />
     <span class="tag left" aria-hidden="true">{afterLabel}</span>
     <span class="tag right" aria-hidden="true">{beforeLabel}</span>
-    <input type="range" min="0" max="100" value="50" aria-label={`Slide between "${beforeLabel}" and "${afterLabel}"`} />
+    <input type="range" min="0" max="100" value="50" aria-label={`Slide between "${beforeLabel}" and "${afterLabel}"`} aria-valuetext={`${afterLabel}: 50 percent of the picture`} data-after={afterLabel} />
     <span class="line" aria-hidden="true"></span>
+    <span class="grip" aria-hidden="true"></span>
   </hk-compare>
   {caption && <figcaption>{caption}</figcaption>}
 </figure>
@@ -37,7 +38,10 @@ const picture = { widths: [640, 960, 1280, 1600], sizes, quality: 86, loading: e
   class Compare extends HTMLElement {
     connectedCallback() {
       const input = this.querySelector('input')!;
-      input.addEventListener('input', () => this.style.setProperty('--wipe', input.value));
+      input.addEventListener('input', () => {
+        this.style.setProperty('--wipe', input.value);
+        input.setAttribute('aria-valuetext', `${input.dataset.after}: ${input.value} percent of the picture`);
+      });
     }
   }
   customElements.define('hk-compare', Compare);
@@ -70,11 +74,11 @@ const picture = { widths: [640, 960, 1280, 1600], sizes, quality: 86, loading: e
     background: var(--hk-gold-fill);
     pointer-events: none;
   }
-  .line::after {
-    content: '';
+  /* Stays whole inside the picture when the line reaches an edge. */
+  .grip {
     position: absolute;
     top: 50%;
-    left: 50%;
+    left: clamp(1.625rem, var(--wipe) * 1%, 100% - 1.625rem);
     width: 2.5rem;
     height: 2.5rem;
     margin: -1.25rem;
@@ -83,6 +87,7 @@ const picture = { widths: [640, 960, 1280, 1600], sizes, quality: 86, loading: e
       linear-gradient(90deg, transparent 13px, #1a1206 13px 15px, transparent 15px 19px, #1a1206 19px 21px, transparent 21px 25px, #1a1206 25px 27px, transparent 27px)
         center / 100% 0.875rem no-repeat,
       var(--hk-gold-fill);
+    pointer-events: none;
   }
   input {
     position: absolute;
@@ -94,7 +99,7 @@ const picture = { widths: [640, 960, 1280, 1600], sizes, quality: 86, loading: e
     cursor: ew-resize;
     touch-action: pan-y;
   }
-  input:focus-visible ~ .line::after {
+  input:focus-visible ~ .grip {
     outline: 3px solid #faf7f2;
     outline-offset: 2px;
   }
@@ -108,10 +113,13 @@ const picture = { widths: [640, 960, 1280, 1600], sizes, quality: 86, loading: e
     font: 500 0.8125rem/1.4 var(--sl-font);
     pointer-events: none;
   }
+  /* A label leaves with its half of the picture. */
   .left {
     left: 0.875rem;
+    opacity: clamp(0, (var(--wipe) - 14) / 8, 1);
   }
   .right {
     right: 0.875rem;
+    opacity: clamp(0, (86 - var(--wipe)) / 8, 1);
   }
 </style>

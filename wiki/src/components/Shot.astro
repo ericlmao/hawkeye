@@ -29,8 +29,12 @@ const image = still(name);
     if (!dialog) {
       dialog = document.createElement('dialog');
       dialog.className = 'hk-zoom';
-      dialog.innerHTML = '<button type="button" autofocus>Close</button><img alt="">';
-      dialog.addEventListener('click', () => dialog!.close());
+      dialog.innerHTML = '<div class="pan"><img alt=""></div><button type="button" autofocus>Close</button>';
+      // A phone shows a part of the picture and moves it, so a tap on it must not close it there.
+      const phone = matchMedia('(max-width: 49.99rem)');
+      dialog.addEventListener('click', event => {
+        if (!phone.matches || !(event.target as Element).closest('.pan')) dialog!.close();
+      });
       document.body.append(dialog);
     }
     const image = dialog.querySelector('img')!;
@@ -38,5 +42,6 @@ const image = still(name);
     image.alt = link.querySelector('img')!.alt;
     dialog.setAttribute('aria-label', image.alt);
     dialog.showModal();
+    dialog.querySelector('.pan')!.scrollTo(0, 0);
   });
 </script>

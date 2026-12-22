@@ -1,6 +1,7 @@
 ---
 title: Parameters
 description: Every search parameter with its aliases, the values it takes, examples and the combinations Hawkeye refuses.
+keywords: flags, filters, arguments, syntax
 ---
 import NewerThan from '@components/NewerThan.astro';
 
@@ -39,12 +40,12 @@ These words stand alone, without a colon and a value:
 | Word | Also written as | What it does |
 |---|---|---|
 | `#preview` | | Shows a rollback or restore before it runs. A lookup ignores it |
-| `#count` | `#sum` | Gives the number of events instead of a list. Lookups only |
+| `#count` | `#sum` | Gives the number of events instead of a list. Lookups only: a rollback or restore with it is refused |
 | `#oldest` <NewerThan release="26.4" /> | `#asc` | Lists the oldest events first. Lookups only |
 | `#worldedit` <NewerThan release="26.4" /> | `#we` | Searches your [WorldEdit selection](#worldedit-selection-worldedit) |
 
 :::danger
-A rollback or restore ignores `#count` and `#oldest` and runs right away. To count first, use `/he lookup`.
+Release 26.4 ignores `#count` on a rollback or restore and runs it right away. To count first, use `/he lookup`.
 :::
 
 ## Write parameters correctly
