@@ -133,6 +133,12 @@ const questions = [
     display: grid;
     gap: 3.5rem;
   }
+  /* One size for every picture, so that the text under it stays put when another question opens. */
+  .answer :global(.hk-shot img) {
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    object-position: left bottom;
+  }
   h3 {
     color: var(--sl-color-white);
     font: 660 1.375rem/1.2 var(--hk-font-display);
