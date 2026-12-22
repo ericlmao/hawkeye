@@ -105,10 +105,12 @@
   it to Paper's `Commands` registrar, and registers none of Cloud's Bukkit parsers. Do not go back to
   `PaperCommandManager`: Hawkeye's arguments are words, numbers and text, and an NMS lookup breaks again with the
   next Minecraft version. Old and new jar gave the same console replies on Paper 1.21.1 build 133 and 26.3 build 277.
-  A protocol client got the same command tree from both on 1.21.1 (byte for byte) and the same names on 26.3. On
-  26.4 build 71 with LuckPerms 5.5.95 and on 26.4.1 build 81 (both alpha builds) it saw no command without op, the whole tree
-  with op, and got replies and suggestions, also after `/minecraft:reload`. An old LuckPerms makes Paper 26.4 fail
-  to send any plugin's command tree (`Unsupported predicate ...`, `Invalid argument type: string()`).
+  A protocol client got the same command tree from both, byte for byte, on 1.21.1 and on 26.3 (there except the
+  order of vanilla's gamerules, which changes with every start). `tnt-rollback.txt`, `growth-and-physics.txt`,
+  `kill-rollback-basic.txt` and `world-filter.txt` passed on 26.4 and 26.4.1 (two each). On 26.4 build 71 with
+  LuckPerms 5.5.95 and on 26.4.1 build 81 (both alpha builds) the client saw no command without op and the whole
+  tree with op, and got replies and suggestions, also after `/minecraft:reload`. An old LuckPerms makes Paper 26.4
+  fail to send any plugin's command tree (`Unsupported predicate ...`, `Invalid argument type: string()`).
 - A raw protocol client for a version no library knows yet: packet ids come from
   `java -DbundlerMainClass=net.minecraft.data.Main -jar cache/mojang_<version>.jar --reports`
   (`reports/packets.json`). Test servers need `white-list=false` (26.x turns the whitelist on by default) and
