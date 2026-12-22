@@ -110,3 +110,36 @@ execute if block 0 -60 12 minecraft:chest[type=left] if block 1 -60 12 minecraft
 execute if data block 0 -60 12 Items[{Slot:4b,count:2}] if data block 1 -60 12 Items[{Slot:2b,count:3}] => Test passed
 hawkeye restore u:#worldedit t:1h r:#world => Finished the restore
 execute if block 0 -60 12 minecraft:air if block 1 -60 12 minecraft:chest[type=single] => Test passed
+# 6. Both halves of a double chest are pasted over with other contents, of which someone takes all: a rollback does not
+# take what it put into the one half for what is missing from the other. Both ways round.
+setblock 20 -60 2 minecraft:chest[facing=north,type=left] => Changed the block
+setblock 21 -60 2 minecraft:chest[facing=north,type=right]{Items:[{Slot:0b,id:"minecraft:diamond",count:10}]} => Changed the block
+setblock 20 -60 4 minecraft:chest[facing=north,type=left]{Items:[{Slot:0b,id:"minecraft:diamond",count:10}]} => Changed the block
+setblock 21 -60 4 minecraft:chest[facing=north,type=right] => Changed the block
+execute run /pos1 20,-60,2
+execute run /pos2 21,-60,4
+execute run /copy => blocks affected
+item replace block 20 -60 2 container.0 with minecraft:diamond 10 => Replaced
+item replace block 21 -60 2 container.0 with minecraft:air => Replaced
+item replace block 20 -60 4 container.0 with minecraft:air => Replaced
+item replace block 21 -60 4 container.0 with minecraft:diamond 10 => Replaced
+hawkeye purge t:1s => Purge done
+execute run /paste -o => asted
+execute if data block 21 -60 2 Items[{count:10}] if data block 20 -60 4 Items[{count:10}] unless data block 20 -60 2 Items[0] => Test passed
+item replace block 21 -60 2 container.0 with minecraft:air => Replaced
+item replace block 20 -60 4 container.0 with minecraft:air => Replaced
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if data block 20 -60 2 Items[{count:10}] unless data block 21 -60 2 Items[0] => Test passed
+execute if data block 21 -60 4 Items[{count:10}] unless data block 20 -60 4 Items[0] => Test passed
+# 7. A mask keeps a barrel out of a paste. FastAsyncWorldEdit still loads the pasted contents into it: they go again.
+setblock 24 -60 2 minecraft:barrel{Items:[{Slot:0b,id:"minecraft:diamond",count:5}]} => Changed the block
+execute run /pos1 24,-60,2
+execute run /pos2 24,-60,2
+execute run /copy => blocks affected
+item replace block 24 -60 2 container.0 with minecraft:emerald 3 => Replaced
+hawkeye purge t:1s => Purge done
+execute run /gmask air
+execute run /paste -o => asted
+execute run /gmask
+hawkeye rollback u:#worldedit t:1h r:#world
+execute if data block 24 -60 2 Items[{id:"minecraft:emerald",count:3}] unless data block 24 -60 2 Items[{id:"minecraft:diamond"}] => Test passed

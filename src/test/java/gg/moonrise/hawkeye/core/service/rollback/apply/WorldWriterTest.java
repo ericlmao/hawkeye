@@ -137,6 +137,27 @@ public class WorldWriterTest {
     }
 
     @Test
+    public void itemsWithoutRoomInAContainerThatIsReplacedGoWithIt() {
+        Block barrel = block(7, Material.BARREL);
+        for (int slot = 0; slot < 27; slot++) {
+            ((Container) barrel.getState()).getInventory().setItem(slot, new ItemStack(Material.STONE, 64));
+        }
+        List<Payload.Slot> ten = List.of(new Payload.Slot(0, ItemBytes.serialize(new ItemStack(Material.DIAMOND, 10))));
+        RunState run = new RunState(new UndoLimits());
+
+        // Placed with ten diamonds, which someone took before the barrel was filled up with stone.
+        assertNull(writer.apply(world, new PlannedChange.AdjustItems(position(7, 64, 0), "minecraft:diamond",
+                new byte[0], List.of(new PlannedChange.ItemEvent(3, 10)), true), run).unapplied());
+        WorldWriter.Outcome replaced = writer.apply(world, new PlannedChange.SetBlock(position(7, 64, 0),
+                "minecraft:barrel[facing=up,open=false]", new byte[0], SignPatch.NONE, ten, ten, true,
+                List.of(1L, 2L)), run);
+
+        assertEquals(List.of(1L, 2L, 3L), replaced.settled(), "or a repeat would add them to the barrel put back");
+        assertEquals(10, count(barrel, Material.DIAMOND));
+        assertEquals(26 * 64, count(barrel, Material.STONE));
+    }
+
+    @Test
     public void containerItemsAreTakenOutAndPutBack() {
         Block block = world.getBlockAt(3, 64, 3);
         block.setType(Material.CHEST);
@@ -293,7 +314,7 @@ public class WorldWriterTest {
 
     /** Makes a change and checks that each of its events is either settled or reported. */
     private WorldWriter.Effect effect(PlannedChange change) {
-        WorldWriter.Outcome outcome = writer.apply(world, change, new UndoLimits());
+        WorldWriter.Outcome outcome = writer.apply(world, change, new RunState(new UndoLimits()));
         int left = outcome.unapplied() == null ? 0 : outcome.unapplied().events();
         assertEquals(change.events().size(), outcome.settled().size() + left, "events answered for");
         return outcome.effect();

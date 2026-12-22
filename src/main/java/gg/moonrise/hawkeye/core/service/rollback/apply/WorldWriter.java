@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +43,7 @@ import org.bukkit.block.Campfire;
 import org.bukkit.block.Sign;
 import org.bukkit.block.TileState;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.type.Chest;
 import org.bukkit.block.sign.Side;
 import org.bukkit.block.sign.SignSide;
 import org.bukkit.entity.Entity;
@@ -70,6 +72,8 @@ import org.jetbrains.annotations.Nullable;
 public final class WorldWriter {
 
     private static final int SIGN_LINES = 4;
+    /** The first key of items that were in no slot. */
+    private static final int NO_SLOT = 1 << 16;
 
     /** Distinct block states remembered, parsed; a rollback writes few distinct states many times. */
     private static final int PARSED_STATES = 4_096;
@@ -118,18 +122,18 @@ public final class WorldWriter {
      *
      * @param world  the world
      * @param change the change
-     * @param limits notes where undoing the change must differ from its events
+     * @param run    what the changes of this run know of each other
      * @return what it did
      */
-    public @NotNull Outcome apply(@NotNull World world, @NotNull PlannedChange change, @NotNull UndoLimits limits) {
+    public @NotNull Outcome apply(@NotNull World world, @NotNull PlannedChange change, @NotNull RunState run) {
         Block block = world.getBlockAt(change.x(), change.y(), change.z());
         return switch (change) {
-            case PlannedChange.SetBlock set -> setBlock(block, set, limits);
+            case PlannedChange.SetBlock set -> setBlock(block, set, run);
             case PlannedChange.SetSignText text -> setText(block, text);
-            case PlannedChange.AdjustItems adjust -> adjust.replaced() ? closed(adjust, adjustItems(block, adjust),
-                    limits) : adjustItems(block, adjust);
-            case PlannedChange.SpawnEntity spawn -> entity(spawn(world, spawn), limits);
-            case PlannedChange.RemoveEntity remove -> entity(remove(world, remove), limits);
+            case PlannedChange.AdjustItems adjust -> adjust.replaced()
+                    ? closed(block, adjust, adjustItems(block, adjust, run), run) : adjustItems(block, adjust, run);
+            case PlannedChange.SpawnEntity spawn -> entity(spawn(world, spawn), run.limits());
+            case PlannedChange.RemoveEntity remove -> entity(remove(world, remove), run.limits());
         };
     }
 
@@ -174,20 +178,29 @@ public final class WorldWriter {
      * chest or, without room, on the ground in front of it.
      */
     private @NotNull Outcome setBlock(@NotNull Block block, @NotNull PlannedChange.SetBlock set,
-            @NotNull UndoLimits limits) {
+            @NotNull RunState run) {
+        List<RunState.Carried> carried = run.takeCarried(block);
+        List<Long> events = new ArrayList<>(set.events());
+        carried.forEach(items -> events.addAll(items.events()));
         Optional<BlockData> data = blockData(set.state());
         if (data.isEmpty()) {
-            return Outcome.left(Unapplied.Reason.FAILED, block.getWorld(), set);
+            return new Outcome(Effect.NONE, List.of(), Unapplied.of(Unapplied.Reason.FAILED,
+                    block.getWorld().getName(), set).withEvents(events.size()));
         }
         Material after = data.get().getMaterial();
         boolean renewed = block.getType() != after || set.renewed();
         Optional<Block> otherHalf = ChestHalves.other(block);
-        Map<Integer, ItemStack> staying = Map.of();
-        if (renewed && holders.holdsItems(block.getType())) {
-            staying = takeOut(block, set, limits);
-        } else if (!set.leaving().isEmpty()) {
-            // The container is gone, and someone has what was in it.
-            limits.contents(block.getWorld().getName(), set.position(), List.of());
+        TakenOut old = renewed && holders.holdsItems(block.getType()) || !carried.isEmpty()
+                ? takeOut(block, set, carried, otherHalf, run) : TakenOut.NOTHING;
+        boolean holds = holders.holdsItems(after);
+        List<Payload.Slot> gone = old.leaving();
+        if (!holds && otherHalf.isEmpty()) {
+            // Nothing is left to hold the rest, so it goes too, and comes back with an undo.
+            gone = Stream.concat(gone.stream(), old.staying().entrySet().stream()
+                    .map(item -> new Payload.Slot(item.getKey(), ItemBytes.serialize(item.getValue())))).toList();
+        }
+        if (!gone.equals(set.leaving())) {
+            run.limits().contents(block.getWorld().getName(), set.position(), gone);
         }
         if (renewed) {
             clear(block, after);
@@ -200,16 +213,19 @@ public final class WorldWriter {
         if (!set.sign().isEmpty()) {
             writeSign(block, set.sign());
         }
-        if (!set.contents().isEmpty() || !staying.isEmpty()) {
-            List<ItemStack> rest = BlockInventories.fill(block, set.contents(), staying);
-            if (!holders.holdsItems(after) && otherHalf.isPresent()) {
+        if (!set.contents().isEmpty() || !old.staying().isEmpty()) {
+            // Without a container to put them in, the rest of the old one's items goes with it, not what was stolen.
+            List<ItemStack> rest = BlockInventories.fill(block, set.contents(),
+                    holds || otherHalf.isPresent() ? old.staying() : Map.of());
+            if (data.get() instanceof Chest) {
+                run.restored(block, set.contents());
+            }
+            if (!holds && otherHalf.isPresent()) {
                 rest = BlockInventories.add(otherHalf.get(), rest);
             }
-            if (holders.holdsItems(after) || otherHalf.isPresent()) {
-                rest.forEach(item -> block.getWorld().dropItem(block.getLocation().toCenterLocation(), item));
-            }
+            rest.forEach(item -> block.getWorld().dropItem(block.getLocation().toCenterLocation(), item));
         }
-        return Outcome.done(Effect.BLOCK, set);
+        return new Outcome(Effect.BLOCK, events, null);
     }
 
     /**
@@ -247,20 +263,26 @@ public final class WorldWriter {
     }
 
     /**
-     * Empties a container about to be replaced: what is left once the items that go with it are taken off. When not
-     * all of those are there, the undo hears what was.
+     * Empties a container about to be replaced, and takes over the items that had no room in it.
      */
-    private @NotNull Map<Integer, ItemStack> takeOut(@NotNull Block block, @NotNull PlannedChange.SetBlock set,
-            @NotNull UndoLimits limits) {
+    private @NotNull TakenOut takeOut(@NotNull Block block, @NotNull PlannedChange.SetBlock set,
+            @NotNull List<RunState.Carried> carried, @NotNull Optional<Block> otherHalf, @NotNull RunState run) {
         Optional<ItemStore> store = BlockInventories.store(block);
-        if (store.isEmpty()) {
-            return Map.of();
+        Map<Integer, ItemStack> items = new TreeMap<>();
+        if (store.isPresent()) {
+            store.get().beforeChange(openContainers);
+            items.putAll(BlockInventories.empty(block));
         }
-        store.get().beforeChange(openContainers);
-        Map<Integer, ItemStack> items = BlockInventories.empty(block);
+        int slot = NO_SLOT;
+        for (RunState.Carried more : carried) {
+            int stack = Math.max(1, more.kind().getMaxStackSize());
+            for (int left = more.amount(); left > 0; left -= stack) {
+                items.put(slot++, more.kind().asQuantity(Math.min(stack, left)));
+            }
+        }
         List<Payload.Slot> found = new ArrayList<>(set.leaving().size());
-        for (Payload.Slot slot : set.leaving()) {
-            ItemStack gone = BlockInventories.item(block, slot);
+        for (Payload.Slot recorded : set.leaving()) {
+            ItemStack gone = BlockInventories.item(block, recorded);
             int left = gone.isEmpty() ? 0 : gone.getAmount();
             Iterator<ItemStack> held = items.values().iterator();
             while (left > 0 && held.hasNext()) {
@@ -276,21 +298,30 @@ public final class WorldWriter {
                     item.setAmount(item.getAmount() - taken);
                 }
             }
-            if (left > 0) {
-                // Moved to the other half of a double chest since.
-                left -= store.get().move(gone, -left);
+            if (left > 0 && otherHalf.isPresent() && store.isPresent()) {
+                // Moved to the other half of the double chest since, unless it is what this run put back there.
+                int moved = store.get().count(gone) - run.restored(otherHalf.get(), gone);
+                left -= moved > 0 ? store.get().move(gone, -Math.min(left, moved)) : 0;
             }
             if (left == 0) {
-                found.add(slot);
+                found.add(recorded);
             } else if (left < gone.getAmount()) {
                 ItemStack rest = gone.asQuantity(gone.getAmount() - left);
-                found.add(new Payload.Slot(slot.index(), ItemBytes.serialize(rest)));
+                found.add(new Payload.Slot(recorded.index(), ItemBytes.serialize(rest)));
             }
         }
-        if (!found.equals(set.leaving())) {
-            limits.contents(block.getWorld().getName(), set.position(), found);
-        }
-        return items;
+        return new TakenOut(found, items);
+    }
+
+    /**
+     * What was in a container that is replaced.
+     *
+     * @param leaving the recorded items that go with it, as far as they were still there
+     * @param staying everything else, by slot
+     */
+    private record TakenOut(@NotNull List<Payload.Slot> leaving, @NotNull Map<Integer, ItemStack> staying) {
+
+        private static final TakenOut NOTHING = new TakenOut(List.of(), Map.of());
     }
 
     private static @NotNull Outcome setText(@NotNull Block block, @NotNull PlannedChange.SetSignText text) {
@@ -354,7 +385,8 @@ public final class WorldWriter {
      * Moves the items of the events that can be carried out in full ({@link ItemSelection}). Should the
      * inventory then take or give fewer than it seemed to, nothing is moved at all.
      */
-    private @NotNull Outcome adjustItems(@NotNull Block block, @NotNull PlannedChange.AdjustItems adjust) {
+    private @NotNull Outcome adjustItems(@NotNull Block block, @NotNull PlannedChange.AdjustItems adjust,
+            @NotNull RunState run) {
         if (adjust.delta() == 0) {
             return Outcome.done(Effect.NONE, adjust);
         }
@@ -362,13 +394,18 @@ public final class WorldWriter {
         if (kind.isEmpty()) {
             return Outcome.left(Unapplied.Reason.FAILED, block.getWorld(), adjust);
         }
+        // Asked first: it loads the other half of a double chest, which the inventory leaves out otherwise.
+        Optional<Block> otherHalf = ChestHalves.other(block);
         Optional<ItemStore> store = BlockInventories.store(block).or(() -> HeldItems.at(block));
         if (store.isEmpty()) {
             return Outcome.left(Unapplied.Reason.BLOCK_GONE, block.getWorld(), adjust);
         }
         Unapplied.Reason obstacle = adjust.delta() > 0 ? Unapplied.Reason.NO_ROOM : Unapplied.Reason.ITEMS_GONE;
         int arriving = adjust.changes().stream().mapToInt(event -> Math.max(0, event.delta())).sum();
-        ItemSelection selection = ItemSelection.of(adjust.changes(), store.get().count(kind.get()),
+        // A half this run put back already is not the container that goes.
+        int back = adjust.replaced() ? otherHalf.map(half -> run.restored(half, kind.get())).orElse(0) : 0;
+        ItemSelection selection = ItemSelection.of(adjust.changes(),
+                Math.max(0, store.get().count(kind.get()) - back),
                 store.get().room(kind.get(), arriving));
         if (selection.delta() != 0) {
             store.get().beforeChange(openContainers);
@@ -389,23 +426,33 @@ public final class WorldWriter {
     }
 
     /**
-     * Ends the item events of a container that is replaced next. What could not be taken out of it is gone, not
-     * waiting: another run of the same command would take it out of the container put back.
+     * Ends the item events of a container that is replaced next, for another run of the same command would apply
+     * them to the container put back. What could not be taken out of it is gone, and what had no room in it goes
+     * along with the rest of its items.
      */
-    private static @NotNull Outcome closed(@NotNull PlannedChange.AdjustItems adjust, @NotNull Outcome outcome,
-            @NotNull UndoLimits limits) {
-        Unapplied unapplied = outcome.unapplied();
-        if (unapplied == null) {
+    private static @NotNull Outcome closed(@NotNull Block block, @NotNull PlannedChange.AdjustItems adjust,
+            @NotNull Outcome outcome, @NotNull RunState run) {
+        if (outcome.unapplied() == null) {
             return outcome;
         }
         Set<Long> settled = new LinkedHashSet<>(outcome.settled());
-        limits.skip(adjust.changes().stream().filter(event -> event.delta() < 0)
+        run.limits().skip(adjust.changes().stream().filter(event -> event.delta() < 0)
                 .map(PlannedChange.ItemEvent::event).filter(settled::add).toList());
         List<PlannedChange.ItemEvent> left = adjust.changes().stream()
                 .filter(event -> !settled.contains(event.event())).toList();
-        return new Outcome(outcome.effect(), List.copyOf(settled), left.isEmpty() ? null : new Unapplied(
-                unapplied.reason(), unapplied.world(), unapplied.x(), unapplied.y(), unapplied.z(), unapplied.what(),
-                left.stream().mapToInt(PlannedChange.ItemEvent::delta).sum(), left.size()));
+        if (left.isEmpty()) {
+            return new Outcome(outcome.effect(), List.copyOf(settled), null);
+        }
+        int amount = left.stream().mapToInt(PlannedChange.ItemEvent::delta).sum();
+        Optional<ItemStack> kind = item(adjust);
+        if (kind.isEmpty()) {
+            return new Outcome(outcome.effect(), List.copyOf(settled), new Unapplied(outcome.unapplied().reason(),
+                    block.getWorld().getName(), block.getX(), block.getY(), block.getZ(), adjust.material(), amount,
+                    left.size()));
+        }
+        run.carry(block, new RunState.Carried(kind.get(), amount,
+                left.stream().map(PlannedChange.ItemEvent::event).toList()));
+        return new Outcome(outcome.effect(), List.copyOf(settled), null);
     }
 
     /** Only a rollback changes entities, so an undo has nothing to do for them. */

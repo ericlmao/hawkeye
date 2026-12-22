@@ -13,8 +13,10 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -65,8 +67,14 @@ final class ChunkCopy implements QueuedEdit {
         ChunkCopy copy = new ChunkCopy(edit, states, minX, minZ, edit.stamp(), failed);
         Map<Integer, FaweCompoundTag> tilesBefore = tiles(get);
         Map<Integer, FaweCompoundTag> tilesAfter = tiles(set);
+        // A mask keeps a block but not the data that was to go with it: that is loaded into the block left there.
+        Set<Integer> reloaded = new HashSet<>(tilesAfter.keySet());
+        reloaded.retainAll(tilesBefore.keySet());
         for (int layer = get.getMinSectionPosition(); layer <= get.getMaxSectionPosition(); layer++) {
             char[] after = set.hasSection(layer) ? set.loadIfPresent(layer) : null;
+            if (after == null && touches(reloaded, layer)) {
+                after = new char[SECTION_BLOCKS];
+            }
             if (after != null) {
                 copy.add(layer, get.load(layer), after, tilesBefore, tilesAfter);
             }
@@ -81,18 +89,20 @@ final class ChunkCopy implements QueuedEdit {
         char[] to = new char[SECTION_BLOCKS];
         int changed = 0;
         for (int index = 0; index < SECTION_BLOCKS; index++) {
-            if (after[index] == UNTOUCHED) {
+            int place = place(layer, index);
+            if (after[index] == UNTOUCHED && (oldTiles.isEmpty() || newTiles.isEmpty()
+                    || !oldTiles.containsKey(place) || !newTiles.containsKey(place))) {
                 continue;
             }
-            int place = place(layer, index);
             // Read now: a block entity in the world gives its NBT as it is when asked. Setting a block replaces its
             // block entity, also when the state stays the same.
             boolean held = copy(oldTiles, tilesBefore, place) | copy(newTiles, tilesAfter, place);
             char old = before == null || before[index] == UNTOUCHED ? AIR : before[index];
-            if (held || after[index] != old) {
+            char now = after[index] == UNTOUCHED ? old : after[index];
+            if (held || now != old) {
                 places[changed] = (short) index;
                 from[changed] = old;
-                to[changed++] = after[index];
+                to[changed++] = now;
             }
         }
         if (changed > 0) {
@@ -100,6 +110,10 @@ final class ChunkCopy implements QueuedEdit {
                     Arrays.copyOf(to, changed)));
             blocks += changed;
         }
+    }
+
+    private static boolean touches(@NotNull Set<Integer> places, int layer) {
+        return !places.isEmpty() && places.stream().anyMatch(place -> place >> 12 == layer);
     }
 
     private static boolean copy(@NotNull Map<Integer, FaweCompoundTag> tiles,

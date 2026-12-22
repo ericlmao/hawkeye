@@ -1,11 +1,13 @@
 package gg.moonrise.hawkeye.listener;
 
+import java.lang.reflect.Proxy;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Container;
 import org.bukkit.entity.Entity;
 import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -80,6 +82,24 @@ public final class HeldInventories {
      */
     public static @NotNull Inventory dropper(@Nullable InventoryHolder holder) {
         return new Dropper(holder);
+    }
+
+    /**
+     * The inventory two chests share as a double chest, which MockBukkit does not join. It answers what finding it
+     * asks for and nothing else.
+     *
+     * @param left  Bukkit's left side
+     * @param right the other one
+     * @return the inventory
+     */
+    public static @NotNull DoubleChestInventory joined(@NotNull Inventory left, @NotNull Inventory right) {
+        return (DoubleChestInventory) Proxy.newProxyInstance(HeldInventories.class.getClassLoader(),
+                new Class<?>[] {DoubleChestInventory.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getLeftSide" -> left;
+                    case "getRightSide" -> right;
+                    case "getType" -> InventoryType.CHEST;
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
     }
 
     /**

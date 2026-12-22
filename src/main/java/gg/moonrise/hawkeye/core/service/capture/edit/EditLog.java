@@ -60,9 +60,18 @@ public final class EditLog {
      * Does nothing for an edit started on a thread that runs the game, nor on one.
      */
     public void awaitRoom() {
-        if (mayWait && !Bukkit.isPrimaryThread()) {
+        if (waits()) {
             queue.awaitRoom();
         }
+    }
+
+    /**
+     * Whether {@link #awaitRoom} would wait now.
+     *
+     * @return {@code true} when the queue is too full for this edit to go on
+     */
+    public boolean waits() {
+        return mayWait && queue.crowded() && !Bukkit.isPrimaryThread();
     }
 
     /**

@@ -71,6 +71,8 @@ public class EditLogTest {
         assertEquals(new Payload.Inventory(List.of(), new byte[] {7}),
                 block(CHEST, null).over(block(WET_CHEST, named)).contents(), "its name stays, its items go");
         assertNull(block(CHEST, null).over(block(WET_CHEST, DIAMONDS)).contents());
+        assertNull(block("minecraft:campfire[lit=false]", null).over(block("minecraft:campfire", named)).contents(),
+                "a campfire's data is the food it loses");
 
         assertEquals(List.of("BLOCK_BREAK " + WET_CHEST + " <- " + WATER + " +"), change(WET_CHEST, DIAMONDS,
                 WATER, null), "the water a waterlogged chest leaves behind is not placed");

@@ -738,13 +738,20 @@ event only when the contents differ. Contents come as block entity NBT, which `T
 places it. The server restores a name, lock, loot table, sherds, bees and campfire food only from item components, so
 `TileNbt` writes those too. A replaced block drops nothing, so bees and food are kept here, unlike for a broken one.
 
+A mask keeps a block out of a FastAsyncWorldEdit edit but not the block entity data that was to go with it, which the
+edit loads into the block that stays. `ChunkCopy` therefore also records the untouched places that have data both
+before and after.
+
 An edit can produce events faster than any database takes them. `EventQueue.awaitRoom` holds FastAsyncWorldEdit's
-threads while more than half of `writer.queue-capacity` waits, asked before each chunk, where they hold no lock
-(`processGet`). It never waits on a thread that runs the game, for an edit started on one (that thread may be waiting
-for the edit), or for a writer that neither took nor stored anything for five seconds. Edited blocks are counted
-apart from single events, so an edit never takes the queue's room from what players do. An edit that may wait goes
-over the capacity by the chunks its threads are working on instead of losing them; one that may not is dropped, chunk
-by chunk, once as many blocks wait as the queue holds events.
+threads while more than half of `writer.queue-capacity` waits, asked before each chunk (`processGet`). A thread that is
+setting a chunk holds its lock and can still get there, when a mask looks at a block of the next chunk; `ChunkEdits`
+sees that on the stack and does not wait. It never waits on a thread that runs the game, for an edit started on one
+(that thread may be waiting for the edit), or for a writer that neither took nor stored anything for five seconds. A
+source that waits for room wakes a writer that waits for a full batch. Edited blocks are counted apart from single
+events, so an edit never takes the queue's room from what players do. An edit that may wait goes over the capacity by
+the chunks its threads are working on instead of losing them; one that may not is dropped, chunk by chunk, once as
+many blocks wait as the queue holds events. What an edit still sets after the last write of a shutdown is not
+recorded; the log says so once.
 
 ## Rollbacks
 
@@ -756,8 +763,9 @@ step, in `core.service.rollback`:
   items back. Previews do not wait. Servers need no lock between them: each changes only its own worlds or zones.
 - **A preview is a picture.** Applying it reads its events again and drops those that another operation dealt with
   since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone, and within
-  `UndoLimits`: items that were already gone from a container the operation replaced are not created again, and an
-  entity's event is only ever reversed by a rollback.
+  `UndoLimits`: items that were already gone from a container the operation replaced are not created again, what went
+  with a container it removed comes back with that container, and an entity's event is only ever reversed by a
+  rollback. An event that someone else's operation has changed since leaves the undo (`UndoLimits.supersede`).
 - **Every planned change carries its events** (`PlannedChange.events`), and the change answers for each of them:
   settled, or left alone with a reason (`Unapplied`). Only settled events are flagged.
 - **Flags follow the world by about a second** (`RollbackFlags`): region threads hand over settled ids, the query
@@ -769,15 +777,21 @@ step, in `core.service.rollback`:
   returned 5 goes in and a returned 10 stays for later. Per container, items are taken out before others go in.
 - **Containers are told apart** (`ContainerHistory`). A broken and replaced barrel is two containers: the changes
   inside the new one are reversed in it, then the old one comes back with the contents recorded when it broke.
-  What else is in the new one moves along; it drops at the block when there is no room. A container that a rollback
-  turns into another kind of block (a placed chest into air) goes with what is in it. A deposit someone already took
-  out of the replaced container is settled, not looked for in the one that comes back.
+  What else is in the new one moves along; it drops at the block when there is no room. So does an item that was to
+  return to the new one and found no room there (`RunState.carry`). A container that a rollback turns into another kind
+  of block (a placed chest into air) goes with what is in it. A deposit someone already took out of the replaced
+  container is settled, not looked for in the one that comes back. A container of someone else's that the player both
+  took items from and broke comes back with the contents of the break and those items together.
 - **Double chests** (`ChestHalves`). Blocks are set without physics, so the half next to a removed or returned one is
-  split or joined here, as the server would.
-- **Order within a chunk:** items of containers about to be replaced, blocks, respawned entities, other items,
-  removals.
+  split or joined here, as the server would, also across a chunk border: the neighbouring chunk is loaded when this
+  region owns it. Items missing from one half are looked for in the other, but never among what the same operation put
+  back there (`RunState.restored`).
+- **Order within a chunk:** items of containers about to be replaced, blocks, respawned entities, items taken out,
+  containers that go for good, items put in, removals. A placed half of a double chest so stays until the deposits in
+  it are taken out, and is gone before anything is returned to the other half.
 - **Viewers.** Before a container changes, `OpenContainers` records what its viewers did so far and takes the change
-  out of their session, so nobody is recorded as depositing what a rollback returned.
+  out of their session, so nobody is recorded as depositing what a rollback returned. For a double chest that means
+  both halves: one of them may have been opened as a chest of its own.
 
 ## Threading
 

@@ -1,6 +1,8 @@
 package gg.moonrise.hawkeye.core.service.rollback.apply;
 
 import java.util.Optional;
+import org.bukkit.Bukkit;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
@@ -25,7 +27,7 @@ final class ChestHalves {
      */
     static @NotNull Optional<Block> other(@NotNull Block block) {
         return half(block.getBlockData()).map(chest -> block.getRelative(side(chest)))
-                .filter(neighbour -> loaded(neighbour) && joins(neighbour, block));
+                .filter(neighbour -> reachable(neighbour) && joins(neighbour, block));
     }
 
     /**
@@ -40,7 +42,7 @@ final class ChestHalves {
                 joinHalf(block, chest);
             } else {
                 Block neighbour = block.getRelative(side(chest));
-                if (loaded(neighbour) && matches(neighbour.getBlockData(), chest)
+                if (reachable(neighbour) && matches(neighbour.getBlockData(), chest)
                         && neighbour.getBlockData() instanceof Chest single && single.getType() == Chest.Type.SINGLE) {
                     set(neighbour, single, opposite(chest.getType()));
                 }
@@ -56,7 +58,7 @@ final class ChestHalves {
             Chest joined = (Chest) chest.clone();
             joined.setType(type);
             Block neighbour = block.getRelative(side(joined));
-            if (loaded(neighbour) && half(neighbour.getBlockData()).filter(half -> half.getType() == opposite(type)
+            if (reachable(neighbour) && half(neighbour.getBlockData()).filter(half -> half.getType() == opposite(type)
                     && matches(half, chest)).isPresent()) {
                 block.setBlockData(joined, false);
                 return;
@@ -100,7 +102,18 @@ final class ChestHalves {
         };
     }
 
-    private static boolean loaded(@NotNull Block block) {
-        return block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+    /** Whether this thread may look at a neighbour; its chunk is loaded when it may and is not yet. */
+    private static boolean reachable(@NotNull Block block) {
+        World world = block.getWorld();
+        int chunkX = block.getX() >> 4;
+        int chunkZ = block.getZ() >> 4;
+        if (world.isChunkLoaded(chunkX, chunkZ)) {
+            return true;
+        }
+        if (!Bukkit.isOwnedByCurrentRegion(world, chunkX, chunkZ)) {
+            return false;
+        }
+        world.getChunkAt(chunkX, chunkZ);
+        return true;
     }
 }

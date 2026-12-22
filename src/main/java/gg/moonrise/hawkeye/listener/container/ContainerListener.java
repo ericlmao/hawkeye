@@ -30,6 +30,7 @@ import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -125,8 +126,8 @@ public final class ContainerListener implements Listener, OpenContainers {
         if (sessions.isEmpty()) {
             return;
         }
-        ContainerLocations.of(event.getSource()).ifPresent(this::automatic);
-        ContainerLocations.of(event.getDestination()).ifPresent(this::automatic);
+        automatic(event.getSource());
+        automatic(event.getDestination());
     }
 
     /**
@@ -137,7 +138,7 @@ public final class ContainerListener implements Listener, OpenContainers {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPickup(@NotNull InventoryPickupItemEvent event) {
         if (!sessions.isEmpty()) {
-            ContainerLocations.of(event.getInventory()).ifPresent(this::automatic);
+            automatic(event.getInventory());
         }
     }
 
@@ -146,7 +147,7 @@ public final class ContainerListener implements Listener, OpenContainers {
         if (sessions.isEmpty()) {
             return;
         }
-        ContainerLocations.of(inventory).ifPresent(this::automatic);
+        automatic(inventory);
         // An entity that carries a container may have moved since it was opened.
         for (HumanEntity viewer : List.copyOf(inventory.getViewers())) {
             Session session = sessions.get(viewer.getUniqueId());
@@ -154,6 +155,14 @@ public final class ContainerListener implements Listener, OpenContainers {
                 compare(session.player, session);
                 session.automatic = true;
             }
+        }
+    }
+
+    private void automatic(@NotNull Inventory inventory) {
+        ContainerLocations.of(inventory).ifPresent(this::automatic);
+        if (inventory instanceof DoubleChestInventory chest) {
+            // The other half may have been opened while it was a chest of its own.
+            ContainerLocations.of(chest.getRightSide()).ifPresent(this::automatic);
         }
     }
 

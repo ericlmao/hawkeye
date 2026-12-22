@@ -149,6 +149,38 @@ public class RollbackPlannerTest {
                 adjust(DIAMOND, new PlannedChange.ItemEvent(5, 3))),
                 planner.plan(RollbackMode.ROLLBACK, stolen, ALL).changes().toList());
 
+        // The same barrel broken with things in it: they go back too, and count for its own item events.
+        List<Payload.Slot> more = List.of(new Payload.Slot(0, new byte[] {2}));
+        List<StoredEvent> robbed = List.of(broke,
+                item(5, Action.CONTAINER_DEPOSIT, DIAMOND, 3, null),
+                block(6, Action.BLOCK_BREAK, 0, 64, 0, "minecraft:barrel", AIR, new Payload.Inventory(more)));
+        List<Payload.Slot> both = List.of(slots.getFirst(), more.getFirst());
+        assertEquals(List.of(
+                new PlannedChange.SetBlock(position(0, 64, 0), CHEST, NO_DATA, SignPatch.NONE, both, List.of(), true,
+                        List.of(3L, 6L)),
+                adjust(DIAMOND, new PlannedChange.ItemEvent(5, -3))),
+                planner.plan(RollbackMode.ROLLBACK, robbed, ALL).changes().toList());
+        assertEquals(List.of(
+                replaced(DIAMOND, new PlannedChange.ItemEvent(5, 3)),
+                new PlannedChange.SetBlock(position(0, 64, 0), AIR, NO_DATA, SignPatch.NONE, List.of(), both, true,
+                        List.of(3L, 6L))),
+                planner.plan(RollbackMode.RESTORE, robbed, ALL).changes().toList());
+
+        // Three taken out through a chest of their own, placed beside someone's: nothing holds them now, so they are
+        // not passed over in silence.
+        List<StoredEvent> beside = List.of(
+                block(1, Action.BLOCK_PLACE, 0, 64, 0, "minecraft:chest[type=right]", AIR),
+                item(2, Action.CONTAINER_WITHDRAW, DIAMOND, 3, null),
+                block(3, Action.BLOCK_BREAK, 0, 64, 0, "minecraft:chest[type=right]", AIR));
+        assertEquals(List.of(setBlock(0, 64, 0, AIR, 1, 3), adjust(DIAMOND, new PlannedChange.ItemEvent(2, 3))),
+                planner.plan(RollbackMode.ROLLBACK, beside, ALL).changes().toList());
+
+        // A filled chest pasted over stone is another chest than the one that stands there when it is restored.
+        List<StoredEvent> pasted = List.of(
+                block(1, Action.BLOCK_CHANGE, 0, 64, 0, CHEST, STONE, new Payload.Inventory(slots)));
+        assertEquals(List.of(new PlannedChange.SetBlock(position(0, 64, 0), CHEST, NO_DATA, SignPatch.NONE, slots,
+                List.of(), true, List.of(1L))), planner.plan(RollbackMode.RESTORE, pasted, ALL).changes().toList());
+
         // Imported history has no contents with the break: they are withdrawals after it.
         List<StoredEvent> imported = List.of(
                 block(1, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR),
@@ -459,17 +491,19 @@ public class RollbackPlannerTest {
                 kill(2, new Payload.Entity(new byte[] {1})),
                 item(3, Action.CONTAINER_DEPOSIT, DIAMOND, 1, null),
                 block(4, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR),
-                block(5, Action.BLOCK_BREAK, 0, 63, 0, STONE, AIR));
+                block(5, Action.BLOCK_BREAK, 0, 63, 0, STONE, AIR),
+                block(6, Action.BLOCK_PLACE, 0, 62, 0, CHEST, AIR));
 
         List<PlannedChange> changes = planner.plan(RollbackMode.ROLLBACK, events, ALL).chunks().getFirst().changes();
 
-        assertEquals(5, changes.size());
+        assertEquals(6, changes.size());
         assertEquals(setBlock(0, 63, 0, STONE, 5), changes.get(0));
         assertEquals(setBlock(0, 64, 0, CHEST, 4), changes.get(1));
         assertInstanceOf(PlannedChange.SpawnEntity.class, changes.get(2));
         assertArrayEquals(new byte[] {1}, ((PlannedChange.SpawnEntity) changes.get(2)).entity());
         assertInstanceOf(PlannedChange.AdjustItems.class, changes.get(3));
-        assertEquals(new PlannedChange.RemoveEntity(position(0, 64, 0), frame, 1), changes.get(4));
+        assertEquals(setBlock(0, 62, 0, AIR, 6), changes.get(4), "it may be the half that holds what was taken out");
+        assertEquals(new PlannedChange.RemoveEntity(position(0, 64, 0), frame, 1), changes.get(5));
     }
 
     private static StoredEvent block(long id, Action action, int x, int y, int z, String subject,

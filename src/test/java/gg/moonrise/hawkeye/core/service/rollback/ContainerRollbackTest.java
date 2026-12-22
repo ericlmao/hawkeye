@@ -84,7 +84,8 @@ public class ContainerRollbackTest {
                 () -> "no barrel was refilled");
         // What the server does to the plugin on /stop, before it saves the worlds.
         MossPaper.CONTEXT.getBeansOfType(Disableable.class).values().stream()
-                .filter(bean -> bean.getClass().getPackageName().startsWith("gg.moonrise.hawkeye.core.service.rollback"))
+                .filter(bean -> bean.getClass().getPackageName()
+                        .startsWith("gg.moonrise.hawkeye.core.service.rollback"))
                 .forEach(Disableable::onDisable);
 
         assertInstanceOf(RollbackOutcome.Failed.class, outcome.get());
@@ -189,10 +190,32 @@ public class ContainerRollbackTest {
         assertInstanceOf(RollbackOutcome.NothingToDo.class, run(alex, RollbackMode.ROLLBACK));
         assertEquals(10, diamonds(barrel), "the same rollback again takes nothing from the old barrel");
 
-        assertInstanceOf(RollbackOutcome.Applied.class,
-                await(rollbacks.undo(RollbackIssuer.of(alex), RollbackListener.NONE)));
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
         assertEquals(0, diamonds(barrel), "whoever emptied the new barrel still has its six");
         assertEquals(6, diamonds(shulker), "only what the rollback removed");
+    }
+
+    @Test
+    public void anUndoBringsBackWhatWentWithAContainerButNotWhatALaterUndoDidNotFind() {
+        Block barrel = world.getBlockAt(1, Y, 0);
+        placed(alex, barrel);
+        deposited(alex, barrel, 64);
+        // Someone took four of them, so the deposit cannot be taken out as a whole.
+        inventory(barrel).removeItem(new ItemStack(Material.DIAMOND, 4));
+        TestPlugins.flush();
+
+        run(alex, RollbackMode.ROLLBACK);
+        assertEquals(Material.AIR, barrel.getType());
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
+        assertEquals(60, diamonds(barrel), "what the rollback removed");
+
+        run(alex, RollbackMode.ROLLBACK);
+        run(bob, RollbackMode.RESTORE);
+        inventory(barrel).clear();
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(bob));
+        assertEquals(Material.AIR, barrel.getType());
+        assertInstanceOf(RollbackOutcome.NothingToDo.class, undo(alex));
+        assertEquals(Material.AIR, barrel.getType(), "Bob was the last to touch it, and found it empty");
     }
 
     @Test
@@ -235,13 +258,16 @@ public class ContainerRollbackTest {
         run(alex, RollbackMode.ROLLBACK);
         assertEquals(4, diamonds(newer));
 
-        assertInstanceOf(RollbackOutcome.Applied.class,
-                await(rollbacks.undo(RollbackIssuer.of(alex), RollbackListener.NONE)));
+        assertInstanceOf(RollbackOutcome.Applied.class, undo(alex));
 
         assertEquals(0, diamonds(newer));
         assertEquals(0, diamonds(emptied), "an undo creates no items");
         assertEquals(7, diamonds(older), "an earlier rollback of the same query stays");
         assertTrue(events(older).getFirst().rolledBack());
+    }
+
+    private RollbackOutcome undo(PlayerMock player) {
+        return await(rollbacks.undo(RollbackIssuer.of(player), RollbackListener.NONE));
     }
 
     private Block barrel(int x) {

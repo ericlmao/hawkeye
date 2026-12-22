@@ -256,8 +256,12 @@ public class RollbackCommandTest {
         assertEquals(Material.AIR, block.getType());
 
         commands.run(alex, "hawkeye rollback u:alex t:1h s:#network");
+        // Already while it is being sent.
+        commands.run(alex, "hawkeye undo");
 
         List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "rollback done on server");
+        assertTrue(replies.stream().anyMatch(line -> line.contains("no rollback or restore to undo")),
+                replies.toString());
         assertEquals(Material.STONE, block.getType());
         assertTrue(replies.stream().anyMatch(line -> line.contains("Sent the rollback to server")), replies.toString());
         assertTrue(event(3, 64, 2).rolledBack());

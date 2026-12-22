@@ -59,6 +59,8 @@ public class TileNbtTest {
                 Map.of("Items", NbtList.of(NbtTag.COMPOUND, beef))).orElseThrow();
 
         assertTrue(campfire.slots().isEmpty());
+        assertTrue(payload("campfire", V1_21_1, Map.of("id", new NbtString("minecraft:campfire"),
+                "Items", NbtList.of(NbtTag.END))).isEmpty(), "one without food loses nothing");
         assertEquals(NbtList.of(NbtTag.COMPOUND, compound(Map.of("slot", new NbtInt(1), "item",
                         compound(Map.of("id", new NbtString("minecraft:beef"), "count", new NbtInt(1)))))),
                 components(campfire).values().get("minecraft:container"));

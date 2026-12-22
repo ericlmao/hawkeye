@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.service.capture;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import gg.moonrise.hawkeye.core.service.rollback.apply.RunState;
 import gg.moonrise.hawkeye.core.service.rollback.apply.WorldWriter;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
@@ -254,7 +255,7 @@ public class CaptureBenchmark {
         }
         measure("rolled-back block", ROLLED_BACK, () -> () -> {
             for (PlannedChange change : changes) {
-                writer.apply(world, change, new UndoLimits());
+                writer.apply(world, change, new RunState(new UndoLimits()));
             }
         });
     }

@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.rollback.plan;
 
+import gg.moonrise.hawkeye.core.service.rollback.EventIdSet;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import java.util.Collection;
 import java.util.List;
@@ -7,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -17,6 +19,7 @@ import org.jetbrains.annotations.NotNull;
 public final class UndoLimits {
 
     private final Set<Long> skipped = ConcurrentHashMap.newKeySet();
+    private final List<EventIdSet> superseded = new CopyOnWriteArrayList<>();
     private final Map<Place, List<Payload.Slot>> contents = new ConcurrentHashMap<>();
 
     /**
@@ -35,7 +38,19 @@ public final class UndoLimits {
      * @return {@code true} when it does
      */
     public boolean skips(long event) {
-        return skipped.contains(event);
+        return skipped.contains(event) || superseded.stream().anyMatch(events -> events.contains(event));
+    }
+
+    /**
+     * Leaves events out of an undo because a later operation dealt with them: what it found and left in the world
+     * is noted in its own limits, not in these.
+     *
+     * @param events those of the undone operation's events the later one flagged
+     */
+    public void supersede(@NotNull EventIdSet events) {
+        if (events.size() > 0) {
+            superseded.add(events);
+        }
     }
 
     /**

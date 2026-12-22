@@ -24,15 +24,16 @@ import org.jetbrains.annotations.Nullable;
  *
  * @param current  item events of the container that stands there now and will be replaced
  * @param leaving  what that container held when it was placed (rollback) or broken (restore): it goes with it
- * @param between  item events of containers that came and went in between, whose placement is among the block
+ * @param between  item events of containers that came and went in between, placed with contents by one of the block
  *                 events: nothing of them is left to change
- * @param strays   item events of containers in between that someone else put there: what was stolen from them still
- *                 has to go back
+ * @param strays   item events of the other containers in between, one list each: what was stolen from them, or through
+ *                 them from the chest beside, still has to go back
  * @param result   item events of the container the operation puts there (or keeps there)
  * @param arriving what that container held when it was broken (rollback) or placed (restore)
  */
 record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payload.Slot> leaving,
-        @NotNull List<StoredEvent> between, @NotNull List<StoredEvent> strays, @NotNull List<StoredEvent> result,
+        @NotNull List<StoredEvent> between, @NotNull List<List<StoredEvent>> strays,
+        @NotNull List<StoredEvent> result,
         @NotNull List<Payload.Slot> arriving) {
 
     /**
@@ -96,6 +97,11 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
         private boolean placedHere;
         private List<Payload.Slot> placedWith = List.of();
         private List<Payload.Slot> brokenWith = List.of();
+
+        /** Whether someone else's container was broken with things in it: they go back with the first one's. */
+        private boolean robbed() {
+            return !placedHere && !brokenWith.isEmpty();
+        }
     }
 
     /** Walks the history oldest first and collects the containers. */
@@ -144,24 +150,25 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
             boolean rollback = mode == RollbackMode.ROLLBACK;
             Lifetime from = rollback ? standing : first;
             Lifetime to = rollback ? first : standing;
-            if (from == to) {
-                List<StoredEvent> kept = from == null ? List.of() : from.items;
-                return new ContainerHistory(List.of(), List.of(), except(from, to, true), except(from, to, false),
-                        kept, List.of());
-            }
-            return new ContainerHistory(from == null ? List.of() : from.items,
-                    from == null ? List.of() : rollback ? from.placedWith : from.brokenWith,
-                    except(from, to, true),
-                    except(from, to, false),
-                    to == null ? List.of() : to.items,
-                    to == null ? List.of() : rollback ? to.brokenWith : to.placedWith);
-        }
-
-        private @NotNull List<StoredEvent> except(@Nullable Lifetime from, @Nullable Lifetime to,
-                boolean placedHere) {
-            return all.stream().filter(lifetime -> lifetime != from && lifetime != to)
-                    .filter(lifetime -> lifetime.placedHere == placedHere)
-                    .flatMap(lifetime -> lifetime.items.stream()).toList();
+            List<Lifetime> others = all.stream().filter(lifetime -> lifetime != from && lifetime != to).toList();
+            List<Lifetime> robbed = others.stream().filter(Lifetime::robbed).toList();
+            // A container that stays where it is has neither come nor gone; what others lost goes into it all the same.
+            List<StoredEvent> current = from == null || from == to ? new ArrayList<>() : new ArrayList<>(from.items);
+            List<Payload.Slot> leaving = from == null || from == to ? new ArrayList<>()
+                    : new ArrayList<>(rollback ? from.placedWith : from.brokenWith);
+            List<StoredEvent> result = to == null ? new ArrayList<>() : new ArrayList<>(to.items);
+            List<Payload.Slot> arriving = to == null || from == to ? new ArrayList<>()
+                    : new ArrayList<>(rollback ? to.brokenWith : to.placedWith);
+            robbed.forEach(lifetime -> {
+                (rollback ? result : current).addAll(lifetime.items);
+                (rollback ? arriving : leaving).addAll(lifetime.brokenWith);
+            });
+            return new ContainerHistory(current, leaving,
+                    others.stream().filter(lifetime -> !lifetime.placedWith.isEmpty())
+                            .flatMap(lifetime -> lifetime.items.stream()).toList(),
+                    others.stream().filter(lifetime -> lifetime.placedWith.isEmpty() && !lifetime.robbed())
+                            .map(lifetime -> lifetime.items).filter(events -> !events.isEmpty()).toList(),
+                    result, arriving);
         }
     }
 }

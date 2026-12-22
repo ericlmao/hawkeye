@@ -102,33 +102,34 @@ final class BlockInventories {
      * its slot when that is free, else wherever there is room.
      *
      * @param block    the block, set to its new state and empty
-     * @param contents the recorded slots
+     * @param contents the recorded slots; two of them can be the same when they come from two containers
      * @param staying  other items by the slot they were in
-     * @return what of {@code staying} did not fit, everything for a block that holds no items
+     * @return what did not fit, everything for a block that holds no items
      */
     static @NotNull List<ItemStack> fill(@NotNull Block block, @NotNull List<Payload.Slot> contents,
             @NotNull Map<Integer, ItemStack> staying) {
         BlockState state = block.getState();
-        if (state instanceof Jukebox jukebox) {
-            Optional<ItemStack> recorded = contents.stream().filter(slot -> slot.index() == 0).findFirst()
-                    .map(slot -> item(block, slot)).filter(record -> !record.isEmpty());
-            List<ItemStack> rest = new ArrayList<>(staying.values());
-            Optional<ItemStack> record = recorded.or(() -> rest.isEmpty() ? Optional.empty()
-                    : Optional.of(rest.removeFirst()));
-            record.ifPresent(disc -> setRecord(jukebox, disc));
+        if (state instanceof Jukebox || !(state instanceof TileStateInventoryHolder holder)) {
+            List<ItemStack> rest = new ArrayList<>();
+            contents.stream().map(slot -> item(block, slot)).filter(item -> !item.isEmpty()).forEach(rest::add);
+            rest.addAll(staying.values());
+            if (state instanceof Jukebox jukebox && !rest.isEmpty()) {
+                setRecord(jukebox, rest.removeFirst());
+            }
             return rest;
-        }
-        if (!(state instanceof TileStateInventoryHolder holder)) {
-            return List.copyOf(staying.values());
         }
         // One half of a double chest holds its own 27 slots, which is what was recorded.
         Inventory inventory = own(holder);
+        List<ItemStack> moved = new ArrayList<>();
         for (Payload.Slot slot : contents) {
-            if (slot.index() >= 0 && slot.index() < inventory.getSize()) {
-                inventory.setItem(slot.index(), item(block, slot));
+            ItemStack item = item(block, slot);
+            if (slot.index() >= 0 && slot.index() < inventory.getSize()
+                    && isEmpty(inventory.getItem(slot.index()))) {
+                inventory.setItem(slot.index(), item);
+            } else if (!item.isEmpty()) {
+                moved.add(item);
             }
         }
-        List<ItemStack> moved = new ArrayList<>();
         staying.forEach((slot, item) -> {
             if (!put(inventory, slot, item)) {
                 moved.add(item);

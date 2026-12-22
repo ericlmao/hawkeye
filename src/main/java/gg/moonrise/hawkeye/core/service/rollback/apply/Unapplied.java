@@ -57,6 +57,16 @@ public record Unapplied(@NotNull Reason reason, @NotNull String world, int x, in
         return new Unapplied(reason, world, change.x(), change.y(), change.z(), what, amount, change.events().size());
     }
 
+    /**
+     * The same obstacle for another number of events.
+     *
+     * @param count how many events were left
+     * @return the events left alone
+     */
+    @NotNull Unapplied withEvents(int count) {
+        return new Unapplied(reason, world, x, y, z, what, amount, count);
+    }
+
     private static @NotNull String material(@NotNull String state) {
         int properties = state.indexOf('[');
         return properties < 0 ? state : state.substring(0, properties);

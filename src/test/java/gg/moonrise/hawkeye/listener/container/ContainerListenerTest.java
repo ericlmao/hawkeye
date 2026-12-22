@@ -192,6 +192,15 @@ public class ContainerListenerTest {
         open.addItem(item.getItemStack().clone());
         player.closeInventory();
         assertTrue(Recorded.at(80, Action.CONTAINER_DEPOSIT).isEmpty(), "a ground item picked up by an open hopper");
+
+        Inventory openedAlone = chestAt(91);
+        player.openInventory(openedAlone);
+        Inventory joined = HeldInventories.joined(chestAt(90), openedAlone);
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(above, pushed, joined, true));
+        openedAlone.addItem(pushed.clone());
+        player.closeInventory();
+        assertTrue(Recorded.at(91, Action.CONTAINER_DEPOSIT).isEmpty(),
+                "a hopper filling a chest that became half of a double chest after it was opened");
     }
 
     private Inventory chestAt(int x) {

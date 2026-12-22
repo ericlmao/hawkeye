@@ -11,11 +11,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -32,6 +34,7 @@ import org.jetbrains.annotations.Nullable;
  * events but counted apart, so a large edit takes no place from what players do. It produces them faster than they
  * are written: on a thread that may be held up it calls {@link #awaitRoom} before it begins the next chunk.
  */
+@Slf4j
 @SpringComponent
 @RequiredArgsConstructor
 public final class EventQueue {
@@ -48,7 +51,7 @@ public final class EventQueue {
     private final LongAdder accepted = new LongAdder();
     private final LongAdder dropped = new LongAdder();
     private final ReentrantLock lock = new ReentrantLock();
-    /** Signalled by a full batch and by {@link #wake()}. */
+    /** Signalled by a full batch, by {@link #wake()} and by whoever waits for room. */
     private final Condition work = lock.newCondition();
     /** Signalled by {@link #wake()} only. */
     private final Condition woke = lock.newCondition();
@@ -60,6 +63,9 @@ public final class EventQueue {
     private volatile boolean stalled;
     /** When the writer last stored something, in {@link System#nanoTime()}. */
     private volatile long progressNanos = System.nanoTime();
+    /** Whether the last events are being taken: whatever comes now is not written any more. */
+    private volatile boolean closed;
+    private final AtomicBoolean told = new AtomicBoolean();
     /** The edit whose events are being taken; used by the writer thread only. */
     private @Nullable QueuedEdit taking;
     /** What was taken of {@link #accepted}; written by the writer thread only. */
@@ -99,13 +105,18 @@ public final class EventQueue {
      */
     public boolean offer(@NotNull QueuedEdit edit, boolean mayWait) {
         int blocks = edit.blocks();
-        if ((stalled || !mayWait) && editedBlocks.get() >= configProvider.get().writer().queueCapacity()) {
-            dropped.add(blocks);
-            return false;
+        if (closed || (stalled || !mayWait)
+                && editedBlocks.get() >= configProvider.get().writer().queueCapacity()) {
+            return refuse(blocks);
         }
         accepted.add(blocks);
         editedBlocks.addAndGet(blocks);
         events.add(edit);
+        if (closed && events.remove(edit)) {
+            // Closed in between, and not among the last ones taken.
+            editedBlocks.addAndGet(-blocks);
+            return refuse(blocks);
+        }
         signalBatch();
         return true;
     }
@@ -152,15 +163,18 @@ public final class EventQueue {
      */
     public @NotNull List<PendingEvent> drain(int max) {
         List<PendingEvent> batch = new ArrayList<>(Math.min(max, Math.max(16, size())));
+        boolean took = false;
         while (batch.size() < max) {
             if (taking != null) {
                 takePart(taking, batch);
+                took = true;
                 continue;
             }
             Queued next = events.poll();
             if (next == null) {
                 break;
             }
+            took = true;
             switch (next) {
                 case QueuedEvent event -> {
                     size.decrementAndGet();
@@ -170,7 +184,8 @@ public final class EventQueue {
                 case QueuedEdit edit -> taking = edit;
             }
         }
-        if (!batch.isEmpty()) {
+        // Also without an event: an edit that changed nothing after all made room too.
+        if (took) {
             signalRoom();
         }
         return batch;
@@ -208,16 +223,18 @@ public final class EventQueue {
      * @param stalledNanos how long to wait for a writer that does nothing
      */
     void awaitRoom(long stalledNanos) {
-        int enough = configProvider.get().writer().queueCapacity() / 2;
-        if (stalled || !crowded(enough)) {
+        if (!crowded()) {
             return;
         }
+        int enough = configProvider.get().writer().queueCapacity() / 2;
         lock.lock();
         waitingForRoom.incrementAndGet();
+        // The writer may be waiting for a full batch, which is not going to come while this waits for the writer.
+        work.signalAll();
         try {
             while (!stalled && crowded(enough)) {
                 if (!room.await(stalledNanos, TimeUnit.NANOSECONDS)
-                        && System.nanoTime() - progressNanos >= stalledNanos) {
+                        && crowded(enough) && System.nanoTime() - progressNanos >= stalledNanos) {
                     stalled = true;
                 }
             }
@@ -229,8 +246,30 @@ public final class EventQueue {
         }
     }
 
+    /**
+     * Whether {@link #awaitRoom()} would wait.
+     *
+     * @return {@code true} while the queue is more than half full and the writer works
+     */
+    public boolean crowded() {
+        return !stalled && crowded(configProvider.get().writer().queueCapacity() / 2);
+    }
+
     private boolean crowded(int enough) {
         return size.get() > enough || editedBlocks.get() > enough;
+    }
+
+    private boolean refuse(int blocks) {
+        dropped.add(blocks);
+        if (closed && !told.getAndSet(true)) {
+            log.error("An edit goes on while the server stops; what it changes from now on is not logged");
+        }
+        return false;
+    }
+
+    /** Refuses edits from now on: their threads go on while the server stops, after the last events were taken. */
+    public void close() {
+        closed = true;
     }
 
     /**
@@ -284,7 +323,8 @@ public final class EventQueue {
     }
 
     /**
-     * Waits until a full batch is queued, {@link #wake()} is called or the timeout passes.
+     * Waits until a full batch is queued, someone waits in {@link #awaitRoom}, {@link #wake()} is called or the
+     * timeout passes.
      *
      * @param timeoutMillis the longest wait
      * @throws InterruptedException when the writer thread is interrupted
@@ -293,7 +333,8 @@ public final class EventQueue {
         long remaining = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         lock.lock();
         try {
-            while (!woken && size() < configProvider.get().writer().batchSize() && remaining > 0) {
+            while (!woken && waitingForRoom.get() == 0 && size() < configProvider.get().writer().batchSize()
+                    && remaining > 0) {
                 remaining = work.awaitNanos(remaining);
             }
             woken = false;

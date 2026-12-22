@@ -36,8 +36,7 @@ final class TileNbt {
     /** Block entities whose own data is always worth keeping, by the block (the wall and coloured kinds apart). */
     private static final Set<String> ALWAYS = Set.of("spawner", "trial_spawner", "vault", "command_block",
             "chain_command_block", "repeating_command_block", "structure_block", "jigsaw", "beacon",
-            "suspicious_sand", "suspicious_gravel", "decorated_pot", "beehive", "bee_nest", "campfire",
-            "soul_campfire");
+            "suspicious_sand", "suspicious_gravel", "decorated_pot", "beehive", "bee_nest");
     /** Keys that make any other block entity's data worth keeping: a name, a lock, plugin data, unopened loot. */
     private static final List<String> MARKS = List.of(CUSTOM_NAME, "lock", "Lock", PLUGIN_DATA, "LootTable");
 
@@ -128,7 +127,7 @@ final class TileNbt {
             move(own, "patterns", components, "minecraft:banner_patterns");
             move(own, CUSTOM_NAME, components, "minecraft:custom_name");
             addPluginData(own, components);
-        } else if (ALWAYS.contains(block) || MARKS.stream().anyMatch(own::containsKey)) {
+        } else if (ALWAYS.contains(block) || hasFood(own) || MARKS.stream().anyMatch(own::containsKey)) {
             Map<String, NbtTag> data = new LinkedHashMap<>();
             data.put("id", tile.get("id").orElseGet(this::blockEntity));
             data.putAll(own);
@@ -180,6 +179,11 @@ final class TileNbt {
             NbtTag seed = own.getOrDefault("LootTableSeed", new NbtTag.NbtLong(0));
             components.put("minecraft:container_loot", new NbtCompound(Map.of("loot_table", table, "seed", seed)));
         }
+    }
+
+    private boolean hasFood(@NotNull Map<String, NbtTag> own) {
+        return block.endsWith("campfire") && own.get("Items") instanceof NbtTag.NbtList items
+                && !items.values().isEmpty();
     }
 
     /** The food on a campfire, the one kind of items still among the block's own data. */

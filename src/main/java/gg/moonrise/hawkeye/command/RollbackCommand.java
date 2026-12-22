@@ -178,17 +178,17 @@ public final class RollbackCommand implements PaperCommand {
             Message.of(messages.getNetworkPreview()).send(sender);
             return;
         }
-        String undoKey = RollbackIssuer.of(sender).key();
+        // /hawkeye undo only reverses the last operation, which is now one that runs elsewhere, if it gets there.
+        Runnable putBack = rollbackService.forgetLast(RollbackIssuer.of(sender).key());
         JobKind kind = mode == RollbackMode.ROLLBACK ? JobKind.ROLLBACK : JobKind.RESTORE;
         String issuer = sender instanceof Player player ? player.getName() : RollbackIssuer.CONSOLE;
         JobWatcher watcher = (server, result) -> threads.runFor(sender, () -> tellJob(sender, mode, server, result));
         networkJobs.dispatch(kind, query, issuer, watcher).whenComplete((outcome, error) -> {
             DispatchOutcome reply = outcome != null ? outcome : new DispatchOutcome.Failed(
                     Objects.requireNonNullElse(error.getMessage(), error.getClass().getSimpleName()), true);
-            if (reply instanceof DispatchOutcome.Dispatched
-                    || reply instanceof DispatchOutcome.Failed failed && failed.sent()) {
-                // /hawkeye undo only reverses the last operation, which is now one that runs elsewhere.
-                rollbackService.forgetLast(undoKey);
+            if (!(reply instanceof DispatchOutcome.Dispatched
+                    || reply instanceof DispatchOutcome.Failed failed && failed.sent())) {
+                putBack.run();
             }
             threads.runFor(sender, () -> {
                 switch (reply) {

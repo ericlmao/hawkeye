@@ -15,6 +15,10 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   an item event with no container standing belongs to the one that went last when its contents are unknown.
 - What someone took out of a container that was itself replaced later is nowhere to take back. Its deposit is flagged
   without a place in the reply, and an undo leaves it out, or the items would exist twice.
+- One operation can touch both halves of a double chest, and `ItemStore` sees both as one inventory: what it just put
+  into the one half must not count as what is missing from the other. `RunState` remembers it for the run.
+- Bukkit's double chest inventory has the location of its left side only. Anything that looks up a chest by location
+  has to ask for `getRightSide()` as well.
 - Setting a block of the same type keeps its block entity on Paper, with the name, lock and text it had. `WorldWriter`
   sets air first when a container or sign is to be a different one of the same type.
 - `ItemBlocks` is asked on a query thread. `Material#createBlockData().createBlockState()` makes a detached state
@@ -46,7 +50,11 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   then refuses.
 - FastAsyncWorldEdit holds the chunk's lock in `processSet` and `postProcess`, and the server thread takes the same
   lock to send the chunk. Waiting for the database there can hang the server. `processGet(chunkX, chunkZ)` runs before
-  the lock is taken, and is the one place to wait.
+  the lock is taken, and is the one place to wait; but a mask that looks at neighbouring blocks gets there from inside
+  `ChunkHolder.call`, with the lock of the chunk being set held.
+- FastAsyncWorldEdit's masks clear the block number of what they refuse and leave its block entity data in the set.
+  The server adapter loads that data into whatever block entity stands there, so `//gmask air` and a paste of a barrel
+  over a barrel swap the contents (`scripts/smoke/worldedit.txt`, section 7).
 - An edit can set one block in each of many chunks. Whatever is queued per chunk must grow with the blocks that
   change, or a database outage fills the memory while the queue looks nearly empty.
 - Plain WorldEdit clears a container before it sets the same state on it and then reports that nothing changed.
@@ -68,7 +76,13 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - A custom name on a placed head is not recorded. `Skull#customName` exists only since about 1.21.8.
 - Hopper logging (off by default) records what a hopper tried to move, not what arrived.
 - A minecart, boat or donkey is found again only at the block where it was opened.
-- A rollback that removes a container removes what others put in it.
+- A rollback that removes a container removes what others put in it. An undo brings that back.
+- Chunks are changed one after the other. When a double chest across a chunk border loses the half in the first chunk,
+  what does not fit into the 27 slots of the other half drops there.
+- A chest that comes back without the other half of its double chest keeps the look of a half until a neighbouring
+  block changes.
+- An entity that was placed and later destroyed comes back when both are rolled back.
+- `/hawkeye restore` with a query puts recorded items back even when someone took them since; `/hawkeye undo` does not.
 
 ## MockBukkit
 

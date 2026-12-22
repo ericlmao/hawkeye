@@ -233,12 +233,15 @@ second release in a quarter).
   - Items returned to a container a player has open are no longer recorded as that player's deposit.
   - A container that was broken and replaced gets its own contents back. The changes inside its replacement were
     subtracted from them. What others put into the replacement stays, and its name, lock and text do not carry over.
+    A container someone emptied and then broke comes back with both: what they took and what was still in it.
   - Items that do not fit into a full container, or are no longer there to take out, leave their event as it was
     instead of flagging it. The reply lists the first five places, and the same command picks them up again.
   - `/hawkeye undo` reverses exactly the events the last operation changed, not everything its query matches, and
     nothing after a network rollback (that one runs on other servers). It does not create items again that someone
-    had already taken, nor filled containers whose contents were gone.
-  - Removing or returning half of a double chest splits or joins the other half, with the items on the right side.
+    had already taken, nor filled containers whose contents were gone, and leaves out what someone else rolled back or
+    restored since.
+  - Removing or returning half of a double chest splits or joins the other half, with the items on the right side,
+    also when the other half is in a chunk that is not loaded.
   - What a container drops when someone else breaks it while it is open is no longer recorded as taken by its viewer.
     The same holds for minecarts, boats and animals with a chest.
   - A swap in a full container takes the old item out before the new one goes in, which used to be lost.

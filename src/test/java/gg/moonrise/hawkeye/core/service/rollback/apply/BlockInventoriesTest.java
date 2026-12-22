@@ -49,13 +49,14 @@ public class BlockInventoriesTest {
         Map<Integer, ItemStack> others = BlockInventories.empty(block);
         assertTrue(inventory(block).isEmpty());
         assertEquals(List.of(), BlockInventories.fill(block, List.of(slot(0, Material.ENCHANTED_BOOK),
-                slot(3, Material.WRITTEN_BOOK), slot(40, Material.BOOK)), others));
+                slot(3, Material.WRITTEN_BOOK), slot(3, Material.WRITABLE_BOOK)), others));
 
         Inventory inventory = inventory(block);
         assertEquals(Material.ENCHANTED_BOOK, inventory.getItem(0).getType());
         assertEquals(Material.WRITTEN_BOOK, inventory.getItem(3).getType());
         assertEquals(Material.BOOK, inventory.getItem(5).getType());
         assertTrue(inventory.contains(Material.KNOWLEDGE_BOOK), "moved to a free slot");
+        assertTrue(inventory.contains(Material.WRITABLE_BOOK), "from the same slot of another container");
 
         Block jukebox = block(2, Material.JUKEBOX);
         ItemStack cat = new ItemStack(Material.MUSIC_DISC_CAT);
@@ -64,8 +65,8 @@ public class BlockInventoriesTest {
         assertEquals(Material.MUSIC_DISC_PIGSTEP, ((Jukebox) jukebox.getState()).getRecord().getType());
 
         Block stone = block(3, Material.STONE);
-        BlockInventories.fill(stone, List.of(slot(0, Material.BOOK)), Map.of());
-        assertEquals(Material.STONE, stone.getType(), "a block without items is left alone");
+        assertEquals(List.of(new ItemStack(Material.BOOK)),
+                BlockInventories.fill(stone, List.of(slot(0, Material.BOOK)), Map.of()), "nothing holds it");
     }
 
     private Block block(int x, Material material) {

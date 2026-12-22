@@ -196,13 +196,19 @@ public final class RollbackService implements Disableable {
     }
 
     /**
-     * Forgets what the issuer did last, because it is no longer the last thing they did here (they sent a network
-     * job) or nobody can undo it (a job's own issuer).
+     * Forgets what the issuer did last, because it is no longer the last thing they did here (they are sending a
+     * network job) or nobody can undo it (a job's own issuer).
      *
      * @param issuer the issuer's key
+     * @return puts it back, unless they did something else since
      */
-    public void forgetLast(@NotNull String issuer) {
-        lastOperations.remove(issuer);
+    public @NotNull Runnable forgetLast(@NotNull String issuer) {
+        LastOperation last = lastOperations.remove(issuer);
+        return () -> {
+            if (last != null) {
+                lastOperations.putIfAbsent(issuer, last);
+            }
+        };
     }
 
     /**
@@ -291,6 +297,9 @@ public final class RollbackService implements Disableable {
                 .handle(Changed::new)
                 .thenCompose(changed -> operation.finish().thenApply(events -> {
                     if (events.size() > 0) {
+                        // Only the last to touch an event can undo it.
+                        lastOperations.values().stream().map(LastOperation::undoable).forEach(earlier ->
+                                earlier.limits().supersede(events.filter(earlier.events()::contains)));
                         Only undoable = new Only(events.filter(event -> !limits.skips(event)), limits);
                         lastOperations.put(request.issuer().key(),
                                 new LastOperation(request.mode(), request.query(), undoable));

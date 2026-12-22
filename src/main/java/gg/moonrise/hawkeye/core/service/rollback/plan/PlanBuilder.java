@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -129,17 +130,22 @@ public final class PlanBuilder {
         List<Long> events = new ArrayList<>(ids(history));
         events.addAll(ids(containers.between()));
         boolean rollback = mode == RollbackMode.ROLLBACK;
-        for (PlannedChange.AdjustItems stray : adjustments(position, containers.strays(), !rollback)) {
-            // What was stolen from a container that is gone belongs into the one a rollback puts back, and a restore
-            // takes it out of there again. What was put into it is gone with it.
-            if (rollback ? stray.delta() <= 0 : stray.delta() >= 0) {
-                events.addAll(stray.events());
-            } else {
-                (rollback ? chunk.items() : chunk.replaced()).add(stray);
+        for (List<StoredEvent> lifetime : containers.strays()) {
+            for (PlannedChange.AdjustItems stray : adjustments(position, lifetime, !rollback)) {
+                // What was stolen from a container that is gone belongs into the one a rollback puts back, and a
+                // restore takes it out of there again. What was put into it is gone with it.
+                if (rollback ? stray.delta() <= 0 : stray.delta() >= 0) {
+                    events.addAll(stray.events());
+                } else {
+                    (rollback ? chunk.items() : chunk.replaced()).add(stray);
+                }
             }
         }
         List<Payload.Slot> arriving = limits.contents(key.world(), position).orElse(containers.arriving());
-        chunk.blocks().add(setBlock(position, history, arriving, containers.leaving(), events));
+        PlannedChange.SetBlock block = setBlock(position, history, arriving, containers.leaving(), events);
+        String standing = rollback ? after(changes.getLast()) : before(changes.getFirst());
+        boolean goes = itemBlocks.holdsItems(standing) && !itemBlocks.holdsItems(block.state());
+        (goes ? chunk.goingContainers() : chunk.blocks()).add(block);
         chunk.items().addAll(adjustments(position, containers.result(), false));
     }
 
@@ -192,7 +198,7 @@ public final class PlanBuilder {
         }
     }
 
-    private @NotNull PlannedChange setBlock(long position, @NotNull List<StoredEvent> history,
+    private @NotNull PlannedChange.SetBlock setBlock(long position, @NotNull List<StoredEvent> history,
             @NotNull List<Payload.Slot> contents, @NotNull List<Payload.Slot> leaving, @NotNull List<Long> events) {
         boolean rollback = mode == RollbackMode.ROLLBACK;
         // Read from the state to set: oldest first for a rollback, newest first for a restore.
@@ -212,9 +218,14 @@ public final class PlanBuilder {
         Held held = edge.filter(event -> (event.action() == Action.BLOCK_BREAK) == rollback).map(PlanBuilder::held)
                 .orElse(Held.NOTHING);
         boolean renewed = history.stream().anyMatch(event -> event.action() == Action.BLOCK_BREAK
-                || event.action() == Action.BLOCK_PLACE);
+                || event.action() == Action.BLOCK_PLACE || changedWithData(event));
         return new PlannedChange.SetBlock(position, rollback ? before(nearest) : after(nearest), held.data(),
                 held.sign().overriddenBy(edits), contents, leaving, renewed, events);
+    }
+
+    /** Whether a change (a paste over a solid block) brought a block with data of its own. */
+    private static boolean changedWithData(@NotNull StoredEvent event) {
+        return event.action() == Action.BLOCK_CHANGE && payload(event).isPresent();
     }
 
     /** Whether the block stayed the same one, with its own data, through an event: an edit, or water poured in. */
@@ -224,7 +235,7 @@ public final class PlanBuilder {
         }
         String before = before(event);
         String after = after(event);
-        return event.action() == Action.BLOCK_CHANGE && (type(before).equals(type(after))
+        return event.action() == Action.BLOCK_CHANGE && !changedWithData(event) && (type(before).equals(type(after))
                 || itemBlocks.holdsItems(before) && itemBlocks.holdsItems(after));
     }
 
@@ -309,7 +320,7 @@ public final class PlanBuilder {
             long position) {
         return chunks.computeIfAbsent(new ChunkKey(world, BlockPositions.chunkX(position),
                 BlockPositions.chunkZ(position)), key -> new ChunkChanges(new ArrayList<>(), new ArrayList<>(),
-                new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
+                new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
     }
 
     private @NotNull Comparator<ChunkKey> chunkOrder() {
@@ -385,23 +396,31 @@ public final class PlanBuilder {
     private record Located(@NotNull String world, @NotNull PlannedChange change) {
     }
 
+    /** Containers that go come after the item removals: half a double chest may hold what is recorded at the other. */
     private record ChunkChanges(@NotNull List<PlannedChange> replaced, @NotNull List<PlannedChange> blocks,
-            @NotNull List<PlannedChange> respawns, @NotNull List<PlannedChange> items,
-            @NotNull List<PlannedChange> removals) {
+            @NotNull List<PlannedChange> goingContainers, @NotNull List<PlannedChange> respawns,
+            @NotNull List<PlannedChange> items, @NotNull List<PlannedChange> removals) {
 
         /** Items are taken out before others are put in, so a swap in a full chest finds its slot free again. */
-        private static final Comparator<PlannedChange> ITEM_ORDER = Comparator
-                .<PlannedChange>comparingInt(change -> change instanceof PlannedChange.AdjustItems items
-                        && items.delta() < 0 ? 0 : 1)
-                .thenComparingLong(PlannedChange::position);
+        private static final Comparator<PlannedChange> TAKEN_OUT_FIRST =
+                Comparator.comparingInt(change -> takesOut(change) ? 0 : 1);
+
+        private static boolean takesOut(@NotNull PlannedChange change) {
+            return change instanceof PlannedChange.AdjustItems items && items.delta() < 0;
+        }
 
         private @NotNull ChunkPlan plan(@NotNull ChunkKey key) {
-            List<PlannedChange> changes = new ArrayList<>(replaced.size() + blocks.size() + respawns.size()
-                    + items.size() + removals.size());
-            replaced.stream().sorted(ITEM_ORDER).forEach(changes::add);
-            blocks.stream().sorted(Comparator.comparingLong(PlannedChange::position)).forEach(changes::add);
+            Comparator<PlannedChange> byPosition = Comparator.comparingLong(PlannedChange::position);
+            Map<Boolean, List<PlannedChange>> moves = items.stream().sorted(byPosition)
+                    .collect(Collectors.partitioningBy(ChunkChanges::takesOut));
+            List<PlannedChange> changes = new ArrayList<>(replaced.size() + blocks.size() + goingContainers.size()
+                    + respawns.size() + items.size() + removals.size());
+            replaced.stream().sorted(TAKEN_OUT_FIRST.thenComparing(byPosition)).forEach(changes::add);
+            blocks.stream().sorted(byPosition).forEach(changes::add);
             changes.addAll(respawns);
-            items.stream().sorted(ITEM_ORDER).forEach(changes::add);
+            changes.addAll(moves.get(true));
+            goingContainers.stream().sorted(byPosition).forEach(changes::add);
+            changes.addAll(moves.get(false));
             changes.addAll(removals);
             return new ChunkPlan(key.world(), key.chunkX(), key.chunkZ(), changes);
         }

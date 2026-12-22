@@ -125,7 +125,7 @@ public final class ChunkApplier {
         private final int total;
         private final int changesPerTask;
         private final Progress progress;
-        private final UndoLimits limits;
+        private final RunState run;
         private final CompletableFuture<Result> future = new CompletableFuture<>();
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
         private final AtomicInteger stepping = new AtomicInteger();
@@ -143,7 +143,7 @@ public final class ChunkApplier {
             this.total = chunks.size();
             this.changesPerTask = changesPerTask;
             this.progress = progress;
-            this.limits = limits;
+            this.run = new RunState(limits);
         }
 
         private void start(int workers) {
@@ -220,7 +220,7 @@ public final class ChunkApplier {
         private @NotNull List<Long> applyOne(@NotNull World world, @NotNull PlannedChange change) {
             WorldWriter.Outcome outcome;
             try {
-                outcome = writer.apply(world, change, limits);
+                outcome = writer.apply(world, change, run);
             } catch (RuntimeException | LinkageError | StackOverflowError e) {
                 // The first with its cause; the reply counts them all.
                 log.atLevel(warned.compareAndSet(false, true) ? Level.WARN : Level.DEBUG).setCause(e)

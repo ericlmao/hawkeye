@@ -434,6 +434,7 @@ public final class EventWriter implements Enableable, Disableable {
             healthy = writeNumbered(ready.get(), () -> System.nanoTime() - deadline < 0);
         }
         // Encoding the rest gets a short grace past the deadline; onDisable waits five seconds more, for the spool.
+        queue.close();
         EventQueue.Remaining rest = queue.drainAll(deadline + ENCODE_GRACE_NANOS);
         if (rest.withoutItems() > 0) {
             log.warn("Shutdown ran out of time to serialize items; {} event(s) are kept without them",

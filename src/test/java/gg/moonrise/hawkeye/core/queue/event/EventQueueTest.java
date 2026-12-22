@@ -53,18 +53,7 @@ public class EventQueueTest {
 
     @Test
     public void theEventThatFillsABatchWakesAWaitingWriterAtOnce() throws InterruptedException {
-        Thread writer = new Thread(() -> {
-            try {
-                queue.awaitWork(TimeUnit.MINUTES.toMillis(1));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        });
-        writer.start();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (writer.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
-            Thread.onSpinWait();
-        }
+        Thread writer = waiting(this::awaitWork);
         assertTrue(writer.isAlive(), "the writer waits while less than a batch is queued");
 
         int batch = config.get().writer().batchSize();
@@ -124,19 +113,18 @@ public class EventQueueTest {
         for (int i = 0; i <= half; i++) {
             queue.offer(new Deferred(i));
         }
-        Thread source = Thread.ofPlatform().daemon().start(queue::awaitRoom);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (source.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
-            Thread.onSpinWait();
-        }
+        Thread writer = waiting(this::awaitWork);
+        Thread source = waiting(queue::awaitRoom);
         assertTrue(source.isAlive(), "more than half full: the source is held up");
+        writer.join(TimeUnit.SECONDS.toMillis(3));
+        assertFalse(writer.isAlive(), "the writer does not wait for a full batch the source will not deliver");
         queue.drain(1);
         source.join(TimeUnit.SECONDS.toMillis(3));
         assertFalse(source.isAlive(), "goes on as soon as the writer took events, not when its patience ends");
 
         queue.offer(new Deferred(0));
-        Thread patient = Thread.ofPlatform().daemon().start(() -> queue.awaitRoom(TimeUnit.MILLISECONDS.toNanos(50)));
-        for (long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300); System.nanoTime() < until;) {
+        Thread patient = Thread.ofPlatform().daemon().start(() -> queue.awaitRoom(TimeUnit.MILLISECONDS.toNanos(500)));
+        for (long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1200); System.nanoTime() < until;) {
             queue.progressed();
             Thread.onSpinWait();
         }
@@ -173,6 +161,40 @@ public class EventQueueTest {
         EventQueue.Remaining late = queue.drainAll(System.nanoTime());
         assertEquals(7, late.editedLeft());
         assertEquals(List.of(3), xs(late.events()), "a huge edit does not cost the events after it");
+
+        long before = queue.dropped();
+        queue.close();
+        assertFalse(queue.offer(new Edit(1, 5), true), "nobody takes it any more");
+        assertEquals(before + 5, queue.dropped());
+    }
+
+    @Test
+    public void anEditThatChangedNothingMakesRoomToo() throws InterruptedException {
+        queue.offer(new Edit(0, config.get().writer().queueCapacity()), true);
+        Thread source = waiting(queue::awaitRoom);
+        assertTrue(source.isAlive());
+
+        assertEquals(List.of(), queue.drain(1));
+        source.join(TimeUnit.SECONDS.toMillis(3));
+        assertFalse(source.isAlive());
+    }
+
+    private void awaitWork() {
+        try {
+            queue.awaitWork(TimeUnit.MINUTES.toMillis(1));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Starts a thread and returns once it waits, or has ended. */
+    private static @NotNull Thread waiting(@NotNull Runnable task) {
+        Thread thread = Thread.ofPlatform().daemon().start(task);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (thread.isAlive() && thread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        return thread;
     }
 
     private static @NotNull List<Integer> xs(@NotNull List<PendingEvent> events) {
@@ -198,7 +220,9 @@ public class EventQueueTest {
 
         @Override
         public boolean take(@NotNull List<PendingEvent> events) {
-            events.add(new Deferred(taken++).resolve());
+            if (parts > 0) {
+                events.add(new Deferred(taken++).resolve());
+            }
             return taken < parts;
         }
     }

@@ -92,7 +92,7 @@ public final class RollbackReader {
         PlanBuilder builder = planner.builder(mode, options, limits);
         for (LookupQuery part : owned) {
             for (StoredEvent event : store.findAll(home, part, scope)) {
-                if (only == null || only.contains(event.id())) {
+                if (only == null || only.contains(event.id()) && !limits.skips(event.id())) {
                     builder.add(event);
                 }
             }

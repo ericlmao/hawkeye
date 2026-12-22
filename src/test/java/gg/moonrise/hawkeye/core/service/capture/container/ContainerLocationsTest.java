@@ -18,7 +18,6 @@ import org.bukkit.entity.boat.OakChestBoat;
 import org.bukkit.entity.minecart.HopperMinecart;
 import org.bukkit.entity.minecart.StorageMinecart;
 import org.bukkit.event.inventory.InventoryType;
-import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.junit.jupiter.api.AfterEach;
@@ -66,12 +65,7 @@ public class ContainerLocationsTest {
         Block left = world.getBlockAt(5, 64, 2);
         left.setType(Material.CHEST);
         Inventory leftSide = HeldInventories.chest((Container) left.getState());
-        Inventory doubleChest = (Inventory) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[] {DoubleChestInventory.class}, (proxy, method, args) -> switch (method.getName()) {
-                    case "getLeftSide" -> leftSide;
-                    case "getType" -> InventoryType.CHEST;
-                    default -> throw new UnsupportedOperationException(method.getName());
-                });
+        Inventory doubleChest = HeldInventories.joined(leftSide, HeldInventories.chest(null));
         assertEquals(left.getLocation(), ContainerLocations.of(doubleChest).orElseThrow());
         // A hopper fills a decorated pot, but on Paper a pot is not a container and is not recorded (MockBukkit's
         // pot state is one, so the pot here is Paper's interface alone).

@@ -25,6 +25,9 @@ import org.jetbrains.annotations.NotNull;
 final class ChunkEdits implements IBatchProcessor {
 
     private static final ProcessorScope LAST = last();
+    /** Its {@code call} sets a chunk, from taking the lock to releasing it. */
+    private static final String CHUNK_HOLDER =
+            "com.fastasyncworldedit.core.queue.implementation.chunk.ChunkHolder";
 
     private final @NotNull EditLog edit;
     private final @NotNull EditedBlocks blocks;
@@ -64,8 +67,19 @@ final class ChunkEdits implements IBatchProcessor {
 
     @Override
     public boolean processGet(int chunkX, int chunkZ) {
-        edit.awaitRoom();
+        if (edit.waits() && !holdsChunk()) {
+            edit.awaitRoom();
+        }
         return true;
+    }
+
+    /**
+     * Whether this thread is in the middle of setting a chunk: a mask that looks at the blocks beside asks for the
+     * neighbouring chunk while the lock of the one being set is held.
+     */
+    private static boolean holdsChunk() {
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(frame -> frame.getMethodName().equals("call")
+                && frame.getClassName().equals(CHUNK_HOLDER)));
     }
 
     @Override
