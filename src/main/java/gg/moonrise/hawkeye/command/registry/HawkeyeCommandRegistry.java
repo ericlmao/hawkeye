@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import java.util.Arrays;
 import java.util.List;
@@ -56,11 +57,20 @@ public final class HawkeyeCommandRegistry implements Enableable {
             BrigadierCommandManager brigadier = new BrigadierCommandManager(plugin.getPluginMeta());
             int groups = register(brigadier);
             plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
-                    event -> brigadier.publish(event.registrar()));
+                    event -> publish(brigadier, event.registrar()));
             log.info("Registered {} command group(s)", groups);
         } catch (RuntimeException | LinkageError e) {
             // Recording goes on without commands.
             log.error("The commands could not be registered", e);
+        }
+    }
+
+    /** Paper stops the server when a handler of its commands event throws; Hawkeye without commands still records. */
+    private static void publish(@NotNull BrigadierCommandManager brigadier, @NotNull Commands registrar) {
+        try {
+            brigadier.publish(registrar);
+        } catch (RuntimeException | LinkageError e) {
+            log.error("The commands could not be given to the server", e);
         }
     }
 

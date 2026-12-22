@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.command.registry.BrigadierCommandManager;
 import gg.moonrise.hawkeye.config.message.DevMessages;
 import gg.moonrise.hawkeye.config.message.GeneralMessages;
 import gg.moonrise.hawkeye.config.permission.Permissions;
@@ -118,7 +119,7 @@ public class HawkeyeCommandTest {
     }
 
     @Test
-    public void theServerRunsEveryNameOfACommandAndHidesItFromAPlayerWithoutItsPermission() {
+    public void theServerRunsEveryNameOfACommandHidesItWithoutItsPermissionAndRepliesWhenItFails() {
         // The server's own dispatch. MockBukkit has none of Minecraft's classes, so registering must not need any:
         // Cloud's PaperCommandManager did, and Paper 26.4 without ArgumentTypeInfos had no Hawkeye command at all.
         int helpLines = new GeneralMessages().getHelp().size();
@@ -137,6 +138,14 @@ public class HawkeyeCommandTest {
                 PaperCommandsMock.INSTANCE.getDispatcherInternal().getRoot().getChild("he");
         assertTrue(root.getChild("help").canUse(source));
         assertFalse(root.getChild("rollback").canUse(source), "hidden from the client");
+
+        BrigadierCommandManager failing = new BrigadierCommandManager(plugin.getPluginMeta());
+        failing.command(failing.commandBuilder("fail").handler(context -> {
+            throw new IllegalStateException("broken");
+        }));
+        failing.commandExecutor().executeCommand(new TestCommandSource(console), "fail")
+                .exceptionally(failure -> null).join();
+        assertEquals(1, TestPlugins.drain(console).size(), "the sender is told");
     }
 
     @Test

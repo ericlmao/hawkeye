@@ -12,6 +12,7 @@ import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
 import gg.moonrise.hawkeye.core.diagnostic.Diagnostics;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.support.FailingHawkeyePlugin;
+import gg.moonrise.hawkeye.support.StartupErrorHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.moss.paper.MossPaper;
@@ -138,13 +139,10 @@ public class HawkeyePluginErrorLogTest {
         });
         relay.start();
         try {
-            for (String plugin : List.of("FailingHawkeyePlugin", "TestHawkeyePlugin")) {
-                File data = server.getPluginManager().createTemporaryDirectory(plugin + "-0.0.0");
-                Files.writeString(data.toPath().resolve("config.yml"), "error-reports:\n  webhook-url: "
-                        + "'http://127.0.0.1:" + relay.getAddress().getPort() + "/api/webhooks/1/token'\n");
-            }
-            MockBukkit.load(FailingHawkeyePlugin.class);
-            TestHawkeyePlugin plugin = TestPlugins.load();
+            File data = server.getPluginManager().createTemporaryDirectory("StartupErrorHawkeyePlugin-0.0.0");
+            Files.writeString(data.toPath().resolve("config.yml"), "error-reports:\n  webhook-url: 'http://127.0.0.1:"
+                    + relay.getAddress().getPort() + "/api/webhooks/1/token'\n");
+            StartupErrorHawkeyePlugin plugin = MockBukkit.load(StartupErrorHawkeyePlugin.class);
             Logger writer = LoggerFactory.getLogger(EventWriter.class);
             for (int attempt = 1; attempt <= 3; attempt++) {
                 writer.error("The writer loop failed (attempt {}), retrying", attempt,
@@ -154,7 +152,8 @@ public class HawkeyePluginErrorLogTest {
             server.getPluginManager().disablePlugin(plugin);
 
             assertTrue(bodies.stream().anyMatch(body -> body.contains("\"title\":\"Crash on server\"")
-                    && body.contains("Hawkeye could not load and is disabled")), "the failed start: " + bodies);
+                    && body.contains(StartupErrorHawkeyePlugin.ERROR)),
+                    "an ERROR during startup is a crash: " + bodies);
             // The attached file holds every problem of its minute; the embed names the one reported.
             List<String> writerReports = bodies.stream()
                     .filter(body -> body.contains("\"description\":\"```\\nThe writer loop failed")).toList();
