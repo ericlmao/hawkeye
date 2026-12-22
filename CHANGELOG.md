@@ -240,6 +240,9 @@ second release in a quarter).
   so a restore or undo sets it as it was. Blocks broken before this build have none of it recorded. The data rides in
   the existing payloads: no schema change, and an older build reads the rest of the event.
 - Two players who click in the same container in the same tick each get their own transaction.
+- A shutdown with many events still queued and a slow disk or database no longer loses them. The writer finished
+  up to 32,768 numbered events before it looked at `writer.shutdown-timeout-seconds`, so the server gave up on it
+  before the rest was spooled. It now checks between batches.
 - A network rollback that a restart cut short is reported when that server starts again, not an hour later.
 - New `messages.yml` keys in `rollback`: `unapplied`, `unapplied-place`, `unapplied-more`, `reason-no-room`,
   `reason-items-gone`, `reason-block-gone`, `reason-world-not-loaded`, `reason-out-of-reach`, `reason-failed`,

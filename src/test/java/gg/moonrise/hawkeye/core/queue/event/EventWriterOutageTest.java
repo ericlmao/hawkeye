@@ -19,17 +19,21 @@ import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.storage.WriterStats;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
+import java.nio.file.Files;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -113,6 +117,40 @@ public class EventWriterOutageTest {
             execute(database, "DROP TRIGGER IF EXISTS " + TRIGGER);
             writer.onDisable();
         }
+    }
+
+    @Test
+    public void aShutdownSpoolsWhatASlowDatabaseDoesNotTakeInTime() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        JavaPlugin other = MockBukkit.createMockPlugin("Settings");
+        Files.createDirectories(other.getDataPath());
+        Files.writeString(other.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE),
+                "writer:\n  batch-size: 500\n  shutdown-timeout-seconds: 1\n");
+        HawkeyeConfigProvider config = new HawkeyeConfigProvider(other, name -> Optional.empty());
+        config.load();
+        Database database = ready.home().database();
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        // A slow computation per event: far more than the timeout for what the writer numbers at once.
+        execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
+                + " BEGIN SELECT count(*) FROM (WITH RECURSIVE slow(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM slow"
+                + " WHERE x < 3000) SELECT x FROM slow); END");
+        int events = 32_000;
+        for (int i = 0; i < events; i++) {
+            queue.offer(placed(i));
+        }
+        writer.onEnable();
+        writer.flush();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (writer.stats().batches() == 0 && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        writer.onDisable();
+
+        WriterStats stats = writer.stats();
+        assertTrue(stats.spooled() > 0, stats.toString());
+        assertEquals(events, stats.written() + stats.spooled(), "none is lost: " + stats);
     }
 
     private static @NotNull EventWriter writer(@NotNull EventQueue queue, @NotNull StorageManager storage,

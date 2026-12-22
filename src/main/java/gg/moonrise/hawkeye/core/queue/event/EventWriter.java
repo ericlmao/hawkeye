@@ -33,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
@@ -102,6 +103,8 @@ public final class EventWriter implements Enableable, Disableable {
     /** Events with final stamps, waiting to be written; the head is the batch being retried. */
     private final ArrayDeque<PendingEvent> numbered = new ArrayDeque<>();
     private volatile boolean running;
+    /** When {@link #onDisable} wants the writing to end, in {@link System#nanoTime()}; set before it stops the loop. */
+    private volatile long stopAtNanos;
     private volatile int numberedCount;
     private int consecutiveFailures;
     private @Nullable Failure lastFailure;
@@ -119,9 +122,10 @@ public final class EventWriter implements Enableable, Disableable {
 
     @Override
     public void onDisable() {
+        int timeout = configProvider.get().writer().shutdownTimeoutSeconds();
+        stopAtNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeout);
         running = false;
         queue.wake();
-        int timeout = configProvider.get().writer().shutdownTimeoutSeconds();
         try {
             stopped.get(timeout + 5L, TimeUnit.SECONDS);
         } catch (Exception e) {
@@ -174,9 +178,12 @@ public final class EventWriter implements Enableable, Disableable {
         } catch (RuntimeException e) {
             log.error(LogMarkers.CRASH, "The writer loop failed and stopped", e);
         } finally {
+            // A loop that ended by itself has the whole timeout left.
+            long deadline = running
+                    ? System.nanoTime() + TimeUnit.SECONDS.toNanos(settings().shutdownTimeoutSeconds()) : stopAtNanos;
             // From here on flush() answers at once: nothing would complete a request queued later.
             running = false;
-            shutdownDrain();
+            shutdownDrain(deadline);
             release(takeRequests());
             stopped.complete(null);
         }
@@ -230,7 +237,7 @@ public final class EventWriter implements Enableable, Disableable {
             if (numbered.isEmpty()) {
                 return Pass.DONE;
             }
-            if (!writeNumbered(ready.get())) {
+            if (!writeNumbered(ready.get(), () -> running)) {
                 return Pass.FAILED;
             }
         }
@@ -298,9 +305,16 @@ public final class EventWriter implements Enableable, Disableable {
         }
     }
 
-    /** Writes the numbered events in batches; a failed batch stays at the head to be retried unchanged. */
-    private boolean writeNumbered(@NotNull StorageState.Ready ready) {
-        while (!numbered.isEmpty()) {
+    /**
+     * Writes the numbered events in batches; a failed batch stays at the head to be retried unchanged. Many batches
+     * can be numbered at once, so a slow database would otherwise hold a shutdown up long past its timeout.
+     *
+     * @param ready the database
+     * @param goOn  asked before every batch; the rest stays numbered once it says no
+     * @return {@code false} when a batch failed
+     */
+    private boolean writeNumbered(@NotNull StorageState.Ready ready, @NotNull BooleanSupplier goOn) {
+        while (!numbered.isEmpty() && goOn.getAsBoolean()) {
             int size = Math.min(settings().batchSize(), numbered.size());
             List<PendingEvent> batch = new ArrayList<>(size);
             Iterator<PendingEvent> events = numbered.iterator();
@@ -384,8 +398,12 @@ public final class EventWriter implements Enableable, Disableable {
         }
     }
 
-    private void shutdownDrain() {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(settings().shutdownTimeoutSeconds());
+    /**
+     * Writes what is left until the deadline and spools the rest.
+     *
+     * @param deadline when to stop writing, in {@link System#nanoTime()}
+     */
+    private void shutdownDrain(long deadline) {
         Optional<StorageState.Ready> ready = storage.readyNow();
         boolean healthy = ready.isPresent();
         if (!floorSet) {
@@ -394,7 +412,7 @@ public final class EventWriter implements Enableable, Disableable {
             healthy = healthy && establishFloor(ready.get());
             assigner.floor(spoolReplay.scanNewestSlot() + 1);
         }
-        while (healthy && System.nanoTime() < deadline) {
+        while (healthy && System.nanoTime() - deadline < 0) {
             if (numbered.isEmpty()) {
                 fill();
                 number(assigner.take(clock.millis(), true));
@@ -402,7 +420,7 @@ public final class EventWriter implements Enableable, Disableable {
             if (numbered.isEmpty()) {
                 break;
             }
-            healthy = writeNumbered(ready.get());
+            healthy = writeNumbered(ready.get(), () -> System.nanoTime() - deadline < 0);
         }
         // Encoding the rest gets a short grace past the deadline; onDisable waits five seconds more, for the spool.
         EventQueue.Remaining rest = queue.drainAll(deadline + ENCODE_GRACE_NANOS);

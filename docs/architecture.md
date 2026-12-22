@@ -769,7 +769,8 @@ pot's, chiseled bookshelf's or jukebox's (not `Container`s, not recorded), go th
 Every executor is owned by a bean with a `Disableable` shutdown path, except the error log: `HawkeyePlugin`
 opens it before the Spring context (so a context that fails to start is a crash file) and closes it last in
 `onDisable`, after the context. Shutdown flushes the queue
-(bounded by `shutdown-timeout`) and spools what could not be written.
+(bounded by `shutdown-timeout`, counted from `onDisable` and checked between batches) and spools what could not be
+written.
 
 ## Multi-server and sharding
 
