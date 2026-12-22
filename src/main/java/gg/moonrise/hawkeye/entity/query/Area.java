@@ -91,4 +91,28 @@ public sealed interface Area {
      */
     record Block(@NotNull String world, int x, int y, int z) implements Area {
     }
+
+    /**
+     * Both halves of a double chest (the inspector). The order they are given in makes no difference, so a click on
+     * either half asks for the same area.
+     *
+     * @param first  the half with the lower x or z
+     * @param second the other half
+     */
+    record DoubleChest(@NotNull Block first, @NotNull Block second) implements Area {
+
+        /**
+         * Puts the halves in order.
+         *
+         * @param first  one half
+         * @param second the block beside it, at the same height
+         */
+        public DoubleChest {
+            if (second.x() < first.x() || second.z() < first.z()) {
+                Block lower = second;
+                second = first;
+                first = lower;
+            }
+        }
+    }
 }

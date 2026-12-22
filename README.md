@@ -209,7 +209,8 @@ All permissions default to operators, and `hawkeye.*` grants them all. `s:` in a
 With `/he inspect` on:
 
 - **Left-click** a block to see its history (the block isn't broken).
-- **Right-click** a container, lectern, jukebox, bookshelf, pot or shelf to see its transactions.
+- **Right-click** a container, lectern, jukebox, bookshelf, pot or shelf to see its transactions. Either half of a
+  double chest shows those of both.
 - **Right-click** any other block to see the block in front of the clicked face.
 - **Right-click** with a block in hand to see the spot it would fill (nothing is placed).
 
@@ -238,7 +239,7 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 | `ct:` | Container transactions in these container blocks | `ct:chest`, `ct:barrel,shulker_box` |
 | `text:` | Chat and commands containing a text, or matching `/regex/` | `text:griefer`, `text:"good game"`, `text:/^\/tp\b/` |
 | `#preview` | Show a rollback or restore to you only | |
-| `#count` | Count matches instead of listing them (`#sum` works too) | |
+| `#count` | Count matches instead of listing them (`#sum` works too). Lookups only: a rollback or restore with it is refused | |
 | `#oldest` | List oldest first (`#asc` works too) | |
 | `#worldedit` | Your WorldEdit or FastAsyncWorldEdit selection is the area (`#we` works too) | |
 

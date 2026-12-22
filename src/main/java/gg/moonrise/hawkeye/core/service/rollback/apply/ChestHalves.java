@@ -1,10 +1,10 @@
 package gg.moonrise.hawkeye.core.service.rollback.apply;
 
+import gg.moonrise.hawkeye.util.position.DoubleChests;
 import java.util.Optional;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Chest;
 import org.jetbrains.annotations.NotNull;
@@ -26,7 +26,7 @@ final class ChestHalves {
      * @return the half it is joined to, or empty when it is no half of a double chest
      */
     static @NotNull Optional<Block> other(@NotNull Block block) {
-        return half(block.getBlockData()).map(chest -> block.getRelative(side(chest)))
+        return half(block.getBlockData()).map(chest -> block.getRelative(DoubleChests.otherHalf(chest)))
                 .filter(neighbour -> reachable(neighbour) && joins(neighbour, block));
     }
 
@@ -41,7 +41,7 @@ final class ChestHalves {
             if (chest.getType() == Chest.Type.SINGLE) {
                 joinHalf(block, chest);
             } else {
-                Block neighbour = block.getRelative(side(chest));
+                Block neighbour = block.getRelative(DoubleChests.otherHalf(chest));
                 if (reachable(neighbour) && matches(neighbour.getBlockData(), chest)
                         && neighbour.getBlockData() instanceof Chest single && single.getType() == Chest.Type.SINGLE) {
                     set(neighbour, single, opposite(chest.getType()));
@@ -57,7 +57,7 @@ final class ChestHalves {
         for (Chest.Type type : new Chest.Type[] {Chest.Type.LEFT, Chest.Type.RIGHT}) {
             Chest joined = (Chest) chest.clone();
             joined.setType(type);
-            Block neighbour = block.getRelative(side(joined));
+            Block neighbour = block.getRelative(DoubleChests.otherHalf(joined));
             if (reachable(neighbour) && half(neighbour.getBlockData()).filter(half -> half.getType() == opposite(type)
                     && matches(half, chest)).isPresent()) {
                 block.setBlockData(joined, false);
@@ -89,17 +89,6 @@ final class ChestHalves {
 
     private static Chest.@NotNull Type opposite(Chest.@NotNull Type type) {
         return type == Chest.Type.LEFT ? Chest.Type.RIGHT : Chest.Type.LEFT;
-    }
-
-    /** Where a half's other half stands: clockwise of the side it faces for a left one. */
-    private static @NotNull BlockFace side(@NotNull Chest chest) {
-        boolean left = chest.getType() == Chest.Type.LEFT;
-        return switch (chest.getFacing()) {
-            case NORTH -> left ? BlockFace.EAST : BlockFace.WEST;
-            case EAST -> left ? BlockFace.SOUTH : BlockFace.NORTH;
-            case SOUTH -> left ? BlockFace.WEST : BlockFace.EAST;
-            default -> left ? BlockFace.NORTH : BlockFace.SOUTH;
-        };
     }
 
     /** Whether this thread may look at a neighbour; its chunk is loaded when it may and is not yet. */

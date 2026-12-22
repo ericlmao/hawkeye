@@ -54,7 +54,8 @@ import org.jetbrains.annotations.Nullable;
  * <p>A rollback or restore needs a time but never an area: without {@code r:} it covers every world,
  * except that a player who names no actor either gets {@code rollback.default-radius} around them and
  * is told so. One with neither {@code r:} nor {@code u:} that covers every world (the console, a
- * command block, {@code s:}, a default radius of 0) only runs after {@code /hawkeye confirm}.
+ * command block, {@code s:}, a default radius of 0) only runs after {@code /hawkeye confirm}. One with
+ * {@code #count} never runs.
  *
  * <p>The optional parameter list is a nullable argument rather than {@code @Default("")}: Cloud 2.0.0
  * recurses without end parsing an empty greedy string default.
@@ -135,6 +136,11 @@ public final class RollbackCommand implements PaperCommand {
             return;
         }
         QueryParameters given = built.get().parameters();
+        // Asks how many; running it would change the world instead of answering.
+        if (given.has(QueryFlag.COUNT)) {
+            Message.of(messages().getCountRefused()).send(sender, mode(mode));
+            return;
+        }
         if (given.time() instanceof QueryParameters.TimeSpec.Any) {
             Message.of(general().getTimeRequired()).send(sender, Placeholder.unparsed("command", command));
             return;
