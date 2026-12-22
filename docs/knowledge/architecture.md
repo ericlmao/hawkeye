@@ -204,9 +204,12 @@
 - `scripts/smoke/worldedit.txt` needs WorldEdit or FastAsyncWorldEdit in `plugins/`; see
   [rollback.md](rollback.md#worldedit-edits).
 - `scripts/smoke/rollback-player.js` (same bot, 1.21.1 with FastAsyncWorldEdit) places and breaks a shulker box and
-  a head, edits as a player, and stops the server in the middle of a rollback of 49 withdrawals. Lessons: the bot
+  a head, replaces a named barrel, looks into a minecart that is destroyed, edits as a player (allowed, refused by a
+  region, refused by a limit), and stops the server in the middle of a rollback of 49 withdrawals. It changes
+  Hawkeye's and FastAsyncWorldEdit's `config.yml` and puts both back. Lessons: the bot
   must not be an operator, since operators have `fawe.limit.unlimited` and skip FastAsyncWorldEdit's limits; without
-  operator rights `region-restrictions` refuses every edit; mineflayer reports a dug block before the server broke
+  operator rights `region-restrictions` refuses every edit, and block entities need
+  `worldedit.anyblock.default-nbt`; mineflayer reports a dug block before the server broke
   it, so ask the server; slimes kill a survival bot in a flat world, so set `difficulty peaceful`.
 - `scripts/smoke/run.py <server-dir> <scenario> [java]` boots a real Paper server from the console, runs a
   scenario (`command => expected output`) and fails on a missing reply or a Hawkeye error in the log. The next
@@ -247,7 +250,8 @@
   `Placeholder.unparsed` values do not.
 - CompletableFuture runs a dependent stage's `execute` on the thread that completes the source; an
   executor that rejects throws there. `EventWriter` completes flush requests one by one inside a
-  guard so a caller's stage can never stop the writer thread.
+  guard so a caller's stage can never stop the writer thread. It answers a flush once the events queued before it are
+  stored (`EventQueue.taken`), not at the end of a pass: under a steady load a pass goes on for minutes.
 - MockBukkit 4.120: `Entity#teleportAsync` throws `UnimplementedOperationException`;
   `PlayerMock#sendBlockChange` does nothing (subclass it to record what was sent);
   `BlockMock#setBlockData` does not replace the block's state object, so restored container contents

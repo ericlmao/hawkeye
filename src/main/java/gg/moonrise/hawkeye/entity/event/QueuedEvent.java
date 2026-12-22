@@ -6,7 +6,7 @@ import org.jetbrains.annotations.NotNull;
  * What capture hands to the event queue: a {@link PendingEvent} ready to write, or an event whose payload is
  * encoded only when the writer takes it, so that work (an item's NBT) leaves the game thread.
  */
-public interface QueuedEvent {
+public non-sealed interface QueuedEvent extends Queued {
 
     /**
      * The event to write. Called on the writer's thread when it takes the event from the queue; it never

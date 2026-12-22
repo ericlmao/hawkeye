@@ -25,7 +25,8 @@ second release in a quarter).
   for the console and other plugins), so lookups find them and rollbacks reverse them: `//set`, `//replace`, `//paste`,
   brushes, `//undo` and `//redo`, with the items, block data and sign text of what they replace and place. New switch
   `logging.worldedit` (on). Needs WorldEdit 7.3 or FastAsyncWorldEdit 2.11.2 or newer. A large FastAsyncWorldEdit edit
-  slows down to the speed of the database instead of overflowing the write queue. Entities and biomes are not recorded.
+  slows down to the speed of the database instead of overflowing the write queue, and takes no room in it from what
+  players do. What a mask, region or limit refuses is not recorded. Entities and biomes are not recorded.
 - Search chat and commands with `text:` (aliases `content:`, `message:`, `msg:`): a case-insensitive "contains",
   quoted phrases, several values for any of them, or `text:/regex/` (case-insensitive RE2 syntax, at most 256
   characters, always linear time: no lookaround or backreferences). It reads only `chat` and `command` actions;
@@ -231,23 +232,30 @@ second release in a quarter).
   - Rollbacks and restores on a server run one after the other. Two started together both returned the same items.
   - Items returned to a container a player has open are no longer recorded as that player's deposit.
   - A container that was broken and replaced gets its own contents back. The changes inside its replacement were
-    subtracted from them. What others put into the replacement stays.
+    subtracted from them. What others put into the replacement stays, and its name, lock and text do not carry over.
   - Items that do not fit into a full container, or are no longer there to take out, leave their event as it was
     instead of flagging it. The reply lists the first five places, and the same command picks them up again.
   - `/hawkeye undo` reverses exactly the events the last operation changed, not everything its query matches, and
-    nothing after a network rollback (that one runs on other servers).
+    nothing after a network rollback (that one runs on other servers). It does not create items again that someone
+    had already taken, nor filled containers whose contents were gone.
+  - Removing or returning half of a double chest splits or joins the other half, with the items on the right side.
+  - What a container drops when someone else breaks it while it is open is no longer recorded as taken by its viewer.
+    The same holds for minecarts, boats and animals with a chest.
   - A swap in a full container takes the old item out before the new one goes in, which used to be lost.
   - Events that were archived while a rollback read them were planned twice.
   - Changes the server refuses, in worlds that are not loaded or on blocks it does not know, are no longer flagged.
 - Rolling back a broken block brings back what it held beyond its state: a spawner's mob, a head's owner, a banner's
   patterns, a pot's sherds, a command block's command, a name, a lock and the persistent data plugins keep in a block;
-  and a sign's dye, glow and wax. A placed block is recorded with the same, and with its items (a filled shulker box),
+  and a sign's dye, glow, wax and plugin data. A placed block is recorded with the same, and with its items (a filled shulker box),
   so a restore or undo sets it as it was. Blocks broken before this build have none of it recorded. The data rides in
   the existing payloads: no schema change, and an older build reads the rest of the event.
 - Two players who click in the same container in the same tick each get their own transaction.
 - A shutdown with many events still queued and a slow disk or database no longer loses them. The writer finished
   up to 32,768 numbered events before it looked at `writer.shutdown-timeout-seconds`, so the server gave up on it
   before the rest was spooled. It now checks between batches.
+- A lookup or rollback during a steady stream of events no longer waits until the stream ends; it waits for what was
+  recorded before it. Writing back the spool of an earlier run no longer holds up a shutdown.
+- A shulker box placed by a dispenser is recorded with its items.
 - A network rollback that a restart cut short is reported when that server starts again, not an hour later.
 - New `messages.yml` keys in `rollback`: `unapplied`, `unapplied-place`, `unapplied-more`, `reason-no-room`,
   `reason-items-gone`, `reason-block-gone`, `reason-world-not-loaded`, `reason-out-of-reach`, `reason-failed`,

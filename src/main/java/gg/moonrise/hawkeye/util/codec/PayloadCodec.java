@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.zip.DataFormatException;
@@ -64,8 +65,9 @@ public final class PayloadCodec {
                 ByteWriter body = new ByteWriter(128);
                 writeSides(body, sign.before());
                 writeSides(body, sign.after());
-                if (sign.style() != null) {
-                    writeStyle(body, sign.style());
+                if (sign.style() != null || sign.data().length > 0) {
+                    writeStyle(body, Objects.requireNonNullElse(sign.style(), SignStyle.PLAIN));
+                    body.writeRaw(sign.data());
                 }
                 yield tagged(SIGN, body.toByteArray());
             }
@@ -111,7 +113,8 @@ public final class PayloadCodec {
         ByteReader in = new ByteReader(body);
         return switch (tag & TYPE_MASK) {
             case TEXT -> new Payload.Text(new String(body, StandardCharsets.UTF_8));
-            case SIGN -> new Payload.Sign(readSides(in), readSides(in), in.hasRemaining() ? readStyle(in) : null);
+            case SIGN -> new Payload.Sign(readSides(in), readSides(in), in.hasRemaining() ? readStyle(in) : null,
+                    in.readRemaining());
             case ITEM -> new Payload.Item(body);
             case INVENTORY -> new Payload.Inventory(readSlots(in), in.readRemaining());
             case SNAPSHOT -> new Payload.Snapshot(in.readString(), readSlots(in));

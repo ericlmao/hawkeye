@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.service.rollback.apply;
 import gg.moonrise.hawkeye.core.service.rollback.plan.ChunkPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
+import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
@@ -78,12 +79,13 @@ public final class ChunkApplier {
      * @param changesPerTask   the most changes one chunk task makes
      * @param concurrentChunks the most chunk tasks in flight
      * @param progress         hears settled events and finished chunks
+     * @param limits           notes where undoing the plan must differ from its events
      * @return completes with the counts once every chunk is done; fails when scheduling fails or the
      *         plugin shuts down
      */
     public @NotNull CompletableFuture<Result> apply(@NotNull RollbackPlan plan, int changesPerTask,
-            int concurrentChunks, @NotNull Progress progress) {
-        Job job = new Job(plan.chunks(), Math.max(1, changesPerTask), progress);
+            int concurrentChunks, @NotNull Progress progress, @NotNull UndoLimits limits) {
+        Job job = new Job(plan.chunks(), Math.max(1, changesPerTask), progress, limits);
         int workers = Math.min(Math.max(1, concurrentChunks), plan.chunks().size());
         if (workers == 0) {
             return CompletableFuture.completedFuture(new Result(0, 0, 0, Unapplied.Report.NONE));
@@ -123,6 +125,7 @@ public final class ChunkApplier {
         private final int total;
         private final int changesPerTask;
         private final Progress progress;
+        private final UndoLimits limits;
         private final CompletableFuture<Result> future = new CompletableFuture<>();
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
         private final AtomicInteger stepping = new AtomicInteger();
@@ -134,11 +137,13 @@ public final class ChunkApplier {
         private final Unapplied.Collector unapplied = new Unapplied.Collector();
         private final AtomicBoolean warned = new AtomicBoolean();
 
-        private Job(@NotNull List<ChunkPlan> chunks, int changesPerTask, @NotNull Progress progress) {
+        private Job(@NotNull List<ChunkPlan> chunks, int changesPerTask, @NotNull Progress progress,
+                @NotNull UndoLimits limits) {
             this.pending = new ConcurrentLinkedQueue<>(chunks);
             this.total = chunks.size();
             this.changesPerTask = changesPerTask;
             this.progress = progress;
+            this.limits = limits;
         }
 
         private void start(int workers) {
@@ -215,7 +220,7 @@ public final class ChunkApplier {
         private @NotNull List<Long> applyOne(@NotNull World world, @NotNull PlannedChange change) {
             WorldWriter.Outcome outcome;
             try {
-                outcome = writer.apply(world, change);
+                outcome = writer.apply(world, change, limits);
             } catch (RuntimeException | LinkageError | StackOverflowError e) {
                 // The first with its cause; the reply counts them all.
                 log.atLevel(warned.compareAndSet(false, true) ? Level.WARN : Level.DEBUG).setCause(e)

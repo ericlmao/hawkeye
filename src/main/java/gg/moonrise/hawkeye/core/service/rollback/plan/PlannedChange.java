@@ -60,16 +60,18 @@ public sealed interface PlannedChange {
      *
      * @param position the packed position
      * @param state    the block state ({@code minecraft:oak_stairs[facing=east,...]})
-     * @param data     the NBT of an item carrying the block's own data (a spawner's mob, a head's owner), empty
-     *                 for none
+     * @param data     the NBT of an item carrying the block's own data (a spawner's mob, a head's owner), or of what
+     *                 plugins stored on a sign; empty for none
      * @param sign     the sign text to write, {@link SignPatch#NONE} for none
      * @param contents the container slots to fill, empty for none
      * @param leaving  what the container this change replaces held when it was broken or placed, which leaves
      *                 with it instead of moving on into the container set here; empty for none
+     * @param renewed  whether a block was broken or placed here, so that nothing the present block holds beyond its
+     *                 state belongs to the one set here, even when both are of the same kind
      * @param events   the events, among them item changes of containers that stood here in between
      */
     record SetBlock(long position, @NotNull String state, byte @NotNull [] data, @NotNull SignPatch sign,
-            @NotNull List<Payload.Slot> contents, @NotNull List<Payload.Slot> leaving,
+            @NotNull List<Payload.Slot> contents, @NotNull List<Payload.Slot> leaving, boolean renewed,
             @NotNull List<Long> events) implements PlannedChange {
 
         /**
@@ -81,6 +83,7 @@ public sealed interface PlannedChange {
          * @param sign     the sign text
          * @param contents the container slots
          * @param leaving  the replaced container's slots
+         * @param renewed  whether a block was broken or placed here
          * @param events   the events
          */
         public SetBlock {
@@ -93,18 +96,18 @@ public sealed interface PlannedChange {
         public boolean equals(Object other) {
             return other instanceof SetBlock that && position == that.position && state.equals(that.state)
                     && Arrays.equals(data, that.data) && sign.equals(that.sign) && contents.equals(that.contents)
-                    && leaving.equals(that.leaving) && events.equals(that.events);
+                    && leaving.equals(that.leaving) && renewed == that.renewed && events.equals(that.events);
         }
 
         @Override
         public int hashCode() {
-            return 31 * Objects.hash(position, state, sign, contents, leaving, events) + Arrays.hashCode(data);
+            return 31 * Objects.hash(position, state, sign, contents, leaving, renewed, events) + Arrays.hashCode(data);
         }
 
         @Override
         public @NotNull String toString() {
             return "SetBlock[" + position + ", " + state + ", " + data.length + " bytes, " + sign + ", " + contents
-                    + ", " + leaving + ", " + events + "]";
+                    + ", " + leaving + ", renewed=" + renewed + ", " + events + "]";
         }
     }
 
@@ -145,9 +148,10 @@ public sealed interface PlannedChange {
      * @param material the item material ({@code minecraft:diamond})
      * @param item     Paper's item bytes for an item with components, or empty for a plain material
      * @param changes  each event's part, oldest first
+     * @param replaced whether a {@link SetBlock} replaces the container next
      */
     record AdjustItems(long position, @NotNull String material, byte @NotNull [] item,
-            @NotNull List<ItemEvent> changes) implements PlannedChange {
+            @NotNull List<ItemEvent> changes, boolean replaced) implements PlannedChange {
 
         /**
          * Copies the changes.
@@ -156,6 +160,7 @@ public sealed interface PlannedChange {
          * @param material the item material
          * @param item     the item bytes
          * @param changes  each event's part
+         * @param replaced whether the container is replaced next
          */
         public AdjustItems {
             changes = List.copyOf(changes);
@@ -178,7 +183,8 @@ public sealed interface PlannedChange {
         @Override
         public boolean equals(Object other) {
             return other instanceof AdjustItems that && position == that.position && changes.equals(that.changes)
-                    && material.equals(that.material) && Arrays.equals(item, that.item);
+                    && material.equals(that.material) && Arrays.equals(item, that.item)
+                    && replaced == that.replaced;
         }
 
         @Override
@@ -189,7 +195,8 @@ public sealed interface PlannedChange {
 
         @Override
         public @NotNull String toString() {
-            return "AdjustItems[" + position + ", " + material + ", " + item.length + " bytes, " + changes + "]";
+            return "AdjustItems[" + position + ", " + material + ", " + item.length + " bytes, " + changes
+                    + (replaced ? ", replaced]" : "]");
         }
     }
 

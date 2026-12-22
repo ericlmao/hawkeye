@@ -18,6 +18,8 @@ import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.bukkit.Location;
@@ -242,6 +244,17 @@ public class RollbackCommandTest {
         Block block = broken(alex, 3, 64, 2, "minecraft:stone");
         TestPlugins.flush();
 
+        // As if no server were registered: nothing is sent, so the last operation here can still be undone.
+        commands.run(alex, ROLLBACK);
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback: 1 block(s)");
+        long seen = serverSeen(0);
+        commands.run(alex, "hawkeye rollback u:alex t:1h s:#network");
+        RollbackTestSupport.tickUntilReply(server, alex, "No registered server matches");
+        serverSeen(seen);
+        commands.run(alex, "hawkeye undo");
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the restore: 1 block(s)");
+        assertEquals(Material.AIR, block.getType());
+
         commands.run(alex, "hawkeye rollback u:alex t:1h s:#network");
 
         List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "rollback done on server");
@@ -281,6 +294,19 @@ public class RollbackCommandTest {
         assertFalse(event(5, 64, 2).rolledBack());
         // Where someone else was faster, the player sees the real block again.
         RollbackTestSupport.tickUntil(server, () -> alex.sent(4, 64, 2, Material.STONE), alex.changes::toString);
+    }
+
+    /** Sets when this server was last seen and returns the time before; 0 is a server that never ran here. */
+    private long serverSeen(long millis) throws Exception {
+        String table = storage.home().database().sql().tables().server();
+        return storage.home().database().transaction(connection -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet row = statement.executeQuery("SELECT last_seen FROM " + table)) {
+                long before = row.next() ? row.getLong(1) : 0;
+                statement.executeUpdate("UPDATE " + table + " SET last_seen = " + millis);
+                return before;
+            }
+        });
     }
 
     private @NotNull Block broken(@NotNull Player player, int x, int y, int z, @NotNull String state) {

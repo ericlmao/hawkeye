@@ -4,10 +4,12 @@ import gg.moonrise.hawkeye.core.queue.event.EventQueue;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.capture.block.BlockChange;
 import gg.moonrise.hawkeye.core.service.capture.block.BlockChanges;
+import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedEdit;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import org.bukkit.Bukkit;
+import org.bukkit.World;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -26,7 +29,8 @@ public final class EditLog {
 
     private final @NotNull EventClock clock;
     private final @NotNull EventQueue queue;
-    private final @NotNull String world;
+    private final @NotNull OpenContainers viewers;
+    private final @NotNull World world;
     private final @NotNull Actor actor;
     private final boolean mayWait;
 
@@ -35,14 +39,16 @@ public final class EditLog {
      *
      * @param clock   the capture clock
      * @param queue   the write queue
-     * @param world   the world name
+     * @param viewers the containers players have open
+     * @param world   the world
      * @param actor   who makes the edit
      * @param mayWait whether the edit may be held up while the writer catches up
      */
-    EditLog(@NotNull EventClock clock, @NotNull EventQueue queue, @NotNull String world, @NotNull Actor actor,
-            boolean mayWait) {
+    EditLog(@NotNull EventClock clock, @NotNull EventQueue queue, @NotNull OpenContainers viewers,
+            @NotNull World world, @NotNull Actor actor, boolean mayWait) {
         this.clock = clock;
         this.queue = queue;
+        this.viewers = viewers;
         this.world = world;
         this.actor = actor;
         this.mayWait = mayWait;
@@ -50,7 +56,8 @@ public final class EditLog {
 
     /**
      * Holds an edit up while the write queue is more than half full, so a large one is recorded whole instead of
-     * overflowing the queue. Does nothing for an edit started on a thread that runs the game, nor on one.
+     * overflowing the queue. Call it before each piece of the edit, never while holding a lock the game may want.
+     * Does nothing for an edit started on a thread that runs the game, nor on one.
      */
     public void awaitRoom() {
         if (mayWait && !Bukkit.isPrimaryThread()) {
@@ -59,10 +66,35 @@ public final class EditLog {
     }
 
     /**
-     * The events of one changed block, stamped now but not recorded yet: a tool that only learns afterwards whether
-     * the block changed passes them to {@link #record} then, and what the change set off in the world still comes
-     * after it. A block that held something is recorded as broken, with what it held, and then placed.
+     * Tells the players who have the container at a block open that what the edit does to it is not their work. Call
+     * it before the edit empties or replaces one on a thread that runs the game; elsewhere it does nothing.
      *
+     * @param x block x
+     * @param y block y
+     * @param z block z
+     */
+    public void beforeChange(int x, int y, int z) {
+        if (Bukkit.isPrimaryThread()) {
+            viewers.beforeBreak(world.getBlockAt(x, y, z));
+        }
+    }
+
+    /**
+     * The time of a change, for {@link #change}. Take it before the world changes: what the change sets off there
+     * then comes after it, whenever the change itself is recorded.
+     *
+     * @return the stamp
+     */
+    public long stamp() {
+        return clock.next();
+    }
+
+    /**
+     * The events of one changed block, not recorded yet: a tool that only learns afterwards whether the block
+     * changed passes them to {@link #record(List)} then. A block that held something is recorded as broken, with
+     * what it held, and then placed.
+     *
+     * @param stamp  when it changed ({@link #stamp})
      * @param x      block x
      * @param y      block y
      * @param z      block z
@@ -70,7 +102,7 @@ public final class EditLog {
      * @param after  the block after
      * @return the events in order, none when nothing changed
      */
-    public @NotNull List<PendingEvent> change(int x, int y, int z, @NotNull EditedBlock before,
+    public @NotNull List<PendingEvent> change(long stamp, int x, int y, int z, @NotNull EditedBlock before,
             @NotNull EditedBlock after) {
         boolean sameState = before.state().equals(after.state());
         if (!BlockPositions.contains(x, y, z)
@@ -78,22 +110,25 @@ public final class EditLog {
             return List.of();
         }
         long position = BlockPositions.pack(x, y, z);
-        if (before.contents() == null && !sameState) {
+        // Two blocks of one kind, one of which holds something, are recorded as broken and placed: a change would say
+        // that the block stayed and kept what it held.
+        boolean refilled = after.contents() != null && before.data().getMaterial() == after.data().getMaterial();
+        if (before.contents() == null && !sameState && !refilled) {
             Optional<BlockChange> change = BlockChanges.classify(before.data(), after.data());
             if (change.isEmpty()) {
                 return List.of();
             }
             Action action = change.get().action();
             return List.of(action == Action.BLOCK_BREAK
-                    ? event(position, action, before.state(), after.state(), null)
-                    : event(position, action, after.state(), before.state(), after.contents()));
+                    ? event(stamp, position, action, before.state(), after.state(), null)
+                    : event(stamp, position, action, after.state(), before.state(), after.contents()));
         }
         boolean removed = after.data().getMaterial().isAir();
         String left = removed ? after.state() : BlockChanges.remains(before.data());
         List<PendingEvent> events = new ArrayList<>(2);
-        events.add(event(position, Action.BLOCK_BREAK, before.state(), left, before.contents()));
+        events.add(event(stamp, position, Action.BLOCK_BREAK, before.state(), left, before.contents()));
         if (!removed && !after.state().equals(left)) {
-            events.add(event(position, Action.BLOCK_PLACE, after.state(), left, after.contents()));
+            events.add(event(stamp, position, Action.BLOCK_PLACE, after.state(), left, after.contents()));
         }
         return events;
     }
@@ -107,9 +142,18 @@ public final class EditLog {
         events.forEach(queue::offer);
     }
 
-    private @NotNull PendingEvent event(long position, @NotNull Action action, @NotNull String subject,
+    /**
+     * Records many blocks at once; their events are made on the writer's thread. Never waits.
+     *
+     * @param blocks the blocks
+     */
+    public void record(@NotNull QueuedEdit blocks) {
+        queue.offer(blocks, mayWait);
+    }
+
+    private @NotNull PendingEvent event(long stamp, long position, @NotNull Action action, @NotNull String subject,
             @NotNull String secondary, @Nullable Payload payload) {
-        return new PendingEvent(clock.next(), world, position, actor, action, subject, secondary, 0,
+        return new PendingEvent(stamp, world.getName(), position, actor, action, subject, secondary, 0,
                 payload == null ? null : PayloadCodec.encode(payload));
     }
 }

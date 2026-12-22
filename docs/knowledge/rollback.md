@@ -13,6 +13,10 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   half's own 27 slots. `BlockInventories.empty`/`fill` work on the half, `ItemStore` on the whole chest.
 - Imported CoreProtect history has no contents with a break. It writes them as withdrawals next to it, which is why
   an item event with no container standing belongs to the one that went last when its contents are unknown.
+- What someone took out of a container that was itself replaced later is nowhere to take back. Its deposit is flagged
+  without a place in the reply, and an undo leaves it out, or the items would exist twice.
+- Setting a block of the same type keeps its block entity on Paper, with the name, lock and text it had. `WorldWriter`
+  sets air first when a container or sign is to be a different one of the same type.
 - `ItemBlocks` is asked on a query thread. `Material#createBlockData().createBlockState()` makes a detached state
   without touching a world.
 
@@ -23,6 +27,7 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   Folia has no `/data`; there the saved chunk (`region/r.0.0.mca`) held the same data.
 - Test NBT differs by version: Minecraft 26 wants `messages` in every sign side it is given and a pot's sherds by
   side (`{front:...}`), 1.21.1 a list. A `setblock` with data the server cannot read only warns and drops it.
+- Paper 26.3's `setBlockData(data, false)` drops a campfire's food at the block; 1.21.1 does not.
 - `getState(false)` hands out the live block entity. `BlockState#copy()` is deep, so clear items on a copy.
 
 ## WorldEdit edits
@@ -36,6 +41,17 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   replaces its block entity even when the state stays the same; plain WorldEdit keeps it, also when a chest turns.
 - `FastAsyncWorldEdit-Core` on Maven Central has WorldEdit's API too, so one compile-only dependency serves both. Only
   `ChunkEdits` may use FastAsyncWorldEdit's classes: the others also run on plain WorldEdit.
+- FastAsyncWorldEdit runs processors by `ProcessorScope`, and within one scope in the order they joined. Its limits
+  join before `BEFORE_HISTORY` in the scope `READING_SET_BLOCKS`; a recorder that joins earlier records chunks a limit
+  then refuses.
+- FastAsyncWorldEdit holds the chunk's lock in `processSet` and `postProcess`, and the server thread takes the same
+  lock to send the chunk. Waiting for the database there can hang the server. `processGet(chunkX, chunkZ)` runs before
+  the lock is taken, and is the one place to wait.
+- An edit can set one block in each of many chunks. Whatever is queued per chunk must grow with the blocks that
+  change, or a database outage fills the memory while the queue looks nearly empty.
+- Plain WorldEdit clears a container before it sets the same state on it and then reports that nothing changed.
+- A region set over 524,288 blocks, three times, was recorded in full on 1.21.1 and 26.3 (2026-12-22), also with a
+  `queue-capacity` of 100,000; count the rows, since setting a block that is already there is no event.
 - FastAsyncWorldEdit sets an extent put in front of the world aside unless its class is in its `allowed-plugins`; a
   processor is always taken. With `fast-placement: false` it has no processors, so nothing is recorded (warned once).
 - Send WorldEdit commands from a console with `execute run //set ...` written as `execute run /set ...`: Minecraft 26
@@ -49,6 +65,7 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   without data.
 - A killed server (`kill -9`, a crash) can lose about the last second of flags, or the world changes since its last
   save. Neither the world files nor the database can be written in one transaction with the other.
+- A custom name on a placed head is not recorded. `Skull#customName` exists only since about 1.21.8.
 - Hopper logging (off by default) records what a hopper tried to move, not what arrived.
 - A minecart, boat or donkey is found again only at the block where it was opened.
 - A rollback that removes a container removes what others put in it.

@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.file.LogCategory;
 import gg.moonrise.hawkeye.core.queue.event.EventQueue;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.capture.block.BlockContents;
+import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.moss.spring.SpringComponent;
@@ -29,6 +30,7 @@ public final class EditRecorder {
     private final @NotNull EventRecorder recorder;
     private final @NotNull EventClock clock;
     private final @NotNull EventQueue queue;
+    private final @NotNull OpenContainers viewers;
 
     /**
      * Starts recording an edit. Call it on the thread that starts the edit: one started on a thread that runs the
@@ -40,7 +42,7 @@ public final class EditRecorder {
      */
     public @NotNull Optional<EditLog> open(@NotNull World world, @NotNull Actor actor) {
         return recorder.enabled(LogCategory.WORLDEDIT, world)
-                ? Optional.of(new EditLog(clock, queue, world.getName(), actor, !Bukkit.isPrimaryThread()))
+                ? Optional.of(new EditLog(clock, queue, viewers, world, actor, !Bukkit.isPrimaryThread()))
                 : Optional.empty();
     }
 

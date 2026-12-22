@@ -5,19 +5,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.service.capture.text.SignText;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
+import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
+import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
 import gg.moonrise.hawkeye.entity.payload.SignStyle;
 import gg.moonrise.hawkeye.support.WaxableSign;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.serialize.EntityBytes;
+import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import gg.moonrise.hawkeye.util.serialize.PlainEntitySerializer;
 import io.papermc.paper.block.TileStateInventoryHolder;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -28,6 +33,7 @@ import org.bukkit.block.Jukebox;
 import org.bukkit.block.Sign;
 import org.bukkit.block.sign.Side;
 import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Zombie;
 import org.bukkit.entity.minecart.StorageMinecart;
@@ -66,7 +72,7 @@ public class WorldWriterTest {
         Block block = world.getBlockAt(1, 64, 1);
         block.setType(Material.DIRT);
         assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.SetBlock(position(1, 64, 1),
-                "minecraft:not_a_block", new byte[0], SignPatch.NONE, List.of(), List.of(), List.of(1L))));
+                "minecraft:not_a_block", new byte[0], SignPatch.NONE, List.of(), List.of(), true, List.of(1L))));
         assertEquals(Material.DIRT, block.getType());
     }
 
@@ -101,11 +107,33 @@ public class WorldWriterTest {
         assertEquals(WorldWriter.Effect.BLOCK, effect(new PlannedChange.SetBlock(position(5, 64, 2),
                 "minecraft:oak_sign[rotation=0,waterlogged=false]", new byte[0],
                 SignPatch.full(new SignSides(List.of("{\"text\":\"hello\"}"), List.of()), style), List.of(), List.of(),
-                List.of(1L))));
+                false, List.of(1L))));
 
         Sign written = (Sign) block.getState();
         assertEquals(Component.text("hello"), written.getSide(Side.FRONT).line(0));
         assertEquals(style, SignText.style(written));
+    }
+
+    @Test
+    public void aReplacedBlockKeepsNothingOfTheOldOneAndItemsWithoutAPlaceAreDropped() {
+        Block barrel = block(6, Material.BARREL);
+        Container named = (Container) barrel.getState();
+        named.customName(Component.text("Bob's"));
+        named.update(true, false);
+        ((Container) barrel.getState()).getInventory().addItem(new ItemStack(Material.STONE, 5));
+
+        effect(new PlannedChange.SetBlock(position(6, 64, 0), "minecraft:barrel[facing=up,open=false]", new byte[0],
+                SignPatch.NONE, List.of(), List.of(), true, List.of(1L)));
+        assertNull(((Container) barrel.getState()).customName(), "another barrel of the same kind");
+        assertEquals(5, count(barrel, Material.STONE), "what others put in stays");
+
+        byte[] sticks = ItemBytes.serialize(new ItemStack(Material.STICK, 64));
+        effect(new PlannedChange.SetBlock(position(6, 64, 0), "minecraft:barrel[facing=up,open=false]", new byte[0],
+                SignPatch.NONE, IntStream.range(0, 27).mapToObj(slot -> new Payload.Slot(slot, sticks)).toList(),
+                List.of(), true, List.of(1L)));
+        assertEquals(27 * 64, count(barrel, Material.STICK));
+        assertEquals(5, world.getEntitiesByClass(Item.class).stream()
+                .mapToInt(item -> item.getItemStack().getAmount()).sum());
     }
 
     @Test
@@ -260,12 +288,12 @@ public class WorldWriterTest {
 
     private WorldWriter.Effect adjust(int x, int y, int z, String material, int delta) {
         return effect(new PlannedChange.AdjustItems(position(x, y, z), material, new byte[0],
-                List.of(new PlannedChange.ItemEvent(1, delta))));
+                List.of(new PlannedChange.ItemEvent(1, delta)), false));
     }
 
     /** Makes a change and checks that each of its events is either settled or reported. */
     private WorldWriter.Effect effect(PlannedChange change) {
-        WorldWriter.Outcome outcome = writer.apply(world, change);
+        WorldWriter.Outcome outcome = writer.apply(world, change, new UndoLimits());
         int left = outcome.unapplied() == null ? 0 : outcome.unapplied().events();
         assertEquals(change.events().size(), outcome.settled().size() + left, "events answered for");
         return outcome.effect();

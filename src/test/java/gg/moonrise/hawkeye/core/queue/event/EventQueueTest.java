@@ -11,6 +11,7 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedEdit;
 import gg.moonrise.hawkeye.entity.event.QueuedEvent;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
@@ -134,9 +135,72 @@ public class EventQueueTest {
         assertFalse(source.isAlive(), "goes on as soon as the writer took events, not when its patience ends");
 
         queue.offer(new Deferred(0));
-        queue.awaitRoom(1);
+        Thread patient = Thread.ofPlatform().daemon().start(() -> queue.awaitRoom(TimeUnit.MILLISECONDS.toNanos(50)));
+        for (long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300); System.nanoTime() < until;) {
+            queue.progressed();
+            Thread.onSpinWait();
+        }
+        assertTrue(patient.isAlive(), "a writer busy storing what it took before is still worth waiting for");
+        patient.join(TimeUnit.SECONDS.toMillis(20));
+        assertFalse(patient.isAlive(), "one that does nothing is not");
         assertTimeoutPreemptively(Duration.ofSeconds(3), () -> queue.awaitRoom(),
                 "a writer that takes nothing is not waited for again");
+    }
+
+    @Test
+    public void anEditIsTakenPartByPartInItsPlaceAndLeavesTheRoomToSingleEvents() {
+        int capacity = config.get().writer().queueCapacity();
+        queue.offer(new Deferred(1));
+        assertTrue(queue.offer(new Edit(3, capacity), true));
+        assertTrue(queue.offer(new Edit(1, 5), true), "a source that waits between its chunks is never refused");
+        assertFalse(queue.offer(new Edit(1, 5), false), "one that cannot wait is");
+        assertEquals(5, queue.dropped());
+        assertTrue(queue.offer(new Deferred(2)), "a full queue of edits drops nothing a player does");
+        long all = queue.accepted();
+
+        assertEquals(List.of(1, 0), xs(queue.drain(2)));
+        assertEquals(1, queue.taken(), "an edit counts once its last part is out");
+        assertEquals(List.of(1, 2, 0, 2), xs(queue.drain(100)));
+        assertEquals(all, queue.taken());
+        assertEquals(0, queue.size());
+
+        queue.offer(new Edit(2, 7), true);
+        queue.drain(1);
+        assertEquals(List.of(1), xs(queue.drainAll(System.nanoTime() + TimeUnit.MINUTES.toNanos(1)).events()),
+                "the shutdown takes the rest of an edit begun before");
+        queue.offer(new Edit(2, 7), true);
+        queue.offer(new Deferred(3));
+        EventQueue.Remaining late = queue.drainAll(System.nanoTime());
+        assertEquals(7, late.editedLeft());
+        assertEquals(List.of(3), xs(late.events()), "a huge edit does not cost the events after it");
+    }
+
+    private static @NotNull List<Integer> xs(@NotNull List<PendingEvent> events) {
+        return events.stream().map(event -> BlockPositions.x(event.position())).toList();
+    }
+
+    /** An edit whose parts are one event each, at x 0, 1, 2, ... */
+    private static final class Edit implements QueuedEdit {
+
+        private final int parts;
+        private final int blocks;
+        private int taken;
+
+        private Edit(int parts, int blocks) {
+            this.parts = parts;
+            this.blocks = blocks;
+        }
+
+        @Override
+        public int blocks() {
+            return blocks;
+        }
+
+        @Override
+        public boolean take(@NotNull List<PendingEvent> events) {
+            events.add(new Deferred(taken++).resolve());
+            return taken < parts;
+        }
     }
 
     /** An event whose payload is encoded by {@link #prepare} or {@link #resolve}. */

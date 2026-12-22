@@ -1,7 +1,8 @@
 // Checks on a real Paper server what only a player's own clicks show (a mineflayer bot): a placed and broken shulker
 // box and head keep what they hold through rollback and restore, a server stopped in the middle of a rollback
 // returns nothing twice when the same rollback runs again, and a player's FastAsyncWorldEdit edit is recorded under
-// their name.
+// their name. Also what a player's own container shows: a replaced barrel gives back its name without destroying what
+// others put into the new one, and items that leave with a minecart are not taken by whoever has it open.
 //
 //     npm install mineflayer            (in a scratch folder, not in this repository)
 //     node rollback-player.js <server-dir> <java> <minecraft-version> <port>
@@ -9,7 +10,8 @@
 // <server-dir> holds paper.jar, eula.txt, plugins/Hawkeye.jar, plugins/ with FastAsyncWorldEdit, a flat overworld
 // (level-type=minecraft:flat) and a server.properties with online-mode=false, white-list=false and the given port,
 // and was started once, so both plugins have their config.yml. The script overwrites its permissions.yml: the bot is no
-// operator, because FastAsyncWorldEdit's limits (fast-placement is one) do not apply to operators.
+// operator, because FastAsyncWorldEdit's limits (fast-placement is one) do not apply to operators. The two config.yml
+// are changed on the way and put back at the end.
 // Exit status 0 when every check passed.
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -51,9 +53,12 @@ async function ask(command, answer) {
   return until(`${answer} after ${command}`, () => lines.slice(from).find(line => answer.test(line)));
 }
 
+const originals = new Map();
+
 function setting(file, pattern, replacement) {
   const target = path.join(serverDir, 'plugins', file);
   const text = fs.readFileSync(target, 'utf8');
+  if (!originals.has(target)) originals.set(target, text);
   if (!pattern.test(text)) throw new Error(`${pattern} is not in ${file}`);
   fs.writeFileSync(target, text.replace(pattern, replacement));
 }
@@ -105,6 +110,8 @@ async function heldBlocks(feet) {
   const shulker = feet.offset(2, 0, 0);
   const head = feet.offset(2, 0, 2);
   run(`fill ${at(feet.offset(-3, 0, -3))} ${at(feet.offset(3, 3, 3))} minecraft:air`);
+  // An earlier run left barrels here, and a click on one opens it instead of placing a block.
+  run(`fill ${at(feet.offset(-3, -1, -3))} ${at(feet.offset(3, -1, 3))} minecraft:stone`);
   run(`clear ${NAME}`);
   run(`give ${NAME} minecraft:red_shulker_box[container=[{slot:9,item:{id:"minecraft:emerald",count:7}}]]`);
   run(`give ${NAME} minecraft:player_head[profile={name:"HawkHead",id:[I;1,2,3,4],properties:[{name:"textures",value:"e30="}]}]`);
@@ -135,6 +142,45 @@ async function heldBlocks(feet) {
   }
   await ask(`hawkeye rollback u:${NAME} a:break t:10m r:#world`, /Finished the rollback|Nothing to/);
   await same('a rollback of the break');
+}
+
+// The bot replaces an empty barrel with a name by one of its own, someone else fills that, and it is rolled back.
+async function replacedBarrel(feet) {
+  const target = feet.offset(2, 0, -2);
+  run(`setblock ${at(target)} minecraft:barrel{CustomName:'"Shop"'}`);
+  run(`clear ${NAME}`);
+  run(`give ${NAME} minecraft:barrel`);
+  await until('the barrel', () => bot.inventory.items().some(item => item.name === 'barrel'));
+  await sleep(1500);
+  await ask('hawkeye purge t:1s', /Purge done/);
+  await bot.dig(bot.blockAt(target));
+  await untilAir(target, true);
+  await bot.equip(bot.inventory.items().find(item => item.name === 'barrel'), 'hand');
+  await bot.placeBlock(bot.blockAt(target.offset(0, -1, 0)), new Vec3(0, 1, 0));
+  await untilAir(target, false);
+  run(`item replace block ${at(target)} container.5 with minecraft:emerald 2`);
+  await ask(`hawkeye rollback u:${NAME} a:block t:10m r:#world`, /Finished the rollback|Nothing to/);
+  const reply = await ask(`data get block ${at(target)}`, /has the following block data|not a block entity/);
+  check('a replaced barrel has its name back and what others put in', reply.includes('Shop')
+      && /emerald/.test(reply) && /count: 2/.test(reply), reply);
+  run(`setblock ${at(target)} minecraft:air`);
+}
+
+// A minecart is destroyed while the bot has it open.
+async function openMinecart(feet) {
+  const target = feet.offset(2, 0, 0);
+  await ask('hawkeye purge t:1s', /Purge done/);
+  run(`summon minecraft:chest_minecart ${at(target)} {Items:[{Slot:0b,id:"minecraft:diamond",count:9}]}`);
+  const cart = await until('the minecart', () => Object.values(bot.entities)
+      .find(entity => entity.name === 'chest_minecart'));
+  await bot.openEntity(cart);
+  const closed = new Promise(resolve => bot.once('windowClose', resolve));
+  run('damage @e[type=minecraft:chest_minecart,limit=1] 100 minecraft:lava');
+  await Promise.race([closed, sleep(5000)]);
+  await sleep(500);
+  const reply = await ask(`hawkeye lookup u:${NAME} a:container t:10m r:#world #count`, /Matching events: \d+|No /);
+  check('what a destroyed minecart drops is not taken by its viewer', !/Matching events: [1-9]/.test(reply), reply);
+  run('kill @e[type=minecraft:item]');
 }
 
 // Marks 4x4x4 blocks of air as the bot, fills them as the bot, and compares what Hawkeye recorded.
@@ -188,8 +234,8 @@ async function main() {
     setting('Hawkeye/config.yml', /blocks-per-tick: \d+/, 'blocks-per-tick: 1');
     setting('FastAsyncWorldEdit/config.yml', /^    fast-placement: \w+$/m, '    fast-placement: true');
     setting('FastAsyncWorldEdit/config.yml', /^region-restrictions: \w+$/m, 'region-restrictions: true');
-    fs.writeFileSync(path.join(serverDir, 'permissions.yml'), ['worldedit.selection.pos', 'worldedit.region.set']
-        .map(permission => `${permission}:\n  default: true\n`).join(''));
+    fs.writeFileSync(path.join(serverDir, 'permissions.yml'), ['worldedit.selection.pos', 'worldedit.region.set',
+        'worldedit.anyblock.default-nbt'].map(permission => `${permission}:\n  default: true\n`).join(''));
     await start();
     run('difficulty peaceful');
     await join();
@@ -197,8 +243,19 @@ async function main() {
     await sleep(1500);
     const feet = bot.entity.position.floored();
     await heldBlocks(feet);
+    await replacedBarrel(feet);
+    await openMinecart(feet);
     await edit(feet, 'stone', /No allowed region/, 0, 'a player\'s edit that a region refuses is not recorded');
     setting('FastAsyncWorldEdit/config.yml', /^region-restrictions: \w+$/m, 'region-restrictions: false');
+    setting('FastAsyncWorldEdit/config.yml', /^    max-blockstates: \d+$/m, '    max-blockstates: 10');
+    await ask('fawe reload', /reloaded/i);
+    await edit(feet, 'oak_sign', /Too many block entities/, 0, 'a chunk that a limit refuses is not recorded');
+    // The box may lie in several chunks, each refused on its own.
+    for (const corner of [feet.offset(4, 0, 4), feet.offset(7, 0, 4), feet.offset(4, 3, 7), feet.offset(7, 3, 7)]) {
+      const reply = await ask(`execute if block ${at(corner)} minecraft:oak_sign`, /Test (passed|failed)/);
+      check('the refused signs are not there', reply.includes('failed'), at(corner));
+    }
+    setting('FastAsyncWorldEdit/config.yml', /^    max-blockstates: \d+$/m, '    max-blockstates: 1337');
     await ask('fawe reload', /reloaded/i);
     await edit(feet, 'stone', DONE, 64, 'a player\'s edit of 64 blocks is recorded');
     check('the console has no warning about fast-placement', !warnedOfSlowPlacement());
@@ -229,6 +286,7 @@ async function main() {
   } finally {
     await stop();
     server.kill('SIGKILL');
+    originals.forEach((text, target) => fs.writeFileSync(target, text));
     fs.writeFileSync(path.join(serverDir, 'e2e-console.log'), lines.join('\n'));
     const errors = lines.filter(line => /hawkeye/i.test(line) && /ERROR|Exception/.test(line));
     check('Hawkeye logged no error', errors.length === 0, errors.slice(0, 3).join(' / '));

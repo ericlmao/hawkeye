@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.entity.payload;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
@@ -55,8 +56,21 @@ public sealed interface Payload {
      * @param after  the sides after the change
      * @param style  the sign's dye, glow and wax, or {@code null} when not recorded (an edit, which leaves them
      *               alone; imported history; rows from earlier builds)
+     * @param data   what plugins stored on the sign, as NBT, or empty for none
      */
-    record Sign(@NotNull SignSides before, @NotNull SignSides after, @Nullable SignStyle style) implements Payload {
+    record Sign(@NotNull SignSides before, @NotNull SignSides after, @Nullable SignStyle style, byte @NotNull [] data)
+            implements Payload {
+
+        /**
+         * A sign no plugin stored anything on.
+         *
+         * @param before the sides before the change
+         * @param after  the sides after the change
+         * @param style  the style, or {@code null} when not recorded
+         */
+        public Sign(@NotNull SignSides before, @NotNull SignSides after, @Nullable SignStyle style) {
+            this(before, after, style, new byte[0]);
+        }
 
         /**
          * A sign without a recorded style.
@@ -66,6 +80,22 @@ public sealed interface Payload {
          */
         public Sign(@NotNull SignSides before, @NotNull SignSides after) {
             this(before, after, null);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Sign sign && before.equals(sign.before) && after.equals(sign.after)
+                    && Objects.equals(style, sign.style) && Arrays.equals(data, sign.data);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Objects.hash(before, after, style) + Arrays.hashCode(data);
+        }
+
+        @Override
+        public @NotNull String toString() {
+            return "Sign[" + before + ", " + after + ", " + style + ", " + data.length + " bytes]";
         }
     }
 

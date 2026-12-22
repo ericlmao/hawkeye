@@ -3,14 +3,18 @@ package gg.moonrise.hawkeye.listener.container;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.capture.block.BlockCapture;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.listener.HeldInventories;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import java.util.List;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.Container;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.inventory.Inventory;
@@ -65,6 +69,27 @@ public class ContainerViewersTest {
         player.closeInventory();
         StoredEvent deposit = Recorded.only(Action.CONTAINER_DEPOSIT);
         assertEquals(5, deposit.x(), "the replacing session is still watched");
+    }
+
+    /** The items that leave with a container are not taken by whoever has it open. */
+    @Test
+    public void whatLeavesWithABrokenContainerIsNotTheViewersWithdrawal() {
+        Block block = world.getBlockAt(7, 64, 0);
+        block.setType(Material.BARREL);
+        // MockBukkit places a block's own inventory at the world spawn, so the spawn is where the barrel is.
+        world.setSpawnLocation(block.getLocation());
+        Inventory barrel = ((Container) block.getState()).getInventory();
+        barrel.setItem(0, new ItemStack(Material.DIAMOND, 5));
+        player.openInventory(HeldInventories.of((Container) block.getState()));
+        barrel.setItem(1, new ItemStack(Material.EMERALD, 2));
+
+        TestPlugins.bean(BlockCapture.class).broken(Actors.EXPLOSION, block);
+        barrel.clear();
+        player.closeInventory();
+
+        List<StoredEvent> own = Recorded.events(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW);
+        assertEquals(List.of("minecraft:emerald"), own.stream().map(StoredEvent::subject).toList(),
+                "only what the viewer put in before it broke");
     }
 
     private InventoryHolder holder(int x, int y, int z, Material material) {

@@ -73,6 +73,10 @@ public class TileNbtTest {
         assertEquals(List.of("warp", "[1]"), plain(old));
         assertTrue(component(old, 0).clickEvent() != null, "a sign that runs a command still does after a rollback");
         assertEquals(new SignStyle("red", true, "black", false, true), old.style());
+        NbtCompound shop = compound(Map.of("shops:price", new NbtInt(5)));
+        Payload.Sign blank = (Payload.Sign) payload("oak_sign", V1_21_1, Map.of("front_text", compound(Map.of()),
+                "PublicBukkitValues", shop)).orElseThrow();
+        assertEquals(shop, NbtRoot.read(blank.data()).compound(), "what a plugin stored on a sign without text");
 
         Payload.Sign recent = sign(V1_21_5, compound(Map.of("", new NbtString("warp"))), compound(Map.of(
                 "", new NbtString("[1]"))));

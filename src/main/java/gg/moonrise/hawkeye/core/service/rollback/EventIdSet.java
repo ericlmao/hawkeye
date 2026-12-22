@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.function.LongPredicate;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -36,6 +37,16 @@ public final class EventIdSet {
      */
     public boolean contains(long id) {
         return Arrays.binarySearch(sorted, id) >= 0;
+    }
+
+    /**
+     * The ids that pass a test.
+     *
+     * @param test the test
+     * @return a set of those
+     */
+    public @NotNull EventIdSet filter(@NotNull LongPredicate test) {
+        return new EventIdSet(Arrays.stream(sorted).filter(test).toArray());
     }
 
     /**

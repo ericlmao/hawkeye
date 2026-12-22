@@ -23,6 +23,7 @@ import gg.moonrise.hawkeye.entity.storage.WriterStats;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
@@ -32,6 +33,8 @@ import java.time.Clock;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -123,34 +126,92 @@ public class EventWriterOutageTest {
     public void aShutdownSpoolsWhatASlowDatabaseDoesNotTakeInTime() throws Exception {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         TestPlugins.flush();
-        JavaPlugin other = MockBukkit.createMockPlugin("Settings");
-        Files.createDirectories(other.getDataPath());
-        Files.writeString(other.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE),
-                "writer:\n  batch-size: 500\n  shutdown-timeout-seconds: 1\n");
-        HawkeyeConfigProvider config = new HawkeyeConfigProvider(other, name -> Optional.empty());
-        config.load();
-        Database database = ready.home().database();
+        HawkeyeConfigProvider config = smallBatches();
         EventQueue queue = new EventQueue(config);
         EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
-        // A slow computation per event: far more than the timeout for what the writer numbers at once.
-        execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
-                + " BEGIN SELECT count(*) FROM (WITH RECURSIVE slow(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM slow"
-                + " WHERE x < 3000) SELECT x FROM slow); END");
+        // Far more than the timeout for what the writer numbers at once.
+        slowInserts(ready, 3_000);
         int events = 32_000;
         for (int i = 0; i < events; i++) {
             queue.offer(placed(i));
         }
         writer.onEnable();
         writer.flush();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (writer.stats().batches() == 0 && System.nanoTime() < deadline) {
-            Thread.onSpinWait();
-        }
+        await(() -> writer.stats().batches() > 0);
         writer.onDisable();
 
         WriterStats stats = writer.stats();
         assertTrue(stats.spooled() > 0, stats.toString());
         assertEquals(events, stats.written() + stats.spooled(), "none is lost: " + stats);
+
+        // The next start is stopped as well, while it writes that spool.
+        EventWriter next = new EventWriter(new EventQueue(config), TestPlugins.bean(StorageManager.class),
+                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class), new SpoolReplay(
+                TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
+        next.onEnable();
+        await(() -> next.stats().batches() > 0);
+        long start = System.nanoTime();
+        next.onDisable();
+        long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        assertTrue(waited < 5_000 && next.stats().written() < stats.spooled(),
+                "it went on for " + waited + " ms after the stop: " + next.stats());
+    }
+
+    @Test
+    public void aFlushIsAnsweredWhileALargeEditKeepsTheWriterBusy() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        HawkeyeConfigProvider config = smallBatches();
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        slowInserts(ready, 100);
+        AtomicBoolean editing = new AtomicBoolean(true);
+        Thread edit = Thread.ofPlatform().daemon().start(() -> {
+            int x = 0;
+            while (editing.get()) {
+                if (queue.size() < 2_000) {
+                    queue.offer(placed(x++));
+                } else {
+                    Thread.onSpinWait();
+                }
+            }
+        });
+        writer.onEnable();
+        try {
+            await(() -> writer.stats().batches() > 0);
+            writer.flush().get(20, TimeUnit.SECONDS);
+            assertTrue(edit.isAlive(), "answered while the edit goes on");
+        } finally {
+            editing.set(false);
+            writer.onDisable();
+        }
+    }
+
+    /** Settings of their own: small batches and a second to shut down in. */
+    private static @NotNull HawkeyeConfigProvider smallBatches() throws IOException {
+        JavaPlugin other = MockBukkit.createMockPlugin("Settings");
+        Files.createDirectories(other.getDataPath());
+        Files.writeString(other.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE),
+                "writer:\n  batch-size: 500\n  shutdown-timeout-seconds: 1\n");
+        HawkeyeConfigProvider config = new HawkeyeConfigProvider(other, name -> Optional.empty());
+        config.load();
+        return config;
+    }
+
+    /** Adds a computation of so many steps to every stored event. */
+    private static void slowInserts(@NotNull StorageState.Ready ready, int steps) throws SQLException {
+        Database database = ready.home().database();
+        execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
+                + " BEGIN SELECT count(*) FROM (WITH RECURSIVE slow(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM slow"
+                + " WHERE x < " + steps + ") SELECT x FROM slow); END");
+    }
+
+    private static void await(@NotNull BooleanSupplier condition) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertTrue(condition.getAsBoolean());
     }
 
     private static @NotNull EventWriter writer(@NotNull EventQueue queue, @NotNull StorageManager storage,

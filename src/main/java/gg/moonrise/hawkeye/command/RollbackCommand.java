@@ -178,25 +178,30 @@ public final class RollbackCommand implements PaperCommand {
             Message.of(messages.getNetworkPreview()).send(sender);
             return;
         }
-        // /hawkeye undo only reverses the last operation, which this one is not: it runs elsewhere.
-        rollbackService.forgetLast(RollbackIssuer.of(sender).key());
+        String undoKey = RollbackIssuer.of(sender).key();
         JobKind kind = mode == RollbackMode.ROLLBACK ? JobKind.ROLLBACK : JobKind.RESTORE;
         String issuer = sender instanceof Player player ? player.getName() : RollbackIssuer.CONSOLE;
         JobWatcher watcher = (server, result) -> threads.runFor(sender, () -> tellJob(sender, mode, server, result));
-        networkJobs.dispatch(kind, query, issuer, watcher).whenComplete((outcome, error) -> threads.runFor(sender,
-                () -> {
-                    DispatchOutcome reply = outcome != null ? outcome : new DispatchOutcome.Failed(
-                            Objects.requireNonNullElse(error.getMessage(), error.getClass().getSimpleName()));
-                    switch (reply) {
-                        case DispatchOutcome.Dispatched dispatched -> Message.of(messages().getNetworkDispatched())
-                                .send(sender, mode(mode), Placeholder.unparsed("servers",
-                                        String.join(", ", dispatched.servers())));
-                        case DispatchOutcome.NoServers none -> Message.of(messages().getNetworkNoServers()).send(sender);
-                        case DispatchOutcome.NotReady notReady -> Message.of(general().getStorageNotReady()).send(sender);
-                        case DispatchOutcome.Failed failed -> Message.of(general().getOperationFailed()).send(sender,
-                                Placeholder.unparsed("reason", failed.reason()));
-                    }
-                }));
+        networkJobs.dispatch(kind, query, issuer, watcher).whenComplete((outcome, error) -> {
+            DispatchOutcome reply = outcome != null ? outcome : new DispatchOutcome.Failed(
+                    Objects.requireNonNullElse(error.getMessage(), error.getClass().getSimpleName()), true);
+            if (reply instanceof DispatchOutcome.Dispatched
+                    || reply instanceof DispatchOutcome.Failed failed && failed.sent()) {
+                // /hawkeye undo only reverses the last operation, which is now one that runs elsewhere.
+                rollbackService.forgetLast(undoKey);
+            }
+            threads.runFor(sender, () -> {
+                switch (reply) {
+                    case DispatchOutcome.Dispatched dispatched -> Message.of(messages().getNetworkDispatched())
+                            .send(sender, mode(mode), Placeholder.unparsed("servers",
+                                    String.join(", ", dispatched.servers())));
+                    case DispatchOutcome.NoServers none -> Message.of(messages().getNetworkNoServers()).send(sender);
+                    case DispatchOutcome.NotReady notReady -> Message.of(general().getStorageNotReady()).send(sender);
+                    case DispatchOutcome.Failed failed -> Message.of(general().getOperationFailed()).send(sender,
+                            Placeholder.unparsed("reason", failed.reason()));
+                }
+            });
+        });
     }
 
     private void tellJob(@NotNull CommandSender sender, @NotNull RollbackMode mode, @NotNull String server,

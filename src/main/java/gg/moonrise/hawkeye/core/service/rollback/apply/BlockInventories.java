@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.service.rollback.apply;
 
 import gg.moonrise.hawkeye.core.service.capture.container.InventorySpace;
+import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import io.papermc.paper.block.TileStateInventoryHolder;
@@ -10,13 +11,16 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import lombok.extern.slf4j.Slf4j;
+import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Chest;
 import org.bukkit.block.Jukebox;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The items of a block that holds some: every container (chests, barrels, furnaces, hoppers, ...) and the
@@ -126,14 +130,53 @@ final class BlockInventories {
         }
         List<ItemStack> moved = new ArrayList<>();
         staying.forEach((slot, item) -> {
-            ItemStack there = slot < inventory.getSize() ? inventory.getItem(slot) : item;
-            if (there == null || there.isEmpty()) {
-                inventory.setItem(slot, item);
-            } else {
+            if (!put(inventory, slot, item)) {
                 moved.add(item);
             }
         });
-        return moved.isEmpty() ? List.of() : List.copyOf(inventory.addItem(moved.toArray(ItemStack[]::new)).values());
+        return add(inventory, moved);
+    }
+
+    /**
+     * Puts items into a block wherever there is room.
+     *
+     * @param block the block
+     * @param items the items
+     * @return what did not fit, everything for a block that holds no items
+     */
+    static @NotNull List<ItemStack> add(@NotNull Block block, @NotNull List<ItemStack> items) {
+        return block.getState() instanceof TileStateInventoryHolder holder ? add(own(holder), items) : items;
+    }
+
+    private static @NotNull List<ItemStack> add(@NotNull Inventory inventory, @NotNull List<ItemStack> items) {
+        ItemStore store = new Slots(inventory);
+        List<ItemStack> rest = new ArrayList<>();
+        for (ItemStack item : items) {
+            int left = item.getAmount() - store.move(item, item.getAmount());
+            if (left > 0) {
+                rest.add(item.asQuantity(left));
+            }
+        }
+        return rest;
+    }
+
+    /** Puts an item into its slot, when that is free and takes it: a bookshelf ignores what is no book. */
+    private static boolean put(@NotNull Inventory inventory, int slot, @NotNull ItemStack item) {
+        if (slot >= inventory.getSize() || !isEmpty(inventory.getItem(slot)) || !takes(inventory, item)) {
+            return false;
+        }
+        inventory.setItem(slot, item);
+        return !isEmpty(inventory.getItem(slot));
+    }
+
+    private static boolean isEmpty(@Nullable ItemStack item) {
+        return item == null || item.isEmpty();
+    }
+
+    /** A lectern takes any item into its slot, but only a book can be read there or taken out again. */
+    private static boolean takes(@NotNull Inventory inventory, @NotNull ItemStack item) {
+        return inventory.getType() != InventoryType.LECTERN || item.getType() == Material.WRITABLE_BOOK
+                || item.getType() == Material.WRITTEN_BOOK;
     }
 
     private static @NotNull Inventory own(@NotNull TileStateInventoryHolder holder) {
@@ -178,11 +221,15 @@ final class BlockInventories {
 
         @Override
         public int room(@NotNull ItemStack kind, int wanted) {
-            return wanted <= 0 ? 0 : InventorySpace.room(inventory, kind.asQuantity(wanted));
+            return wanted <= 0 || !takes(inventory, kind) ? 0
+                    : InventorySpace.room(inventory, kind.asQuantity(wanted));
         }
 
         @Override
         public int move(@NotNull ItemStack kind, int delta) {
+            if (delta > 0 && !takes(inventory, kind)) {
+                return 0;
+            }
             int requested = Math.abs(delta);
             int perStack = Math.max(1, kind.getMaxStackSize());
             List<ItemStack> stacks = new ArrayList<>();
@@ -190,8 +237,14 @@ final class BlockInventories {
                 stacks.add(kind.asQuantity(Math.min(perStack, left)));
             }
             ItemStack[] moved = stacks.toArray(ItemStack[]::new);
-            Map<Integer, ItemStack> missed = delta > 0 ? inventory.addItem(moved) : inventory.removeItem(moved);
-            return requested - missed.values().stream().mapToInt(ItemStack::getAmount).sum();
+            // Counted, not taken from what the call returns: a bookshelf ignores an item without saying so.
+            int before = count(kind);
+            if (delta > 0) {
+                inventory.addItem(moved);
+            } else {
+                inventory.removeItem(moved);
+            }
+            return Math.abs(count(kind) - before);
         }
 
         @Override

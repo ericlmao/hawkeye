@@ -5,7 +5,7 @@ import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.capture.container.ContainerLocations;
 import gg.moonrise.hawkeye.core.service.capture.container.InventoryDiff;
-import gg.moonrise.hawkeye.core.service.rollback.apply.OpenContainers;
+import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.List;
@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -30,6 +31,7 @@ import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -52,7 +54,8 @@ import org.jetbrains.annotations.Nullable;
  * current contents as the new snapshot without recording, so the transfer is never the player's and
  * only what really moved is skipped, however much of the item fitted. These events run on the
  * container's thread, which on Folia is the region of every viewer, since a viewer stands within reach.
- * What a rollback puts back or takes out ({@link OpenContainers}) is treated the same way.
+ * What a rollback puts back or takes out, and what leaves with a container that breaks or dies
+ * ({@link OpenContainers}), is treated the same way.
  *
  * <p>When two players click in the same tick, the first one's change is recorded at the second one's click,
  * before that click changes anything, so neither is taken for the other's. The same goes for a close and a
@@ -151,6 +154,13 @@ public final class ContainerListener implements Listener, OpenContainers {
                 compare(session.player, session);
                 session.automatic = true;
             }
+        }
+    }
+
+    @Override
+    public void beforeBreak(@NotNull Block block) {
+        if (!sessions.isEmpty() && block.getState(false) instanceof InventoryHolder holder) {
+            beforeChange(holder.getInventory());
         }
     }
 

@@ -7,7 +7,7 @@ fill 0 -60 0 31 -53 15 minecraft:air
 setblock 3 -60 2 minecraft:spawner{SpawnData:{entity:{id:"minecraft:blaze"}},SpawnCount:7s} => Changed the block
 setblock 4 -60 2 minecraft:player_head[rotation=5]{profile:{name:"HawkHead",id:[I;1,2,3,4],properties:[{name:"textures",value:"e30="}]}} => Changed the block
 setblock 5 -60 3 minecraft:white_banner[rotation=3]{CustomName:'"Flag"',patterns:[{pattern:"minecraft:cross",color:"red"},{pattern:"minecraft:creeper",color:"black"}]} => Changed the block
-setblock 5 -60 4 minecraft:oak_sign[rotation=2]{is_waxed:1b,front_text:{color:"red",has_glowing_text:1b,messages:['"a"','{"text":"b","color":"gold","click_event":{"action":"run_command","command":"/help"},"clickEvent":{"action":"run_command","value":"/help"}}','""','""']},back_text:{color:"light_blue",messages:['""','""','""','""']}} => Changed the block
+setblock 5 -60 4 minecraft:oak_sign[rotation=2]{is_waxed:1b,PublicBukkitValues:{"shop:price":"5"},front_text:{color:"red",has_glowing_text:1b,messages:['"a"','{"text":"b","color":"gold","click_event":{"action":"run_command","command":"/help"},"clickEvent":{"action":"run_command","value":"/help"}}','""','""']},back_text:{color:"light_blue",messages:['""','""','""','""']}} => Changed the block
 setblock 3 -60 5 minecraft:barrel{CustomName:'"Shop"',PublicBukkitValues:{"shop:owner":"Alex"},Items:[{Slot:3b,id:"minecraft:diamond",count:5}]} => Changed the block
 setblock 2 -60 4 minecraft:red_shulker_box{Items:[{Slot:9b,id:"minecraft:emerald",count:7,components:{"minecraft:enchantment_glint_override":true}}]} => Changed the block
 setblock 7 -60 7 minecraft:chest[waterlogged=true]{Items:[{Slot:0b,id:"minecraft:gold_ingot",count:9}]} => Changed the block
@@ -62,8 +62,10 @@ hawkeye purge t:1s => Purge done
 execute run /paste -o => asted
 hawkeye lookup u:#worldedit a:place i:barrel t:1h r:#world #count => Matching events: 1
 execute if block 3 -60 5 minecraft:barrel if block 5 -60 4 minecraft:oak_sign if block 9 -60 3 minecraft:beehive => Test passed
+kill @e[type=minecraft:item]
 hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
 execute if block 3 -60 5 minecraft:air if block 5 -60 4 minecraft:air if block 9 -60 3 minecraft:air => Test passed
+execute unless entity @e[type=minecraft:item] => Test passed
 hawkeye restore u:#worldedit t:1h r:#world => Finished the restore
 data modify storage hawkeye:before spawner set from block 3 -60 2 => Nothing changed
 data modify storage hawkeye:before head set from block 4 -60 2 => Nothing changed
@@ -82,3 +84,29 @@ execute run /undo => ndid
 hawkeye lookup u:#worldedit a:break i:barrel t:1h r:#world #count => Matching events: 1
 execute run /redo => edid
 hawkeye lookup u:#worldedit a:place i:barrel t:1h r:#world #count => Matching events: 1
+# 4. The same block set over a barrel empties it, over a sign it may blank it: both come back.
+say waiting, so the purge takes the redo with it
+say waiting, so the purge takes the redo with it
+hawkeye purge t:1s => Purge done
+execute run /pos1 3,-60,5
+execute run /pos2 3,-60,5
+execute run /set minecraft:barrel[facing=north,open=false] => Operation completed
+execute unless data block 3 -60 5 Items[0] => Test passed
+execute run /pos1 5,-60,4
+execute run /pos2 5,-60,4
+execute run /set minecraft:oak_sign[rotation=2,waterlogged=false] => Operation completed
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+data modify storage hawkeye:before barrel set from block 3 -60 5 => Nothing changed
+data modify storage hawkeye:before sign set from block 5 -60 4 => Nothing changed
+# 5. Half a double chest comes back joined to the other half, each with its own items.
+setblock 1 -60 12 minecraft:chest[facing=north,type=right]{Items:[{Slot:2b,id:"minecraft:emerald",count:3}]} => Changed the block
+setblock 0 -60 12 minecraft:chest[facing=north,type=left]{Items:[{Slot:4b,id:"minecraft:diamond",count:2}]} => Changed the block
+hawkeye purge t:1s => Purge done
+execute run /pos1 0,-60,12
+execute run /pos2 0,-60,12
+execute run /set minecraft:air => Operation completed
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 0 -60 12 minecraft:chest[type=left] if block 1 -60 12 minecraft:chest[type=right] => Test passed
+execute if data block 0 -60 12 Items[{Slot:4b,count:2}] if data block 1 -60 12 Items[{Slot:2b,count:3}] => Test passed
+hawkeye restore u:#worldedit t:1h r:#world => Finished the restore
+execute if block 0 -60 12 minecraft:air if block 1 -60 12 minecraft:chest[type=single] => Test passed

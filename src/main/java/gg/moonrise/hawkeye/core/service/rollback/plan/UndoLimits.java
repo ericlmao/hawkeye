@@ -1,0 +1,65 @@
+package gg.moonrise.hawkeye.core.service.rollback.plan;
+
+import gg.moonrise.hawkeye.entity.payload.Payload;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * What undoing an operation must do differently from what its events say. Where a container was replaced that no
+ * longer held its recorded items, someone took them and still has them: the undo must not create them again. And
+ * entity events are only ever reversed by a rollback. Filled by several region threads at once on Folia.
+ */
+public final class UndoLimits {
+
+    private final Set<Long> skipped = ConcurrentHashMap.newKeySet();
+    private final Map<Place, List<Payload.Slot>> contents = new ConcurrentHashMap<>();
+
+    /**
+     * Leaves events out of an undo.
+     *
+     * @param events the event ids
+     */
+    public void skip(@NotNull Collection<Long> events) {
+        skipped.addAll(events);
+    }
+
+    /**
+     * Whether an undo leaves an event out.
+     *
+     * @param event the event id
+     * @return {@code true} when it does
+     */
+    public boolean skips(long event) {
+        return skipped.contains(event);
+    }
+
+    /**
+     * Notes what a replaced container still held of its recorded contents.
+     *
+     * @param world    the world name
+     * @param position the packed position
+     * @param found    the slots, less than were recorded
+     */
+    public void contents(@NotNull String world, long position, @NotNull List<Payload.Slot> found) {
+        contents.put(new Place(world, position), List.copyOf(found));
+    }
+
+    /**
+     * What an undo puts into the container at a position instead of the recorded contents.
+     *
+     * @param world    the world name
+     * @param position the packed position
+     * @return the slots, or empty when the recorded contents were all there
+     */
+    public @NotNull Optional<List<Payload.Slot>> contents(@NotNull String world, long position) {
+        return Optional.ofNullable(contents.get(new Place(world, position)));
+    }
+
+    private record Place(@NotNull String world, long position) {
+    }
+}

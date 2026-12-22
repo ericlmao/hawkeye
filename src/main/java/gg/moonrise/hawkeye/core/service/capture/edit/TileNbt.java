@@ -215,8 +215,10 @@ final class TileNbt {
         SignSides sides = new SignSides(lines(front), lines(back));
         SignStyle style = new SignStyle(color(front), flag(front, "has_glowing_text"), color(back),
                 flag(back, "has_glowing_text"), flag(tile, "is_waxed"));
-        return sides.isEmpty() && style.equals(SignStyle.PLAIN) ? Optional.empty()
-                : Optional.of(new Payload.Sign(sides, SignSides.EMPTY, style));
+        byte[] data = tile.values().get(PLUGIN_DATA) instanceof NbtCompound values && !values.values().isEmpty()
+                ? new NbtRoot("", values).write() : new byte[0];
+        return sides.isEmpty() && style.equals(SignStyle.PLAIN) && data.length == 0 ? Optional.empty()
+                : Optional.of(new Payload.Sign(sides, SignSides.EMPTY, style, data));
     }
 
     private @NotNull List<String> lines(@Nullable NbtCompound side) {

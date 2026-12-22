@@ -1,17 +1,21 @@
 package gg.moonrise.hawkeye.listener.block;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.service.capture.CauseTracker;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import java.util.List;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.Container;
 import org.bukkit.block.data.Directional;
 import org.bukkit.event.block.BlockDispenseEvent;
 import org.bukkit.event.block.BlockIgniteEvent;
@@ -75,6 +79,18 @@ public class DispenserListenerTest {
         server.getScheduler().performOneTick();
         assertTrue(Recorded.at(21).isEmpty(), "a dropper is skipped");
         assertTrue(Recorded.events(Action.BLOCK_BREAK, Action.BLOCK_CHANGE).isEmpty());
+    }
+
+    @Test
+    public void aDispensedShulkerBoxIsRecordedWithItsItems() {
+        dispense(dispenser, Material.SHULKER_BOX);
+        front.setType(Material.SHULKER_BOX);
+        ((Container) front.getState()).getInventory().setItem(3, new ItemStack(Material.DIAMOND, 2));
+        server.getScheduler().performOneTick();
+
+        Payload.Inventory held = assertInstanceOf(Payload.Inventory.class,
+                Recorded.onlyAt(1, Action.BLOCK_PLACE).payload().orElseThrow());
+        assertEquals(List.of(3), held.slots().stream().map(Payload.Slot::index).toList());
     }
 
     private Block facingEast(int x, int y, Material material) {

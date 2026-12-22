@@ -47,11 +47,12 @@ public final class RollbackPreviews implements Disableable {
      *
      * @param request         the operation it previews
      * @param plan            its plan
+     * @param events          the plan's events
      * @param player          who sees it
      * @param expiresAtMillis when it expires, Unix milliseconds
      */
-    public record Preview(@NotNull RollbackRequest request, @NotNull RollbackPlan plan, @NotNull Player player,
-            long expiresAtMillis) {
+    public record Preview(@NotNull RollbackRequest request, @NotNull RollbackPlan plan, @NotNull EventIdSet events,
+            @NotNull Player player, long expiresAtMillis) {
     }
 
     /**
@@ -65,7 +66,9 @@ public final class RollbackPreviews implements Disableable {
      */
     public @NotNull Preview show(@NotNull RollbackRequest request, @NotNull RollbackPlan plan, @NotNull Player player,
             int minutes) {
-        Preview preview = new Preview(request, plan, player, clock.millis() + TimeUnit.MINUTES.toMillis(minutes));
+        // The ids are collected here, off the server thread: there can be millions.
+        Preview preview = new Preview(request, plan, EventIdSet.of(plan.eventIds()), player,
+                clock.millis() + TimeUnit.MINUTES.toMillis(minutes));
         Preview previous = previews.put(player.getUniqueId(), preview);
         if (previous != null) {
             revert(previous);

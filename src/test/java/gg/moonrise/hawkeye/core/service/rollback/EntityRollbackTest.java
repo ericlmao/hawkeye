@@ -13,6 +13,7 @@ import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -62,6 +63,17 @@ public class EntityRollbackTest {
         assertFalse(zombie.isValid());
         assertEquals(1, rollback.events());
         assertEquals(1, rollback.entities());
+        AtomicInteger outdated = new AtomicInteger();
+        CompletableFuture<RollbackOutcome> undo = rollbacks.undo(RollbackIssuer.of(server.getConsoleSender()),
+                new RollbackListener() {
+                    @Override
+                    public void outdated(RollbackMode mode, int events) {
+                        outdated.addAndGet(events);
+                    }
+                });
+        RollbackTestSupport.tickUntil(server, undo::isDone, () -> "the undo did not finish");
+        assertInstanceOf(RollbackOutcome.NothingToDo.class, undo.join());
+        assertEquals(0, outdated.get(), "nobody else changed the zombie: it just does not come back");
         assertInstanceOf(RollbackOutcome.NothingToDo.class, outcome(RollbackMode.RESTORE));
 
         // A rollback takes an item out of the frame it was put into, and a restore puts it back.

@@ -9,6 +9,7 @@ import gg.moonrise.hawkeye.core.service.rollback.plan.ChunkPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
+import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.List;
@@ -60,16 +61,16 @@ public class ChunkApplierTest {
     @Test
     public void aChunkIsSpreadOverTicksByTheTaskLimitAndEachEffectIsCounted() throws Exception {
         CompletableFuture<ChunkApplier.Result> missing = applier.apply(plan(new ChunkPlan("nowhere", 0, 0,
-                List.of(stone(1), stone(2)))), 10, 2, NOTHING);
+                List.of(stone(1), stone(2)))), 10, 2, NOTHING, new UndoLimits());
         assertTrue(missing.isDone(), "chunks of a missing world are skipped at once");
         assertEquals(2, missing.get().unapplied().events());
-        CompletableFuture<ChunkApplier.Result> empty = applier.apply(plan(), 10, 2, NOTHING);
+        CompletableFuture<ChunkApplier.Result> empty = applier.apply(plan(), 10, 2, NOTHING, new UndoLimits());
         assertTrue(empty.isDone(), "an empty plan is done at once");
         assertEquals(new ChunkApplier.Result(0, 0, 0, Unapplied.Report.NONE), empty.get());
 
         RollbackPlan plan = plan(new ChunkPlan("world", 0, 0, List.of(stone(1), stone(2), stone(3))));
 
-        CompletableFuture<ChunkApplier.Result> result = applier.apply(plan, 1, 4, NOTHING);
+        CompletableFuture<ChunkApplier.Result> result = applier.apply(plan, 1, 4, NOTHING, new UndoLimits());
 
         assertEquals(0, stones(1, 2, 3));
         server.getScheduler().performOneTick();
@@ -86,10 +87,10 @@ public class ChunkApplierTest {
         Zombie zombie = world.spawn(new Location(world, 40.5, 64, 40.5), Zombie.class);
         CompletableFuture<ChunkApplier.Result> mixed = applier.apply(plan(new ChunkPlan("world", 0, 0, List.of(
                 new PlannedChange.AdjustItems(BlockPositions.pack(5, 64, 0), "minecraft:music_disc_cat", new byte[0],
-                        List.of(new PlannedChange.ItemEvent(1, 1))),
+                        List.of(new PlannedChange.ItemEvent(1, 1)), false),
                 new PlannedChange.RemoveEntity(BlockPositions.pack(1, 64, 0), zombie.getUniqueId(), 2),
                 new PlannedChange.RemoveEntity(BlockPositions.pack(1, 64, 0), UUID.randomUUID(), 3)))), 10, 1,
-                NOTHING);
+                NOTHING, new UndoLimits());
         server.getScheduler().performOneTick();
         assertEquals(new ChunkApplier.Result(0, 1, 1, Unapplied.Report.NONE), mixed.get(1, TimeUnit.SECONDS));
         assertEquals(Material.MUSIC_DISC_CAT, ((Jukebox) world.getBlockAt(5, 64, 0).getState()).getRecord().getType());
@@ -115,7 +116,7 @@ public class ChunkApplierTest {
                     public void chunkDone(int done, int total) {
                         progress.add(done + "/" + total);
                     }
-                });
+                }, new UndoLimits());
 
         server.getScheduler().performOneTick();
         assertEquals(1, stones(1, 17, 33));
@@ -132,7 +133,7 @@ public class ChunkApplierTest {
 
     private static PlannedChange stone(int x) {
         return new PlannedChange.SetBlock(BlockPositions.pack(x, 64, 0), "minecraft:stone", new byte[0], SignPatch.NONE,
-                List.of(), List.of(), List.of((long) x));
+                List.of(), List.of(), true, List.of((long) x));
     }
 
     private int stones(int... xs) {

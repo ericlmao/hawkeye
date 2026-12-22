@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.core.service.rollback.plan.PlanBuilder;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlanOptions;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlanner;
+import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
@@ -41,7 +42,7 @@ public final class RollbackReader {
      * @throws SQLException when reading fails
      */
     public @NotNull Planning read(@NotNull Shard home, @NotNull RollbackRequest request) throws SQLException {
-        return read(home, request, null);
+        return read(home, request, null, new UndoLimits());
     }
 
     /**
@@ -51,16 +52,18 @@ public final class RollbackReader {
      * @param home    the home shard
      * @param request the operation, with the query the events were found with
      * @param events  the events
+     * @param limits  what the undone operation left for this one, empty when it is not an undo
      * @return the plan, or why there is none
      * @throws SQLException when reading fails
      */
-    public @NotNull Planning reread(@NotNull Shard home, @NotNull RollbackRequest request, @NotNull EventIdSet events)
-            throws SQLException {
-        return read(home, request, events);
+    public @NotNull Planning reread(@NotNull Shard home, @NotNull RollbackRequest request, @NotNull EventIdSet events,
+            @NotNull UndoLimits limits) throws SQLException {
+        return events.size() == 0 ? new Planning.Refused(new RollbackOutcome.NothingToDo(request.mode()))
+                : read(home, request, events, limits);
     }
 
-    private @NotNull Planning read(@NotNull Shard home, @NotNull RollbackRequest request, @Nullable EventIdSet only)
-            throws SQLException {
+    private @NotNull Planning read(@NotNull Shard home, @NotNull RollbackRequest request, @Nullable EventIdSet only,
+            @NotNull UndoLimits limits) throws SQLException {
         RollbackSettings settings = configProvider.get().rollback();
         RollbackMode mode = request.mode();
         PlanOptions options = PlanOptions.of(settings, request.issuer().origin());
@@ -73,19 +76,20 @@ public final class RollbackReader {
         List<LookupQuery> owned = ZoneQueries.owned(configProvider.get().network(), storage.worldScope(),
                 configProvider.get().server().name(), query.get());
         if (only == null) {
-            long count = 0;
-            for (LookupQuery part : owned) {
-                count += store.count(home, part, scope);
-            }
+            long count = count(home, owned, scope);
             if (count == 0) {
                 return new Planning.Refused(new RollbackOutcome.NothingToDo(mode));
+            }
+            if (settings.maxEvents() > 0 && count > settings.maxEvents()) {
+                // Events the archiver moves between the counts of the two tiers are counted twice; not twice in a row.
+                count = Math.min(count, count(home, owned, scope));
             }
             if (settings.maxEvents() > 0 && count > settings.maxEvents()) {
                 return new Planning.Refused(new RollbackOutcome.TooLarge(count, settings.maxEvents()));
             }
             request.listener().started(mode, count);
         }
-        PlanBuilder builder = planner.builder(mode, options);
+        PlanBuilder builder = planner.builder(mode, options, limits);
         for (LookupQuery part : owned) {
             for (StoredEvent event : store.findAll(home, part, scope)) {
                 if (only == null || only.contains(event.id())) {
@@ -96,6 +100,15 @@ public final class RollbackReader {
         RollbackPlan plan = builder.build();
         return plan.isEmpty() ? new Planning.Refused(new RollbackOutcome.NothingToDo(mode))
                 : new Planning.Planned(plan);
+    }
+
+    private long count(@NotNull Shard home, @NotNull List<LookupQuery> parts, @NotNull ShardScope scope)
+            throws SQLException {
+        long count = 0;
+        for (LookupQuery part : parts) {
+            count += store.count(home, part, scope);
+        }
+        return count;
     }
 
     /** The planning step's result. */

@@ -45,6 +45,7 @@ public final class PlanBuilder {
     private final @NotNull RollbackMode mode;
     private final @NotNull PlanOptions options;
     private final @NotNull ItemBlocks itemBlocks;
+    private final @NotNull UndoLimits limits;
     private final Map<BlockKey, Site> sites = new HashMap<>();
     private final List<Located> respawns = new ArrayList<>();
     private final List<Located> removals = new ArrayList<>();
@@ -55,11 +56,14 @@ public final class PlanBuilder {
      * @param mode       rollback or restore
      * @param options    what to include and where to start
      * @param itemBlocks which block states hold items
+     * @param limits     what the undone operation left for this one, empty when it is not an undo
      */
-    public PlanBuilder(@NotNull RollbackMode mode, @NotNull PlanOptions options, @NotNull ItemBlocks itemBlocks) {
+    public PlanBuilder(@NotNull RollbackMode mode, @NotNull PlanOptions options, @NotNull ItemBlocks itemBlocks,
+            @NotNull UndoLimits limits) {
         this.mode = mode;
         this.options = options;
         this.itemBlocks = itemBlocks;
+        this.limits = limits;
     }
 
     /**
@@ -88,7 +92,7 @@ public final class PlanBuilder {
      */
     public @NotNull RollbackPlan build() {
         Map<ChunkKey, ChunkChanges> chunks = new HashMap<>();
-        sites.forEach((key, site) -> plan(chunk(chunks, key.world(), key.position()), key.position(), site));
+        sites.forEach((key, site) -> plan(chunk(chunks, key.world(), key.position()), key, site));
         respawns.forEach(located -> chunk(chunks, located.world(), located.change().position()).respawns()
                 .add(located.change()));
         removals.forEach(located -> chunk(chunks, located.world(), located.change().position()).removals()
@@ -106,7 +110,8 @@ public final class PlanBuilder {
     }
 
     /** Plans one position: its block, and the items of the containers that stood there. */
-    private void plan(@NotNull ChunkChanges chunk, long position, @NotNull Site site) {
+    private void plan(@NotNull ChunkChanges chunk, @NotNull BlockKey key, @NotNull Site site) {
+        long position = key.position();
         List<StoredEvent> history = oldestFirst(site.blocks());
         List<StoredEvent> items = oldestFirst(site.items());
         List<StoredEvent> changes = history.stream().filter(event -> event.action() != Action.SIGN_EDIT).toList();
@@ -115,21 +120,32 @@ public final class PlanBuilder {
                 chunk.blocks().add(new PlannedChange.SetSignText(position, mode == RollbackMode.ROLLBACK
                         ? textBefore(history) : textAfter(history), ids(history)));
             }
-            chunk.items().addAll(adjustments(position, items));
+            chunk.items().addAll(adjustments(position, items, false));
             return;
         }
         ContainerHistory containers = ContainerHistory.of(mode, changes.stream().map(PlanBuilder::step).toList(), items,
                 itemBlocks);
-        chunk.replaced().addAll(adjustments(position, containers.current()));
+        chunk.replaced().addAll(adjustments(position, containers.current(), true));
         List<Long> events = new ArrayList<>(ids(history));
         events.addAll(ids(containers.between()));
-        chunk.blocks().add(mode == RollbackMode.ROLLBACK ? rollback(position, history, containers, events)
-                : restore(position, history, containers, events));
-        chunk.items().addAll(adjustments(position, containers.result()));
+        boolean rollback = mode == RollbackMode.ROLLBACK;
+        for (PlannedChange.AdjustItems stray : adjustments(position, containers.strays(), !rollback)) {
+            // What was stolen from a container that is gone belongs into the one a rollback puts back, and a restore
+            // takes it out of there again. What was put into it is gone with it.
+            if (rollback ? stray.delta() <= 0 : stray.delta() >= 0) {
+                events.addAll(stray.events());
+            } else {
+                (rollback ? chunk.items() : chunk.replaced()).add(stray);
+            }
+        }
+        List<Payload.Slot> arriving = limits.contents(key.world(), position).orElse(containers.arriving());
+        chunk.blocks().add(setBlock(position, history, arriving, containers.leaving(), events));
+        chunk.items().addAll(adjustments(position, containers.result(), false));
     }
 
     /** The item events of one container, summed per kind of item. */
-    private @NotNull List<PlannedChange> adjustments(long position, @NotNull List<StoredEvent> events) {
+    private @NotNull List<PlannedChange.AdjustItems> adjustments(long position, @NotNull List<StoredEvent> events,
+            boolean replaced) {
         Map<ItemKey, List<PlannedChange.ItemEvent>> kinds = new LinkedHashMap<>();
         for (StoredEvent event : events) {
             // A rollback takes deposited items out and puts withdrawn ones back; a restore does the opposite.
@@ -138,9 +154,9 @@ public final class PlanBuilder {
             kinds.computeIfAbsent(new ItemKey(event.subject(), ByteBuffer.wrap(item)), key -> new ArrayList<>(1))
                     .add(new PlannedChange.ItemEvent(event.id(), out ? -event.amount() : event.amount()));
         }
-        List<PlannedChange> changes = new ArrayList<>(kinds.size());
+        List<PlannedChange.AdjustItems> changes = new ArrayList<>(kinds.size());
         kinds.forEach((kind, parts) -> changes.add(new PlannedChange.AdjustItems(position, kind.material(),
-                bytes(kind.item()), parts)));
+                bytes(kind.item()), parts, replaced)));
         return changes;
     }
 
@@ -176,37 +192,51 @@ public final class PlanBuilder {
         }
     }
 
-    private static @NotNull PlannedChange rollback(long position, @NotNull List<StoredEvent> history,
-            @NotNull ContainerHistory containers, @NotNull List<Long> events) {
-        int first = 0;
-        while (history.get(first).action() == Action.SIGN_EDIT) {
-            first++;
+    private @NotNull PlannedChange setBlock(long position, @NotNull List<StoredEvent> history,
+            @NotNull List<Payload.Slot> contents, @NotNull List<Payload.Slot> leaving, @NotNull List<Long> events) {
+        boolean rollback = mode == RollbackMode.ROLLBACK;
+        // Read from the state to set: oldest first for a rollback, newest first for a restore.
+        List<StoredEvent> order = rollback ? history : history.reversed();
+        StoredEvent nearest = order.stream().filter(event -> event.action() != Action.SIGN_EDIT).findFirst()
+                .orElseThrow();
+        int end = 0;
+        while (end < order.size() && keepsBlock(order.get(end))) {
+            end++;
         }
-        SignPatch edits = textBefore(history.subList(0, first));
-        StoredEvent oldest = history.get(first);
-        Held held = oldest.action() == Action.BLOCK_BREAK ? held(oldest) : Held.NOTHING;
-        return new PlannedChange.SetBlock(position, before(oldest), held.data(), held.sign().overriddenBy(edits),
-                containers.arriving(), containers.leaving(), events);
+        // The event that broke (rollback) or placed (restore) the block set here knows what it held; text edits on
+        // the way there are newer (rollback) or older (restore) than the text to write.
+        Optional<StoredEvent> edge = end < order.size() ? Optional.of(order.get(end)) : Optional.empty();
+        SignPatch edits = rollback ? textBefore(order.subList(0, end))
+                : nearest.action() == Action.BLOCK_BREAK ? SignPatch.NONE
+                : textAfter(order.subList(0, end).reversed());
+        Held held = edge.filter(event -> (event.action() == Action.BLOCK_BREAK) == rollback).map(PlanBuilder::held)
+                .orElse(Held.NOTHING);
+        boolean renewed = history.stream().anyMatch(event -> event.action() == Action.BLOCK_BREAK
+                || event.action() == Action.BLOCK_PLACE);
+        return new PlannedChange.SetBlock(position, rollback ? before(nearest) : after(nearest), held.data(),
+                held.sign().overriddenBy(edits), contents, leaving, renewed, events);
     }
 
-    private static @NotNull PlannedChange restore(long position, @NotNull List<StoredEvent> history,
-            @NotNull ContainerHistory containers, @NotNull List<Long> events) {
-        int last = history.size() - 1;
-        while (history.get(last).action() == Action.SIGN_EDIT) {
-            last--;
+    /** Whether the block stayed the same one, with its own data, through an event: an edit, or water poured in. */
+    private boolean keepsBlock(@NotNull StoredEvent event) {
+        if (event.action() == Action.SIGN_EDIT) {
+            return true;
         }
-        StoredEvent newest = history.get(last);
-        SignPatch edits = newest.action() == Action.BLOCK_BREAK ? SignPatch.NONE
-                : textAfter(history.subList(last + 1, history.size()));
-        Held held = newest.action() == Action.BLOCK_BREAK ? Held.NOTHING : held(newest);
-        return new PlannedChange.SetBlock(position, after(newest), held.data(), held.sign().overriddenBy(edits),
-                containers.arriving(), containers.leaving(), events);
+        String before = before(event);
+        String after = after(event);
+        return event.action() == Action.BLOCK_CHANGE && (type(before).equals(type(after))
+                || itemBlocks.holdsItems(before) && itemBlocks.holdsItems(after));
+    }
+
+    private static @NotNull String type(@NotNull String state) {
+        int properties = state.indexOf('[');
+        return properties < 0 ? state : state.substring(0, properties);
     }
 
     /** What the block an event broke or placed held beyond its items. */
     private static @NotNull Held held(@NotNull StoredEvent event) {
         return switch (payload(event).orElse(null)) {
-            case Payload.Sign sign -> new Held(NO_ITEM, SignPatch.full(textOf(sign), sign.style()));
+            case Payload.Sign sign -> new Held(sign.data(), SignPatch.full(textOf(sign), sign.style()));
             case Payload.Inventory inventory -> new Held(inventory.data(), SignPatch.NONE);
             case null, default -> Held.NOTHING;
         };

@@ -6,11 +6,12 @@ import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackMode;
-import gg.moonrise.hawkeye.core.service.rollback.plan.PlanBuilder;
 import gg.moonrise.hawkeye.core.service.rollback.apply.HolderBlocks;
+import gg.moonrise.hawkeye.core.service.rollback.plan.PlanBuilder;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlanOptions;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlanner;
+import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
@@ -82,7 +83,7 @@ public class RollbackPlanBenchmark {
             @NotNull RollbackPlanner planner, @NotNull PlanOptions options, @NotNull LookupQuery query)
             throws SQLException {
         long count = store.count(harness.shard(), query, SCOPE);
-        PlanBuilder builder = planner.builder(RollbackMode.ROLLBACK, options);
+        PlanBuilder builder = planner.builder(RollbackMode.ROLLBACK, options, new UndoLimits());
         List<StoredEvent> events = store.findAll(harness.shard(), query, SCOPE);
         events.forEach(builder::add);
         if (events.size() != count) {

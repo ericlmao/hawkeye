@@ -588,6 +588,7 @@ anything else: `/he rollback u:Alex t:10m r:#world`. Good to know:
 - A FastAsyncWorldEdit edit that fills more than half of the write queue (`writer.queue-capacity`) continues at the
   speed the database writes, instead of losing events. Only the edit waits, not the server. If the database stops
   answering, the edit goes on after five seconds and events that no longer fit are dropped and counted in `/he status`.
+- What a mask, a region or a limit refuses isn't recorded.
 - WorldEdit works on the server thread, where Hawkeye never waits. One edit larger than the queue has room for
   (1,000,000 blocks by default) loses the rest, counted the same way.
 - Entities and biomes an edit pastes or removes aren't recorded.

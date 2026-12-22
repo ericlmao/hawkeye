@@ -23,10 +23,11 @@ import org.jetbrains.annotations.NotNull;
 /**
  * Records what WorldEdit and FastAsyncWorldEdit change. Both post an {@link EditSessionEvent} for every edit, undo
  * and redo included, whoever starts it, and let a listener into the chain of extents the blocks go through; this one
- * takes the place next to the world, so it sees what really changes, after masks and limits.
+ * sees what really changes, after masks and limits.
  *
- * <p>WorldEdit sets its blocks one by one through that chain ({@link RecordingExtent}). FastAsyncWorldEdit works
- * on whole chunks on its own threads and hands them to processors ({@link ChunkEdits}).
+ * <p>WorldEdit sets its blocks one by one through that chain: {@link RecordingExtent} takes the place next to the
+ * world. FastAsyncWorldEdit works on whole chunks on its own threads and hands them to processors, in the order
+ * they joined: {@link ChunkEdits} joins once the edit's limits have.
  *
  * <p>Registered only when one of the plugins is installed: {@code paper-plugin.yml} puts their classes on this
  * plugin's class path.
@@ -43,11 +44,14 @@ public final class WorldEditEdits implements Enableable, Disableable {
     private final AtomicBoolean warnedOfSlowPlacement = new AtomicBoolean();
     private EditedBlocks blocks;
     private boolean byChunk;
+    /** When to join an edit. */
+    private EditSession.Stage stage;
 
     @Override
     public void onEnable() {
         blocks = new EditedBlocks(recorder);
         byChunk = ApiCondition.allPresent(CHUNK_PROCESSOR, getClass().getClassLoader());
+        stage = byChunk ? EditSession.Stage.BEFORE_HISTORY : EditSession.Stage.BEFORE_CHANGE;
         WorldEdit.getInstance().getEventBus().register(this);
     }
 
@@ -63,7 +67,7 @@ public final class WorldEditEdits implements Enableable, Disableable {
      */
     @Subscribe
     public void onEdit(@NotNull EditSessionEvent event) {
-        if (event.getStage() != EditSession.Stage.BEFORE_CHANGE || event.getWorld() == null) {
+        if (event.getStage() != stage || event.getWorld() == null) {
             return;
         }
         World world = Bukkit.getWorld(event.getWorld().getName());

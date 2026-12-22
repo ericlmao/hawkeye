@@ -24,12 +24,16 @@ import org.jetbrains.annotations.Nullable;
  *
  * @param current  item events of the container that stands there now and will be replaced
  * @param leaving  what that container held when it was placed (rollback) or broken (restore): it goes with it
- * @param between  item events of containers that came and went in between: nothing of them is left to change
+ * @param between  item events of containers that came and went in between, whose placement is among the block
+ *                 events: nothing of them is left to change
+ * @param strays   item events of containers in between that someone else put there: what was stolen from them still
+ *                 has to go back
  * @param result   item events of the container the operation puts there (or keeps there)
  * @param arriving what that container held when it was broken (rollback) or placed (restore)
  */
 record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payload.Slot> leaving,
-        @NotNull List<StoredEvent> between, @NotNull List<StoredEvent> result, @NotNull List<Payload.Slot> arriving) {
+        @NotNull List<StoredEvent> between, @NotNull List<StoredEvent> strays, @NotNull List<StoredEvent> result,
+        @NotNull List<Payload.Slot> arriving) {
 
     /**
      * Divides a position's item events.
@@ -46,7 +50,7 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
                 itemBlocks.holdsItems(block.after()))).toList();
         if (steps.stream().noneMatch(step -> step.held || step.holds)) {
             // No container block is involved: the items are an entity's (a frame, a stand, a chest minecart).
-            return new ContainerHistory(List.of(), List.of(), List.of(), items, List.of());
+            return new ContainerHistory(List.of(), List.of(), List.of(), List.of(), items, List.of());
         }
         Walk walk = new Walk(steps.getFirst().held);
         int next = 0;
@@ -88,6 +92,8 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
     private static final class Lifetime {
 
         private final List<StoredEvent> items = new ArrayList<>();
+        /** Whether its placement is among the block events. */
+        private boolean placedHere;
         private List<Payload.Slot> placedWith = List.of();
         private List<Payload.Slot> brokenWith = List.of();
     }
@@ -122,7 +128,7 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
                 standing = null;
             }
             if (step.holds) {
-                start(step.block.placed());
+                start(step.block.placed()).placedHere = true;
             }
         }
 
@@ -140,17 +146,21 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Payloa
             Lifetime to = rollback ? first : standing;
             if (from == to) {
                 List<StoredEvent> kept = from == null ? List.of() : from.items;
-                return new ContainerHistory(List.of(), List.of(), except(from, to), kept, List.of());
+                return new ContainerHistory(List.of(), List.of(), except(from, to, true), except(from, to, false),
+                        kept, List.of());
             }
             return new ContainerHistory(from == null ? List.of() : from.items,
                     from == null ? List.of() : rollback ? from.placedWith : from.brokenWith,
-                    except(from, to),
+                    except(from, to, true),
+                    except(from, to, false),
                     to == null ? List.of() : to.items,
                     to == null ? List.of() : rollback ? to.brokenWith : to.placedWith);
         }
 
-        private @NotNull List<StoredEvent> except(@Nullable Lifetime from, @Nullable Lifetime to) {
+        private @NotNull List<StoredEvent> except(@Nullable Lifetime from, @Nullable Lifetime to,
+                boolean placedHere) {
             return all.stream().filter(lifetime -> lifetime != from && lifetime != to)
+                    .filter(lifetime -> lifetime.placedHere == placedHere)
                     .flatMap(lifetime -> lifetime.items.stream()).toList();
         }
     }

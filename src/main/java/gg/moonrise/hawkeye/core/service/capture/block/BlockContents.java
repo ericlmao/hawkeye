@@ -72,7 +72,7 @@ public final class BlockContents {
      */
     public static @NotNull Optional<DeferredPayload> of(@NotNull BlockState state) {
         if (state instanceof Sign sign) {
-            return sign(SignText.sides(sign), SignText.style(sign));
+            return sign(sign);
         }
         List<DeferredPayload.ItemSlot> slots = switch (state) {
             case Chest chest -> slots(chest.getBlockInventory());
@@ -111,8 +111,11 @@ public final class BlockContents {
         return slots;
     }
 
-    private static @NotNull Optional<DeferredPayload> sign(@NotNull SignSides sides, @NotNull SignStyle style) {
-        return sides.isEmpty() && style.equals(SignStyle.PLAIN) ? Optional.empty()
-                : Optional.of(DeferredPayload.ready(new Payload.Sign(sides, SignSides.EMPTY, style)));
+    private static @NotNull Optional<DeferredPayload> sign(@NotNull Sign sign) {
+        SignSides sides = SignText.sides(sign);
+        SignStyle style = SignText.style(sign);
+        byte[] data = SignText.pluginData(sign);
+        return sides.isEmpty() && style.equals(SignStyle.PLAIN) && data.length == 0 ? Optional.empty()
+                : Optional.of(DeferredPayload.ready(new Payload.Sign(sides, SignSides.EMPTY, style, data)));
     }
 }

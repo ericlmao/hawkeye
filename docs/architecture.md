@@ -700,20 +700,36 @@ version-safe form and never touches server internals. `BlockContents` reads it b
 player's placement; `WorldWriter` writes it back after the block state and before the sign text and the items. Left
 out on purpose: the items a block holds (recorded slot by slot), and hives, campfires and jukeboxes, whose bees, food
 and record leave the block when it breaks. A block that has nothing of its own (a plain chest, a mob's head) has no
-data stored.
+data stored. A head's custom name is not among it (`Skull` has no accessor for it before 1.21.8).
+
+A sign's text, style and plugin data are fields of the sign payload instead: `Payload.Sign` holds the style after the
+two texts and the plugin data (`PersistentDataContainer` bytes) after the style. An older build stops reading at the
+field it knows, so nothing before it changes.
+
+Breaking a container someone has open ends their session first (`core.service.capture.container.OpenContainers`):
+what they moved is recorded before the break takes its picture of the contents, and what then drops is nobody's
+withdrawal. The same holds for a minecart, boat or animal that dies with its items.
 
 ## WorldEdit edits
 
 WorldEdit and FastAsyncWorldEdit change blocks without Bukkit events. `integration.worldedit.WorldEditEdits` listens
-on WorldEdit's own event bus, where both post an `EditSessionEvent` per edit, undo and redo included, and joins at the
-stage next to the world, below masks and limits. It exists only when one of them is installed (`@ConditionalOnApi`;
+on WorldEdit's own event bus, where both post an `EditSessionEvent` per edit, undo and redo included, and joins below
+masks and limits, so what those refuse is not recorded: plain WorldEdit at the stage next to the world
+(`BEFORE_CHANGE`), FastAsyncWorldEdit at `BEFORE_HISTORY`, after its limits joined. It exists only when one of them is installed (`@ConditionalOnApi`;
 `paper-plugin.yml` joins their class path), and feeds one `core.service.capture.edit.EditLog` per edit:
 
 - **WorldEdit** sets blocks one by one through a chain of extents. `RecordingExtent` reads the block before, stamps
   the events, lets the block be set and queues them only when it changed. Stamping first keeps what the change sets
-  off (a torch that pops off) after it.
-- **FastAsyncWorldEdit** hands whole chunks to processors on its own threads. `ChunkEdits` runs last of them and
-  compares the chunk before with what is set, sections as arrays of state numbers. It never touches the world.
+  off (a torch that pops off) after it. WorldEdit strips block data from what a player without
+  `worldedit.anyblock.default-nbt` sets, so such a block is recorded without it; and it empties a container before it
+  sets the same block again, which it reports as no change, so there the contents decide.
+- **FastAsyncWorldEdit** hands whole chunks to processors on its own threads, while it holds the chunk's lock, for
+  which the server thread may be waiting. `ChunkEdits` runs last of them and only copies: the state numbers and block
+  entities of the blocks that change, before and after (`ChunkCopy`, about six bytes per plain block). That copy is
+  queued as one entry (`QueuedEdit`) under one stamp, and the writer makes the events from it, a chunk section at a
+  time. It never touches the world.
+
+Before either changes a container, what its viewers did so far is recorded, as before a rollback.
 
 A block that held something becomes two events, a break with its contents and a place, because one event carries one
 payload; anything else is classified like every other change (`BlockChanges`). Setting the same state again is an
@@ -723,9 +739,12 @@ places it. The server restores a name, lock, loot table, sherds, bees and campfi
 `TileNbt` writes those too. A replaced block drops nothing, so bees and food are kept here, unlike for a broken one.
 
 An edit can produce events faster than any database takes them. `EventQueue.awaitRoom` holds FastAsyncWorldEdit's
-threads while the queue is more than half full, asked once per 256 blocks because several threads record at once. It
-never waits on a thread that runs the game, for an edit started on one (that thread may be waiting for the edit), or
-for a writer that took nothing for five seconds.
+threads while more than half of `writer.queue-capacity` waits, asked before each chunk, where they hold no lock
+(`processGet`). It never waits on a thread that runs the game, for an edit started on one (that thread may be waiting
+for the edit), or for a writer that neither took nor stored anything for five seconds. Edited blocks are counted
+apart from single events, so an edit never takes the queue's room from what players do. An edit that may wait goes
+over the capacity by the chunks its threads are working on instead of losing them; one that may not is dropped, chunk
+by chunk, once as many blocks wait as the queue holds events.
 
 ## Rollbacks
 
@@ -736,7 +755,9 @@ step, in `core.service.rollback`:
   write queue until every flag is stored. Two at once would both read an event as not rolled back and both put its
   items back. Previews do not wait. Servers need no lock between them: each changes only its own worlds or zones.
 - **A preview is a picture.** Applying it reads its events again and drops those that another operation dealt with
-  since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone.
+  since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone, and within
+  `UndoLimits`: items that were already gone from a container the operation replaced are not created again, and an
+  entity's event is only ever reversed by a rollback.
 - **Every planned change carries its events** (`PlannedChange.events`), and the change answers for each of them:
   settled, or left alone with a reason (`Unapplied`). Only settled events are flagged.
 - **Flags follow the world by about a second** (`RollbackFlags`): region threads hand over settled ids, the query
@@ -749,7 +770,10 @@ step, in `core.service.rollback`:
 - **Containers are told apart** (`ContainerHistory`). A broken and replaced barrel is two containers: the changes
   inside the new one are reversed in it, then the old one comes back with the contents recorded when it broke.
   What else is in the new one moves along; it drops at the block when there is no room. A container that a rollback
-  turns into another kind of block (a placed chest into air) goes with what is in it.
+  turns into another kind of block (a placed chest into air) goes with what is in it. A deposit someone already took
+  out of the replaced container is settled, not looked for in the one that comes back.
+- **Double chests** (`ChestHalves`). Blocks are set without physics, so the half next to a removed or returned one is
+  split or joined here, as the server would.
 - **Order within a chunk:** items of containers about to be replaced, blocks, respawned entities, other items,
   removals.
 - **Viewers.** Before a container changes, `OpenContainers` records what its viewers did so far and takes the change
@@ -761,8 +785,8 @@ step, in `core.service.rollback`:
 |---|---|
 | Capturing an event (block state strings, sign text, block data, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
 | Capturing a FastAsyncWorldEdit edit | FastAsyncWorldEdit's threads, which wait while the queue is more than half full ([WorldEdit edits](#worldedit-edits)) |
-| Queueing | Lock-free `EventQueue` (bounded; overflow is counted and reported, never blocks the game) |
-| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`), resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
+| Queueing | Lock-free `EventQueue` of single events and whole edited chunks (bounded; overflow is counted and reported, never blocks the game) |
+| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`), makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
@@ -784,7 +808,8 @@ a back-off) it serializes queued copies ahead (`EventQueue.prepare`), so an outa
 the shutdown spool has little left to serialize. At shutdown the queue's rest is serialized for at most two seconds
 past `writer.shutdown-timeout-seconds` (`EventQueue.drainAll`); later events are spooled without the items still
 unserialized (a snapshot keeps its detail; a broken container's contents are lost, so its rollback places it
-empty) and a warning counts them, so the spool is written before `onDisable` gives up. A full queue drops
+empty) and a warning counts them, and edited chunks still waiting are left out and counted in an error, so the spool is
+written before `onDisable` gives up. A full queue drops
 the whole event before anything is copied (`EventQueue.dropWhenFull`), both ends of a transfer counted. Whether a moved stack has components at all is asked with
 `ItemStack#isSimilar` against a plain stack of its type (`ItemTypes`): Paper's `hasItemMeta()` builds and drops the
 whole `ItemMeta`. A copy is as deep as the server makes it: a plugin that changes a stack's custom data in place
@@ -797,7 +822,7 @@ Every executor is owned by a bean with a `Disableable` shutdown path, except the
 opens it before the Spring context (so a context that fails to start is a crash file) and closes it last in
 `onDisable`, after the context. Shutdown flushes the queue
 (bounded by `shutdown-timeout`, counted from `onDisable` and checked between batches) and spools what could not be
-written.
+written. A spool file still being written back from an earlier run stops there too and goes on at the next start.
 
 ## Multi-server and sharding
 

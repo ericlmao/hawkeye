@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.service.capture.edit;
 
 import gg.moonrise.hawkeye.entity.payload.Payload;
+import java.util.List;
 import org.bukkit.block.data.BlockData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -24,5 +25,19 @@ public record EditedBlock(@NotNull String state, @NotNull BlockData data, boolea
      */
     @NotNull EditedBlock holding(@Nullable Payload held) {
         return new EditedBlock(state, data, hasContents, held);
+    }
+
+    /**
+     * This state put over a block of the same kind by a tool that takes the items out first and leaves the block
+     * entity in place: a name, a lock and other data stay.
+     *
+     * @param before the block it is put over
+     * @return the block holding what stays
+     */
+    public @NotNull EditedBlock over(@NotNull EditedBlock before) {
+        if (!(before.contents() instanceof Payload.Inventory held)) {
+            return holding(before.contents());
+        }
+        return holding(held.data().length == 0 ? null : new Payload.Inventory(List.of(), held.data()));
     }
 }

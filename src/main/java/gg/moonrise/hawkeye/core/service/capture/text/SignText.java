@@ -2,8 +2,10 @@ package gg.moonrise.hawkeye.core.service.capture.text;
 
 import gg.moonrise.hawkeye.entity.payload.SignSides;
 import gg.moonrise.hawkeye.entity.payload.SignStyle;
+import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
+import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -11,13 +13,15 @@ import org.bukkit.DyeColor;
 import org.bukkit.block.Sign;
 import org.bukkit.block.sign.Side;
 import org.bukkit.block.sign.SignSide;
+import org.bukkit.persistence.PersistentDataContainer;
 import org.jetbrains.annotations.NotNull;
 
 /**
  * Converts sign text to the stored {@link SignSides}: every line of a side as Adventure JSON, so
  * colours and formatting survive a rollback, and a side without any text as no lines at all; and reads its
- * {@link SignStyle}.
+ * {@link SignStyle} and what plugins stored on it.
  */
+@Slf4j
 public final class SignText {
 
     private SignText() {
@@ -43,6 +47,23 @@ public final class SignText {
         SignSide front = sign.getSide(Side.FRONT);
         SignSide back = sign.getSide(Side.BACK);
         return new SignStyle(color(front), front.isGlowingText(), color(back), back.isGlowingText(), sign.isWaxed());
+    }
+
+    /**
+     * What plugins stored on a sign (a shop's owner and price).
+     *
+     * @param sign the sign state
+     * @return the NBT, or empty for none
+     */
+    public static byte @NotNull [] pluginData(@NotNull Sign sign) {
+        PersistentDataContainer data = sign.getPersistentDataContainer();
+        try {
+            return data.isEmpty() ? new byte[0] : data.serializeToBytes();
+        } catch (IOException e) {
+            log.warn("Could not read what plugins stored on the sign at {}; it is recorded without it",
+                    sign.getLocation(), e);
+            return new byte[0];
+        }
     }
 
     private static @NotNull String color(@NotNull SignSide side) {

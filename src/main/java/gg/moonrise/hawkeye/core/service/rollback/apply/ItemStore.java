@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.rollback.apply;
 
+import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 

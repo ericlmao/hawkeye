@@ -25,6 +25,7 @@ import java.util.concurrent.CompletableFuture;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.Container;
 import org.bukkit.command.CommandSender;
 import org.bukkit.inventory.Inventory;
@@ -160,6 +161,38 @@ public class ContainerRollbackTest {
 
         assertEquals(6, diamonds(barrel), "the old contents leave with the old barrel");
         assertEquals(2, count(barrel, Material.EMERALD));
+    }
+
+    @Test
+    public void whatSomeoneTookFromAReplacedContainerIsNeitherTakenFromTheOldOneNorCreatedByAnUndo() {
+        Block barrel = barrel(1);
+        inventory(barrel).setItem(4, new ItemStack(Material.DIAMOND, 10));
+        broke(alex, barrel);
+        placed(alex, barrel);
+        deposited(alex, barrel, 6);
+        // Someone emptied the new barrel, so its six diamonds cannot be taken back.
+        inventory(barrel).clear();
+        // This one was placed with ten diamonds in it, four of which are gone.
+        Block shulker = world.getBlockAt(2, Y, 0);
+        BlockState air = shulker.getState();
+        shulker.setType(Material.BARREL);
+        inventory(shulker).setItem(0, new ItemStack(Material.DIAMOND, 10));
+        TestPlugins.bean(BlockCapture.class).placed(Actors.of(alex), air);
+        inventory(shulker).setItem(0, new ItemStack(Material.DIAMOND, 6));
+        TestPlugins.flush();
+
+        assertTrue(assertInstanceOf(RollbackOutcome.Applied.class, run(alex, RollbackMode.ROLLBACK)).unapplied()
+                .isEmpty(), "the six went with the barrel they were put in");
+        assertEquals(10, diamonds(barrel));
+        assertEquals(Material.AIR, shulker.getType());
+
+        assertInstanceOf(RollbackOutcome.NothingToDo.class, run(alex, RollbackMode.ROLLBACK));
+        assertEquals(10, diamonds(barrel), "the same rollback again takes nothing from the old barrel");
+
+        assertInstanceOf(RollbackOutcome.Applied.class,
+                await(rollbacks.undo(RollbackIssuer.of(alex), RollbackListener.NONE)));
+        assertEquals(0, diamonds(barrel), "whoever emptied the new barrel still has its six");
+        assertEquals(6, diamonds(shulker), "only what the rollback removed");
     }
 
     @Test

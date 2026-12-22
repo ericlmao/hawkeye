@@ -27,6 +27,8 @@ public class PayloadCodecTest {
                 new Payload.Sign(new SignSides(List.of("a"), List.of()), SignSides.EMPTY,
                         new SignStyle("light_blue", true, "black", false, true)),
                 new Payload.Sign(SignSides.EMPTY, SignSides.EMPTY, new SignStyle("black", false, "red", true, false)),
+                new Payload.Sign(new SignSides(List.of("[Shop]"), List.of()), SignSides.EMPTY, SignStyle.PLAIN,
+                        new byte[] {10, 0, 0}),
                 new Payload.Item(new byte[] {1, 2, 3}),
                 new Payload.Inventory(List.of(), new byte[] {10, 0, 0}),
                 new Payload.Inventory(List.of(new Payload.Slot(1, new byte[] {9})), new byte[] {10, 0, 0}),

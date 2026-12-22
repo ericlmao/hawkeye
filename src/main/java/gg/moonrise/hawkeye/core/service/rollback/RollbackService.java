@@ -6,6 +6,7 @@ import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.rollback.apply.ChunkApplier;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
+import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
@@ -146,10 +147,10 @@ public final class RollbackService implements Disableable {
             return done(new RollbackOutcome.NoPreview());
         }
         RollbackPreviews.Preview preview = taken.get();
-        EventIdSet previewed = EventIdSet.of(preview.plan().eventIds());
+        EventIdSet previewed = preview.events();
         RollbackRequest request = new RollbackRequest(preview.request().mode(), preview.request().query(), issuer,
                 false, listener);
-        return exclusively(request, () -> inTurn(ready.get().home(), request, previewed))
+        return exclusively(request, () -> inTurn(ready.get().home(), request, new Only(previewed, new UndoLimits())))
                 .whenComplete((outcome, error) -> {
                     if (!(outcome instanceof RollbackOutcome.Applied applied && applied.events() == previewed.size())) {
                         previews.revert(preview);
@@ -191,7 +192,7 @@ public final class RollbackService implements Disableable {
             return done(new RollbackOutcome.NothingToUndo());
         }
         RollbackRequest request = new RollbackRequest(last.mode().opposite(), last.query(), issuer, false, listener);
-        return exclusively(request, () -> inTurn(ready.get().home(), request, last.events()));
+        return exclusively(request, () -> inTurn(ready.get().home(), request, last.undoable()));
     }
 
     /**
@@ -241,7 +242,7 @@ public final class RollbackService implements Disableable {
      * @param only the events to look at, or {@code null} for every match of the query
      */
     private @NotNull CompletableFuture<RollbackOutcome> inTurn(@NotNull Shard home, @NotNull RollbackRequest request,
-            @Nullable EventIdSet only) {
+            @Nullable Only only) {
         return turns.take(() -> {
             if (stopped) {
                 throw ChunkApplier.cutShort();
@@ -249,8 +250,8 @@ public final class RollbackService implements Disableable {
             long start = System.nanoTime();
             return read(home, request, only).thenCompose(planning -> {
                 int left = planning instanceof RollbackReader.Planning.Planned planned ? planned.plan().events() : 0;
-                if (only != null && left < only.size()) {
-                    notify(() -> request.listener().outdated(request.mode(), only.size() - left));
+                if (only != null && left < only.events().size()) {
+                    notify(() -> request.listener().outdated(request.mode(), only.events().size() - left));
                 }
                 return switch (planning) {
                     case RollbackReader.Planning.Refused refused -> done(refused.outcome());
@@ -261,10 +262,11 @@ public final class RollbackService implements Disableable {
     }
 
     private @NotNull CompletableFuture<RollbackReader.Planning> read(@NotNull Shard home,
-            @NotNull RollbackRequest request, @Nullable EventIdSet only) {
+            @NotNull RollbackRequest request, @Nullable Only only) {
         return writer.flush().thenCompose(ignored -> onQuery(() -> {
             try {
-                return only == null ? reader.read(home, request) : reader.reread(home, request, only);
+                return only == null ? reader.read(home, request) : reader.reread(home, request, only.events(),
+                        only.limits());
             } catch (SQLException e) {
                 throw new CompletionException(e);
             }
@@ -282,13 +284,16 @@ public final class RollbackService implements Disableable {
             @NotNull RollbackPlan plan, long startNanos) {
         RollbackSettings settings = configProvider.get().rollback();
         RollbackFlags.Operation operation = flags.open(home, plan.mode().flagsRolledBack());
+        UndoLimits limits = new UndoLimits();
         // Cut short or not, what was changed is flagged, and can be undone.
-        return applier.apply(plan, settings.blocksPerTick(), settings.concurrentChunks(), progress(request, operation))
+        return applier.apply(plan, settings.blocksPerTick(), settings.concurrentChunks(), progress(request, operation),
+                        limits)
                 .handle(Changed::new)
                 .thenCompose(changed -> operation.finish().thenApply(events -> {
                     if (events.size() > 0) {
+                        Only undoable = new Only(events.filter(event -> !limits.skips(event)), limits);
                         lastOperations.put(request.issuer().key(),
-                                new LastOperation(request.mode(), request.query(), events));
+                                new LastOperation(request.mode(), request.query(), undoable));
                     }
                     if (changed.result() == null) {
                         throw new CompletionException(changed.error());
@@ -369,10 +374,19 @@ public final class RollbackService implements Disableable {
     /**
      * An issuer's last applied operation, for undo.
      *
-     * @param mode   the mode
-     * @param query  the query its events were found with
-     * @param events the events it flagged
+     * @param mode     the mode
+     * @param query    the query its events were found with
+     * @param undoable the events it flagged, without those an undo leaves alone
      */
-    private record LastOperation(@NotNull RollbackMode mode, @NotNull LookupQuery query, @NotNull EventIdSet events) {
+    private record LastOperation(@NotNull RollbackMode mode, @NotNull LookupQuery query, @NotNull Only undoable) {
+    }
+
+    /**
+     * The events an operation is about when it is not every match of its query.
+     *
+     * @param events the events
+     * @param limits what an undone operation left for this one, else empty
+     */
+    private record Only(@NotNull EventIdSet events, @NotNull UndoLimits limits) {
     }
 }

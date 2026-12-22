@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.service.rollback.apply;
 
 import gg.moonrise.hawkeye.core.service.capture.container.ContainerLocations;
+import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;

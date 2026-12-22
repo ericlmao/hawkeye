@@ -61,7 +61,7 @@ public class RollbackPlannerTest {
         assertEquals(List.of(
                 setBlock(0, 64, 0, STONE, 1, 2, 3),
                 setBlock(1, 64, 0, WATER, 4),
-                setBlock(2, 64, 0, "minecraft:grass_block[snowy=false]", 5)), plan.changes().toList());
+                changed(2, "minecraft:grass_block[snowy=false]", 5)), plan.changes().toList());
     }
 
     @Test
@@ -78,7 +78,7 @@ public class RollbackPlannerTest {
         assertEquals(List.of(
                 setBlock(0, 64, 0, DIRT, 1, 2),
                 setBlock(1, 64, 0, AIR, 3, 4),
-                setBlock(2, 64, 0, DIRT, 5)), plan.changes().toList());
+                changed(2, DIRT, 5)), plan.changes().toList());
     }
 
     @Test
@@ -96,7 +96,8 @@ public class RollbackPlannerTest {
 
     @Test
     public void aBrokenContainerGetsItsContentsBack() {
-        List<Payload.Slot> slots = List.of(new Payload.Slot(0, new byte[] {1, 2}), new Payload.Slot(13, new byte[] {3}));
+        List<Payload.Slot> slots =
+                List.of(new Payload.Slot(0, new byte[] {1, 2}), new Payload.Slot(13, new byte[] {3}));
         StoredEvent broke = block(1, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR, new Payload.Inventory(slots));
 
         RollbackPlan plan = planner.plan(RollbackMode.ROLLBACK, List.of(broke), ALL);
@@ -125,17 +126,28 @@ public class RollbackPlannerTest {
                 block(7, Action.BLOCK_PLACE, 0, 64, 0, CHEST, AIR),
                 item(8, Action.CONTAINER_DEPOSIT, DIAMOND, 4, null));
         assertEquals(List.of(
-                adjust(DIAMOND, new PlannedChange.ItemEvent(8, -4)),
+                replaced(DIAMOND, new PlannedChange.ItemEvent(8, -4)),
                 new PlannedChange.SetBlock(position(0, 64, 0), CHEST, NO_DATA, SignPatch.NONE, slots,
-                        List.of(), List.of(3L, 4L, 6L, 7L, 5L)),
+                        List.of(), true, List.of(3L, 4L, 6L, 7L, 5L)),
                 adjust(DIAMOND, new PlannedChange.ItemEvent(2, -1))),
                 planner.plan(RollbackMode.ROLLBACK, replacedTwice, ALL).changes().toList());
         assertEquals(List.of(
-                adjust(DIAMOND, new PlannedChange.ItemEvent(2, 1)),
+                replaced(DIAMOND, new PlannedChange.ItemEvent(2, 1)),
                 new PlannedChange.SetBlock(position(0, 64, 0), CHEST, NO_DATA, SignPatch.NONE, List.of(),
-                        slots, List.of(3L, 4L, 6L, 7L, 5L)),
+                        slots, true, List.of(3L, 4L, 6L, 7L, 5L)),
                 adjust(DIAMOND, new PlannedChange.ItemEvent(8, 4))),
                 planner.plan(RollbackMode.RESTORE, replacedTwice, ALL).changes().toList());
+
+        // Three diamonds taken out of a barrel someone else had put there (not among the events) and that is gone
+        // too: they belong to whoever lost them.
+        List<StoredEvent> stolen = List.of(broke,
+                item(5, Action.CONTAINER_WITHDRAW, DIAMOND, 3, null),
+                block(6, Action.BLOCK_BREAK, 0, 64, 0, "minecraft:barrel", AIR));
+        assertEquals(List.of(
+                new PlannedChange.SetBlock(position(0, 64, 0), CHEST, NO_DATA, SignPatch.NONE, slots, List.of(), true,
+                        List.of(3L, 6L)),
+                adjust(DIAMOND, new PlannedChange.ItemEvent(5, 3))),
+                planner.plan(RollbackMode.ROLLBACK, stolen, ALL).changes().toList());
 
         // Imported history has no contents with the break: they are withdrawals after it.
         List<StoredEvent> imported = List.of(
@@ -148,7 +160,7 @@ public class RollbackPlannerTest {
         List<StoredEvent> changed = List.of(
                 block(1, Action.BLOCK_CHANGE, 0, 64, 0, "minecraft:chest[type=left]", CHEST),
                 item(2, Action.CONTAINER_WITHDRAW, DIAMOND, 10, null));
-        assertEquals(List.of(setBlock(0, 64, 0, CHEST, 1), adjust(DIAMOND, new PlannedChange.ItemEvent(2, 10))),
+        assertEquals(List.of(changed(0, CHEST, 1), adjust(DIAMOND, new PlannedChange.ItemEvent(2, 10))),
                 planner.plan(RollbackMode.ROLLBACK, changed, ALL).changes().toList());
     }
 
@@ -169,7 +181,7 @@ public class RollbackPlannerTest {
         SignSides old = new SignSides(List.of(json("old")), List.of(json("back")));
         StoredEvent edited = block(0, Action.SIGN_EDIT, 0, 64, 0, SIGN, null, new Payload.Sign(old, text));
         assertEquals(List.of(new PlannedChange.SetBlock(position(0, 64, 0), SIGN, NO_DATA, SignPatch.full(old, style),
-                List.of(), List.of(), List.of(0L, 1L))),
+                List.of(), List.of(), true, List.of(0L, 1L))),
                 planner.plan(RollbackMode.ROLLBACK, List.of(edited, broke), ALL).changes().toList());
     }
 
@@ -183,11 +195,22 @@ public class RollbackPlannerTest {
                 block(2, Action.BLOCK_PLACE, 0, 64, 0, head, AIR, new Payload.Inventory(List.of(), second)));
 
         assertEquals(List.of(new PlannedChange.SetBlock(position(0, 64, 0), head, first, SignPatch.NONE, List.of(),
-                List.of(), List.of(1L, 2L))), planner.plan(RollbackMode.ROLLBACK, events, ALL).changes().toList());
+                List.of(), true, List.of(1L, 2L))),
+                planner.plan(RollbackMode.ROLLBACK, events, ALL).changes().toList());
         assertEquals(List.of(new PlannedChange.SetBlock(position(0, 64, 0), head, second, SignPatch.NONE, List.of(),
-                List.of(), List.of(1L, 2L))), planner.plan(RollbackMode.RESTORE, events, ALL).changes().toList());
+                List.of(), true, List.of(1L, 2L))), planner.plan(RollbackMode.RESTORE, events, ALL).changes().toList());
         assertEquals(List.of(setBlock(0, 64, 0, AIR, 2)),
                 planner.plan(RollbackMode.ROLLBACK, events.subList(1, 2), ALL).changes().toList());
+
+        // Water poured into it before it broke changes its state, not whose head it is.
+        String wet = "minecraft:player_head[rotation=0,waterlogged=true]";
+        String dry = "minecraft:player_head[rotation=0,waterlogged=false]";
+        List<StoredEvent> wetted = List.of(
+                block(1, Action.BLOCK_CHANGE, 0, 64, 0, wet, dry),
+                block(2, Action.BLOCK_BREAK, 0, 64, 0, wet, WATER, new Payload.Inventory(List.of(), first)));
+        assertEquals(List.of(new PlannedChange.SetBlock(position(0, 64, 0), dry, first, SignPatch.NONE, List.of(),
+                List.of(), true, List.of(1L, 2L))), planner.plan(RollbackMode.ROLLBACK, wetted, ALL).changes()
+                .toList());
     }
 
     @Test
@@ -262,14 +285,14 @@ public class RollbackPlannerTest {
         assertEquals(List.of(
                 adjust(DIAMOND, new PlannedChange.ItemEvent(1, -5), new PlannedChange.ItemEvent(2, 2)),
                 new PlannedChange.AdjustItems(position(0, 64, 0), DIAMOND, named,
-                        List.of(new PlannedChange.ItemEvent(3, 1))),
+                        List.of(new PlannedChange.ItemEvent(3, 1)), false),
                 sticks), rollback.changes().toList());
         assertEquals(List.of(1L, 2L, 3L, 4L, 5L), rollback.eventIds());
 
         RollbackPlan restore = planner.plan(RollbackMode.RESTORE, events, ALL);
         assertEquals(List.of(
                 new PlannedChange.AdjustItems(position(0, 64, 0), DIAMOND, named,
-                        List.of(new PlannedChange.ItemEvent(3, -1))),
+                        List.of(new PlannedChange.ItemEvent(3, -1)), false),
                 adjust(DIAMOND, new PlannedChange.ItemEvent(1, 5), new PlannedChange.ItemEvent(2, -2)),
                 adjust("minecraft:stick", new PlannedChange.ItemEvent(4, 3), new PlannedChange.ItemEvent(5, -3))),
                 restore.changes().toList(), "what comes out makes room for what goes in");
@@ -315,7 +338,8 @@ public class RollbackPlannerTest {
                 kill(2, null));
 
         RollbackPlan rollback = planner.plan(RollbackMode.ROLLBACK, events, ALL);
-        assertEquals(List.of(new PlannedChange.SpawnEntity(position(0, 64, 0), zombie, 1)), rollback.changes().toList());
+        assertEquals(List.of(new PlannedChange.SpawnEntity(position(0, 64, 0), zombie, 1)),
+                rollback.changes().toList());
         assertEquals(List.of(1L), rollback.eventIds());
 
         assertTrue(planner.plan(RollbackMode.RESTORE, events, ALL).isEmpty());
@@ -344,7 +368,8 @@ public class RollbackPlannerTest {
                 entity(3, Action.ENTITY_SPAWN, "minecraft:zombie", new Payload.Text("not a reference")));
 
         RollbackPlan rollback = planner.plan(RollbackMode.ROLLBACK, events, ALL);
-        assertEquals(List.of(new PlannedChange.RemoveEntity(position(0, 64, 0), golem, 1)), rollback.changes().toList());
+        assertEquals(List.of(new PlannedChange.RemoveEntity(position(0, 64, 0), golem, 1)),
+                rollback.changes().toList());
         assertEquals(List.of(1L), rollback.eventIds());
         assertEquals(0, rollback.blocks());
 
@@ -474,11 +499,23 @@ public class RollbackPlannerTest {
 
     private static PlannedChange.SetBlock setBlock(int x, int y, int z, String state, long... events) {
         return new PlannedChange.SetBlock(position(x, y, z), state, NO_DATA, SignPatch.NONE, List.of(), List.of(),
-                Arrays.stream(events).boxed().toList());
+                true, Arrays.stream(events).boxed().toList());
+    }
+
+    /** A block that changed without being broken or placed. */
+    private static PlannedChange.SetBlock changed(int x, String state, long event) {
+        return new PlannedChange.SetBlock(position(x, 64, 0), state, NO_DATA, SignPatch.NONE, List.of(), List.of(),
+                false, List.of(event));
+    }
+
+    /** Items of a container that is replaced next. */
+    private static PlannedChange.AdjustItems replaced(String material, PlannedChange.ItemEvent... changes) {
+        return new PlannedChange.AdjustItems(position(0, 64, 0), material, NO_DATA, List.of(changes), true);
     }
 
     private static PlannedChange.AdjustItems adjust(String material, PlannedChange.ItemEvent... changes) {
-        return new PlannedChange.AdjustItems(position(0, 64, 0), material, new byte[0], List.of(changes));
+        return new PlannedChange.AdjustItems(position(0, 64, 0), material, new byte[0], List.of(changes),
+                false);
     }
 
     private static long position(int x, int y, int z) {

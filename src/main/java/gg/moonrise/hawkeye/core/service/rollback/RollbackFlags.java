@@ -108,10 +108,7 @@ public final class RollbackFlags {
                 return;
             }
             try {
-                executors.maintenance().schedule(() -> {
-                    scheduled.set(false);
-                    writeNow();
-                }, pauseMillis, TimeUnit.MILLISECONDS);
+                executors.maintenance().schedule(this::writeNow, pauseMillis, TimeUnit.MILLISECONDS);
             } catch (RejectedExecutionException e) {
                 log.debug("Not scheduling rollback flags: shutting down");
             }
@@ -122,21 +119,27 @@ public final class RollbackFlags {
                 executors.query().execute(this::write);
             } catch (RejectedExecutionException e) {
                 // Every query thread is busy and more work waits.
+                scheduled.set(false);
                 writeLater();
             }
         }
 
         private void write() {
             writing.lock();
+            boolean last;
             boolean stored;
             try {
+                // Only now, so that no more than one write waits for a slow one instead of a query thread each second.
+                scheduled.set(false);
+                // Asked before the events are taken: a write that began earlier may have missed the last of them.
+                last = finishing;
                 stored = store();
             } finally {
                 writing.unlock();
             }
             if (!stored) {
                 writeLater();
-            } else if (finishing) {
+            } else if (last) {
                 end();
             }
         }

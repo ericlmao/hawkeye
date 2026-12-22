@@ -100,7 +100,7 @@ public final class NetworkJobService implements Enableable {
         try {
             return CompletableFuture.supplyAsync(() -> dispatchNow(kind, query, issuer, watcher), executors.query());
         } catch (RejectedExecutionException e) {
-            return CompletableFuture.completedFuture(new DispatchOutcome.Failed("busy"));
+            return CompletableFuture.completedFuture(new DispatchOutcome.Failed("busy", false));
         }
     }
 
@@ -150,7 +150,7 @@ public final class NetworkJobService implements Enableable {
                 dispatched.add(destination.server());
             }
         } catch (SQLException | RuntimeException e) {
-            return new DispatchOutcome.Failed(reason(e));
+            return new DispatchOutcome.Failed(reason(e), !dispatched.isEmpty());
         }
         if (dispatched.contains(serverName())) {
             // A job for this server needs no bus round trip.
