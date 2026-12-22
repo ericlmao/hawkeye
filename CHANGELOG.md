@@ -219,6 +219,10 @@ second release in a quarter).
 
 ### Fixed
 
+- Paper 26.4 had no `/hawkeye` command at all ("The commands could not be registered",
+  `ClassNotFoundException: net.minecraft.commands.synchronization.ArgumentTypeInfos`), because the command library
+  looks up Minecraft classes 26.4 removed. Hawkeye now registers its commands through Paper's own command API,
+  without any Minecraft class; names, aliases, permissions and suggestions are unchanged on every version.
 - Concurrent starts on MySQL, MariaDB and PostgreSQL serialize schema upgrades. Writers retry dictionary
   deadlocks. A live registration cannot take over an import node, and reload keeps the running identity and
   network settings until restart.

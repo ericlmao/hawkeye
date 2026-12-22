@@ -82,8 +82,8 @@ public final class TestPlugins {
     }
 
     /**
-     * Registers every command bean on a platform-free manager. Cloud's {@code PaperCommandManager}
-     * cannot be built on MockBukkit, so the production registry logs that and the plugin still enables.
+     * Registers every command bean on a platform-free manager, which runs a command without the server's
+     * dispatcher and waits for it.
      *
      * @return the manager to run commands on
      */
