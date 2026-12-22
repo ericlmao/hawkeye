@@ -13,6 +13,7 @@ import gg.moonrise.hawkeye.core.service.lookup.page.PageView;
 import gg.moonrise.hawkeye.entity.query.Area;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
@@ -55,7 +56,7 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
     public @NotNull List<Component> page(@NotNull PageView view) {
         List<Component> lines = new ArrayList<>();
         if (view.events().isEmpty()) {
-            String empty = view.query().area() instanceof Area.Block ? messages.getInspect().getNoHistory()
+            String empty = inspected(view).isPresent() ? messages.getInspect().getNoHistory()
                     : messages.getLookup().getNoResults();
             lines.add(Message.of(empty).asComponent());
         } else {
@@ -116,7 +117,9 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
     private @NotNull Component header(@NotNull PageView view, TagResolver.Single @NotNull [] paging) {
         Component pagingNote = severalPages(view)
                 ? Message.of(messages.getLookup().getHeaderPaging()).asComponent(paging) : Component.empty();
-        if (view.query().area() instanceof Area.Block block) {
+        Optional<Area.Block> inspected = inspected(view);
+        if (inspected.isPresent()) {
+            Area.Block block = inspected.get();
             InspectMessages inspect = messages.getInspect();
             return Message.of(inspect.getHeader()).asComponent(paging[0], paging[1], paging[2],
                     Placeholder.component("paging", pagingNote),
@@ -127,6 +130,18 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
         }
         return Message.of(messages.getLookup().getHeader()).asComponent(paging[0], paging[1], paging[2],
                 Placeholder.component("paging", pagingNote));
+    }
+
+    /**
+     * The block a page is about, if it is about one. Both halves of a double chest are one: the half with the lower
+     * x or z stands for it, whichever was clicked.
+     */
+    private static @NotNull Optional<Area.Block> inspected(@NotNull PageView view) {
+        Area area = view.query().area();
+        if (area instanceof Area.Box box && box.isPair()) {
+            return Optional.of(new Area.Block(box.world(), box.minX(), box.minY(), box.minZ()));
+        }
+        return area instanceof Area.Block block ? Optional.of(block) : Optional.empty();
     }
 
     private @NotNull Component footer(@NotNull PageView view, TagResolver.Single @NotNull [] paging) {

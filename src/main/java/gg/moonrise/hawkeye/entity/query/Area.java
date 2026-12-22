@@ -79,10 +79,19 @@ public sealed interface Area {
         public boolean contains(int x, int y, int z) {
             return x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ;
         }
+
+        /**
+         * Whether the box is two blocks side by side, as the inspector asks for a double chest.
+         *
+         * @return {@code true} for such a pair
+         */
+        public boolean isPair() {
+            return minY == maxY && (long) maxX - minX + maxZ - minZ == 1;
+        }
     }
 
     /**
-     * Exactly one block (the inspector).
+     * Exactly one block (the inspector, which asks for a {@link Box} of both halves of a double chest).
      *
      * @param world the world name
      * @param x     block x

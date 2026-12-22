@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.service.inspect;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.util.position.DoubleChests;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.time.Clock;
 import java.util.EnumSet;
@@ -12,6 +13,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.type.Chest;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -92,13 +95,27 @@ public final class InspectorService {
     }
 
     /**
-     * The items put into and taken out of a container.
+     * The items put into and taken out of a container. Either half of a double chest gives the same query, over
+     * both: its transactions are stored at one half, and those from before the chests were joined at the other.
+     * Only the clicked block is read, since the other half can be in a chunk this thread may not touch.
      *
      * @param block the container block
      * @return the query, on this server, over all time
      */
     public @NotNull LookupQuery transactions(@NotNull Block block) {
-        return LookupQuery.at(area(block)).withActions(CONTAINER_ACTIONS);
+        Area area = block.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE
+                ? bothHalves(block, DoubleChests.otherHalf(chest)) : area(block);
+        return LookupQuery.at(area).withActions(CONTAINER_ACTIONS);
+    }
+
+    private static @NotNull Area.Box bothHalves(@NotNull Block block, @NotNull BlockFace other) {
+        int x = block.getX();
+        int y = block.getY();
+        int z = block.getZ();
+        int otherX = x + other.getModX();
+        int otherZ = z + other.getModZ();
+        return new Area.Box(block.getWorld().getName(), Math.min(x, otherX), y, Math.min(z, otherZ),
+                Math.max(x, otherX), y, Math.max(z, otherZ));
     }
 
     private static @NotNull Area.Block area(@NotNull Block block) {

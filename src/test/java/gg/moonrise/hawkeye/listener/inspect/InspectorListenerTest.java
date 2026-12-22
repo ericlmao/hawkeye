@@ -19,6 +19,7 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.type.Chest;
 import org.bukkit.event.Event;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
@@ -30,6 +31,8 @@ import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
@@ -161,6 +164,33 @@ public class InspectorListenerTest {
                 "placing shows that spot instead of placing");
     }
 
+    /** Transactions are stored at one half, or at the other from when that one was a single chest. */
+    @ParameterizedTest
+    @CsvSource({"CHEST, NORTH, 1, 0", "TRAPPED_CHEST, EAST, 0, 1", "CHEST, SOUTH, -1, 0", "TRAPPED_CHEST, WEST, 0, -1"})
+    public void eitherHalfOfADoubleChestShowsTheTransactionsOfBoth(Material type, BlockFace facing, int x, int z) {
+        Block left = half(block(5, 64, 5, type), facing, Chest.Type.LEFT);
+        Block right = half(block(5 + x, 64, 5 + z, type), facing, Chest.Type.RIGHT);
+        deposit(left, "minecraft:diamond");
+        deposit(right, "minecraft:emerald");
+        deposit(block(5 + 2 * x, 64, 5 + 2 * z, Material.BARREL), "minecraft:dirt");
+        deposit(block(5 - x, 64, 5 - z, Material.BARREL), "minecraft:dirt");
+
+        click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, left);
+        List<String> reply = AwaitReplies.reply(server, alex);
+        assertEquals(3, reply.size(), reply.toString());
+        assertEquals("----- Hawkeye " + Math.min(5, 5 + x) + " 64 " + Math.min(5, 5 + z) + " -----", reply.getFirst());
+        assertTrue(reply.stream().anyMatch(line -> line.contains("Alex added 1x diamond")), reply.toString());
+        assertTrue(reply.stream().anyMatch(line -> line.contains("Alex added 1x emerald")), reply.toString());
+
+        click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, right);
+        assertEquals(List.of(), AwaitReplies.quiet(server, alex), "the same lookup a moment later");
+        // Off and on again forgets the last click.
+        inspector.toggle(alex.getUniqueId());
+        inspector.toggle(alex.getUniqueId());
+        click(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK, null, right);
+        assertEquals(reply, AwaitReplies.reply(server, alex));
+    }
+
     @Test
     public void clicksAreLeftAloneWithoutTheInspectorWhichLosingThePermissionOrLeavingTurnsOff() {
         inspector.toggle(alex.getUniqueId());
@@ -184,6 +214,19 @@ public class InspectorListenerTest {
         Block block = world.getBlockAt(x, y, z);
         block.setType(type);
         return block;
+    }
+
+    private static Block half(Block block, BlockFace facing, Chest.Type type) {
+        Chest chest = (Chest) block.getBlockData();
+        chest.setFacing(facing);
+        chest.setType(type);
+        block.setBlockData(chest);
+        return block;
+    }
+
+    private void deposit(Block at, String item) {
+        recorder.record(Action.CONTAINER_DEPOSIT, Actors.of(alex), world, at.getX(), at.getY(), at.getZ(), item, null,
+                1, null);
     }
 
     private void placeAndBreak(int x, int y, int z) {

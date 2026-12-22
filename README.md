@@ -209,7 +209,8 @@ All permissions default to operators, and `hawkeye.*` grants them all. `s:` in a
 With `/he inspect` on:
 
 - **Left-click** a block to see its history (the block isn't broken).
-- **Right-click** a container, lectern, jukebox, bookshelf, pot or shelf to see its transactions.
+- **Right-click** a container, lectern, jukebox, bookshelf, pot or shelf to see its transactions. Either half of a
+  double chest shows those of both.
 - **Right-click** any other block to see the block in front of the clicked face.
 - **Right-click** with a block in hand to see the spot it would fill (nothing is placed).
 
