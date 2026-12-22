@@ -1,7 +1,6 @@
 ---
 title: Recipes for common jobs
 description: Ready commands for everyday moderation, from an emptied chest or a griefed house to a lost item or a chat message.
-keywords: grief, griefing, stolen, theft, examples, cheat sheet, how to
 ---
 import NewerThan from '@components/NewerThan.astro';
 
@@ -78,8 +77,8 @@ The lines show the text that was written.
 
 ### Who emptied this chest?
 
-Right-click the chest with the inspector on. If several chests are affected, search for everything that was taken out
-around you:
+Right-click the chest with the inspector on. If items were stolen from several chests, search for everything that was
+taken out around you:
 
 ```mc
 /he lookup r:5 a:-container t:3d
@@ -135,16 +134,17 @@ line. You get a copy to hand over. Check first that nobody picked the originals 
 A rollback changes the world. Run each of these as a `/he lookup` first, or add `#preview` to see the result before it
 happens. [Rollbacks and restores](/guide/rollbacks/) explains what a rollback leaves alone.
 
+In release 26.4 and older, a rollback without `r:` stops 10 blocks around you, also when you give `u:`.
+
 ### Undo everything a griefer did
 
-This covers every world of the server <NewerThan release="26.4" />. `t:` must reach back to a moment before the damage
-began.
+`r:#global` covers every world of the server. `t:` must reach back to a moment before the damage began.
 
 ```mc
-/he rollback u:Griefer t:1d
+/he rollback u:Griefer t:1d r:#global
 ```
 
-In release 26.4 and older, a rollback without `r:` stops 10 blocks around you. Add `r:#global` there.
+Builds newer than release 26.4 cover every world without `r:#global` too.
 
 ### Repair a place, whoever did it
 
@@ -160,7 +160,7 @@ builder's work with `e:`.
 Blocks that Griefer placed stay, and items that were taken out of chests stay gone.
 
 ```mc
-/he rollback u:Griefer t:1d a:-block
+/he rollback u:Griefer t:1d r:30 a:-block
 ```
 
 ### Remove only what was placed
@@ -168,7 +168,7 @@ Blocks that Griefer placed stay, and items that were taken out of chests stay go
 Use it for cobblestone towers or rude words made of blocks.
 
 ```mc
-/he rollback u:Griefer t:1d a:+block
+/he rollback u:Griefer t:1d r:30 a:+block
 ```
 
 ### Bring back one chest
@@ -200,7 +200,7 @@ This works for pets, horses and villagers too. They return to the place where th
 cannot be undone.
 
 ```mc
-/he rollback a:kill u:Griefer t:1d
+/he rollback a:kill u:Griefer t:1d r:30
 ```
 
 ### Roll back inside a WorldEdit selection

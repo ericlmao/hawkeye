@@ -1,6 +1,7 @@
 ---
 import { url } from '@site';
 import Compare from '../Compare.astro';
+import Command from './Command.astro';
 ---
 
 <section class="hero">
@@ -26,7 +27,7 @@ import Compare from '../Compare.astro';
       afterLabel="Rolled back"
       sizes="(min-width: 60rem) 80rem, 100vw"
     />
-    <p class="run"><code>/he rollback u:Griefer t:30m r:30</code></p>
+    <Command run="/he rollback u:Griefer t:30m r:30" />
   </div>
 </section>
 
@@ -116,15 +117,28 @@ import Compare from '../Compare.astro';
   .scene :global(hk-compare) {
     aspect-ratio: 16 / 10;
   }
-  .run {
-    margin: 0;
-    padding: 0.8125rem var(--hk-gutter);
-    background: var(--sl-color-gray-6);
-    color: var(--sl-color-white);
-    font-size: 0.9375rem;
+  /* Below the picture of a narrow screen, the command starts and ends with the text above. */
+  @media (max-width: 59.99rem) {
+    .scene :global(.command) {
+      padding-inline: var(--hk-gutter) calc(var(--hk-gutter) - 0.75rem);
+    }
   }
-  .run code {
-    font-family: var(--sl-font-mono);
+  /* A small phone still shows a part of the picture on its first screen. */
+  @media (max-width: 23rem) {
+    .hero {
+      gap: 1.5rem;
+      padding-top: 1.5rem;
+    }
+    h1 {
+      font-size: 2.25rem;
+    }
+    .words p {
+      margin-top: 1rem;
+      font-size: 1rem;
+    }
+    .ways {
+      margin-top: 1.25rem;
+    }
   }
   @media (min-width: 60rem) {
     .hero {
@@ -140,9 +154,6 @@ import Compare from '../Compare.astro';
     .scene :global(hk-compare) {
       aspect-ratio: auto;
       height: clamp(26rem, 100svh - var(--sl-nav-height) - 9rem, 44rem);
-    }
-    .run {
-      padding-inline: 1.25rem;
     }
   }
 </style>

@@ -20,7 +20,6 @@ A page is one `.mdx` file in `src/content/docs/`; its path is its address. Add a
 ---
 title: Lookups
 description: Search what happened on your server, by player, time, place, action or item.
-keywords: logs, history, filter
 ---
 import Shot from '@components/Shot.astro';
 ```
@@ -28,7 +27,8 @@ import Shot from '@components/Shot.astro';
 - The title is the page's only first-level heading. Start with the content, then use `##` and `###`.
 - Link to other pages from the site root, with the closing slash: `[rollbacks](/guide/rollbacks/#preview)`. The build
   adds the `/hawkeye` prefix.
-- `keywords` is optional: words people search for that the page does not use.
+- The search only finds words that stand on a page. If people look for something under another name, use that name once in
+  a sentence.
 - `npm run check` fails on a link, anchor or image that does not exist.
 
 ### Tables
@@ -41,7 +41,8 @@ things and stay side by side by the title of their first column. Add a new title
 ### Commands and configuration
 
 Put commands a reader can type in an `mc` block. It colours the parameters, and the copy button copies the whole block,
-so use one block per command unless they belong together.
+so use one block per command unless they belong together. Commands wrap at spaces only, in a block and in a sentence. Every
+other language keeps its lines and scrolls inside its frame.
 
 ````md
 ```mc

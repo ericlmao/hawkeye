@@ -26,7 +26,10 @@ const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }
     <p><a href={url('/start/coreprotect/')}>Move from CoreProtect</a></p>
   </div>
   <figure>
-    <p class="key"><span class="hk-cell" aria-hidden="true"></span>Hawkeye, 3.9 MB</p>
+    <p class="key">
+      <span><span class="hk-cell" aria-hidden="true"></span>Hawkeye, 3.9 MB</span>
+      <span><span class="hk-cell dim" aria-hidden="true"></span>CoreProtect, 1.18 GB</span>
+    </p>
     <div role="img" aria-label="303 equal squares stand for CoreProtect's 1.18 GB. One of them, in gold, is Hawkeye's 3.9 MB.">
       {drawings.map(({ columns, kind }) => (
         <svg class={kind} viewBox={box(columns)} aria-hidden="true">
@@ -35,8 +38,7 @@ const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }
         </svg>
       ))}
     </div>
-    <figcaption><span class="hk-cell dim" aria-hidden="true"></span>CoreProtect, 1.18 GB, at the same scale</figcaption>
-    <p class="case">The best case: 35 minutes of mass edits.</p>
+    <figcaption>One square is 3.9 MB. This is the best case: 35 minutes of mass edits.</figcaption>
   </figure>
 </section>
 
@@ -89,10 +91,17 @@ const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }
   }
   .key,
   figcaption {
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
     font-size: 0.9375rem;
+  }
+  .key,
+  .key > span {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1.75rem;
+  }
+  .key > span {
+    column-gap: 0.625rem;
   }
   .key {
     margin-bottom: 0.875rem;
@@ -115,12 +124,6 @@ const drawings = [{ columns: 25, kind: 'wide' }, { columns: 19, kind: 'narrow' }
   }
   .wide {
     display: none;
-  }
-  .case {
-    margin-top: 0.25rem;
-    padding-inline-start: 1.125rem;
-    color: var(--sl-color-gray-3);
-    font-size: 0.9375rem;
   }
   /* The outline carries the contrast, so that the gold one still stands out from the fill. */
   .all {

@@ -25,12 +25,19 @@ const starts = await Promise.all(
   <div class="search print:hidden">
     <Search />
     <nav class="hk-starts" aria-label="Often opened" hidden>
-      <p>Often opened</p>
-      <ul role="list">{starts.map(({ href, title }) => <li><a href={href}>{title}</a></li>)}</ul>
+      <div class="failed" role="status">
+        <p>
+          The search did not load. Your connection may be slow or interrupted. You can wait, <button type="button">reload the page</button> or
+          pick one of these:
+        </p>
+      </div>
+      <p class="title">Often opened</p>
+      <ul role="list">{starts.map(({ href, title }) => <li><a href={href}>{title}</a></li>)}<li><a href={url('/#pages')}>Every page</a></li></ul>
     </nav>
   </div>
   <div class="tools print:hidden">
-    <a class="text" href={links.download}>Download {latestRelease}</a>
+    <a class="pages" href={url('/#pages')}>Pages</a>
+    <a class="text" href={links.download}>Download Hawkeye {latestRelease}</a>
     <a class="icon" href={links.source} aria-label="Source code on GitHub"><Icon name="github" size="1.25rem" /></a>
     <ThemeSelect />
   </div>
@@ -38,16 +45,34 @@ const starts = await Promise.all(
 
 <script>
   const starts = document.querySelector<HTMLElement>('.hk-starts');
-  const dialog = document.querySelector('site-search .search-container');
-  // On a wide screen the button shows its keys as well, and what it shows has to be in its name.
-  const button = document.querySelector<HTMLElement>('[data-open-modal]');
-  if (button && matchMedia('(min-width: 50rem)').matches) {
-    button.querySelector('kbd kbd')?.after(' ');
-    button.ariaLabel = button.textContent.replace(/\s+/g, ' ').trim();
-  }
-  if (starts && dialog) {
-    dialog.append(starts);
+  const frame = document.querySelector<HTMLElement>('site-search .search-container');
+  if (starts && frame) {
+    frame.append(starts);
     starts.hidden = false;
+    starts.querySelector('button')!.addEventListener('click', () => location.reload());
+
+    // Pagefind says "Searching for ..." for good when its index does not arrive, and shows nothing when it did not start.
+    const waiting = () => {
+      const input = frame.querySelector('input');
+      const message = frame.querySelector('.pagefind-ui__message')?.textContent ?? '';
+      return !input || (input.value.trim() !== '' && !frame.querySelector('.pagefind-ui__result') && !/^\s*(\d|No )/.test(message));
+    };
+    let timer: number | undefined;
+    const check = () => {
+      if (!waiting()) return frame.removeAttribute('data-failed');
+      clearTimeout(timer);
+      timer = window.setTimeout(() => frame.toggleAttribute('data-failed', waiting()), 4000);
+    };
+    frame.addEventListener('input', check);
+    new MutationObserver(check).observe(frame, { childList: true, subtree: true, characterData: true });
+    new MutationObserver(check).observe(frame.closest('dialog')!, { attributeFilter: ['open'] });
+  }
+
+  const button = document.querySelector<HTMLElement>('[data-open-modal]');
+  const keys = button?.querySelector(':scope > kbd');
+  if (button && keys) {
+    button.dataset.keys = [...keys.children].map(key => key.textContent).join(' ');
+    keys.remove();
   }
 
   // The menu opens where the current page is, also when a link from outside led here.
@@ -67,9 +92,27 @@ const starts = await Promise.all(
   .hk-starts {
     margin-top: 1.25rem;
   }
-  .hk-starts p {
+  .hk-starts .title {
     color: var(--sl-color-gray-3);
     font-size: var(--sl-text-sm);
+  }
+  .failed p {
+    display: none;
+  }
+  :global([data-failed]) .failed p {
+    display: block;
+    margin-bottom: 1.25rem;
+    color: var(--sl-color-gray-2);
+  }
+  .failed button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--sl-color-text-accent);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 0.22em;
+    cursor: pointer;
   }
   .hk-starts ul {
     margin-top: 0.25rem;
@@ -127,6 +170,7 @@ const starts = await Promise.all(
     display: none;
   }
   .icon,
+  .pages,
   .text {
     align-items: center;
     height: 2.75rem;
@@ -134,16 +178,39 @@ const starts = await Promise.all(
     text-decoration: none;
     white-space: nowrap;
   }
+  .pages,
   .text {
     font-size: var(--sl-text-sm);
     font-weight: 500;
   }
-  .icon {
+  .pages {
     display: inline-flex;
+  }
+  .icon {
+    display: none;
     justify-content: center;
     width: 2.75rem;
   }
+  .bar {
+    gap: 0.5rem;
+  }
+  @media (min-width: 37.5rem) {
+    .bar {
+      gap: 1rem;
+    }
+    .pages {
+      display: none;
+    }
+    .icon,
+    .text {
+      display: inline-flex;
+    }
+    .text {
+      margin-inline-end: 0.75rem;
+    }
+  }
   @media (hover: hover) {
+    .pages:hover,
     .text:hover,
     .icon:hover {
       color: var(--sl-color-white);
@@ -161,10 +228,6 @@ const starts = await Promise.all(
     }
     :global([data-has-sidebar]) .tools {
       display: flex;
-    }
-    .text {
-      display: inline-flex;
-      margin-inline-end: 0.75rem;
     }
   }
 </style>

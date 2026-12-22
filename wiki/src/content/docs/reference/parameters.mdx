@@ -1,7 +1,6 @@
 ---
 title: Parameters
 description: Every search parameter with its aliases, the values it takes, examples and the combinations Hawkeye refuses.
-keywords: flags, filters, arguments, syntax
 ---
 import NewerThan from '@components/NewerThan.astro';
 
@@ -9,7 +8,8 @@ import NewerThan from '@components/NewerThan.astro';
 /he lookup u:Alex,Steve t:1d r:20 a:-block i:diamond_ore
 ```
 
-`/he lookup`, `/he rollback` and `/he restore` take the same parameters. An event must match all of them. Commas separate
+Parameters filter the history. `/he lookup`, `/he rollback` and `/he restore` take the same ones, and an event must match
+all of them. Commas separate
 values of one parameter, and an event needs to match only one of those.
 
 ## All parameters

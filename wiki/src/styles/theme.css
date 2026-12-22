@@ -122,14 +122,19 @@ html {
 
 /* ---------- Page grid ---------- */
 
+/* The group titles have half a rem of their own. */
+.sidebar-content {
+  padding-inline: calc(var(--hk-gutter) - 0.5rem) 0.75rem !important;
+}
+@media (max-width: 49.99rem) {
+  :root {
+    --sl-menu-button-size: 2.75rem;
+  }
+}
 @media (min-width: 50rem) {
   :root {
     --hk-menu-width: 17rem;
     --sl-sidebar-width: calc(var(--hk-gutter) + var(--hk-menu-width));
-  }
-  /* The group titles have half a rem of their own. */
-  .sidebar-content {
-    padding-inline: calc(var(--hk-gutter) - 0.5rem) 0.5rem !important;
   }
   [data-has-sidebar] .main-frame {
     padding-inline-end: calc(var(--hk-gutter) - var(--sl-content-pad-x));
@@ -152,6 +157,10 @@ html {
   }
 }
 /* A page without a menu (404) is short: its last line stands at the foot of the screen. */
+html[data-theme]:not([data-has-sidebar], [data-has-hero]) {
+  --sl-content-width: none;
+  --sl-content-pad-x: var(--hk-gutter);
+}
 html:not([data-has-sidebar], [data-has-hero]) :is(main, .content-panel:last-child, .content-panel:last-child > .sl-container) {
   display: flex;
   flex-direction: column;
@@ -198,6 +207,8 @@ body {
 /* ---------- Menu ---------- */
 
 html button.sl-menu-button.sl-menu-button {
+  align-items: center;
+  justify-content: center;
   border-radius: var(--hk-radius);
   background: var(--sl-color-gray-6);
   box-shadow: none;
@@ -205,10 +216,10 @@ html button.sl-menu-button.sl-menu-button {
 }
 
 .sidebar-content .top-level > li + li {
-  margin-top: 1.5rem;
+  margin-top: 1rem;
 }
 .sidebar-content summary {
-  padding-block: 0.25rem;
+  min-height: 2.75rem;
 }
 .sidebar-content .group-label .large {
   color: var(--sl-color-white);
@@ -228,10 +239,21 @@ html button.sl-menu-button.sl-menu-button {
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 2rem;
+  min-height: 2.75rem;
   padding: 0.25rem 0.5rem 0.25rem 1.375rem;
   color: var(--sl-color-gray-3);
   font-size: 0.9375rem;
+}
+@media (min-width: 50rem) {
+  .sidebar-content .top-level > li + li {
+    margin-top: 1.5rem;
+  }
+  .sidebar-content summary {
+    min-height: 2rem;
+  }
+  .sidebar-content ul ul a {
+    min-height: 2rem;
+  }
 }
 .sidebar-content ul ul a::before {
   content: '';
@@ -265,7 +287,7 @@ html button.sl-menu-button.sl-menu-button {
   border: 0 !important;
 }
 .right-sidebar-panel {
-  padding: 3.25rem 0 1rem 1.25rem !important;
+  padding: 3.25rem 1.25rem 1rem !important;
 }
 .right-sidebar-panel h2 {
   color: var(--sl-color-gray-3) !important;
@@ -330,6 +352,18 @@ html button.sl-menu-button.sl-menu-button {
   color: var(--sl-color-gray-4);
 }
 
+/* A part of a command (src/code/commands.mjs). It moves to the next line as a whole. */
+.whole {
+  display: inline-block;
+  max-width: 100%;
+  text-indent: 0;
+  overflow-wrap: anywhere;
+}
+/* In a sentence, the box around the code has a padding of its own. */
+:not(pre) > code > .whole {
+  max-width: calc(100% - 0.75rem);
+}
+
 /* ---------- Tables (src/code/tables.mjs) ---------- */
 
 .hk-table {
@@ -338,11 +372,17 @@ html button.sl-menu-button.sl-menu-button {
   font-size: 1rem;
 }
 /* A container query measures em in the font size of its container, so these move the 38em below. */
+.hk-table.settings {
+  font-size: calc(60rem / 38);
+}
 .hk-table.broad {
   font-size: calc(45.5rem / 38);
 }
 .hk-table.pair {
   font-size: calc(26rem / 38);
+}
+.hk-table.pair.long-names {
+  font-size: calc(34rem / 38);
 }
 .sl-markdown-content .hk-table table {
   display: table;
@@ -369,11 +409,13 @@ html button.sl-menu-button.sl-menu-button {
 .sl-markdown-content .hk-table code {
   overflow-wrap: normal;
 }
+/* A column gets as narrow as its longest word, so a word may only break where it is no name and very long. */
 .hk-table .whole {
+  display: inline;
   white-space: nowrap;
 }
-.hk-table .long {
-  overflow-wrap: anywhere;
+.hk-table td:not(:first-child) .long {
+  white-space: normal;
 }
 .sl-markdown-content .hk-table td:first-child code {
   background: none;
@@ -435,9 +477,7 @@ html button.sl-menu-button.sl-menu-button {
   /* Now a cell has the whole line, so only a word longer than that has to break. */
   .hk-table .stack .whole {
     display: inline-block;
-    max-width: 100%;
     white-space: normal;
-    overflow-wrap: anywhere;
   }
   .hk-table .stack td:empty {
     display: none;
@@ -467,15 +507,35 @@ html button.sl-menu-button.sl-menu-button {
 .expressive-code .frame.none pre {
   border-inline-start: 3px solid var(--hk-gold) !important;
 }
-/* On a phone a wrapped line keeps its indent, so the rest of it may need less than Expressive Code's 20 characters. */
-.expressive-code pre.wrap .ec-line .code {
-  min-width: 8ch;
-  overflow-wrap: anywhere;
+/* The copy button stands in the title bar. Without one it covers the end of the first line, so it is opaque and the line
+   can be scrolled out from under it. */
+.expressive-code .frame.has-title:not(.is-terminal) {
+  --button-spacing: 0rem;
 }
-@media (hover: none) {
-  .expressive-code .copy button:not(:active) {
-    opacity: 0.6;
-  }
+.expressive-code .frame:not(.has-title) pre:not(.wrap) .code {
+  padding-inline-end: 3.5rem;
+}
+.expressive-code .copy button {
+  width: 2.25rem;
+  height: 2.25rem;
+  opacity: 1;
+}
+.expressive-code .frame.has-title .copy button {
+  background: none;
+}
+.expressive-code .copy button:not(:hover, :focus-visible, :active)::after {
+  opacity: 0.6;
+}
+/* "Copied!" stands above the block, off the command. */
+.expressive-code .copy .feedback {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: calc(100% + 0.625rem);
+  margin: 0;
+  font-weight: 500;
+}
+.expressive-code .copy .feedback::after {
+  content: none;
 }
 
 /* ---------- Asides and steps ---------- */
@@ -488,6 +548,19 @@ html button.sl-menu-button.sl-menu-button {
 .starlight-aside__title {
   font: 650 1rem/1.3 var(--hk-font-display);
   font-stretch: 106%;
+}
+/* One gap for every list, whether its source has empty lines between the steps or not. */
+.sl-steps > li {
+  padding-bottom: 1.25rem;
+}
+.sl-steps > li > :last-child {
+  margin-bottom: 0 !important;
+}
+.sl-steps > li:last-child {
+  padding-bottom: 0;
+}
+.sl-steps > li:last-child::after {
+  content: none;
 }
 .sl-steps > li::before {
   border-radius: var(--hk-radius) !important;
@@ -504,6 +577,7 @@ html button.sl-menu-button.sl-menu-button {
 }
 @media (min-width: 50rem) {
   .header button[data-open-modal] {
+    justify-content: flex-start;
     max-width: 30rem;
     background: var(--sl-color-gray-6);
     border-color: transparent;
@@ -513,16 +587,33 @@ html button.sl-menu-button.sl-menu-button {
     border-color: var(--sl-color-gray-5);
   }
 }
-.header button > kbd {
-  background: transparent !important;
-  color: var(--sl-color-gray-3);
+.header button[data-open-modal] > span {
+  margin-inline-start: 0;
+}
+/* The keys as decoration: as text they would become a part of the button's name. */
+.header button[data-keys]::after {
+  content: attr(data-keys) / '';
+  margin-inline-start: auto;
+  padding-inline-end: 0.375rem;
+  font-size: var(--sl-text-xs);
+}
+@media (max-width: 49.99rem) {
+  .header button[data-open-modal] {
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .header button[data-keys]::after {
+    content: none;
+  }
 }
 
 /* The dialog's own ring is enough: the field is the first thing in it and always has the focus. */
 #starlight__search .pagefind-ui__search-input:focus-visible {
   outline-offset: -1px;
 }
-site-search .search-container:has(input:not(:placeholder-shown)) .hk-starts {
+site-search .search-container:not([data-failed]):has(input:not(:placeholder-shown)) .hk-starts,
+site-search .search-container[data-failed] .pagefind-ui__drawer {
   display: none;
 }
 
@@ -563,6 +654,11 @@ site-search .search-container:has(input:not(:placeholder-shown)) .hk-starts {
 hk-clip {
   position: relative;
   display: block;
+}
+/* What needs a script shows up with the script. */
+hk-clip:not(:defined) button,
+hk-compare:not(:defined) :is(input, .grip) {
+  display: none;
 }
 hk-clip button,
 .hk-zoom button {

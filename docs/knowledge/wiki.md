@@ -6,18 +6,24 @@ what the code does not show.
 ## Site
 
 - Astro with Starlight. Markdown goes through Starlight's own processor (Sätteri), so remark and rehype plugins do not
-  run. Two plugins of our own do: one in `astro.config.mjs` puts `/hawkeye` in front of links that start with `/`, and
-  `src/code/tables.mjs` prepares tables for narrow screens. A container query reads `em` in the font size of its
-  container, which is how one rule in `theme.css` serves three widths.
+  run. Three plugins of our own do: one in `astro.config.mjs` puts `/hawkeye` in front of links that start with `/`,
+  `src/code/tables.mjs` prepares tables for narrow screens, and `src/code/commands.mjs` keeps `a:-block` on one line. A
+  container query reads `em` in the font size of its container, which is how one rule in `theme.css` serves every kind of
+  table.
 - `src/site.mjs` holds the menu, the previous and next links, the page index of the front page and `latestRelease`.
   Raise `latestRelease` with every release: the "not released yet" labels of the older release then disappear. Look for
-  sentences with "release 26.4" at the same time, and rewrite the explanation on the Install page.
+  sentences with "release 26.4" and "next release" at the same time (the front page has two), and rewrite the explanation on
+  the Install page.
 - The wiki describes `main`. A change to a command, permission, parameter, setting or default changes its page too.
 - `npm run check` builds and then checks every link, anchor, picture and heading of `dist/` (`scripts/check-site.mjs`).
   A missing capture fails the build.
 - The front page only shows commands that do the same in the latest release and on `main`, or labels them.
 - `--hk-gutter` is the outer edge of both layouts. Starlight's menu, header and article widths are set from it, so the
   header stands still between the front page and the others.
+- Pagefind keeps saying "Searching" when its index does not arrive. `Header.astro` notices after four seconds and offers a
+  reload and a list of pages. It reads Pagefind's own markup, so try it again after an update of Starlight: block
+  `pagefind/index/` in the browser and search.
+- Do not hide search words in a page. Pagefind prints the text around a match, so readers would see the list.
 - Starlight sets its colours on `::backdrop` too. Overriding them on `:root` does not reach a dialog's backdrop.
 - The look is written down in `wiki/.tastemaker/style-lock.md`, the values are in `src/styles/theme.css`.
 
@@ -44,7 +50,7 @@ composited. Crop, scale, trim, re-encode and re-time only.
   Alex, Griefer and Steve). Then set `SD` in `env.sh` to the printed server folder and run `setup.sh`, `story.sh`,
   `vandal.sh` and `roof.sh`; `room.sh`, `room-story.sh` and `near-story.sh` make the store room.
 - Cameras (x y z yaw pitch): the before and after pair and the rollback clip -478 74.6 -800 146 6 with a field of view of
-  60; `lookup-results`, `rollback-preview` and the preview clip -480 77 -800.5 127 27; `rollback-result`
+  60; `lookup-results`, both `rollback-preview` pictures and the preview clip -480 77 -800.5 127 27; `rollback-result`
   -504 76.5 -802 215 22; the store room stills 5.2 41.1 3.2 8 14.
 - `/he undo` brings the ruin back, so a take can be repeated. Run `/kill @e[type=item]` before a picture.
 - The TNT breaks different blocks on every run. Take both pictures of a pair in the same run.

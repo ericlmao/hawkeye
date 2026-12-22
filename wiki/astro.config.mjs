@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { satteri } from '@astrojs/markdown-satteri';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
+import { wholeParameters, wholeWords } from './src/code/commands.mjs';
 import { tables } from './src/code/tables.mjs';
 import { hawkeyeDark, hawkeyeLight } from './src/code/themes.mjs';
 import { base, links, sections, site } from './src/site.mjs';
@@ -27,7 +28,7 @@ export default defineConfig({
   base,
   trailingSlash: 'always',
   markdown: {
-    processor: satteri({ features: { smartPunctuation: false }, hastPlugins: [prefixBase, tables] }),
+    processor: satteri({ features: { smartPunctuation: false }, hastPlugins: [prefixBase, wholeWords, tables] }),
   },
   integrations: [
     starlight({
@@ -56,7 +57,9 @@ export default defineConfig({
       expressiveCode: {
         themes: [hawkeyeDark, hawkeyeLight],
         shiki: { langs: [mc] },
-        defaultProps: { wrap: true, overridesByLang: { mc: { frame: 'none' } } },
+        plugins: [wholeParameters],
+        // Commands and messages wrap. Code keeps its lines and scrolls inside its frame.
+        defaultProps: { wrap: false, overridesByLang: { mc: { frame: 'none', wrap: true }, 'txt,text': { wrap: true } } },
         styleOverrides: {
           borderRadius: 'var(--hk-radius)',
           borderColor: 'var(--sl-color-hairline-light)',
@@ -70,6 +73,8 @@ export default defineConfig({
           frames: {
             shadowColor: 'transparent',
             inlineButtonBorderOpacity: '0',
+            tooltipSuccessBackground: 'var(--hk-gold-fill)',
+            tooltipSuccessForeground: 'var(--hk-on-gold)',
             editorTabBarBackground: 'var(--sl-color-gray-6)',
             editorActiveTabBackground: 'var(--sl-color-gray-6)',
             editorActiveTabForeground: 'var(--sl-color-gray-3)',

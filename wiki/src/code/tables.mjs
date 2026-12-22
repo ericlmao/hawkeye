@@ -7,32 +7,7 @@ const SELF_EXPLAINING = new Set(['What it does', 'Effect', 'Selects', 'Records',
 /** First columns of two-column tables that compare: these stay side by side on a phone. */
 const COMPARING = new Set(['Shared', 'Recorded', 'Reversed', 'Comes over', 'In CoreProtect', 'Minecraft']);
 
-const LONG = 28;
-
 const elements = (node, ...names) => (node?.children ?? []).filter(child => child.type === 'element' && names.includes(child.tagName));
-
-function* descend(node) {
-  for (const child of node.children ?? []) {
-    yield child;
-    yield* descend(child);
-  }
-}
-
-/** Breaks a command only at its spaces, so "/he rollback u:Alex" never splits after a slash. Only an address longer than LONG may. */
-function keepWordsWhole(cell, isName, context) {
-  for (const code of [...descend(cell)].filter(node => node.type === 'element' && node.tagName === 'code')) {
-    const [text] = code.children;
-    if (code.children.length !== 1 || text.type !== 'text') continue;
-    if (!/[-/]/.test(text.value) && text.value.length <= LONG) continue;
-    context.replaceNode(
-      text,
-      text.value.split(/( +)/).filter(Boolean).map(part =>
-        part.trim()
-          ? { type: 'element', tagName: 'span', properties: { className: [isName || part.length <= LONG ? 'whole' : 'long'] }, children: [{ type: 'text', value: part }] }
-          : { type: 'text', value: part }),
-    );
-  }
-}
 
 export const tables = {
   name: 'tables',
@@ -58,15 +33,17 @@ export const tables = {
         role(row, 'row');
         elements(row, 'td').forEach((cell, column) => {
           role(cell, 'cell');
-          keepWordsWhole(cell, column === 0, context);
           if (!stack || column === 0) return;
           if (pair || SELF_EXPLAINING.has(titles[column])) context.setProperty(cell, 'data-main', '');
           else context.setProperty(cell, 'data-label', titles[column]);
         });
       });
-      // Four columns with a sentence in one of them need more room than four columns of figures.
-      const broad = titles.length > 3 && titles.some(title => SELF_EXPLAINING.has(title));
-      const kind = broad ? ['broad'] : pair ? ['pair'] : [];
+      // How much room the columns need (theme.css): a setting with its limits more than a page has, four columns with a
+      // sentence in one of them more than four columns of figures, two columns little unless the names are long.
+      const names = elements(body, 'tr').map(row => context.textContent(elements(row, 'td')[0]));
+      const kind = titles.includes('Allowed') ? ['settings']
+        : titles.length > 3 && titles.some(title => SELF_EXPLAINING.has(title)) ? ['broad']
+          : pair ? ['pair', ...(names.some(name => name.split(/\s/).some(word => word.length > 28)) ? ['long-names'] : [])] : [];
       if (stack) context.setProperty(table, 'className', ['stack']);
       context.wrapNode(table, { type: 'element', tagName: 'div', properties: { className: ['hk-table', ...kind], 'data-about': titles.join(', ') }, children: [] });
     },

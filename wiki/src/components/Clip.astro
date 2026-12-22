@@ -24,7 +24,8 @@ const poster = await getImage({ src: first, format: 'webp', width: Math.min(firs
       muted
       loop
       playsinline
-      preload="none"></video>
+      preload="none"
+      controls></video>
     <button type="button">Play</button>
   </hk-clip>
   {caption && <figcaption>{caption}</figcaption>}
@@ -36,7 +37,13 @@ const poster = await getImage({ src: first, format: 'webp', width: Math.min(firs
     connectedCallback() {
       const video = this.querySelector('video')!;
       const button = this.querySelector('button')!;
-      let wanted = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const calm = matchMedia('(prefers-reduced-motion: reduce)');
+      let wanted = !calm.matches;
+      video.controls = false;
+      calm.addEventListener('change', () => {
+        wanted = false;
+        if (calm.matches) video.pause();
+      });
       const show = () => (button.textContent = video.paused ? 'Play' : 'Pause');
       video.addEventListener('play', show);
       video.addEventListener('pause', show);

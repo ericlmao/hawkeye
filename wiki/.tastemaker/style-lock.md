@@ -42,11 +42,12 @@ Both themes ship. The page follows the system until the reader picks one in the 
 
 - Front page: Editorial Index. Search bar header (N6), split hero with a before and after capture that bleeds off the right
   edge (H2), four questions with captures (F5), the size comparison at true scale, the index of every page, one footer
-  line (Ft2).
+  line (Ft2). Each capture carries the command that made it, in a strip with a Copy button.
 - Other pages: Starlight's three columns.
 - One outer edge, `--hk-gutter`, for both: 20 px on a phone, 4% of the screen up to 64 px, then a centred grid of 82rem. The
   header stands still between pages, and its search starts where the text of a page starts.
 - Tables turn into blocks when they are too narrow for their columns. They never widen the page.
+- What a finger has to hit is 44 px high. A control that needs a script appears with the script.
 
 ## Direction
 

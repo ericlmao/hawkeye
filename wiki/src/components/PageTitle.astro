@@ -7,7 +7,9 @@ const section = sections.find(({ pages }) => pages.includes(entry.id))?.label;
 
 <div class="head">
   {section && <p class="section"><span class="hk-cell" aria-hidden="true"></span>{section}</p>}
-  <h1 id="_top" data-keywords={entry.data.keywords} data-pagefind-index-attrs={entry.data.keywords && 'data-keywords'}>{entry.data.title}</h1>
+  <h1 id="_top">{entry.data.title}</h1>
+  {/* The search window lists a page's sections under its title. With this it does not list the title as a section too. */}
+  <span hidden data-pagefind-meta={`url:${Astro.url.pathname}#_top`}></span>
   {entry.data.description && <p class="lede">{entry.data.description}</p>}
 </div>
 
@@ -24,6 +26,12 @@ const section = sections.find(({ pages }) => pages.includes(entry.id))?.label;
     }
   });
   document.querySelectorAll('.hk-table').forEach(frame => measure.observe(frame));
+
+  // Expressive Code makes a block that scrolls a region; regions need names of their own.
+  document.querySelectorAll('.expressive-code pre').forEach((block, i) => {
+    const title = block.closest('figure')?.querySelector('.title')?.textContent;
+    block.setAttribute('aria-label', title ? `Code ${i + 1}: ${title}` : `Code ${i + 1}`);
+  });
 </script>
 
 <style>
