@@ -189,6 +189,7 @@ public final class EventStore {
             rows.addAll(archived);
             Comparator<EventRow> order = Comparator.comparingLong(EventRow::id);
             rows.sort(newestFirst ? order.reversed() : order);
+            dropDuplicates(rows);
             return stored(connection, shard, rows.size() > limit ? rows.subList(0, limit) : rows);
         });
     }
@@ -224,7 +225,21 @@ public final class EventStore {
             }
             rows.addAll(archive.findAll(connection, shard, filter.get()));
             rows.sort(Comparator.comparingLong(EventRow::id));
+            dropDuplicates(rows);
             return stored(connection, shard, rows);
+        });
+    }
+
+    /**
+     * Drops the second of two equal ids. The hot table is read first and the archive after it, so events packed
+     * between the two reads come back from both: a rollback would undo them twice.
+     */
+    private static void dropDuplicates(@NotNull List<EventRow> sorted) {
+        long[] previous = {-1};
+        sorted.removeIf(row -> {
+            boolean again = row.id() == previous[0];
+            previous[0] = row.id();
+            return again;
         });
     }
 
@@ -281,8 +296,8 @@ public final class EventStore {
             return 0;
         }
         Sql sql = shard.database().sql();
-        // A second zone can contend on a flag row or its insertion gap. Repeat only the database
-        // transaction after rollback, never the already applied world edits.
+        // A second zone can contend on a flag row or its insertion gap, and the archiver can replace a segment
+        // while this waits for it. Repeat only the database transaction, never the already applied world edits.
         return retryDeadlocks(() -> shard.database().transaction(connection -> {
             int hot = eventRepository.setRolledBack(connection, sql, ids, rolledBack);
             return hot < ids.size() ? hot + archive.setRolledBack(connection, shard, ids, rolledBack) : hot;

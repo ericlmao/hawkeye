@@ -299,6 +299,23 @@ public class ServerDatabaseIntegrationTest {
             return null;
         });
         assertEquals(2, store.setRolledBack(shard, pair, false), "neither rollback may overwrite the other");
+
+        // The archiver replaces a segment another server has just listed: its flags go to the new one, or the
+        // transaction has to run again, but they are never dropped.
+        database.transaction(connection -> {
+            SegmentRow listed = new SegmentRepository().candidates(connection, database.sql(),
+                    EventFilter.everything(0, Long.MAX_VALUE), 0, null, 1, false).getFirst();
+            assertTrue(archive.replace(shard, listed, archive.rows(shard, listed,
+                    EventFilter.everything(0, Long.MAX_VALUE)).orElseThrow()));
+            try {
+                assertEquals(1, archive.setRolledBack(connection, shard, List.of(pair.getFirst()), true));
+            } catch (SQLException e) {
+                assertEquals("40001", e.getSQLState());
+            }
+            return null;
+        });
+        store.setRolledBack(shard, List.of(pair.getFirst()), false);
+
         assertEquals(before.size(), store.setRolledBack(shard, before, true));
         assertEquals(before.size(), store.count(shard, box.withRollbackState(RollbackState.ROLLED_BACK), scope));
 

@@ -98,6 +98,13 @@ public class EventStoreFindAllTest {
                 assertEquals(ids(all.reversed().subList(0, Math.min(10, all.size()))), ids(newest),
                         entry.getKey() + ", newest 10");
             }
+
+            // The archiver packs events between the hot read and the archive read: both hold them for that read.
+            LookupQuery everything = LookupQuery.at(new Area.Everywhere());
+            List<Long> once = ids(store.findAll(harness.shard(), everything, ALL));
+            store.write(harness.shard(), node, "survival", numbered.subList(7_000, 7_500));
+            assertEquals(once, ids(store.findAll(harness.shard(), everything, ALL)), "each event once");
+            assertEquals(once.subList(0, 7_200), ids(store.find(harness.shard(), everything, ALL, 0, 7_200, false)));
         }
     }
 
