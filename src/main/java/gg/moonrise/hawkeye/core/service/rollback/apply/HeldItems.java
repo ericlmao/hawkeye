@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.service.rollback.apply;
 import gg.moonrise.hawkeye.core.service.capture.container.ContainerLocations;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import org.bukkit.block.Block;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
@@ -22,40 +23,87 @@ import org.jetbrains.annotations.NotNull;
  * Frames come before stands, stands before carried inventories. Call only on the thread that owns the
  * block.
  */
-public final class HeldItems {
+final class HeldItems implements ItemStore {
 
     private static final List<EquipmentSlot> STAND_SLOTS = List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST,
             EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.HAND, EquipmentSlot.OFF_HAND);
     private static final List<EquipmentSlot> HANDS = List.of(EquipmentSlot.HAND, EquipmentSlot.OFF_HAND);
 
-    private HeldItems() {
+    private final @NotNull List<Entity> holders;
+
+    /**
+     * Copies the entities.
+     *
+     * @param holders the frames, stands and carriers, in the order items go into them
+     */
+    private HeldItems(@NotNull List<Entity> holders) {
+        this.holders = List.copyOf(holders);
     }
 
     /**
-     * Puts items into ({@code delta > 0}) or takes them out of ({@code delta < 0}) the item frames,
-     * armour stands and carried inventories at a block.
+     * The entities at a block that hold items.
      *
-     * @param block    the block the entities stand in
-     * @param template the item, any amount
-     * @param delta    how many
-     * @return how many items moved
+     * @param block the block the entities stand in
+     * @return their items, or empty when none stands there
      */
-    public static int adjust(@NotNull Block block, @NotNull ItemStack template, int delta) {
+    static @NotNull Optional<ItemStore> at(@NotNull Block block) {
+        List<Entity> holders = holders(block);
+        return holders.isEmpty() ? Optional.empty() : Optional.of(new HeldItems(holders));
+    }
+
+    @Override
+    public int count(@NotNull ItemStack kind) {
+        return holders.stream().mapToInt(holder -> switch (holder) {
+            case ItemFrame frame -> frame.getItem().isSimilar(kind) ? 1 : 0;
+            case ArmorStand stand -> STAND_SLOTS.stream().map(stand::getItem).filter(held -> held.isSimilar(kind))
+                    .mapToInt(ItemStack::getAmount).sum();
+            case InventoryHolder carrier -> BlockInventories.store(carrier.getInventory()).count(kind);
+            default -> 0;
+        }).sum();
+    }
+
+    @Override
+    public int room(@NotNull ItemStack kind, int wanted) {
+        int room = 0;
+        for (Entity holder : holders) {
+            if (room >= wanted) {
+                break;
+            }
+            room += switch (holder) {
+                case ItemFrame frame -> frame.getItem().isEmpty() ? 1 : 0;
+                case ArmorStand stand -> (int) slotsFor(kind).stream().filter(slot -> stand.getItem(slot).isEmpty())
+                        .count() * Math.max(1, kind.getMaxStackSize());
+                case InventoryHolder carrier -> BlockInventories.store(carrier.getInventory())
+                        .room(kind, wanted - room);
+                default -> 0;
+            };
+        }
+        return Math.min(room, wanted);
+    }
+
+    @Override
+    public int move(@NotNull ItemStack kind, int delta) {
         int requested = Math.abs(delta);
         int left = requested;
-        for (Entity holder : holders(block)) {
+        for (Entity holder : holders) {
             if (left == 0) {
                 break;
             }
             left -= switch (holder) {
-                case ItemFrame frame -> delta > 0 ? putInto(frame, template) : takeFrom(frame, template);
-                case ArmorStand stand -> delta > 0 ? putInto(stand, template, left) : takeFrom(stand, template, left);
-                case InventoryHolder carrier -> BlockInventories.adjust(carrier.getInventory(), template,
-                        delta > 0 ? left : -left);
+                case ItemFrame frame -> delta > 0 ? putInto(frame, kind) : takeFrom(frame, kind);
+                case ArmorStand stand -> delta > 0 ? putInto(stand, kind, left) : takeFrom(stand, kind, left);
+                case InventoryHolder carrier -> BlockInventories.store(carrier.getInventory())
+                        .move(kind, delta > 0 ? left : -left);
                 default -> 0;
             };
         }
         return requested - left;
+    }
+
+    @Override
+    public void beforeChange(@NotNull OpenContainers viewers) {
+        holders.stream().filter(InventoryHolder.class::isInstance).map(InventoryHolder.class::cast)
+                .forEach(carrier -> viewers.beforeChange(carrier.getInventory()));
     }
 
     /** The frames, then the stands, then the container carriers whose position lies in the block, in a stable order. */
@@ -98,10 +146,8 @@ public final class HeldItems {
     }
 
     private static int putInto(@NotNull ArmorStand stand, @NotNull ItemStack template, int wanted) {
-        EquipmentSlot preferred = slotFor(template);
-        List<EquipmentSlot> slots = HANDS.contains(preferred) ? HANDS : List.of(preferred);
         int put = 0;
-        for (EquipmentSlot slot : slots) {
+        for (EquipmentSlot slot : slotsFor(template)) {
             if (put < wanted && stand.getItem(slot).isEmpty()) {
                 int amount = Math.min(wanted - put, Math.max(1, template.getMaxStackSize()));
                 stand.setItem(slot, template.asQuantity(amount));
@@ -124,6 +170,12 @@ public final class HeldItems {
             taken += amount;
         }
         return taken;
+    }
+
+    /** The stand slots an item may go into: the one it is worn in, or either hand. */
+    private static @NotNull List<EquipmentSlot> slotsFor(@NotNull ItemStack item) {
+        EquipmentSlot preferred = slotFor(item);
+        return HANDS.contains(preferred) ? HANDS : List.of(preferred);
     }
 
     /** The stand slot an item is worn in (armour, heads, shields), else the main hand. */

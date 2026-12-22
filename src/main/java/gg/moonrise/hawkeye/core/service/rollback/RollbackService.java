@@ -1,22 +1,17 @@
 package gg.moonrise.hawkeye.core.service.rollback;
 
-import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.file.RollbackSettings;
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
-import gg.moonrise.hawkeye.core.service.query.ZoneQueries;
 import gg.moonrise.hawkeye.core.service.rollback.apply.ChunkApplier;
-import gg.moonrise.hawkeye.core.service.rollback.plan.PlanBuilder;
-import gg.moonrise.hawkeye.core.service.rollback.plan.PlanOptions;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
-import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlanner;
-import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
-import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.moss.spring.Disableable;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.util.List;
@@ -36,15 +31,21 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Rollback, restore, preview, apply, cancel and undo on this server's worlds.
  *
- * <p>An operation flushes the write queue (so it sees every event captured before the command),
- * counts and reads the matching events of this server's worlds on the home shard in pages on the
- * query executor, plans the result ({@link RollbackPlanner}), changes the world chunk by chunk on
- * each chunk's region ({@link ChunkApplier}) and finally flags the events. Each issuer runs one
- * operation at a time and can undo their last one.
+ * <p>An operation flushes the write queue (so it sees every event captured before the command), counts and
+ * reads the matching events of this server's worlds on the home shard on the query executor and plans the
+ * result ({@link RollbackReader}), then changes the world chunk by chunk on each chunk's region
+ * ({@link ChunkApplier}) while the flags of the events it settled are stored ({@link RollbackFlags}).
+ *
+ * <p>No event is ever undone twice. Operations that change the world run one after the other
+ * ({@link RollbackTurns}), from reading the events until their flags are stored, so the next one reads what the
+ * last one did. A preview is only a picture: applying it reads its events again and leaves out those someone
+ * else dealt with since. Only events whose change was made are flagged, also when the operation is cut short.
+ * Undo reverses exactly the events the issuer's last operation flagged. Each issuer runs one operation at a time.
  *
  * <p>Network seam: {@link #run} refuses a query that names other servers with
  * {@link RollbackOutcome.NetworkUnsupported}; that branch is where network jobs get dispatched. A
@@ -54,20 +55,33 @@ import org.jetbrains.annotations.NotNull;
 @Slf4j
 @SpringComponent
 @RequiredArgsConstructor
-public final class RollbackService {
+public final class RollbackService implements Disableable {
 
     private static final long PROGRESS_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(2);
 
     private final @NotNull StorageManager storage;
-    private final @NotNull EventStore store;
     private final @NotNull EventWriter writer;
     private final @NotNull HawkeyeExecutors executors;
     private final @NotNull HawkeyeConfigProvider configProvider;
-    private final @NotNull RollbackPlanner planner;
+    private final @NotNull RollbackReader reader;
     private final @NotNull ChunkApplier applier;
+    private final @NotNull RollbackFlags flags;
     private final @NotNull RollbackPreviews previews;
+    private final RollbackTurns turns = new RollbackTurns();
     private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final Map<String, LastOperation> lastOperations = new ConcurrentHashMap<>();
+    private volatile boolean stopped;
+
+    /**
+     * Ends the running operation: the server cancels the plugin's tasks, so it would never finish. What it changed
+     * so far is flagged before this returns, and so before the server saves the worlds.
+     */
+    @Override
+    public void onDisable() {
+        stopped = true;
+        applier.stop();
+        flags.close();
+    }
 
     /**
      * Runs a rollback or restore (or shows its preview).
@@ -96,25 +110,18 @@ public final class RollbackService {
         if (request.preview() && request.issuer().player().isEmpty()) {
             return done(new RollbackOutcome.PreviewNeedsPlayer());
         }
-        String key = request.issuer().key();
-        if (!running.add(key)) {
-            return done(new RollbackOutcome.AlreadyRunning());
-        }
-        long start = System.nanoTime();
         Shard home = ready.get().home();
-        return writer.flush()
-                .thenCompose(ignored -> onQuery(() -> plan(home, request)))
-                .thenCompose(planning -> switch (planning) {
-                    case Planning.Refused refused -> done(refused.outcome());
-                    case Planning.Planned planned -> request.preview() ? done(preview(request, planned.plan()))
-                            : apply(request, planned.plan(), start);
+        return exclusively(request, () -> request.preview()
+                ? read(home, request, null).thenApply(planning -> switch (planning) {
+                    case RollbackReader.Planning.Refused refused -> refused.outcome();
+                    case RollbackReader.Planning.Planned planned -> preview(request, planned.plan());
                 })
-                .exceptionally(error -> failed(request, error))
-                .whenComplete((outcome, error) -> running.remove(key));
+                : inTurn(home, request, null));
     }
 
     /**
-     * Applies the issuer's preview to the world.
+     * Applies the issuer's preview to the world: the previewed events that are still as they were when it was
+     * shown, and no others.
      *
      * @param issuer   the player who previewed
      * @param listener hears progress
@@ -126,22 +133,27 @@ public final class RollbackService {
         if (player.isEmpty()) {
             return done(new RollbackOutcome.PreviewNeedsPlayer());
         }
-        if (storage.readyNow().isEmpty()) {
+        Optional<StorageState.Ready> ready = storage.readyNow();
+        if (ready.isEmpty()) {
             return done(new RollbackOutcome.NotReady());
         }
-        if (!running.add(issuer.key())) {
+        if (running.contains(issuer.key())) {
             return done(new RollbackOutcome.AlreadyRunning());
         }
-        Optional<RollbackPreviews.Preview> preview = previews.take(player.get().getUniqueId());
-        if (preview.isEmpty()) {
-            running.remove(issuer.key());
+        Optional<RollbackPreviews.Preview> taken = previews.take(player.get().getUniqueId());
+        if (taken.isEmpty()) {
             return done(new RollbackOutcome.NoPreview());
         }
-        RollbackRequest previewed = preview.get().request();
-        RollbackRequest request = new RollbackRequest(previewed.mode(), previewed.query(), issuer, false, listener);
-        return apply(request, preview.get().plan(), System.nanoTime())
-                .exceptionally(error -> failed(request, error))
-                .whenComplete((outcome, error) -> running.remove(issuer.key()));
+        RollbackPreviews.Preview preview = taken.get();
+        EventIdSet previewed = EventIdSet.of(preview.plan().eventIds());
+        RollbackRequest request = new RollbackRequest(preview.request().mode(), preview.request().query(), issuer,
+                false, listener);
+        return exclusively(request, () -> inTurn(ready.get().home(), request, previewed))
+                .whenComplete((outcome, error) -> {
+                    if (!(outcome instanceof RollbackOutcome.Applied applied && applied.events() == previewed.size())) {
+                        previews.revert(preview);
+                    }
+                });
     }
 
     /**
@@ -160,7 +172,8 @@ public final class RollbackService {
     }
 
     /**
-     * Reverses the issuer's last applied rollback or restore: the opposite mode over the same query.
+     * Reverses the issuer's last applied rollback or restore: the opposite mode over exactly the events it
+     * flagged, so neither an older operation with the same query nor events it left alone are touched.
      *
      * @param issuer   who undoes
      * @param listener hears progress
@@ -168,11 +181,26 @@ public final class RollbackService {
      */
     public @NotNull CompletableFuture<RollbackOutcome> undo(@NotNull RollbackIssuer issuer,
             @NotNull RollbackListener listener) {
+        Optional<StorageState.Ready> ready = storage.readyNow();
+        if (ready.isEmpty()) {
+            return done(new RollbackOutcome.NotReady());
+        }
         LastOperation last = lastOperations.get(issuer.key());
         if (last == null) {
             return done(new RollbackOutcome.NothingToUndo());
         }
-        return run(new RollbackRequest(last.mode().opposite(), last.query(), issuer, false, listener));
+        RollbackRequest request = new RollbackRequest(last.mode().opposite(), last.query(), issuer, false, listener);
+        return exclusively(request, () -> inTurn(ready.get().home(), request, last.events()));
+    }
+
+    /**
+     * Forgets what the issuer did last, because it is no longer the last thing they did here (they sent a network
+     * job) or nobody can undo it (a job's own issuer).
+     *
+     * @param issuer the issuer's key
+     */
+    public void forgetLast(@NotNull String issuer) {
+        lastOperations.remove(issuer);
     }
 
     /**
@@ -189,40 +217,57 @@ public final class RollbackService {
         };
     }
 
-    private @NotNull Planning plan(@NotNull Shard home, @NotNull RollbackRequest request) {
-        RollbackSettings settings = configProvider.get().rollback();
-        RollbackMode mode = request.mode();
-        PlanOptions options = PlanOptions.of(settings, request.issuer().origin());
-        Optional<LookupQuery> query = planner.query(request.query(), mode, options);
-        if (query.isEmpty()) {
-            return new Planning.Refused(new RollbackOutcome.NothingToDo(mode));
+    /** One operation per issuer; whatever goes wrong in it becomes its outcome. */
+    private @NotNull CompletableFuture<RollbackOutcome> exclusively(@NotNull RollbackRequest request,
+            @NotNull Supplier<CompletableFuture<RollbackOutcome>> work) {
+        String key = request.issuer().key();
+        if (!running.add(key)) {
+            return done(new RollbackOutcome.AlreadyRunning());
         }
-        ShardScope scope = new ShardScope.Scopes(Set.of(storage.worldScope()));
+        CompletableFuture<RollbackOutcome> outcome;
         try {
-            List<LookupQuery> owned = ZoneQueries.owned(configProvider.get().network(), storage.worldScope(),
-                    configProvider.get().server().name(), query.get());
-            long matches = 0;
-            for (LookupQuery part : owned) {
-                matches += store.count(home, part, scope);
-            }
-            long count = matches;
-            if (count == 0) {
-                return new Planning.Refused(new RollbackOutcome.NothingToDo(mode));
-            }
-            if (settings.maxEvents() > 0 && count > settings.maxEvents()) {
-                return new Planning.Refused(new RollbackOutcome.TooLarge(count, settings.maxEvents()));
-            }
-            notify(() -> request.listener().started(mode, count));
-            PlanBuilder builder = planner.builder(mode, options);
-            for (LookupQuery part : owned) {
-                store.findAll(home, part, scope).forEach(builder::add);
-            }
-            RollbackPlan plan = builder.build();
-            return plan.isEmpty() ? new Planning.Refused(new RollbackOutcome.NothingToDo(mode))
-                    : new Planning.Planned(plan);
-        } catch (SQLException e) {
-            throw new CompletionException(e);
+            outcome = work.get();
+        } catch (RuntimeException e) {
+            outcome = CompletableFuture.failedFuture(e);
         }
+        return outcome.exceptionally(error -> failed(request, error))
+                .whenComplete((result, error) -> running.remove(key));
+    }
+
+    /**
+     * Reads, applies and flags once every earlier operation is over.
+     *
+     * @param only the events to look at, or {@code null} for every match of the query
+     */
+    private @NotNull CompletableFuture<RollbackOutcome> inTurn(@NotNull Shard home, @NotNull RollbackRequest request,
+            @Nullable EventIdSet only) {
+        return turns.take(() -> {
+            if (stopped) {
+                throw new IllegalStateException("Hawkeye is shutting down");
+            }
+            long start = System.nanoTime();
+            return read(home, request, only).thenCompose(planning -> {
+                int left = planning instanceof RollbackReader.Planning.Planned planned ? planned.plan().events() : 0;
+                if (only != null && left < only.size()) {
+                    notify(() -> request.listener().outdated(request.mode(), only.size() - left));
+                }
+                return switch (planning) {
+                    case RollbackReader.Planning.Refused refused -> done(refused.outcome());
+                    case RollbackReader.Planning.Planned planned -> apply(home, request, planned.plan(), start);
+                };
+            });
+        }, () -> notify(() -> request.listener().waiting(request.mode())));
+    }
+
+    private @NotNull CompletableFuture<RollbackReader.Planning> read(@NotNull Shard home,
+            @NotNull RollbackRequest request, @Nullable EventIdSet only) {
+        return writer.flush().thenCompose(ignored -> onQuery(() -> {
+            try {
+                return only == null ? reader.read(home, request) : reader.reread(home, request, only);
+            } catch (SQLException e) {
+                throw new CompletionException(e);
+            }
+        }));
     }
 
     private @NotNull RollbackOutcome preview(@NotNull RollbackRequest request, @NotNull RollbackPlan plan) {
@@ -232,37 +277,51 @@ public final class RollbackService {
         return new RollbackOutcome.Previewed(request.mode(), preview.plan().blocks(), minutes);
     }
 
-    private @NotNull CompletableFuture<RollbackOutcome> apply(@NotNull RollbackRequest request,
+    private @NotNull CompletableFuture<RollbackOutcome> apply(@NotNull Shard home, @NotNull RollbackRequest request,
             @NotNull RollbackPlan plan, long startNanos) {
         RollbackSettings settings = configProvider.get().rollback();
-        return applier.apply(plan, settings.blocksPerTick(), settings.concurrentChunks(), throttled(request))
-                .thenCompose(result -> onQuery(() -> flag(request, plan, result, startNanos)));
+        RollbackFlags.Operation operation = flags.open(home, plan.mode().flagsRolledBack());
+        // Cut short or not, what was changed is flagged, and can be undone.
+        return applier.apply(plan, settings.blocksPerTick(), settings.concurrentChunks(), progress(request, operation))
+                .handle(Changed::new)
+                .thenCompose(changed -> operation.finish().thenApply(events -> {
+                    if (events.size() > 0) {
+                        lastOperations.put(request.issuer().key(),
+                                new LastOperation(request.mode(), request.query(), events));
+                    }
+                    if (changed.result() == null) {
+                        throw new CompletionException(changed.error());
+                    }
+                    return applied(request, changed.result(), events.size(), startNanos);
+                }));
     }
 
-    private @NotNull RollbackOutcome flag(@NotNull RollbackRequest request, @NotNull RollbackPlan plan,
-            @NotNull ChunkApplier.Result result, long startNanos) {
-        int flagged;
-        try {
-            flagged = store.setRolledBack(storage.home(), plan.eventIds(), plan.mode().flagsRolledBack());
-        } catch (SQLException e) {
-            throw new CompletionException(e);
-        }
-        lastOperations.put(request.issuer().key(), new LastOperation(request.mode(), request.query()));
+    private static @NotNull RollbackOutcome applied(@NotNull RollbackRequest request,
+            @NotNull ChunkApplier.Result result, int events, long startNanos) {
         long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-        log.info("{} by {}: {} event(s), {} block(s), {} item change(s), {} entit(ies), {} skipped, {} ms",
-                request.mode(), request.issuer().name(), flagged, result.blocks(), result.items(), result.entities(),
-                result.skipped(), millis);
-        return new RollbackOutcome.Applied(request.mode(), flagged, result.blocks(), result.items(), result.entities(),
-                millis);
+        log.info("{} by {}: {} event(s), {} block(s), {} item change(s), {} entit(ies), {} event(s) not applied, {} ms",
+                request.mode(), request.issuer().name(), events, result.blocks(), result.items(), result.entities(),
+                result.unapplied().events(), millis);
+        return new RollbackOutcome.Applied(request.mode(), events, result.blocks(), result.items(), result.entities(),
+                millis, result.unapplied());
     }
 
-    private @NotNull ChunkApplier.Progress throttled(@NotNull RollbackRequest request) {
+    private @NotNull ChunkApplier.Progress progress(@NotNull RollbackRequest request,
+            @NotNull RollbackFlags.Operation operation) {
         AtomicLong last = new AtomicLong(System.nanoTime());
-        return (done, total) -> {
-            long now = System.nanoTime();
-            long previous = last.get();
-            if (done < total && now - previous >= PROGRESS_INTERVAL_NANOS && last.compareAndSet(previous, now)) {
-                notify(() -> request.listener().progress(request.mode(), done, total));
+        return new ChunkApplier.Progress() {
+            @Override
+            public void settled(@NotNull List<Long> events) {
+                operation.add(events);
+            }
+
+            @Override
+            public void chunkDone(int done, int total) {
+                long now = System.nanoTime();
+                long previous = last.get();
+                if (done < total && now - previous >= PROGRESS_INTERVAL_NANOS && last.compareAndSet(previous, now)) {
+                    RollbackService.notify(() -> request.listener().progress(request.mode(), done, total));
+                }
             }
         };
     }
@@ -298,32 +357,17 @@ public final class RollbackService {
         return CompletableFuture.completedFuture(outcome);
     }
 
-    /** The planning step's result. */
-    private sealed interface Planning {
-
-        /**
-         * Ready to apply or preview.
-         *
-         * @param plan the plan
-         */
-        record Planned(@NotNull RollbackPlan plan) implements Planning {
-        }
-
-        /**
-         * Nothing to apply.
-         *
-         * @param outcome why
-         */
-        record Refused(@NotNull RollbackOutcome outcome) implements Planning {
-        }
+    /** How changing the world ended: with a result, or with an error after part of it. */
+    private record Changed(@Nullable ChunkApplier.Result result, @Nullable Throwable error) {
     }
 
     /**
      * An issuer's last applied operation, for undo.
      *
-     * @param mode  the mode
-     * @param query the issuer's query
+     * @param mode   the mode
+     * @param query  the query its events were found with
+     * @param events the events it flagged
      */
-    private record LastOperation(@NotNull RollbackMode mode, @NotNull LookupQuery query) {
+    private record LastOperation(@NotNull RollbackMode mode, @NotNull LookupQuery query, @NotNull EventIdSet events) {
     }
 }

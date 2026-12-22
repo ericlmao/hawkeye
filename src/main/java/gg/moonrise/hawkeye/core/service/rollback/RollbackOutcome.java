@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.rollback;
 
+import gg.moonrise.hawkeye.core.service.rollback.apply.Unapplied;
 import org.jetbrains.annotations.NotNull;
 
 /** How a rollback, restore, preview, apply, cancel or undo ended. */
@@ -8,15 +9,16 @@ public sealed interface RollbackOutcome {
     /**
      * The world was changed and the events flagged.
      *
-     * @param mode     the mode
-     * @param events   events flagged
-     * @param blocks   blocks and sign texts changed
-     * @param items    item stacks put into or taken out of containers, item frames and armour stands
-     * @param entities entities respawned or removed
-     * @param millis   how long it took
+     * @param mode      the mode
+     * @param events    events flagged
+     * @param blocks    blocks and sign texts changed
+     * @param items     item stacks put into or taken out of containers, item frames and armour stands
+     * @param entities  entities respawned or removed
+     * @param millis    how long it took
+     * @param unapplied the events left as they were because the world no longer allowed the change
      */
-    record Applied(@NotNull RollbackMode mode, int events, int blocks, int items, int entities, long millis)
-            implements RollbackOutcome {
+    record Applied(@NotNull RollbackMode mode, int events, int blocks, int items, int entities, long millis,
+            @NotNull Unapplied.Report unapplied) implements RollbackOutcome {
 
         /**
          * How long it took.

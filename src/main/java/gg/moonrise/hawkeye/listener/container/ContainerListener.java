@@ -5,6 +5,7 @@ import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.capture.container.ContainerLocations;
 import gg.moonrise.hawkeye.core.service.capture.container.InventoryDiff;
+import gg.moonrise.hawkeye.core.service.rollback.apply.OpenContainers;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.List;
@@ -51,10 +52,15 @@ import org.jetbrains.annotations.Nullable;
  * current contents as the new snapshot without recording, so the transfer is never the player's and
  * only what really moved is skipped, however much of the item fitted. These events run on the
  * container's thread, which on Folia is the region of every viewer, since a viewer stands within reach.
+ * What a rollback puts back or takes out ({@link OpenContainers}) is treated the same way.
+ *
+ * <p>When two players click in the same tick, the first one's change is recorded at the second one's click,
+ * before that click changes anything, so neither is taken for the other's. The same goes for a close and a
+ * transfer.
  */
 @SpringComponent
 @RequiredArgsConstructor
-public final class ContainerListener implements Listener {
+public final class ContainerListener implements Listener, OpenContainers {
 
     private final @NotNull EventRecorder recorder;
     private final @NotNull ServerThreads threads;
@@ -132,6 +138,22 @@ public final class ContainerListener implements Listener {
         }
     }
 
+    @Override
+    public void beforeChange(@NotNull Inventory inventory) {
+        if (sessions.isEmpty()) {
+            return;
+        }
+        ContainerLocations.of(inventory).ifPresent(this::automatic);
+        // An entity that carries a container may have moved since it was opened.
+        for (HumanEntity viewer : List.copyOf(inventory.getViewers())) {
+            Session session = sessions.get(viewer.getUniqueId());
+            if (session != null && !session.automatic && session.inventory.equals(inventory)) {
+                compare(session.player, session);
+                session.automatic = true;
+            }
+        }
+    }
+
     /**
      * Compares one last time and ends the session.
      *
@@ -142,6 +164,7 @@ public final class ContainerListener implements Listener {
         if (event.getPlayer() instanceof Player player) {
             Session session = end(player.getUniqueId());
             if (session != null) {
+                settle(session.location, session);
                 compare(player, session);
             }
         }
@@ -204,6 +227,7 @@ public final class ContainerListener implements Listener {
         if (session == null) {
             return;
         }
+        settle(session.location, session);
         if (session.automatic) {
             session.automatic = false;
             session.snapshot = InventoryDiff.copy(session.inventory.getContents());
@@ -212,14 +236,29 @@ public final class ContainerListener implements Listener {
             return;
         }
         threads.runFor(player, () -> {
-            session.pending.set(false);
-            if (sessions.get(player.getUniqueId()) == session) {
+            if (session.pending.getAndSet(false) && sessions.get(player.getUniqueId()) == session) {
                 compare(player, session);
             }
         });
     }
 
+    /**
+     * Records the change of a viewer whose click still waits for its comparison, before anything else changes the
+     * container or takes a new snapshot. At most one viewer of a container ever waits, since every click settles
+     * the one before it.
+     *
+     * @param except a session to leave out, or {@code null}
+     */
+    private void settle(@NotNull Location location, @Nullable Session except) {
+        for (Session session : viewers.getOrDefault(Place.of(location), Set.of())) {
+            if (session != except && session.location.equals(location) && session.pending.getAndSet(false)) {
+                compare(session.player, session);
+            }
+        }
+    }
+
     private void automatic(@NotNull Location location) {
+        settle(location, null);
         for (Session session : viewers.getOrDefault(Place.of(location), Set.of())) {
             if (session.location.equals(location)) {
                 compare(session.player, session);

@@ -1,0 +1,120 @@
+package gg.moonrise.hawkeye.core.service.rollback;
+
+import gg.moonrise.hawkeye.config.file.RollbackSettings;
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.service.query.ZoneQueries;
+import gg.moonrise.hawkeye.core.service.rollback.plan.PlanBuilder;
+import gg.moonrise.hawkeye.core.service.rollback.plan.PlanOptions;
+import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
+import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlanner;
+import gg.moonrise.hawkeye.core.storage.event.EventStore;
+import gg.moonrise.hawkeye.core.storage.shard.Shard;
+import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.moss.spring.SpringComponent;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+/** Reads the events of an operation from this server's worlds and plans it. Blocks on the database. */
+@SpringComponent
+@RequiredArgsConstructor
+public final class RollbackReader {
+
+    private final @NotNull StorageManager storage;
+    private final @NotNull EventStore store;
+    private final @NotNull HawkeyeConfigProvider configProvider;
+    private final @NotNull RollbackPlanner planner;
+
+    /**
+     * Counts and reads the events a request matches and plans them.
+     *
+     * @param home    the home shard
+     * @param request the operation; its listener hears the count
+     * @return the plan, or why there is none
+     * @throws SQLException when reading fails
+     */
+    public @NotNull Planning read(@NotNull Shard home, @NotNull RollbackRequest request) throws SQLException {
+        return read(home, request, null);
+    }
+
+    /**
+     * Plans again what an earlier operation was about: only those events, and of them only the ones still in the
+     * state this operation starts from, whatever happened to the others since.
+     *
+     * @param home    the home shard
+     * @param request the operation, with the query the events were found with
+     * @param events  the events
+     * @return the plan, or why there is none
+     * @throws SQLException when reading fails
+     */
+    public @NotNull Planning reread(@NotNull Shard home, @NotNull RollbackRequest request, @NotNull EventIdSet events)
+            throws SQLException {
+        return read(home, request, events);
+    }
+
+    private @NotNull Planning read(@NotNull Shard home, @NotNull RollbackRequest request, @Nullable EventIdSet only)
+            throws SQLException {
+        RollbackSettings settings = configProvider.get().rollback();
+        RollbackMode mode = request.mode();
+        PlanOptions options = PlanOptions.of(settings, request.issuer().origin());
+        LookupQuery asked = only == null ? request.query() : request.query().withTime(only.window());
+        Optional<LookupQuery> query = planner.query(asked, mode, options);
+        if (query.isEmpty()) {
+            return new Planning.Refused(new RollbackOutcome.NothingToDo(mode));
+        }
+        ShardScope scope = new ShardScope.Scopes(Set.of(storage.worldScope()));
+        List<LookupQuery> owned = ZoneQueries.owned(configProvider.get().network(), storage.worldScope(),
+                configProvider.get().server().name(), query.get());
+        if (only == null) {
+            long count = 0;
+            for (LookupQuery part : owned) {
+                count += store.count(home, part, scope);
+            }
+            if (count == 0) {
+                return new Planning.Refused(new RollbackOutcome.NothingToDo(mode));
+            }
+            if (settings.maxEvents() > 0 && count > settings.maxEvents()) {
+                return new Planning.Refused(new RollbackOutcome.TooLarge(count, settings.maxEvents()));
+            }
+            request.listener().started(mode, count);
+        }
+        PlanBuilder builder = planner.builder(mode, options);
+        for (LookupQuery part : owned) {
+            for (StoredEvent event : store.findAll(home, part, scope)) {
+                if (only == null || only.contains(event.id())) {
+                    builder.add(event);
+                }
+            }
+        }
+        RollbackPlan plan = builder.build();
+        return plan.isEmpty() ? new Planning.Refused(new RollbackOutcome.NothingToDo(mode))
+                : new Planning.Planned(plan);
+    }
+
+    /** The planning step's result. */
+    public sealed interface Planning {
+
+        /**
+         * Ready to apply or preview.
+         *
+         * @param plan the plan
+         */
+        record Planned(@NotNull RollbackPlan plan) implements Planning {
+        }
+
+        /**
+         * Nothing to apply.
+         *
+         * @param outcome why
+         */
+        record Refused(@NotNull RollbackOutcome outcome) implements Planning {
+        }
+    }
+}

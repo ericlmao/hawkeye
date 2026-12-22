@@ -219,6 +219,27 @@ second release in a quarter).
 
 ### Fixed
 
+- A rollback no longer duplicates or loses items:
+  - Stopping the server during a rollback or restore keeps the flags of what was already changed. They were stored
+    only after the last chunk, so the same command then changed those places a second time.
+  - `/hawkeye apply` skips previewed events that someone else rolled back or restored since, and says how many.
+  - Rollbacks and restores on a server run one after the other. Two started together both returned the same items.
+  - Items returned to a container a player has open are no longer recorded as that player's deposit.
+  - A container that was broken and replaced gets its own contents back. The changes inside its replacement were
+    subtracted from them. What others put into the replacement stays.
+  - Items that do not fit into a full container, or are no longer there to take out, leave their event as it was
+    instead of flagging it. The reply lists the first five places, and the same command picks them up again.
+  - `/hawkeye undo` reverses exactly the events the last operation changed, not everything its query matches, and
+    nothing after a network rollback (that one runs on other servers).
+  - A swap in a full container takes the old item out before the new one goes in, which used to be lost.
+  - Events that were archived while a rollback read them were planned twice.
+  - Changes the server refuses, in worlds that are not loaded or on blocks it does not know, are no longer flagged.
+- Two players who click in the same container in the same tick each get their own transaction.
+- A network rollback that a restart cut short is reported when that server starts again, not an hour later.
+- New `messages.yml` keys in `rollback`: `unapplied`, `unapplied-place`, `unapplied-more`, `reason-no-room`,
+  `reason-items-gone`, `reason-block-gone`, `reason-world-not-loaded`, `reason-out-of-reach`, `reason-failed`,
+  `waiting`, `outdated` and `network-unapplied`. A server of an older build shows a network rollback that left
+  events alone as "no result recorded"; update the servers of a network together.
 - Concurrent starts on MySQL, MariaDB and PostgreSQL serialize schema upgrades. Writers retry dictionary
   deadlocks. A live registration cannot take over an import node, and reload keeps the running identity and
   network settings until restart.

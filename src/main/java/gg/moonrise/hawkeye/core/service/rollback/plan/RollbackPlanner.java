@@ -10,6 +10,7 @@ import java.util.Collection;
 import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Set;
+import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -18,7 +19,10 @@ import org.jetbrains.annotations.NotNull;
  * ({@link PlanBuilder}).
  */
 @SpringComponent
+@RequiredArgsConstructor
 public final class RollbackPlanner {
+
+    private final @NotNull ItemBlocks itemBlocks;
 
     /**
      * The query an operation reads: the issuer's filter narrowed to the actions it reverses (only
@@ -55,7 +59,7 @@ public final class RollbackPlanner {
      * @return an empty builder
      */
     public @NotNull PlanBuilder builder(@NotNull RollbackMode mode, @NotNull PlanOptions options) {
-        return new PlanBuilder(mode, options);
+        return new PlanBuilder(mode, options, itemBlocks);
     }
 
     /**

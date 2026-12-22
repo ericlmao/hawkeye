@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackMode;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlanBuilder;
+import gg.moonrise.hawkeye.core.service.rollback.apply.HolderBlocks;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlanOptions;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlanner;
@@ -61,7 +62,7 @@ public class RollbackPlanBenchmark {
         BenchResults results = new BenchResults(folder.resolve("rollback-plan.tsv"));
         EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
                 new ActorRepository()), Archives.create());
-        RollbackPlanner planner = new RollbackPlanner();
+        RollbackPlanner planner = new RollbackPlanner(new HolderBlocks());
         PlanOptions options = new PlanOptions(true, true, null);
         try (SqliteHarness harness = SqliteHarness.open(databaseFolder)) {
             for (Map.Entry<String, LookupQuery> entry : queries(targets).entrySet()) {

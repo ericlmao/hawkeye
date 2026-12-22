@@ -55,9 +55,6 @@ import org.springframework.beans.factory.ObjectProvider;
 @RequiredArgsConstructor
 public final class NetworkJobService implements Enableable {
 
-    /** A job still running after this long belonged to a server that stopped mid-job. */
-    public static final long ABANDON_MILLIS = TimeUnit.HOURS.toMillis(1);
-
     /** Finished jobs are deleted after this long. */
     public static final long PRUNE_MILLIS = TimeUnit.DAYS.toMillis(7);
 
@@ -84,7 +81,9 @@ public final class NetworkJobService implements Enableable {
         bus.subscribe("done:" + me, message -> pollSoon());
         long interval = configProvider.get().network().pollIntervalSeconds();
         executors.maintenance().scheduleWithFixedDelay(this::poll, interval, interval, TimeUnit.SECONDS);
-        storage.ready().thenRunAsync(this::recover, executors.maintenance());
+        // A job this server claimed before now was cut short when it stopped: this run has none yet.
+        long started = clock.millis();
+        storage.ready().thenRunAsync(() -> recover(started), executors.maintenance());
     }
 
     /**
@@ -332,14 +331,20 @@ public final class NetworkJobService implements Enableable {
         }
     }
 
-    private void recover() {
+    /**
+     * Tells the issuers of the jobs this server was applying when it stopped, and deletes old jobs.
+     *
+     * @param started when this server started
+     */
+    private void recover(long started) {
         storage.readyNow().ifPresent(ready -> {
             Shard home = ready.home();
             long now = clock.millis();
             try {
                 int abandoned = home.database().read(connection -> jobRepository.abandon(connection,
-                        home.database().sql(), ready.node().name(), now - ABANDON_MILLIS,
-                        new JobResult.Failed("the server stopped while applying it").encode(), now));
+                        home.database().sql(), ready.node().name(), started,
+                        new JobResult.Failed("the server stopped while applying it; run it again for the rest")
+                                .encode(), now));
                 int pruned = home.database().read(connection -> jobRepository.prune(connection,
                         home.database().sql(), now - PRUNE_MILLIS));
                 if (abandoned > 0 || pruned > 0) {

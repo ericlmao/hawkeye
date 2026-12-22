@@ -690,6 +690,33 @@ segments, dictionary rows and one `server` row per run.
   but builds a world that never existed. Entity snapshots are about a tenth the size of real ones, so storage
   figures from fake data are indicative only.
 
+## Rollbacks
+
+A rollback, restore, applied preview or undo changes the world and the events' `flags` together. What keeps them in
+step, in `core.service.rollback`:
+
+- **One operation at a time per server** (`RollbackTurns`, in the order they were asked for), from flushing the
+  write queue until every flag is stored. Two at once would both read an event as not rolled back and both put its
+  items back. Previews do not wait. Servers need no lock between them: each changes only its own worlds or zones.
+- **A preview is a picture.** Applying it reads its events again and drops those that another operation dealt with
+  since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone.
+- **Every planned change carries its events** (`PlannedChange.events`), and the change answers for each of them:
+  settled, or left alone with a reason (`Unapplied`). Only settled events are flagged.
+- **Flags follow the world by about a second** (`RollbackFlags`): region threads hand over settled ids, the query
+  executor stores them, a failed write is repeated until the database answers. On shutdown the running operation is
+  stopped and its flags are stored before `onDisable` returns, which is before the server saves the worlds. A server
+  that is killed can still lose that last second, on either side.
+- **An item event is made in full or not at all** (`ItemSelection`): with 57 diamonds in the only free slot, a
+  returned 5 goes in and a returned 10 stays for later. Per container, items are taken out before others go in.
+- **Containers are told apart** (`ContainerHistory`). A broken and replaced barrel is two containers: the changes
+  inside the new one are reversed in it, then the old one comes back with the contents recorded when it broke.
+  What else is in the new one moves along; it drops at the block when there is no room. A container that a rollback
+  turns into another kind of block (a placed chest into air) goes with what is in it.
+- **Order within a chunk:** items of containers about to be replaced, blocks, respawned entities, other items,
+  removals.
+- **Viewers.** Before a container changes, `OpenContainers` records what its viewers did so far and takes the change
+  out of their session, so nobody is recorded as depositing what a rollback returned.
+
 ## Threading
 
 | Work | Thread |
@@ -740,7 +767,8 @@ opens it before the Spring context (so a context that fails to start is a crash 
   migrations with a MySQL/MariaDB session lock or a PostgreSQL transaction advisory lock before reading
   the version. This prevents a late starter replaying early DDL. Dictionary resolution can retry a
   deadlock up to twice before handing the failure back to the writer. The same limit applies to the
-  database-only flag transaction after a rollback. InnoDB uses locking reads of both the segment and
+  database-only flag transaction of a rollback, which also repeats when the archiver replaced a segment it was
+  about to flag. InnoDB uses locking reads of both the segment and
   its flags to pick up other owners' recently committed changes. Server and network settings stay
   fixed across reloads so the writer, job runner and renderer share one identity.
 - **Shards.** A large network splits servers over several databases. A server writes only to its

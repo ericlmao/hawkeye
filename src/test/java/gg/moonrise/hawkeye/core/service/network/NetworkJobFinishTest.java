@@ -8,6 +8,7 @@ import gg.moonrise.hawkeye.core.bus.SyncBus;
 import gg.moonrise.hawkeye.core.repository.network.JobRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.query.QueryTargets;
+import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.entity.job.JobKind;
@@ -91,7 +92,7 @@ public class NetworkJobFinishTest {
 
             AtomicReference<JobStatus> whenEnded = new AtomicReference<>();
             Thread region = new Thread(() -> {
-                applying.complete(new JobResult.Applied(1, 0, 0, 5));
+                applying.complete(new JobResult.Applied(1, 0, 0, 5, 0));
                 whenEnded.set(status(ready, job));
             }, "Region Scheduler Thread #0");
             region.start();
@@ -104,6 +105,20 @@ public class NetworkJobFinishTest {
                 Thread.sleep(10);
             }
             assertEquals(JobStatus.DONE, status(ready, job));
+
+            // A job this server was applying when it stopped is reported at the next start, not an hour later.
+            Shard home = ready.home();
+            JobRepository jobs = TestPlugins.bean(JobRepository.class);
+            long cut = home.database().read(connection -> jobs.insert(connection, home.database().sql(), "server",
+                    JobKind.ROLLBACK, "creative", "Alex", "v=1", 1));
+            boolean claimed = home.database().read(connection -> jobs.claim(connection, home.database().sql(), cut,
+                    System.currentTimeMillis() - 1));
+            assertTrue(claimed);
+            service.onEnable();
+            while (status(ready, cut) == JobStatus.RUNNING && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(JobStatus.FAILED, status(ready, cut));
         } finally {
             executors.shutdown();
         }

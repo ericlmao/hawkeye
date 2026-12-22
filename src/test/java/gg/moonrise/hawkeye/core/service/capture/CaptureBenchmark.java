@@ -248,7 +248,8 @@ public class CaptureBenchmark {
         List<PlannedChange> changes = new ArrayList<>();
         for (int index = 0; index < ROLLED_BACK; index++) {
             changes.add(new PlannedChange.SetBlock(BlockPositions.pack(index % 100, 64 + index / 10_000,
-                    (index / 100) % 100), states.get(index % states.size()), SignPatch.NONE, List.of()));
+                    (index / 100) % 100), states.get(index % states.size()), SignPatch.NONE, List.of(),
+                    List.of(), List.of((long) index)));
         }
         measure("rolled-back block", ROLLED_BACK, () -> () -> {
             for (PlannedChange change : changes) {

@@ -28,6 +28,11 @@ import org.jetbrains.annotations.NotNull;
  * each side as it was before the oldest edit that changed it, a restore as it was after the newest.
  * A broken container gets its recorded contents back and a broken sign its text.
  *
+ * <p>Container changes are summed per kind of item, each sum keeping the events it is made of. When a container
+ * was broken and replaced, they are divided by the container they happened in ({@link ContainerHistory}): the
+ * changes of the one standing there now are reversed first, then it is replaced, then the changes of the one put
+ * back follow. Changes in containers that came and went in between go with the block change.
+ *
  * <p>Entities change on rollback only: a killed or removed entity is spawned again from its recorded
  * bytes, and a placed or spawned one is removed by its UUID. A restore leaves entity events alone and
  * flagged, because it cannot tell the respawned entity from the original.
@@ -39,21 +44,22 @@ public final class PlanBuilder {
 
     private final @NotNull RollbackMode mode;
     private final @NotNull PlanOptions options;
-    private final Map<BlockKey, List<StoredEvent>> blocks = new HashMap<>();
-    private final Map<ItemKey, Integer> items = new LinkedHashMap<>();
+    private final @NotNull ItemBlocks itemBlocks;
+    private final Map<BlockKey, Site> sites = new HashMap<>();
     private final List<Located> respawns = new ArrayList<>();
     private final List<Located> removals = new ArrayList<>();
-    private final List<Long> otherIds = new ArrayList<>();
 
     /**
      * An empty builder.
      *
-     * @param mode    rollback or restore
-     * @param options what to include and where to start
+     * @param mode       rollback or restore
+     * @param options    what to include and where to start
+     * @param itemBlocks which block states hold items
      */
-    public PlanBuilder(@NotNull RollbackMode mode, @NotNull PlanOptions options) {
+    public PlanBuilder(@NotNull RollbackMode mode, @NotNull PlanOptions options, @NotNull ItemBlocks itemBlocks) {
         this.mode = mode;
         this.options = options;
+        this.itemBlocks = itemBlocks;
     }
 
     /**
@@ -66,8 +72,7 @@ public final class PlanBuilder {
             return;
         }
         switch (event.action().family()) {
-            case BLOCK -> blocks.computeIfAbsent(new BlockKey(event.world(), event.position()),
-                    key -> new ArrayList<>(2)).add(event);
+            case BLOCK -> site(event).blocks().add(event);
             case CONTAINER -> addItems(event);
             case ENTITY -> addEntity(event);
             default -> {
@@ -83,21 +88,7 @@ public final class PlanBuilder {
      */
     public @NotNull RollbackPlan build() {
         Map<ChunkKey, ChunkChanges> chunks = new HashMap<>();
-        List<Long> ids = new ArrayList<>(otherIds);
-        blocks.forEach((key, events) -> {
-            List<StoredEvent> history = new ArrayList<>(events);
-            history.sort(Comparator.comparingLong(StoredEvent::id));
-            Optional<PlannedChange> change = mode == RollbackMode.ROLLBACK ? rollback(key.position(), history)
-                    : restore(key.position(), history);
-            change.ifPresent(planned -> chunk(chunks, key.world(), key.position()).blocks().add(planned));
-            history.forEach(event -> ids.add(event.id()));
-        });
-        items.forEach((key, delta) -> {
-            if (delta != 0) {
-                chunk(chunks, key.world(), key.position()).items().add(new PlannedChange.AdjustItems(key.position(),
-                        key.material(), bytes(key.item()), delta));
-            }
-        });
+        sites.forEach((key, site) -> plan(chunk(chunks, key.world(), key.position()), key.position(), site));
         respawns.forEach(located -> chunk(chunks, located.world(), located.change().position()).respawns()
                 .add(located.change()));
         removals.forEach(located -> chunk(chunks, located.world(), located.change().position()).removals()
@@ -106,23 +97,57 @@ public final class PlanBuilder {
                 .sorted(Map.Entry.comparingByKey(chunkOrder()))
                 .map(entry -> entry.getValue().plan(entry.getKey()))
                 .toList();
-        ids.sort(Comparator.naturalOrder());
-        return new RollbackPlan(mode, ordered, ids);
+        return new RollbackPlan(mode, ordered);
+    }
+
+    private @NotNull Site site(@NotNull StoredEvent event) {
+        return sites.computeIfAbsent(new BlockKey(event.world(), event.position()),
+                key -> new Site(new ArrayList<>(2), new ArrayList<>(0)));
+    }
+
+    /** Plans one position: its block, and the items of the containers that stood there. */
+    private void plan(@NotNull ChunkChanges chunk, long position, @NotNull Site site) {
+        List<StoredEvent> history = oldestFirst(site.blocks());
+        List<StoredEvent> items = oldestFirst(site.items());
+        List<StoredEvent> changes = history.stream().filter(event -> event.action() != Action.SIGN_EDIT).toList();
+        if (changes.isEmpty()) {
+            if (!history.isEmpty()) {
+                chunk.blocks().add(new PlannedChange.SetSignText(position, mode == RollbackMode.ROLLBACK
+                        ? textBefore(history) : textAfter(history), ids(history)));
+            }
+            chunk.items().addAll(adjustments(position, items));
+            return;
+        }
+        ContainerHistory containers = ContainerHistory.of(mode, changes.stream().map(PlanBuilder::step).toList(), items,
+                itemBlocks);
+        chunk.replaced().addAll(adjustments(position, containers.current()));
+        List<Long> events = new ArrayList<>(ids(history));
+        events.addAll(ids(containers.between()));
+        chunk.blocks().add(mode == RollbackMode.ROLLBACK ? rollback(position, history, containers, events)
+                : restore(position, history, containers, events));
+        chunk.items().addAll(adjustments(position, containers.result()));
+    }
+
+    /** The item events of one container, summed per kind of item. */
+    private @NotNull List<PlannedChange> adjustments(long position, @NotNull List<StoredEvent> events) {
+        Map<ItemKey, List<PlannedChange.ItemEvent>> kinds = new LinkedHashMap<>();
+        for (StoredEvent event : events) {
+            // A rollback takes deposited items out and puts withdrawn ones back; a restore does the opposite.
+            boolean out = (event.action() == Action.CONTAINER_DEPOSIT) == (mode == RollbackMode.ROLLBACK);
+            byte[] item = payload(event).orElse(null) instanceof Payload.Item stack ? stack.bytes() : NO_ITEM;
+            kinds.computeIfAbsent(new ItemKey(event.subject(), ByteBuffer.wrap(item)), key -> new ArrayList<>(1))
+                    .add(new PlannedChange.ItemEvent(event.id(), out ? -event.amount() : event.amount()));
+        }
+        List<PlannedChange> changes = new ArrayList<>(kinds.size());
+        kinds.forEach((kind, parts) -> changes.add(new PlannedChange.AdjustItems(position, kind.material(),
+                bytes(kind.item()), parts)));
+        return changes;
     }
 
     private void addItems(@NotNull StoredEvent event) {
-        if (!options.restoreContainers() || event.amount() <= 0 || event.subject().isEmpty()) {
-            return;
+        if (options.restoreContainers() && event.amount() > 0 && !event.subject().isEmpty()) {
+            site(event).items().add(event);
         }
-        // A rollback takes deposited items out and puts withdrawn ones back; a restore does the opposite.
-        int sign = event.action() == Action.CONTAINER_DEPOSIT ? -1 : 1;
-        if (mode == RollbackMode.RESTORE) {
-            sign = -sign;
-        }
-        byte[] item = payload(event).orElse(null) instanceof Payload.Item stack ? stack.bytes() : NO_ITEM;
-        items.merge(new ItemKey(event.world(), event.position(), event.subject(), ByteBuffer.wrap(item)),
-                sign * event.amount(), Integer::sum);
-        otherIds.add(event.id());
     }
 
     private void addEntity(@NotNull StoredEvent event) {
@@ -136,15 +161,13 @@ public final class PlanBuilder {
             case ENTITY_KILL, ENTITY_REMOVE -> {
                 if (payload.orElse(null) instanceof Payload.Entity entity) {
                     respawns.add(new Located(event.world(), new PlannedChange.SpawnEntity(event.position(),
-                            entity.bytes())));
-                    otherIds.add(event.id());
+                            entity.bytes(), event.id())));
                 }
             }
             case ENTITY_SPAWN -> {
                 if (payload.orElse(null) instanceof Payload.EntityRef ref) {
                     removals.add(new Located(event.world(), new PlannedChange.RemoveEntity(event.position(),
-                            ref.uuid())));
-                    otherIds.add(event.id());
+                            ref.uuid(), event.id())));
                 }
             }
             default -> {
@@ -153,42 +176,49 @@ public final class PlanBuilder {
         }
     }
 
-    private static @NotNull Optional<PlannedChange> rollback(long position, @NotNull List<StoredEvent> history) {
+    private static @NotNull PlannedChange rollback(long position, @NotNull List<StoredEvent> history,
+            @NotNull ContainerHistory containers, @NotNull List<Long> events) {
         int first = 0;
-        while (first < history.size() && history.get(first).action() == Action.SIGN_EDIT) {
+        while (history.get(first).action() == Action.SIGN_EDIT) {
             first++;
         }
         SignPatch edits = textBefore(history.subList(0, first));
-        if (first == history.size()) {
-            return edits.isEmpty() ? Optional.empty() : Optional.of(new PlannedChange.SetSignText(position, edits));
-        }
         StoredEvent oldest = history.get(first);
-        if (oldest.action() != Action.BLOCK_BREAK) {
-            return Optional.of(new PlannedChange.SetBlock(position, secondaryOrAir(oldest), edits, List.of()));
-        }
-        Optional<Payload> payload = payload(oldest);
-        SignPatch text = payload.orElse(null) instanceof Payload.Sign sign ? SignPatch.full(brokenText(sign))
+        SignPatch text = oldest.action() == Action.BLOCK_BREAK
+                && payload(oldest).orElse(null) instanceof Payload.Sign sign ? SignPatch.full(brokenText(sign))
                 : SignPatch.NONE;
-        List<Payload.Slot> contents = payload.orElse(null) instanceof Payload.Inventory inventory ? inventory.slots()
-                : List.of();
-        return Optional.of(new PlannedChange.SetBlock(position, oldest.subject(), text.overriddenBy(edits), contents));
+        return new PlannedChange.SetBlock(position, before(oldest), text.overriddenBy(edits), containers.arriving(),
+                containers.leaving(), events);
     }
 
-    private static @NotNull Optional<PlannedChange> restore(long position, @NotNull List<StoredEvent> history) {
+    private static @NotNull PlannedChange restore(long position, @NotNull List<StoredEvent> history,
+            @NotNull ContainerHistory containers, @NotNull List<Long> events) {
         int last = history.size() - 1;
-        while (last >= 0 && history.get(last).action() == Action.SIGN_EDIT) {
+        while (history.get(last).action() == Action.SIGN_EDIT) {
             last--;
         }
-        SignPatch edits = textAfter(history.subList(last + 1, history.size()));
-        if (last < 0) {
-            return edits.isEmpty() ? Optional.empty() : Optional.of(new PlannedChange.SetSignText(position, edits));
-        }
         StoredEvent newest = history.get(last);
-        if (newest.action() == Action.BLOCK_BREAK) {
-            return Optional.of(new PlannedChange.SetBlock(position, secondaryOrAir(newest), SignPatch.NONE,
-                    List.of()));
-        }
-        return Optional.of(new PlannedChange.SetBlock(position, newest.subject(), edits, List.of()));
+        SignPatch edits = newest.action() == Action.BLOCK_BREAK ? SignPatch.NONE
+                : textAfter(history.subList(last + 1, history.size()));
+        return new PlannedChange.SetBlock(position, after(newest), edits, containers.arriving(), containers.leaving(),
+                events);
+    }
+
+    /** A block change as the container history reads it. */
+    private static ContainerHistory.@NotNull BlockStep step(@NotNull StoredEvent event) {
+        List<Payload.Slot> contents = payload(event).orElse(null) instanceof Payload.Inventory inventory
+                ? inventory.slots() : List.of();
+        boolean broke = event.action() == Action.BLOCK_BREAK;
+        return new ContainerHistory.BlockStep(event.id(), before(event), after(event), broke ? contents : List.of(),
+                broke ? List.of() : contents);
+    }
+
+    private static @NotNull String before(@NotNull StoredEvent event) {
+        return event.action() == Action.BLOCK_BREAK ? event.subject() : secondaryOrAir(event);
+    }
+
+    private static @NotNull String after(@NotNull StoredEvent event) {
+        return event.action() == Action.BLOCK_BREAK ? secondaryOrAir(event) : event.subject();
     }
 
     /** Each side as it was before the oldest of these edits that changed it. */
@@ -223,6 +253,14 @@ public final class PlanBuilder {
         }
     }
 
+    private static @NotNull List<StoredEvent> oldestFirst(@NotNull List<StoredEvent> events) {
+        return events.stream().sorted(Comparator.comparingLong(StoredEvent::id)).toList();
+    }
+
+    private static @NotNull List<Long> ids(@NotNull List<StoredEvent> events) {
+        return events.stream().map(StoredEvent::id).toList();
+    }
+
     private static byte @NotNull [] bytes(@NotNull ByteBuffer buffer) {
         byte[] out = new byte[buffer.remaining()];
         buffer.duplicate().get(out);
@@ -233,7 +271,7 @@ public final class PlanBuilder {
             long position) {
         return chunks.computeIfAbsent(new ChunkKey(world, BlockPositions.chunkX(position),
                 BlockPositions.chunkZ(position)), key -> new ChunkChanges(new ArrayList<>(), new ArrayList<>(),
-                new ArrayList<>(), new ArrayList<>()));
+                new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
     }
 
     private @NotNull Comparator<ChunkKey> chunkOrder() {
@@ -290,7 +328,11 @@ public final class PlanBuilder {
     private record BlockKey(@NotNull String world, long position) {
     }
 
-    private record ItemKey(@NotNull String world, long position, @NotNull String material, @NotNull ByteBuffer item) {
+    /** The events of one position. */
+    private record Site(@NotNull List<StoredEvent> blocks, @NotNull List<StoredEvent> items) {
+    }
+
+    private record ItemKey(@NotNull String material, @NotNull ByteBuffer item) {
     }
 
     private record ChunkKey(@NotNull String world, int chunkX, int chunkZ) {
@@ -299,15 +341,23 @@ public final class PlanBuilder {
     private record Located(@NotNull String world, @NotNull PlannedChange change) {
     }
 
-    private record ChunkChanges(@NotNull List<PlannedChange> blocks, @NotNull List<PlannedChange> respawns,
-            @NotNull List<PlannedChange> items, @NotNull List<PlannedChange> removals) {
+    private record ChunkChanges(@NotNull List<PlannedChange> replaced, @NotNull List<PlannedChange> blocks,
+            @NotNull List<PlannedChange> respawns, @NotNull List<PlannedChange> items,
+            @NotNull List<PlannedChange> removals) {
+
+        /** Items are taken out before others are put in, so a swap in a full chest finds its slot free again. */
+        private static final Comparator<PlannedChange> ITEM_ORDER = Comparator
+                .<PlannedChange>comparingInt(change -> change instanceof PlannedChange.AdjustItems items
+                        && items.delta() < 0 ? 0 : 1)
+                .thenComparingLong(PlannedChange::position);
 
         private @NotNull ChunkPlan plan(@NotNull ChunkKey key) {
-            List<PlannedChange> changes = new ArrayList<>(blocks.size() + respawns.size() + items.size()
-                    + removals.size());
+            List<PlannedChange> changes = new ArrayList<>(replaced.size() + blocks.size() + respawns.size()
+                    + items.size() + removals.size());
+            replaced.stream().sorted(ITEM_ORDER).forEach(changes::add);
             blocks.stream().sorted(Comparator.comparingLong(PlannedChange::position)).forEach(changes::add);
             changes.addAll(respawns);
-            changes.addAll(items);
+            items.stream().sorted(ITEM_ORDER).forEach(changes::add);
             changes.addAll(removals);
             return new ChunkPlan(key.world(), key.chunkX(), key.chunkZ(), changes);
         }

@@ -3,10 +3,12 @@ package gg.moonrise.hawkeye.listener;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.block.BlockState;
+import org.bukkit.block.Container;
 import org.bukkit.entity.Entity;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.mockbukkit.mockbukkit.inventory.ChestInventoryMock;
@@ -78,6 +80,41 @@ public final class HeldInventories {
      */
     public static @NotNull Inventory dropper(@Nullable InventoryHolder holder) {
         return new Dropper(holder);
+    }
+
+    /**
+     * The live inventory of a container block, as Paper opens it for a player: at the block, held by it.
+     *
+     * @param block a barrel or single chest
+     * @return a view of its contents
+     */
+    public static @NotNull Inventory of(@NotNull Container block) {
+        return new Opened(block);
+    }
+
+    private static final class Opened extends ChestInventoryMock {
+
+        private final Container block;
+
+        private Opened(@NotNull Container block) {
+            super(block, 27);
+            this.block = block;
+        }
+
+        @Override
+        public @Nullable ItemStack @NotNull [] getContents() {
+            return block.getInventory().getContents();
+        }
+
+        @Override
+        public @Nullable InventoryHolder getHolder(boolean useSnapshot) {
+            return getHolder();
+        }
+
+        @Override
+        public @NotNull Location getLocation() {
+            return block.getLocation();
+        }
     }
 
     private static final class Chest extends ChestInventoryMock {

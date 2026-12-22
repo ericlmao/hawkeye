@@ -4,15 +4,16 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
+import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.serialize.EntityBytes;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import gg.moonrise.moss.spring.SpringComponent;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +38,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.Vector;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Makes one planned change in the world. Call only on the thread that owns the change's chunk.
@@ -45,6 +47,9 @@ import org.jetbrains.annotations.NotNull;
  * Container items go into the block's inventory when it holds items ({@link BlockInventories}: containers,
  * lecterns, chiseled bookshelves, decorated pots, shelves, jukeboxes), else to the item frames and
  * armour stands there ({@link HeldItems}).
+ *
+ * <p>Every change answers for its events: which of them the world now reflects, and which it left alone
+ * because they no longer fit ({@link Unapplied}). An item event is made in full or not at all.
  */
 @Slf4j
 @SpringComponent
@@ -58,6 +63,8 @@ public final class WorldWriter {
 
     private final @NotNull JavaPlugin plugin;
     private final @NotNull EntityBytes entityBytes;
+    private final @NotNull HolderBlocks holders;
+    private final @NotNull OpenContainers openContainers;
     /** Parsed states, never handed out or written to themselves: every use takes a copy. */
     private final Cache<String, Optional<BlockData>> parsed = Caffeine.newBuilder().maximumSize(PARSED_STATES)
             .build();
@@ -70,11 +77,27 @@ public final class WorldWriter {
         ITEMS,
         /** An entity was spawned or removed. */
         ENTITY,
-        /**
-         * Nothing: the block no longer fits the change, its data cannot be read, or the entity to remove
-         * is gone or owned by another region.
-         */
+        /** Nothing had to change, or nothing could ({@link Outcome#unapplied}). */
         NONE
+    }
+
+    /**
+     * What a change did and which of its events are done.
+     *
+     * @param effect    what it did
+     * @param settled   the events the world now reflects
+     * @param unapplied the events left alone, or {@code null} when there are none
+     */
+    public record Outcome(@NotNull Effect effect, @NotNull List<Long> settled, @Nullable Unapplied unapplied) {
+
+        private static @NotNull Outcome done(@NotNull Effect effect, @NotNull PlannedChange change) {
+            return new Outcome(effect, change.events(), null);
+        }
+
+        private static @NotNull Outcome left(Unapplied.@NotNull Reason reason, @NotNull World world,
+                @NotNull PlannedChange change) {
+            return new Outcome(Effect.NONE, List.of(), Unapplied.of(reason, world.getName(), change));
+        }
     }
 
     /**
@@ -84,14 +107,14 @@ public final class WorldWriter {
      * @param change the change
      * @return what it did
      */
-    public @NotNull Effect apply(@NotNull World world, @NotNull PlannedChange change) {
+    public @NotNull Outcome apply(@NotNull World world, @NotNull PlannedChange change) {
         Block block = world.getBlockAt(change.x(), change.y(), change.z());
         return switch (change) {
             case PlannedChange.SetBlock set -> setBlock(block, set);
-            case PlannedChange.SetSignText text -> writeSign(block, text.sign()) ? Effect.BLOCK : Effect.NONE;
-            case PlannedChange.AdjustItems adjust -> adjustItems(block, adjust) ? Effect.ITEMS : Effect.NONE;
-            case PlannedChange.SpawnEntity spawn -> spawn(world, change, spawn.entity()) ? Effect.ENTITY : Effect.NONE;
-            case PlannedChange.RemoveEntity remove -> remove(world, remove.entity()) ? Effect.ENTITY : Effect.NONE;
+            case PlannedChange.SetSignText text -> setText(block, text);
+            case PlannedChange.AdjustItems adjust -> adjustItems(block, adjust);
+            case PlannedChange.SpawnEntity spawn -> spawn(world, spawn);
+            case PlannedChange.RemoveEntity remove -> remove(world, remove);
         };
     }
 
@@ -130,19 +153,72 @@ public final class WorldWriter {
         return blocks;
     }
 
-    private @NotNull Effect setBlock(@NotNull Block block, @NotNull PlannedChange.SetBlock set) {
+    /**
+     * Sets a block. When it replaces a container by another one, only the recorded contents of either come and
+     * go with their block: what anyone else put in since stays, in the new container or, without room, on the
+     * ground in front of it.
+     */
+    private @NotNull Outcome setBlock(@NotNull Block block, @NotNull PlannedChange.SetBlock set) {
         Optional<BlockData> data = blockData(set.state());
         if (data.isEmpty()) {
-            return Effect.NONE;
+            return Outcome.left(Unapplied.Reason.FAILED, block.getWorld(), set);
         }
+        Material after = data.get().getMaterial();
+        boolean replaces = holders.holdsItems(block.getType()) && (block.getType() != after
+                || !set.contents().isEmpty() || !set.leaving().isEmpty());
+        Map<Integer, ItemStack> staying = replaces ? takeOut(block, set.leaving()) : Map.of();
         block.setBlockData(data.get(), false);
         if (!set.sign().isEmpty()) {
             writeSign(block, set.sign());
         }
-        if (!set.contents().isEmpty()) {
-            BlockInventories.fill(block, set.contents());
+        if (!set.contents().isEmpty() || !staying.isEmpty()) {
+            List<ItemStack> rest = BlockInventories.fill(block, set.contents(), staying);
+            if (holders.holdsItems(after)) {
+                rest.forEach(item -> block.getWorld().dropItem(block.getLocation().toCenterLocation(), item));
+            }
         }
-        return Effect.BLOCK;
+        return Outcome.done(Effect.BLOCK, set);
+    }
+
+    /** Empties a container about to be replaced: what is left once the items that go with it are taken off. */
+    private @NotNull Map<Integer, ItemStack> takeOut(@NotNull Block block, @NotNull List<Payload.Slot> leaving) {
+        Optional<ItemStore> store = BlockInventories.store(block);
+        if (store.isEmpty()) {
+            return Map.of();
+        }
+        store.get().beforeChange(openContainers);
+        Map<Integer, ItemStack> items = BlockInventories.empty(block);
+        for (Payload.Slot slot : leaving) {
+            ItemStack gone = BlockInventories.item(block, slot);
+            int left = gone.isEmpty() ? 0 : gone.getAmount();
+            Iterator<ItemStack> held = items.values().iterator();
+            while (left > 0 && held.hasNext()) {
+                ItemStack item = held.next();
+                if (!item.isSimilar(gone)) {
+                    continue;
+                }
+                int taken = Math.min(left, item.getAmount());
+                left -= taken;
+                if (taken == item.getAmount()) {
+                    held.remove();
+                } else {
+                    item.setAmount(item.getAmount() - taken);
+                }
+            }
+            if (left > 0) {
+                // Moved to the other half of a double chest since.
+                store.get().move(gone, -left);
+            }
+        }
+        return items;
+    }
+
+    private static @NotNull Outcome setText(@NotNull Block block, @NotNull PlannedChange.SetSignText text) {
+        if (text.sign().isEmpty()) {
+            return Outcome.done(Effect.NONE, text);
+        }
+        return writeSign(block, text.sign()) ? Outcome.done(Effect.BLOCK, text)
+                : Outcome.left(Unapplied.Reason.BLOCK_GONE, block.getWorld(), text);
     }
 
     private static boolean writeSign(@NotNull Block block, @NotNull SignPatch patch) {
@@ -173,17 +249,42 @@ public final class WorldWriter {
         }
     }
 
-    private static boolean adjustItems(@NotNull Block block, @NotNull PlannedChange.AdjustItems adjust) {
+    /**
+     * Moves the items of the events that can be carried out in full ({@link ItemSelection}). Should the
+     * inventory then take or give fewer than it seemed to, nothing is moved at all.
+     */
+    private @NotNull Outcome adjustItems(@NotNull Block block, @NotNull PlannedChange.AdjustItems adjust) {
         if (adjust.delta() == 0) {
-            return false;
+            return Outcome.done(Effect.NONE, adjust);
         }
-        Optional<ItemStack> template = item(adjust);
-        if (template.isEmpty()) {
-            return false;
+        Optional<ItemStack> kind = item(adjust);
+        if (kind.isEmpty()) {
+            return Outcome.left(Unapplied.Reason.FAILED, block.getWorld(), adjust);
         }
-        int moved = BlockInventories.adjust(block, template.get(), adjust.delta())
-                .orElseGet(() -> HeldItems.adjust(block, template.get(), adjust.delta()));
-        return moved > 0;
+        Optional<ItemStore> store = BlockInventories.store(block).or(() -> HeldItems.at(block));
+        if (store.isEmpty()) {
+            return Outcome.left(Unapplied.Reason.BLOCK_GONE, block.getWorld(), adjust);
+        }
+        Unapplied.Reason obstacle = adjust.delta() > 0 ? Unapplied.Reason.NO_ROOM : Unapplied.Reason.ITEMS_GONE;
+        int arriving = adjust.changes().stream().mapToInt(event -> Math.max(0, event.delta())).sum();
+        ItemSelection selection = ItemSelection.of(adjust.changes(), store.get().count(kind.get()),
+                store.get().room(kind.get(), arriving));
+        if (selection.delta() != 0) {
+            store.get().beforeChange(openContainers);
+            int moved = store.get().move(kind.get(), selection.delta());
+            if (moved != Math.abs(selection.delta())) {
+                store.get().move(kind.get(), selection.delta() > 0 ? -moved : moved);
+                return Outcome.left(obstacle, block.getWorld(), adjust);
+            }
+        }
+        Effect effect = selection.delta() == 0 ? Effect.NONE : Effect.ITEMS;
+        List<Long> settled = selection.applied().stream().map(PlannedChange.ItemEvent::event).toList();
+        if (selection.left().isEmpty()) {
+            return new Outcome(effect, settled, null);
+        }
+        int missing = Math.abs(selection.left().stream().mapToInt(PlannedChange.ItemEvent::delta).sum());
+        return new Outcome(effect, settled, new Unapplied(obstacle, block.getWorld().getName(), block.getX(),
+                block.getY(), block.getZ(), adjust.material(), missing, selection.left().size()));
     }
 
     private static @NotNull Optional<ItemStack> item(@NotNull PlannedChange.AdjustItems adjust) {
@@ -199,13 +300,13 @@ public final class WorldWriter {
         }
     }
 
-    private boolean spawn(@NotNull World world, @NotNull PlannedChange change, byte @NotNull [] bytes) {
-        Entity entity = entityBytes.deserialize(bytes, world);
-        if (!entity.spawnAt(RespawnLocations.of(entity, world, change.x(), change.y(), change.z()))) {
-            return false;
+    private @NotNull Outcome spawn(@NotNull World world, @NotNull PlannedChange.SpawnEntity spawn) {
+        Entity entity = entityBytes.deserialize(spawn.entity(), world);
+        if (!entity.spawnAt(RespawnLocations.of(entity, world, spawn.x(), spawn.y(), spawn.z()))) {
+            return Outcome.left(Unapplied.Reason.FAILED, world, spawn);
         }
         settle(entity);
-        return true;
+        return Outcome.done(Effect.ENTITY, spawn);
     }
 
     /**
@@ -230,13 +331,16 @@ public final class WorldWriter {
                 .map(Registry.ATTRIBUTE::get).filter(Objects::nonNull).findFirst();
     }
 
-    /** Removes an entity owned by the current region; players are never removed. */
-    private boolean remove(@NotNull World world, @NotNull UUID uuid) {
-        Entity entity = world.getEntity(uuid);
-        if (entity == null || entity instanceof Player || !plugin.getServer().isOwnedByCurrentRegion(entity)) {
-            return false;
+    /** Removes an entity owned by the current region; one that is gone already is done. Never a player. */
+    private @NotNull Outcome remove(@NotNull World world, @NotNull PlannedChange.RemoveEntity remove) {
+        Entity entity = world.getEntity(remove.entity());
+        if (entity == null || entity instanceof Player) {
+            return Outcome.done(Effect.NONE, remove);
+        }
+        if (!plugin.getServer().isOwnedByCurrentRegion(entity)) {
+            return Outcome.left(Unapplied.Reason.OUT_OF_REACH, world, remove);
         }
         entity.remove();
-        return true;
+        return Outcome.done(Effect.ENTITY, remove);
     }
 }

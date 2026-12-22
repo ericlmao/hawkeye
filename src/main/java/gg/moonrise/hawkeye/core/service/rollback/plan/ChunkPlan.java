@@ -4,10 +4,10 @@ import java.util.List;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * The changes of one chunk, in the order they are applied: blocks first (so a restored container,
- * sign or wall exists before its contents, text or painting change), then respawned entities (so an
- * item frame or armour stand is back before its item changes), then container items, then the removal
- * of placed and spawned entities.
+ * The changes of one chunk, in the order they are applied: first the item changes of containers about to be
+ * replaced, then blocks (so a restored container, sign or wall exists before its contents, text or painting
+ * change), then respawned entities (so an item frame or armour stand is back before its item changes), then the
+ * other container items, then the removal of placed and spawned entities.
  *
  * @param world   the world name
  * @param chunkX  chunk x

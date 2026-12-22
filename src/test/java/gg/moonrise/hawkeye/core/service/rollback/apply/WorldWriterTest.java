@@ -49,7 +49,8 @@ public class WorldWriterTest {
         server = MockBukkit.mock();
         world = server.addSimpleWorld("world");
         // The writer touches only the world: no plugin context or database is needed.
-        writer = new WorldWriter(MockBukkit.createMockPlugin("Hawkeye"), new EntityBytes(new PlainEntitySerializer()));
+        writer = new WorldWriter(MockBukkit.createMockPlugin("Hawkeye"), new EntityBytes(new PlainEntitySerializer()),
+                new HolderBlocks(), OpenContainers.NONE);
     }
 
     @AfterEach
@@ -61,8 +62,8 @@ public class WorldWriterTest {
     public void anUnknownBlockStateChangesNothing() {
         Block block = world.getBlockAt(1, 64, 1);
         block.setType(Material.DIRT);
-        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.SetBlock(position(1, 64, 1),
-                "minecraft:not_a_block", SignPatch.NONE, List.of())));
+        assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.SetBlock(position(1, 64, 1),
+                "minecraft:not_a_block", SignPatch.NONE, List.of(), List.of(), List.of(1L))));
         assertEquals(Material.DIRT, block.getType());
     }
 
@@ -77,16 +78,16 @@ public class WorldWriterTest {
 
         SignPatch patch = new SignPatch(new SignSides(List.of("{\"text\":\"hello\"}", "plain"), List.of()), true,
                 false);
-        assertEquals(WorldWriter.Effect.BLOCK, writer.apply(world, new PlannedChange.SetSignText(position(2, 64, 2),
-                patch)));
+        assertEquals(WorldWriter.Effect.BLOCK, effect(new PlannedChange.SetSignText(position(2, 64, 2),
+                patch, List.of(1L))));
 
         Sign written = (Sign) block.getState();
         assertEquals(Component.text("hello"), written.getSide(Side.FRONT).line(0));
         assertEquals(Component.text("plain"), written.getSide(Side.FRONT).line(1));
         assertEquals(Component.empty(), written.getSide(Side.FRONT).line(3));
         assertEquals(Component.text("kept"), written.getSide(Side.BACK).line(0));
-        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.SetSignText(position(3, 64, 2),
-                SignPatch.full(SignSides.EMPTY))), "sign text needs a sign");
+        assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.SetSignText(position(3, 64, 2),
+                SignPatch.full(SignSides.EMPTY), List.of(1L))), "sign text needs a sign");
     }
 
     @Test
@@ -96,14 +97,11 @@ public class WorldWriterTest {
         Container chest = (Container) block.getState();
         chest.getInventory().addItem(new ItemStack(Material.DIAMOND, 10));
 
-        assertEquals(WorldWriter.Effect.ITEMS, writer.apply(world, new PlannedChange.AdjustItems(position(3, 64, 3),
-                "minecraft:diamond", new byte[0], -4)));
+        assertEquals(WorldWriter.Effect.ITEMS, adjust(3, 64, 3, "minecraft:diamond", -4));
         assertEquals(6, count(block, Material.DIAMOND));
-        assertEquals(WorldWriter.Effect.ITEMS, writer.apply(world, new PlannedChange.AdjustItems(position(3, 64, 3),
-                "minecraft:diamond", new byte[0], 70)));
+        assertEquals(WorldWriter.Effect.ITEMS, adjust(3, 64, 3, "minecraft:diamond", 70));
         assertEquals(76, count(block, Material.DIAMOND));
-        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.AdjustItems(position(4, 64, 3),
-                "minecraft:diamond", new byte[0], 1)));
+        assertEquals(WorldWriter.Effect.NONE, adjust(4, 64, 3, "minecraft:diamond", 1));
     }
 
     @Test
@@ -148,24 +146,24 @@ public class WorldWriterTest {
         AtomicReference<WorldWriter.Effect> effect = new AtomicReference<>();
 
         // MockBukkit says a thread owns an entity's region only when it is the main thread.
-        Thread other = new Thread(() -> effect.set(writer.apply(world, new PlannedChange.RemoveEntity(
-                position(1, 64, 1), zombie.getUniqueId()))));
+        Thread other = new Thread(() -> effect.set(effect(new PlannedChange.RemoveEntity(
+                position(1, 64, 1), zombie.getUniqueId(), 1))));
         other.start();
         other.join(TimeUnit.SECONDS.toMillis(10));
         assertEquals(WorldWriter.Effect.NONE, effect.get(), "an entity of another region is left alone");
         assertTrue(zombie.isValid());
 
-        assertEquals(WorldWriter.Effect.ENTITY, writer.apply(world, new PlannedChange.RemoveEntity(position(1, 64, 1),
-                zombie.getUniqueId())));
+        assertEquals(WorldWriter.Effect.ENTITY, effect(new PlannedChange.RemoveEntity(position(1, 64, 1),
+                zombie.getUniqueId(), 1)));
         assertFalse(zombie.isValid());
         assertNull(world.getEntity(zombie.getUniqueId()));
-        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.RemoveEntity(position(1, 64, 1),
-                zombie.getUniqueId())), "a missing entity is nothing");
+        assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.RemoveEntity(position(1, 64, 1),
+                zombie.getUniqueId(), 1)), "a missing entity is nothing");
 
         PlayerMock player = server.addPlayer("Alex");
         player.teleport(new Location(world, 1, 64, 1));
-        assertEquals(WorldWriter.Effect.NONE, writer.apply(world, new PlannedChange.RemoveEntity(position(1, 64, 1),
-                player.getUniqueId())), "players are never removed");
+        assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.RemoveEntity(position(1, 64, 1),
+                player.getUniqueId(), 1)), "players are never removed");
         assertTrue(player.isValid());
     }
 
@@ -243,7 +241,16 @@ public class WorldWriterTest {
     }
 
     private WorldWriter.Effect adjust(int x, int y, int z, String material, int delta) {
-        return writer.apply(world, new PlannedChange.AdjustItems(position(x, y, z), material, new byte[0], delta));
+        return effect(new PlannedChange.AdjustItems(position(x, y, z), material, new byte[0],
+                List.of(new PlannedChange.ItemEvent(1, delta))));
+    }
+
+    /** Makes a change and checks that each of its events is either settled or reported. */
+    private WorldWriter.Effect effect(PlannedChange change) {
+        WorldWriter.Outcome outcome = writer.apply(world, change);
+        int left = outcome.unapplied() == null ? 0 : outcome.unapplied().events();
+        assertEquals(change.events().size(), outcome.settled().size() + left, "events answered for");
+        return outcome.effect();
     }
 
     private static int count(Block block, Material material) {

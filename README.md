@@ -357,6 +357,11 @@ whoever broke the wall.
 **What a rollback reverses:** blocks, container items, item frame and armour stand items, killed and
 destroyed entities (respawned), and placed entities (removed). Everything else is history only.
 
+**What it refuses to do:** create or lose items. Rollbacks and restores on a server run one after the other, an
+applied preview skips what someone else rolled back in the meantime, and `/he undo` reverses only what your last
+one changed. When a container is full, or the items to take out are gone, those events stay as they were and the
+reply lists the places. Run the same command again once there is room.
+
 ## ► Configuration
 
 `plugins/Hawkeye/` holds `config.yml`, `messages.yml` and `commands.yml`. New options are added to an

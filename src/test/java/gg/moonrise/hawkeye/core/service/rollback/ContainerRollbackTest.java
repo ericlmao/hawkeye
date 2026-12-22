@@ -1,0 +1,284 @@
+package gg.moonrise.hawkeye.core.service.rollback;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import gg.moonrise.hawkeye.command.RollbackTestSupport;
+import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
+import gg.moonrise.hawkeye.core.service.capture.block.BlockCapture;
+import gg.moonrise.hawkeye.core.storage.event.EventStore;
+import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.listener.HeldInventories;
+import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
+import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.moss.paper.MossPaper;
+import gg.moonrise.moss.spring.Disableable;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.Container;
+import org.bukkit.command.CommandSender;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemStack;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
+
+/**
+ * Containers through rollback, restore, preview and undo: no item is added twice, lost without a word or
+ * recorded as a viewer's, whoever runs what and whenever the server stops.
+ */
+public class ContainerRollbackTest {
+
+    private static final int Y = 64;
+
+    private ServerMock server;
+    private TestHawkeyePlugin plugin;
+    private World world;
+    private PlayerMock alex;
+    private PlayerMock bob;
+    private EventRecorder recorder;
+    private RollbackService rollbacks;
+
+    @BeforeEach
+    public void setUp() {
+        server = MockBukkit.mock();
+        plugin = TestPlugins.load();
+        TestPlugins.awaitStorage();
+        world = server.addSimpleWorld("world");
+        alex = server.addPlayer("Alex");
+        bob = server.addPlayer("Bob");
+        recorder = TestPlugins.bean(EventRecorder.class);
+        rollbacks = TestPlugins.bean(RollbackService.class);
+    }
+
+    @AfterEach
+    public void tearDown() {
+        MockBukkit.unmock();
+    }
+
+    @Test
+    public void aStopHalfwayLeavesExactlyTheContainersAlreadyChangedFlagged() throws Exception {
+        TestPlugins.writeConfig(plugin, "rollback:\n  blocks-per-tick: 1\n  concurrent-chunks: 1\n");
+        TestPlugins.reload();
+        List<Block> barrels = List.of(barrel(1), barrel(2), barrel(3));
+        barrels.forEach(barrel -> withdrew(alex, barrel, 10));
+        TestPlugins.flush();
+
+        CompletableFuture<RollbackOutcome> outcome = start(server.getConsoleSender(), RollbackMode.ROLLBACK,
+                everywhere());
+        RollbackTestSupport.tickUntil(server, () -> barrels.stream().anyMatch(barrel -> diamonds(barrel) > 0),
+                () -> "no barrel was refilled");
+        // What the server does to the plugin on /stop, before it saves the worlds.
+        MossPaper.CONTEXT.getBeansOfType(Disableable.class).values().stream()
+                .filter(bean -> bean.getClass().getPackageName().startsWith("gg.moonrise.hawkeye.core.service.rollback"))
+                .forEach(Disableable::onDisable);
+
+        assertInstanceOf(RollbackOutcome.Failed.class, outcome.get());
+        int refilled = 0;
+        for (Block barrel : barrels) {
+            assertEquals(diamonds(barrel) == 10, events(barrel).getFirst().rolledBack(),
+                    "flagged exactly when changed: " + barrel.getLocation());
+            refilled += diamonds(barrel) / 10;
+        }
+        assertEquals(1, refilled, "one change per tick, stopped after the first");
+    }
+
+    @Test
+    public void aStalePreviewOrASecondIssuerInTheSameTickAddsNothingTwice() {
+        Block barrel = barrel(1);
+        withdrew(alex, barrel, 64);
+        TestPlugins.flush();
+        RollbackRequest preview = new RollbackRequest(RollbackMode.ROLLBACK, everywhere(), RollbackIssuer.of(bob), true,
+                RollbackListener.NONE);
+        assertInstanceOf(RollbackOutcome.Previewed.class, await(rollbacks.run(preview)));
+
+        assertInstanceOf(RollbackOutcome.Applied.class, run(alex, RollbackMode.ROLLBACK));
+        assertInstanceOf(RollbackOutcome.NothingToDo.class,
+                await(rollbacks.apply(RollbackIssuer.of(bob), RollbackListener.NONE)));
+        assertEquals(64, diamonds(barrel), "applying a preview someone else already carried out");
+
+        assertInstanceOf(RollbackOutcome.Applied.class, run(alex, RollbackMode.RESTORE));
+        assertEquals(0, diamonds(barrel));
+        CompletableFuture<RollbackOutcome> first = start(alex, RollbackMode.ROLLBACK, everywhere());
+        CompletableFuture<RollbackOutcome> second = start(bob, RollbackMode.ROLLBACK, everywhere());
+        assertInstanceOf(RollbackOutcome.Applied.class, await(first));
+        assertInstanceOf(RollbackOutcome.NothingToDo.class, await(second));
+        assertEquals(64, diamonds(barrel), "two issuers in the same tick");
+    }
+
+    @Test
+    public void itemsReturnedToAnOpenContainerAreNotTheViewersOwn() throws Exception {
+        Block barrel = barrel(1);
+        withdrew(alex, barrel, 10);
+        TestPlugins.flush();
+        // MockBukkit places a block's own inventory at the world spawn, so the spawn is where the barrel is.
+        world.setSpawnLocation(barrel.getLocation());
+        bob.openInventory(HeldInventories.of((Container) barrel.getState()));
+        inventory(barrel).addItem(new ItemStack(Material.EMERALD, 3));
+
+        run(alex, RollbackMode.ROLLBACK);
+        bob.closeInventory();
+        TestPlugins.flush();
+
+        List<StoredEvent> bobs = events(barrel).stream().filter(event -> event.actor().name().equals("Bob")).toList();
+        assertEquals(1, bobs.size(), "only the emeralds Bob put in himself: " + bobs);
+        assertEquals("minecraft:emerald", bobs.getFirst().subject());
+        assertEquals(3, bobs.getFirst().amount());
+        assertEquals(10, diamonds(barrel));
+    }
+
+    @Test
+    public void aReplacedContainerGetsItsOwnContentsBackAndKeepsWhatOthersPutIn() {
+        Block barrel = barrel(1);
+        inventory(barrel).setItem(4, new ItemStack(Material.DIAMOND, 10));
+        broke(alex, barrel);
+        placed(alex, barrel);
+        deposited(alex, barrel, 6);
+        inventory(barrel).addItem(new ItemStack(Material.EMERALD, 2));
+        TestPlugins.flush();
+
+        run(alex, RollbackMode.ROLLBACK);
+
+        assertEquals(10, diamonds(barrel));
+        assertEquals(new ItemStack(Material.DIAMOND, 10), inventory(barrel).getItem(4), "in its own slot");
+        assertEquals(2, count(barrel, Material.EMERALD), "nothing the rollback does not know about is destroyed");
+
+        run(alex, RollbackMode.RESTORE);
+
+        assertEquals(6, diamonds(barrel), "the old contents leave with the old barrel");
+        assertEquals(2, count(barrel, Material.EMERALD));
+    }
+
+    @Test
+    public void itemsThatDoNotFitStayAvailableForAnotherRollback() throws Exception {
+        Block barrel = barrel(1);
+        withdrew(alex, barrel, 10);
+        withdrew(alex, barrel, 5);
+        fill(barrel, 0);
+        inventory(barrel).setItem(0, new ItemStack(Material.DIAMOND, 57));
+        TestPlugins.flush();
+
+        RollbackOutcome.Applied partial = assertInstanceOf(RollbackOutcome.Applied.class,
+                run(alex, RollbackMode.ROLLBACK));
+
+        assertEquals(1, partial.events());
+        assertEquals(62, diamonds(barrel), "the five fit, the ten do not");
+        assertEquals(1, events(barrel).stream().filter(StoredEvent::rolledBack).count());
+
+        inventory(barrel).setItem(9, null);
+        assertEquals(1, assertInstanceOf(RollbackOutcome.Applied.class, run(alex, RollbackMode.ROLLBACK)).events());
+        assertEquals(72, diamonds(barrel));
+    }
+
+    @Test
+    public void anUndoReversesWhatTheLastOperationDidAndNothingElse() throws Exception {
+        Block emptied = barrel(1);
+        deposited(alex, emptied, 10);
+        inventory(emptied).clear();
+        Block older = barrel(2);
+        withdrew(alex, older, 7);
+        TestPlugins.flush();
+
+        // Bob holds Alex's ten diamonds: there is nothing to take out of the first barrel.
+        run(alex, RollbackMode.ROLLBACK);
+        assertEquals(7, diamonds(older));
+        assertFalse(events(emptied).getFirst().rolledBack(), "a deposit nothing was taken back from");
+        Block newer = barrel(3);
+        withdrew(alex, newer, 4);
+        TestPlugins.flush();
+        run(alex, RollbackMode.ROLLBACK);
+        assertEquals(4, diamonds(newer));
+
+        assertInstanceOf(RollbackOutcome.Applied.class,
+                await(rollbacks.undo(RollbackIssuer.of(alex), RollbackListener.NONE)));
+
+        assertEquals(0, diamonds(newer));
+        assertEquals(0, diamonds(emptied), "an undo creates no items");
+        assertEquals(7, diamonds(older), "an earlier rollback of the same query stays");
+        assertTrue(events(older).getFirst().rolledBack());
+    }
+
+    private Block barrel(int x) {
+        Block block = world.getBlockAt(x, Y, 0);
+        block.setType(Material.BARREL);
+        return block;
+    }
+
+    private void withdrew(PlayerMock player, Block block, int amount) {
+        recorder.container(Action.CONTAINER_WITHDRAW, Actors.of(player), block.getLocation(),
+                new ItemStack(Material.DIAMOND), amount);
+    }
+
+    private void deposited(PlayerMock player, Block block, int amount) {
+        inventory(block).addItem(new ItemStack(Material.DIAMOND, amount));
+        recorder.container(Action.CONTAINER_DEPOSIT, Actors.of(player), block.getLocation(),
+                new ItemStack(Material.DIAMOND), amount);
+    }
+
+    private void broke(PlayerMock player, Block block) {
+        TestPlugins.bean(BlockCapture.class).broken(Actors.of(player), block);
+        inventory(block).clear();
+        block.setType(Material.AIR);
+    }
+
+    private void placed(PlayerMock player, Block block) {
+        recorder.record(Action.BLOCK_PLACE, Actors.of(player), world, block.getX(), block.getY(), block.getZ(),
+                "minecraft:barrel[facing=north,open=false]", "minecraft:air", 0, null);
+        block.setType(Material.BARREL);
+    }
+
+    private static void fill(Block block, int from) {
+        for (int slot = from; slot < inventory(block).getSize(); slot++) {
+            inventory(block).setItem(slot, new ItemStack(Material.STONE, 64));
+        }
+    }
+
+    private static Inventory inventory(Block block) {
+        return ((Container) block.getState()).getInventory();
+    }
+
+    private static int diamonds(Block block) {
+        return count(block, Material.DIAMOND);
+    }
+
+    private static int count(Block block, Material material) {
+        return inventory(block).all(material).values().stream().mapToInt(ItemStack::getAmount).sum();
+    }
+
+    private static List<StoredEvent> events(Block block) throws Exception {
+        return TestPlugins.bean(EventStore.class).find(TestPlugins.awaitStorage().home(),
+                LookupQuery.at(new Area.Block("world", block.getX(), block.getY(), block.getZ())),
+                new ShardScope.All(), 0, 100, false);
+    }
+
+    private static LookupQuery everywhere() {
+        return LookupQuery.at(new Area.World("world"));
+    }
+
+    private RollbackOutcome run(CommandSender issuer, RollbackMode mode) {
+        return await(start(issuer, mode, everywhere()));
+    }
+
+    private CompletableFuture<RollbackOutcome> start(CommandSender issuer, RollbackMode mode, LookupQuery query) {
+        return rollbacks.run(new RollbackRequest(mode, query, RollbackIssuer.of(issuer), false,
+                RollbackListener.NONE));
+    }
+
+    private RollbackOutcome await(CompletableFuture<RollbackOutcome> outcome) {
+        RollbackTestSupport.tickUntil(server, outcome::isDone, () -> "the operation did not finish");
+        return outcome.join();
+    }
+}

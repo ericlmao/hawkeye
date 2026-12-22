@@ -81,7 +81,7 @@ public final class RollbackPreviews implements Disableable {
 
     /**
      * Takes a player's preview to apply it; the player keeps seeing the planned blocks, which the
-     * applied change then makes real.
+     * applied change then makes real. Where it does not, {@link #revert} shows the real ones.
      *
      * @param player the player's UUID
      * @return the preview, or empty when they have none (or it expired)
@@ -193,7 +193,12 @@ public final class RollbackPreviews implements Disableable {
         }
     }
 
-    private void revert(@NotNull Preview preview) {
+    /**
+     * Sends the real blocks of a preview to its player, read on each chunk's own thread.
+     *
+     * @param preview the preview
+     */
+    public void revert(@NotNull Preview preview) {
         Player player = preview.player();
         for (ChunkPlan chunk : preview.plan().chunks()) {
             List<PlannedChange> blocks = List.copyOf(blocks(chunk));

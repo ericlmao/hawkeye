@@ -20,6 +20,44 @@ public final class RollbackMessages {
     private String finished = "<green>Finished the <mode>:</green> <gray><blocks> block(s), <items> item stack(s), "
             + "<entities> entit(ies) in <seconds>s.";
 
+    @Comment({"Added to the result when some events were left as they were, because the world no longer allowed the",
+            "change. The same command picks them up again. Placeholders: <events>, <mode>."})
+    private String unapplied = "<yellow><events> event(s) could not be applied and stay as they were:";
+
+    @Comment({"One of the places behind that notice. Placeholders: <reason> (the reason-... texts), <what> (an item,",
+            "block or entity), <amount> (items, 0 otherwise), <world>, <x>, <y>, <z>."})
+    private String unappliedPlace = "<dark_gray>- <gray><world> <x> <y> <z>: <white><what></white>, <reason>";
+
+    @Comment("Closes that list when there are more places than it shows. Placeholder: <count>.")
+    private String unappliedMore = "<dark_gray>- <gray>and <count> more";
+
+    @Comment("How <reason> reads when the container is full. Placeholder: <amount>.")
+    private String reasonNoRoom = "no room for <amount>";
+
+    @Comment("How <reason> reads when the items were taken out since. Placeholder: <amount>.")
+    private String reasonItemsGone = "<amount> no longer there";
+
+    @Comment("How <reason> reads when the container, frame, stand or sign is gone.")
+    private String reasonBlockGone = "nothing there to put it in or take it from";
+
+    @Comment("How <reason> reads when the world is not loaded.")
+    private String reasonWorldNotLoaded = "the world is not loaded";
+
+    @Comment("How <reason> reads when an entity to remove is too far away (Folia).")
+    private String reasonOutOfReach = "it moved too far away";
+
+    @Comment("How <reason> reads when this server does not know the block or item, or refused the change.")
+    private String reasonFailed = "the server refused it";
+
+    @Comment({"Notice when a rollback or restore waits for another one to finish: they change the world one after the",
+            "other. Placeholder: <mode>."})
+    private String waiting = "<gray>Another rollback or restore is running; your <mode> starts when it is done.";
+
+    @Comment({"Notice when /hawkeye apply or undo leaves out events that someone else rolled back or restored since.",
+            "Placeholders: <mode>, <events>."})
+    private String outdated = "<yellow><events> event(s) were already changed by another rollback or restore; "
+            + "leaving them out.";
+
     @Comment("Reply when nothing matched. Placeholder: <mode>.")
     private String nothingToDo = "<gray>Nothing to <mode>.";
 
@@ -63,6 +101,11 @@ public final class RollbackMessages {
     @Comment("Network job finished on a server. Placeholders: <server>, <mode>, <blocks>, <items>, <entities>.")
     private String networkJobFinished = "<green><mode> done on <server>:</green> <gray><blocks> block(s), "
             + "<items> item stack(s), <entities> entit(ies).";
+
+    @Comment({"Added to a network job's result when some events were left as they were. Placeholders: <server>,",
+            "<mode>, <events>."})
+    private String networkUnapplied = "<yellow><events> event(s) on <server> could not be applied and stay as they "
+            + "were; the same command picks them up again.";
 
     @Comment("Network job failed on a server. Placeholders: <server>, <mode>, <reason>.")
     private String networkJobFailed = "<red><mode> failed on <server>: <reason>";

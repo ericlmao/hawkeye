@@ -26,6 +26,7 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -247,6 +248,39 @@ public class RollbackCommandTest {
         assertEquals(Material.STONE, block.getType());
         assertTrue(replies.stream().anyMatch(line -> line.contains("Sent the rollback to server")), replies.toString());
         assertTrue(event(3, 64, 2).rolledBack());
+    }
+
+    @Test
+    public void whatCouldNotBeAppliedOrWasAlreadyDoneIsSaid() throws Exception {
+        PlayerMock steve = server.addPlayer("Steve");
+        broken(alex, 3, 64, 2, "minecraft:stone");
+        broken(alex, 4, 64, 2, "minecraft:stone");
+        // Six withdrawals from containers that are gone; the reply lists the first five places.
+        for (int x = 5; x <= 10; x++) {
+            recorder.container(Action.CONTAINER_WITHDRAW, Actors.of(alex), new Location(world, x, 64, 2),
+                    new ItemStack(Material.DIAMOND), 3);
+        }
+        TestPlugins.flush();
+        commands.run(alex, ROLLBACK + " #preview");
+        RollbackTestSupport.tickUntilReply(server, alex, "Previewing 2 block(s)");
+        steve.addAttachment(plugin, Permissions.ROLLBACK, true);
+        steve.teleport(new Location(world, 3.5, 64, 2.5));
+        commands.run(steve, "hawkeye rollback u:alex t:1h r:0 a:block");
+        RollbackTestSupport.tickUntilReply(server, steve, "Finished the rollback: 1 block(s)");
+
+        commands.run(alex, "hawkeye apply");
+
+        List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "- and 1 more");
+        assertEquals("1 event(s) were already changed by another rollback or restore; leaving them out.",
+                replies.getFirst());
+        assertTrue(replies.stream().anyMatch(line -> line.startsWith("Finished the rollback: 1 block(s), 0 item ")),
+                replies.toString());
+        assertTrue(replies.contains("6 event(s) could not be applied and stay as they were:"), replies.toString());
+        assertTrue(replies.contains("- world 5 64 2: diamond, nothing there to put it in or take it from"),
+                replies.toString());
+        assertFalse(event(5, 64, 2).rolledBack());
+        // Where someone else was faster, the player sees the real block again.
+        RollbackTestSupport.tickUntil(server, () -> alex.sent(4, 64, 2, Material.STONE), alex.changes::toString);
     }
 
     private @NotNull Block broken(@NotNull Player player, int x, int y, int z, @NotNull String state) {

@@ -116,6 +116,15 @@ public class ContainerListenerTest {
         StoredEvent once = Recorded.onlyAt(30, Action.CONTAINER_DEPOSIT);
         assertEquals("Alex", once.actor().name(), "seen by two viewers, recorded once");
         assertEquals(5, once.amount());
+        // Both click before the comparison a tick later: each keeps what they did.
+        click(player);
+        shared.addItem(new ItemStack(Material.IRON_INGOT, 2));
+        click(other);
+        shared.addItem(new ItemStack(Material.GOLD_INGOT, 3));
+        server.getScheduler().performOneTick();
+        assertEquals(List.of("Alex minecraft:iron_ingot", "Steve minecraft:gold_ingot"),
+                Recorded.at(30, Action.CONTAINER_DEPOSIT).stream().skip(1)
+                        .map(event -> event.actor().name() + " " + event.subject()).toList());
         player.closeInventory();
         assertEquals(1, listener.sessions());
         other.disconnect();
