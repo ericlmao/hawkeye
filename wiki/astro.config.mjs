@@ -32,6 +32,8 @@ export default defineConfig({
   },
   integrations: [
     starlight({
+      // Pages that speak of a word often come first. With Starlight's 0.1 the practice page beat the recipes for "griefed house".
+      pagefind: { ranking: { termFrequency: 1 } },
       title: 'Hawkeye',
       description: 'The wiki of Hawkeye, a block logging and rollback plugin for Paper and Folia servers.',
       favicon: '/favicon.png',

@@ -39,11 +39,14 @@ import Command from './Command.astro';
     const compare = document.querySelector<HTMLElement>('.hero hk-compare');
     const input = compare?.querySelector('input');
     if (!compare || !input) return;
-    const wipe = { at: 4 };
+    // On a slow line the reader has seen the picture at rest by now, so the handle travels to the start and does not jump.
+    const seen = performance.now() - (performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? Infinity) > 300;
+    const wipe = { at: seen ? Number(input.value) : 4 };
     const show = () => compare.style.setProperty('--wipe', String(wipe.at));
     show();
     const demo = gsap
       .timeline({ delay: 0.5, onUpdate: show })
+      .to(wipe, { at: 4, duration: seen ? 0.7 : 0, ease: 'power2.inOut' })
       .to(wipe, { at: 96, duration: 1.5, ease: 'power2.inOut' })
       .to(wipe, { at: Number(input.value), duration: 0.9, ease: 'power3.inOut' }, '+=0.35');
     const stop = () => demo.kill();
@@ -121,6 +124,18 @@ import Command from './Command.astro';
   @media (max-width: 59.99rem) {
     .scene :global(.command) {
       padding-inline: var(--hk-gutter) calc(var(--hk-gutter) - 0.75rem);
+    }
+  }
+  /* The command fits one line from 360 px. */
+  @media (max-width: 26rem) {
+    .scene :global(.command) {
+      gap: 0.5rem;
+    }
+    .scene :global(.command button) {
+      min-width: 3.5rem;
+    }
+    .scene :global(.command p) {
+      font-size: 0.8125rem;
     }
   }
   /* A small phone still shows a part of the picture on its first screen. */

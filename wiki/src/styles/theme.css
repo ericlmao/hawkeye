@@ -19,7 +19,9 @@
   --sl-nav-pad-y: 0.5rem;
   --sl-sidebar-pad-x: 1.25rem;
   --sl-content-width: 47rem;
-  --sl-content-pad-x: 1.25rem;
+  /* From the edge of the text column to its text. */
+  --hk-text-inset: 1.25rem;
+  --sl-content-pad-x: var(--hk-text-inset);
   --sl-line-height: 1.68;
   --sl-line-height-headings: 1.18;
   --sl-text-h2: 1.6875rem;
@@ -406,6 +408,20 @@ html button.sl-menu-button.sl-menu-button {
 .hk-table td:last-child {
   min-width: 10rem;
 }
+/* A figure stays with its unit. */
+.hk-table td[style*='right'] {
+  min-width: 0;
+  white-space: nowrap;
+}
+@container hk-table (width < 19rem) {
+  .hk-table :is(th, td) {
+    padding-inline-end: 0.5rem !important;
+    white-space: normal;
+  }
+  .hk-table td:last-child {
+    min-width: 0;
+  }
+}
 .sl-markdown-content .hk-table code {
   overflow-wrap: normal;
 }
@@ -506,6 +522,11 @@ html button.sl-menu-button.sl-menu-button {
 mobile-starlight-toc summary {
   padding-inline: var(--sl-content-pad-x);
 }
+mobile-starlight-toc .isMobile a {
+  --pad-inline: var(--sl-content-pad-x);
+  align-items: center;
+  min-height: 2.75rem;
+}
 
 /* ---------- Code ---------- */
 
@@ -530,6 +551,21 @@ mobile-starlight-toc summary {
 }
 .expressive-code .copy button:not(:hover, :focus-visible, :active)::after {
   opacity: 0.6;
+}
+@media (max-width: 49.99rem) {
+  .expressive-code .frame.has-title:not(.is-terminal) {
+    --button-spacing: -0.25rem;
+  }
+  .expressive-code .frame:not(.has-title) {
+    --button-spacing: 0.25rem;
+  }
+  .expressive-code .copy button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .expressive-code .copy button::after {
+    margin: 0.75rem;
+  }
 }
 /* "Copied!" stands above the block, off the command. */
 .expressive-code .copy .feedback {
@@ -611,6 +647,36 @@ mobile-starlight-toc summary {
   .header button[data-keys]::after {
     content: none;
   }
+}
+
+/* A result is one card: the page, the text that matched, then its sections. The first two are one link. */
+#starlight__search .pagefind-ui__result-inner {
+  position: relative;
+}
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-title {
+  position: static;
+}
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-title::before {
+  inset-block: 0 auto;
+  height: calc(2 * var(--sl-search-result-pad-block) + 1lh);
+}
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-title:has(+ .pagefind-ui__result-excerpt) {
+  padding-bottom: 0.25rem;
+}
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-excerpt {
+  min-width: 0;
+  margin-top: -1px;
+  padding: 0 var(--sl-search-result-pad-inline-end) var(--sl-search-result-pad-block) var(--sl-search-result-pad-inline-start);
+  background: var(--sl-color-black);
+}
+#starlight__search .pagefind-ui__result-excerpt {
+  color: var(--sl-color-gray-3);
+}
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-title:is(:hover, :focus-within),
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-title:is(:hover, :focus-within) + .pagefind-ui__result-excerpt,
+#starlight__search .pagefind-ui__result-nested:is(:hover, :focus-within) {
+  outline: 0;
+  background: var(--sl-color-accent-low);
 }
 
 /* The dialog's own ring is enough: the field is the first thing in it and always has the focus. */
@@ -699,8 +765,21 @@ hk-clip button,
   object-fit: contain;
   cursor: zoom-out;
 }
+.hk-zoom .hint {
+  display: none;
+}
 /* On a phone the picture opens at more than twice the width of the screen, and a finger moves it. */
 @media (max-width: 49.99rem) {
+  .hk-zoom .hint {
+    position: absolute;
+    top: 0.75rem;
+    left: 1.25rem;
+    display: flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: #d8cdc0;
+    font: 0.875rem/1.3 var(--sl-font);
+  }
   .hk-zoom {
     width: 100vw;
     height: 100dvh;
@@ -719,6 +798,14 @@ hk-clip button,
     max-width: none;
     max-height: none;
     cursor: auto;
+  }
+}
+
+/* The search is a script. */
+@media (scripting: none) {
+  .header site-search,
+  .needs-script {
+    display: none;
   }
 }
 

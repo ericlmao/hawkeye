@@ -77,15 +77,23 @@ const starts = await Promise.all(
 
   // The menu opens where the current page is, also when a link from outside led here.
   const menu = document.getElementById('starlight__sidebar');
-  const showCurrent = () => {
-    const current = menu?.querySelector('[aria-current="page"]');
-    if (!menu || !current) return;
+  const showCurrent = (list: Element | null, entries = list) => {
+    const current = entries?.querySelector('[aria-current]');
+    if (!list || !current) return;
     const { top, bottom } = current.getBoundingClientRect();
-    const frame = menu.getBoundingClientRect();
-    if (top < frame.top || bottom > frame.bottom) menu.scrollTop += top - frame.top - frame.height / 3;
+    const frame = list.getBoundingClientRect();
+    const start = frame.top + parseFloat(getComputedStyle(list).paddingTop);
+    if (top < start || bottom > frame.bottom) list.scrollTop += top - start - frame.height / 3;
   };
-  showCurrent();
-  menu?.addEventListener('toggle', showCurrent);
+  showCurrent(menu);
+  menu?.addEventListener('toggle', () => showCurrent(menu));
+
+  // "On this page" follows the reader, also when it is longer than the screen.
+  const contents = document.querySelector('.right-sidebar-panel');
+  if (contents) {
+    new MutationObserver(() => showCurrent(contents.parentElement, contents)).observe(contents, { subtree: true, attributeFilter: ['aria-current'] });
+  }
+  document.querySelector('#starlight__mobile-toc')?.addEventListener('toggle', () => showCurrent(document.querySelector('mobile-starlight-toc .dropdown')));
 </script>
 
 <style>
@@ -220,7 +228,7 @@ const starts = await Promise.all(
     .bar {
       display: grid;
       /* The search starts where the text of a page starts. */
-      grid-template-columns: calc(var(--hk-menu-width) + var(--sl-content-pad-x) - 2.5rem) minmax(0, 1fr) auto;
+      grid-template-columns: calc(var(--hk-menu-width) + var(--hk-text-inset) - 2.5rem) minmax(0, 1fr) auto;
       gap: 2.5rem;
     }
     .search {

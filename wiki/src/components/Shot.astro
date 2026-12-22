@@ -29,7 +29,7 @@ const image = still(name);
     if (!dialog) {
       dialog = document.createElement('dialog');
       dialog.className = 'hk-zoom';
-      dialog.innerHTML = '<div class="pan"><img alt=""></div><button type="button" autofocus>Close</button>';
+      dialog.innerHTML = '<div class="pan"><img alt=""></div><p class="hint">Swipe to see the rest</p><button type="button" autofocus>Close</button>';
       // A phone shows a part of the picture and moves it, so a tap on it must not close it there.
       const phone = matchMedia('(max-width: 49.99rem)');
       dialog.addEventListener('click', event => {

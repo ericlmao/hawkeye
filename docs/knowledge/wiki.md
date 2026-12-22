@@ -23,6 +23,10 @@ what the code does not show.
 - Pagefind keeps saying "Searching" when its index does not arrive. `Header.astro` notices after four seconds and offers a
   reload and a list of pages. It reads Pagefind's own markup, so try it again after an update of Starlight: block
   `pagefind/index/` in the browser and search.
+- Search ranking: `termFrequency: 1` in `astro.config.mjs` put the wanted page first for 23 of 24 test queries, Starlight's
+  own 0.1 for 21. Test with real queries after a change, for example "griefed house", "lost item" and "purge".
+- `h1#_top` belongs to Starlight's "On this page" script. The `data-pagefind-meta` in `PageTitle.astro` tells the search that
+  this is the page itself; without it a result lists its title twice.
 - Do not hide search words in a page. Pagefind prints the text around a match, so readers would see the list.
 - Starlight sets its colours on `::backdrop` too. Overriding them on `:root` does not reach a dialog's backdrop.
 - The look is written down in `wiki/.tastemaker/style-lock.md`, the values are in `src/styles/theme.css`.
