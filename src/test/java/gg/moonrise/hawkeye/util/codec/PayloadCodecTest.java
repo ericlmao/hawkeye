@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
+import gg.moonrise.hawkeye.entity.payload.SignStyle;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -23,7 +24,14 @@ public class PayloadCodecTest {
                 new Payload.Text("hello world"),
                 new Payload.Text(""),
                 new Payload.Sign(SignSides.EMPTY, new SignSides(List.of("{\"text\":\"a\"}", "b"), List.of("c"))),
+                new Payload.Sign(new SignSides(List.of("a"), List.of()), SignSides.EMPTY,
+                        new SignStyle("light_blue", true, "black", false, true)),
+                new Payload.Sign(SignSides.EMPTY, SignSides.EMPTY, new SignStyle("black", false, "red", true, false)),
+                new Payload.Sign(new SignSides(List.of("[Shop]"), List.of()), SignSides.EMPTY, SignStyle.PLAIN,
+                        new byte[] {10, 0, 0}),
                 new Payload.Item(new byte[] {1, 2, 3}),
+                new Payload.Inventory(List.of(), new byte[] {10, 0, 0}),
+                new Payload.Inventory(List.of(new Payload.Slot(1, new byte[] {9})), new byte[] {10, 0, 0}),
                 new Payload.Inventory(List.of(new Payload.Slot(0, new byte[] {9}), new Payload.Slot(26,
                         new byte[] {8, 7}))),
                 new Payload.Entity(new byte[] {4, 5}),

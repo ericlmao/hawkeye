@@ -31,7 +31,11 @@ public final class RollbackJobRunner implements JobRunner {
         RollbackIssuer remote = new RollbackIssuer("job:" + issuer, issuer, plugin.getServer().getConsoleSender(),
                 null);
         return rollbackService.runLocal(new RollbackRequest(mode, query, remote, false, RollbackListener.NONE))
-                .thenApply(RollbackJobRunner::result)
+                .thenApply(outcome -> {
+                    // Nobody can undo it here: /hawkeye undo is the issuer's own, on their server.
+                    rollbackService.forgetLast(remote.key());
+                    return result(outcome);
+                })
                 .exceptionally(error -> new JobResult.Failed(error.getClass().getSimpleName() + ": "
                         + error.getMessage()));
     }
@@ -39,8 +43,8 @@ public final class RollbackJobRunner implements JobRunner {
     private static @NotNull JobResult result(@NotNull RollbackOutcome outcome) {
         return switch (outcome) {
             case RollbackOutcome.Applied applied -> new JobResult.Applied(applied.blocks(), applied.items(),
-                    applied.entities(), applied.millis());
-            case RollbackOutcome.NothingToDo nothing -> new JobResult.Applied(0, 0, 0, 0);
+                    applied.entities(), applied.millis(), applied.unapplied().events());
+            case RollbackOutcome.NothingToDo nothing -> new JobResult.Applied(0, 0, 0, 0, 0);
             case RollbackOutcome.TooLarge large -> new JobResult.Failed("too large: " + large.events() + " events, limit "
                     + large.max());
             case RollbackOutcome.AlreadyRunning running -> new JobResult.Failed("another job from this issuer is running");

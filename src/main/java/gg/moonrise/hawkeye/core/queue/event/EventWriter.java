@@ -33,6 +33,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
@@ -90,7 +92,9 @@ public final class EventWriter implements Enableable, Disableable {
     private final @NotNull HawkeyeConfigProvider configProvider;
 
     private final ExecutorService thread = Executors.newSingleThreadExecutor(HawkeyeExecutors.threads("Hawkeye-Writer"));
-    private final ConcurrentLinkedQueue<CompletableFuture<Void>> flushRequests = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<FlushRequest> flushRequests = new ConcurrentLinkedQueue<>();
+    /** Requests taken up but not answered yet; used by the writer thread only. */
+    private final List<FlushRequest> waiting = new ArrayList<>();
     private final AtomicLong written = new AtomicLong();
     private final AtomicLong batches = new AtomicLong();
     private final AtomicLong spooled = new AtomicLong();
@@ -102,6 +106,8 @@ public final class EventWriter implements Enableable, Disableable {
     /** Events with final stamps, waiting to be written; the head is the batch being retried. */
     private final ArrayDeque<PendingEvent> numbered = new ArrayDeque<>();
     private volatile boolean running;
+    /** When {@link #onDisable} wants the writing to end, in {@link System#nanoTime()}; set before it stops the loop. */
+    private volatile long stopAtNanos;
     private volatile int numberedCount;
     private int consecutiveFailures;
     private @Nullable Failure lastFailure;
@@ -119,9 +125,10 @@ public final class EventWriter implements Enableable, Disableable {
 
     @Override
     public void onDisable() {
+        int timeout = configProvider.get().writer().shutdownTimeoutSeconds();
+        stopAtNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeout);
         running = false;
         queue.wake();
-        int timeout = configProvider.get().writer().shutdownTimeoutSeconds();
         try {
             stopped.get(timeout + 5L, TimeUnit.SECONDS);
         } catch (Exception e) {
@@ -140,14 +147,14 @@ public final class EventWriter implements Enableable, Disableable {
         if (!running) {
             return CompletableFuture.completedFuture(null);
         }
-        CompletableFuture<Void> request = new CompletableFuture<>();
+        FlushRequest request = new FlushRequest(new CompletableFuture<>(), queue.accepted());
         flushRequests.add(request);
         if (!running) {
             // The loop ended between the check and the add and may have released its last requests.
-            request.complete(null);
+            request.done().complete(null);
         }
         queue.wake();
-        return request;
+        return request.done();
     }
 
     /**
@@ -174,10 +181,14 @@ public final class EventWriter implements Enableable, Disableable {
         } catch (RuntimeException e) {
             log.error(LogMarkers.CRASH, "The writer loop failed and stopped", e);
         } finally {
+            // A loop that ended by itself has the whole timeout left.
+            long deadline = running
+                    ? System.nanoTime() + TimeUnit.SECONDS.toNanos(settings().shutdownTimeoutSeconds()) : stopAtNanos;
             // From here on flush() answers at once: nothing would complete a request queued later.
             running = false;
-            shutdownDrain();
-            release(takeRequests());
+            shutdownDrain(deadline);
+            takeRequests();
+            release();
             stopped.complete(null);
         }
     }
@@ -187,10 +198,9 @@ public final class EventWriter implements Enableable, Disableable {
      * never ends the writer while events are still captured and flushes still wait for it.
      */
     private void writeOnce() throws InterruptedException {
-        List<CompletableFuture<Void>> requests = takeRequests();
         Pass pass;
         try {
-            pass = writeAvailable(!requests.isEmpty());
+            pass = writeAvailable();
         } catch (RuntimeException e) {
             if (countFailure(Failure.LOOP, e)) {
                 log.error("The writer loop failed (attempt {}), retrying", consecutiveFailures, e);
@@ -198,7 +208,7 @@ public final class EventWriter implements Enableable, Disableable {
             pass = Pass.FAILED;
         }
         // Answered before any sleep: a failed attempt's callers read what is stored, not wait out the outage.
-        release(requests);
+        release();
         switch (pass) {
             case DONE -> {
             }
@@ -208,12 +218,14 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     /**
-     * Writes the spool, then every numbered event, until nothing is ready or a batch fails.
+     * Writes the spool, then every numbered event, until nothing is ready or a batch fails. Open seconds are
+     * numbered too while someone waits for a flush. A flush is answered as soon as the events queued before it are
+     * stored: under a steady load (a large edit) the pass itself may go on for minutes.
      *
-     * @param all {@code true} to number open seconds too (a flush request)
      * @return how the pass ended
      */
-    private @NotNull Pass writeAvailable(boolean all) {
+    private @NotNull Pass writeAvailable() {
+        takeRequests();
         Optional<StorageState.Ready> ready = storage.readyNow();
         if (ready.isEmpty()) {
             return Pass.NOT_READY;
@@ -223,15 +235,19 @@ public final class EventWriter implements Enableable, Disableable {
         }
         replaySpool(ready.get());
         while (running) {
+            takeRequests();
             if (numbered.isEmpty()) {
                 boolean full = fill();
-                number(assigner.take(clock.millis(), all || full));
+                number(assigner.take(clock.millis(), full || !waiting.isEmpty()));
             }
             if (numbered.isEmpty()) {
                 return Pass.DONE;
             }
-            if (!writeNumbered(ready.get())) {
+            if (!writeNumbered(ready.get(), () -> running)) {
                 return Pass.FAILED;
+            }
+            if (numbered.isEmpty() && assigner.pending() == 0) {
+                release(request -> request.events() <= queue.taken());
             }
         }
         return Pass.DONE;
@@ -292,15 +308,22 @@ public final class EventWriter implements Enableable, Disableable {
         if (spoolReplayed || clock.millis() < spoolRetryAtMillis) {
             return;
         }
-        spoolReplayed = spoolReplay.replay(batch -> write(ready, batch), settings().batchSize());
+        spoolReplayed = spoolReplay.replay(batch -> running && write(ready, batch), settings().batchSize());
         if (!spoolReplayed) {
             spoolRetryAtMillis = clock.millis() + SPOOL_RETRY_MILLIS;
         }
     }
 
-    /** Writes the numbered events in batches; a failed batch stays at the head to be retried unchanged. */
-    private boolean writeNumbered(@NotNull StorageState.Ready ready) {
-        while (!numbered.isEmpty()) {
+    /**
+     * Writes the numbered events in batches; a failed batch stays at the head to be retried unchanged. Many batches
+     * can be numbered at once, so a slow database would otherwise hold a shutdown up long past its timeout.
+     *
+     * @param ready the database
+     * @param goOn  asked before every batch; the rest stays numbered once it says no
+     * @return {@code false} when a batch failed
+     */
+    private boolean writeNumbered(@NotNull StorageState.Ready ready, @NotNull BooleanSupplier goOn) {
+        while (!numbered.isEmpty() && goOn.getAsBoolean()) {
             int size = Math.min(settings().batchSize(), numbered.size());
             List<PendingEvent> batch = new ArrayList<>(size);
             Iterator<PendingEvent> events = numbered.iterator();
@@ -322,6 +345,7 @@ public final class EventWriter implements Enableable, Disableable {
         long start = System.nanoTime();
         try {
             store.write(ready.home(), ready.node(), storage.worldScope(), batch);
+            queue.progressed();
             written.addAndGet(batch.size());
             batches.incrementAndGet();
             lastFlushMillis.set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
@@ -363,7 +387,8 @@ public final class EventWriter implements Enableable, Disableable {
         long max = TimeUnit.SECONDS.toMillis(settings().maxRetryDelaySeconds());
         long delay = Math.min(max, MIN_RETRY_MILLIS << Math.min(consecutiveFailures, 10));
         queue.clearWake();
-        release(takeRequests());
+        takeRequests();
+        release();
         if (!running) {
             // onDisable cleared running before its wake, which the line above may have forgotten.
             return;
@@ -384,8 +409,12 @@ public final class EventWriter implements Enableable, Disableable {
         }
     }
 
-    private void shutdownDrain() {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(settings().shutdownTimeoutSeconds());
+    /**
+     * Writes what is left until the deadline and spools the rest.
+     *
+     * @param deadline when to stop writing, in {@link System#nanoTime()}
+     */
+    private void shutdownDrain(long deadline) {
         Optional<StorageState.Ready> ready = storage.readyNow();
         boolean healthy = ready.isPresent();
         if (!floorSet) {
@@ -394,7 +423,7 @@ public final class EventWriter implements Enableable, Disableable {
             healthy = healthy && establishFloor(ready.get());
             assigner.floor(spoolReplay.scanNewestSlot() + 1);
         }
-        while (healthy && System.nanoTime() < deadline) {
+        while (healthy && System.nanoTime() - deadline < 0) {
             if (numbered.isEmpty()) {
                 fill();
                 number(assigner.take(clock.millis(), true));
@@ -402,13 +431,18 @@ public final class EventWriter implements Enableable, Disableable {
             if (numbered.isEmpty()) {
                 break;
             }
-            healthy = writeNumbered(ready.get());
+            healthy = writeNumbered(ready.get(), () -> System.nanoTime() - deadline < 0);
         }
         // Encoding the rest gets a short grace past the deadline; onDisable waits five seconds more, for the spool.
+        queue.close();
         EventQueue.Remaining rest = queue.drainAll(deadline + ENCODE_GRACE_NANOS);
         if (rest.withoutItems() > 0) {
             log.warn("Shutdown ran out of time to serialize items; {} event(s) are kept without them",
                     rest.withoutItems());
+        }
+        if (rest.editedLeft() > 0) {
+            log.error("Shutdown ran out of time to record a large edit; {} changed block(s) are not logged",
+                    rest.editedLeft());
         }
         assigner.add(rest.events());
         number(assigner.take(clock.millis(), true));
@@ -432,23 +466,38 @@ public final class EventWriter implements Enableable, Disableable {
      * Completes flush requests. A caller's dependent stage runs here, on the writer thread, and may throw
      * (an executor that rejects its task); that must never stop the writer.
      */
-    private static void release(@NotNull List<CompletableFuture<Void>> requests) {
-        for (CompletableFuture<Void> request : requests) {
+    private void release(@NotNull Predicate<FlushRequest> answered) {
+        for (Iterator<FlushRequest> requests = waiting.iterator(); requests.hasNext();) {
+            FlushRequest request = requests.next();
+            if (!answered.test(request)) {
+                continue;
+            }
+            requests.remove();
             try {
-                request.complete(null);
+                request.done().complete(null);
             } catch (RuntimeException e) {
                 log.warn("A flush waiter failed on the writer thread", e);
             }
         }
     }
 
-    private @NotNull List<CompletableFuture<Void>> takeRequests() {
-        List<CompletableFuture<Void>> requests = new ArrayList<>();
-        CompletableFuture<Void> request;
-        while ((request = flushRequests.poll()) != null) {
-            requests.add(request);
+    private void release() {
+        release(request -> true);
+    }
+
+    private void takeRequests() {
+        for (FlushRequest request = flushRequests.poll(); request != null; request = flushRequests.poll()) {
+            waiting.add(request);
         }
-        return requests;
+    }
+
+    /**
+     * Someone who waits for the events queued so far.
+     *
+     * @param done   completed once they are stored, or could not be
+     * @param events how many events the queue had accepted by then
+     */
+    private record FlushRequest(@NotNull CompletableFuture<Void> done, long events) {
     }
 
     private @NotNull WriterSettings settings() {

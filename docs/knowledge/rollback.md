@@ -1,0 +1,138 @@
+# Rollbacks
+
+Facts behind `core.service.rollback`. The rules themselves are in [architecture.md](../architecture.md#rollbacks).
+
+## Items
+
+- Whole events only (2026-12-22): an item event is applied in full or left unflagged and reported. Splitting one
+  would need a remainder column, and a half-applied event is wrong under either flag.
+- A net change of zero still has its own `AdjustItems`, because its events have to be flagged by something.
+- A test of a rollback that moves items checks three things: the count in the container, the flags, and that running
+  the same command again changes nothing.
+- Container events are stored at the left half of a double chest; the contents recorded with a break are the broken
+  half's own 27 slots. `BlockInventories.empty`/`fill` work on the half, `ItemStore` on the whole chest.
+- Imported CoreProtect history has no contents with a break. It writes them as withdrawals next to it, which is why a
+  withdrawal within a second of a break without contents belongs to the container that broke.
+- Hand-picked sequences stopped finding mistakes long before random ones did (2026-12-22). A throwaway model that
+  places, breaks, fills, rolls back and undoes at random on MockBukkit blocks, and compares the items with what they
+  must be, found six more within minutes. Compare in this order: only the player's own events, then others touching
+  other kinds of items, then a repeat and an undo right after a rollback. `support.ChestWorld` joins chests for it.
+- The model has to move items between the halves of a double chest as players do. `addItem` fills the left half first,
+  so without that it never met a deposit recorded at one half and broken with the other.
+- What someone took out of a container that was itself replaced later is nowhere to take back. Its deposit is flagged
+  without a place in the reply, and an undo leaves it out, or the items would exist twice.
+- One operation can touch both halves of a double chest, and `ItemStore` sees both as one inventory: what it just put
+  into the one half must not count as what is missing from the other. `RunState` remembers it for the run.
+- Several containers can have stood in one place. Before items of one kind are summed, ask which container each event
+  belongs to and what that one held: a sum over all of them takes a missing deposit from someone else's contents, or
+  returns a withdrawal whose deposit is gone. `ContainerSwap.Span` compares event ids, which follow time at one
+  position; between two positions the writer orders a second's events by place, not by time (`containsElsewhere`).
+- A rollback leaves no event. After break, rollback, undo and another break there are two unflagged breaks of one
+  barrel, and only their equal type and contents tell that it is one.
+- Whatever a run leaves open must be safe to run again. The next run sees neither what this one put where nor what is
+  already flagged, so an event whose items are known to be gone is settled instead.
+- Bukkit's double chest inventory has the location of its left side only. Anything that looks up a chest by location
+  has to ask for `getRightSide()` as well.
+- Setting a block of the same type keeps its block entity on Paper, with the name, lock and text it had. `WorldWriter`
+  sets air first when a container or sign is to be a different one of the same type.
+- Looking into one slot of a chest nobody has opened generates its loot; `getContents()` does not. Setting another
+  block over such a chest drops the loot on Paper 26.3, so `BlockInventories.empty` clears it first, and
+  `WorldWriter` reads the block's data before that. MockBukkit has no loot tables: `scripts/smoke/worldedit.txt`,
+  section 10.
+- `ItemBlocks` is asked on a query thread. `Material#createBlockData().createBlockState()` makes a detached state
+  without touching a world.
+
+## Block data
+
+- Checked 2026-12-22 with `scripts/smoke/block-data-rollback.txt` on Paper 1.21.1 build 133 and 26.3: `data modify
+  storage ... set from block` finds nothing to change after the rollback, so the whole block entity is as it was.
+  Folia has no `/data`; there the saved chunk (`region/r.0.0.mca`) held the same data.
+- Test NBT differs by version: Minecraft 26 wants `messages` in every sign side it is given and a pot's sherds by
+  side (`{front:...}`), 1.21.1 a list. A `setblock` with data the server cannot read only warns and drops it.
+- Paper 26.3's `setBlockData(data, false)` drops a campfire's food at the block; 1.21.1 does not.
+- `getState(false)` hands out the live block entity. `BlockState#copy()` is deep, so clear items on a copy.
+
+## WorldEdit edits
+
+- Checked 2026-12-22 with `scripts/smoke/worldedit.txt` on Paper 1.21.1 build 133 (WorldEdit 7.3.9, FastAsyncWorldEdit
+  2.16.3) and 26.3 (WorldEdit 7.4.6, FastAsyncWorldEdit 2.16.3): every kind of block entity is as it was after `//set`
+  and a rollback. On 26.3 an undecorated pot comes back with four explicit bricks as sherds, which is the same pot.
+- A block item's `block_entity_data` is not enough. The server then applies the item's components, and a missing
+  `custom_name`, `lock`, `container_loot`, `pot_decorations`, `bees` or `container` clears what the data had set.
+- In FastAsyncWorldEdit's chunk arrays 0 means "not touched" in what is set and air in what is there. Setting a block
+  replaces its block entity even when the state stays the same; plain WorldEdit keeps it, also when a chest turns.
+- `FastAsyncWorldEdit-Core` on Maven Central has WorldEdit's API too, so one compile-only dependency serves both. Only
+  `ChunkEdits` may use FastAsyncWorldEdit's classes: the others also run on plain WorldEdit.
+- FastAsyncWorldEdit runs processors by `ProcessorScope`, and within one scope in the order they joined. Its limits
+  join before `BEFORE_HISTORY` in the scope `READING_SET_BLOCKS`; a recorder that joins earlier records chunks a limit
+  then refuses.
+- FastAsyncWorldEdit holds the chunk's lock in `processSet` and `postProcess`, and the server thread takes the same
+  lock to send the chunk. Waiting for the database there can hang the server. `processGet(chunkX, chunkZ)` runs before
+  the lock is taken, and is the one place to wait; but a mask that looks at neighbouring blocks gets there from inside
+  `ChunkHolder.call`, with the lock of the chunk being set held.
+- FastAsyncWorldEdit's masks clear the block number of what they refuse and leave its block entity data in the set.
+  The server adapter loads that data into whatever block entity stands there, so `//gmask air` and a paste of a barrel
+  over a barrel swap the contents (`scripts/smoke/worldedit.txt`, section 7).
+- An edit can set one block in each of many chunks. Whatever is queued per chunk must grow with the blocks that
+  change, or a database outage fills the memory while the queue looks nearly empty.
+- Plain WorldEdit clears a container before it sets the same state on it and then reports that nothing changed.
+- A region set over 524,288 blocks, three times, was recorded in full on 1.21.1 and 26.3 (2026-12-22), also with a
+  `queue-capacity` of 100,000; count the rows, since setting a block that is already there is no event.
+- FastAsyncWorldEdit sets an extent put in front of the world aside unless its class is in its `allowed-plugins`; a
+  processor is always taken. With `fast-placement: false` it has no processors, so nothing is recorded (warned once).
+- Send WorldEdit commands from a console with `execute run //set ...` written as `execute run /set ...`: Minecraft 26
+  strips one leading slash from a console line, 1.21.1 does not.
+
+## Known limits
+
+- Dyeing, waxing or applying glow ink to a sign is not an event of its own. The style comes back with a broken sign,
+  not by rolling back the dye.
+- Blocks removed without an event (rails and redstone that lose their support) are recorded after they are gone,
+  without data.
+- A killed server (`kill -9`, a crash) can lose about the last second of flags, or the world changes since its last
+  save. Neither the world files nor the database can be written in one transaction with the other.
+- A custom name on a placed head is not recorded. `Skull#customName` exists only since about 1.21.8.
+- Hopper logging (off by default) records what a hopper tried to move, not what arrived.
+- A minecart, boat or donkey is found again only at the block where it was opened.
+- A rollback that removes a container removes what others put in it. An undo brings that back.
+- What others had put into a container that the player both placed and broke comes back only when a container stood
+  there before the player's. Otherwise nothing holds it: roll back the break alone to get it.
+- Item events are summed per position. When a single chest became half of a double chest between a deposit and a
+  withdrawal, they are stored at different halves: the first run reports the deposit as missing, a second one takes it.
+- When a double chest was broken and rebuilt half by half with items moved between the halves in the meantime, a
+  rollback or undo can leave some of the player's own items in it.
+- Chunks are changed one after the other. When a double chest across a chunk border loses the half in the first chunk,
+  what does not fit into the 27 slots of the other half drops there.
+- A chest that comes back without the other half of its double chest keeps the look of a half until a neighbouring
+  block changes.
+- What a run put into one half of a double chest is remembered only while it runs. A server that stops between the two
+  halves, or between a returned half and an item change at the other one, can take the returned items for the missing
+  ones when the command is run again.
+- A container that was rolled back, changed and broken again counts as another one, so its unchanged part comes back
+  twice when both breaks are rolled back after an undo. Someone else's container of the same type that broke with
+  exactly the same items in the same slots counts as the first one, so its items do not come back.
+- Between the halves of a double chest the events of one second have no known order. A deposit that is missing and
+  happened in the same second as the break of the other half stays open, and a second run takes it from there.
+- What a player moves in an open container in the tick a FastAsyncWorldEdit edit replaces its contents can be recorded
+  for both.
+- An entity that was placed and later destroyed comes back when both are rolled back.
+- Contents that drop because a rollback leaves no container for them lie at the block until someone takes them or they
+  despawn. An undo takes away only what still lies there and has not merged into another stack.
+- An undo returns the container as the rollback found it. When someone rolled back, emptied the container and undid the
+  rollback, running it again returns the recorded items again; so does applying a preview made before that.
+- Flags wait for the database. When it cannot be reached while the server stops in the middle of a rollback, they are
+  lost, and the log says that the same command would change those places a second time.
+- A click in a jukebox or on a shelf in the very tick a rollback changes it can be recorded with the wrong amount.
+- With `logging.worldedit` off, nothing settles what a viewer did before an edit replaces an open container: what
+  was in it is recorded as taken by the viewer.
+- `/hawkeye restore` with a query puts recorded items back even when someone took them since; `/hawkeye undo` does not.
+
+## MockBukkit
+
+- `Sign#isWaxed`, `BlockData#getPlacementMaterial`, `BlockState#copy` and `Skull#getNoteBlockSound` are not
+  implemented (4.122 and 4.134). Set signs with `support.WaxableSign`; test block data on a real server.
+- A container block's own inventory answers the world spawn as its location and does not implement
+  `getHolder(boolean)`. Open `HeldInventories.of(container)` for a player instead, and put the spawn at the block when
+  the code under test asks the block's own inventory where it is.
+- `setBlockData` keeps the old block state object, so a block that turns from air into a chest holds nothing there.
+- It joins no double chests. `support.ChestWorld` does, for chests that face north.

@@ -5,10 +5,14 @@ import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.capture.container.ContainerLocations;
 import gg.moonrise.hawkeye.core.service.capture.container.InventoryDiff;
+import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.moss.spring.SpringComponent;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -28,7 +33,9 @@ import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -51,10 +58,16 @@ import org.jetbrains.annotations.Nullable;
  * current contents as the new snapshot without recording, so the transfer is never the player's and
  * only what really moved is skipped, however much of the item fitted. These events run on the
  * container's thread, which on Folia is the region of every viewer, since a viewer stands within reach.
+ * What a rollback puts back or takes out, and what leaves with a container that breaks or dies
+ * ({@link OpenContainers}), is treated the same way.
+ *
+ * <p>When two players click in the same tick, the first one's change is recorded at the second one's click,
+ * before that click changes anything, so neither is taken for the other's. The same goes for a close and a
+ * transfer.
  */
 @SpringComponent
 @RequiredArgsConstructor
-public final class ContainerListener implements Listener {
+public final class ContainerListener implements Listener, OpenContainers {
 
     private final @NotNull EventRecorder recorder;
     private final @NotNull ServerThreads threads;
@@ -116,8 +129,8 @@ public final class ContainerListener implements Listener {
         if (sessions.isEmpty()) {
             return;
         }
-        ContainerLocations.of(event.getSource()).ifPresent(this::automatic);
-        ContainerLocations.of(event.getDestination()).ifPresent(this::automatic);
+        automatic(event.getSource());
+        automatic(event.getDestination());
     }
 
     /**
@@ -128,7 +141,47 @@ public final class ContainerListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPickup(@NotNull InventoryPickupItemEvent event) {
         if (!sessions.isEmpty()) {
-            ContainerLocations.of(event.getInventory()).ifPresent(this::automatic);
+            automatic(event.getInventory());
+        }
+    }
+
+    @Override
+    public void beforeChange(@NotNull Inventory inventory) {
+        if (sessions.isEmpty()) {
+            return;
+        }
+        automatic(inventory);
+        // An entity that carries a container may have moved since it was opened.
+        List<Session> moved = List.copyOf(inventory.getViewers()).stream()
+                .map(viewer -> sessions.get(viewer.getUniqueId()))
+                .filter(session -> session != null && !session.automatic && session.inventory.equals(inventory))
+                .toList();
+        settle(moved);
+        for (Session session : moved) {
+            compare(session.player, session);
+            session.automatic = true;
+        }
+    }
+
+    /** Records what the viewers of a container did so far; what changes from now on is not theirs. */
+    private void automatic(@NotNull Inventory inventory) {
+        Set<Session> open = new LinkedHashSet<>();
+        ContainerLocations.of(inventory).map(this::at).ifPresent(open::addAll);
+        if (inventory instanceof DoubleChestInventory chest) {
+            ContainerLocations.of(chest.getRightSide()).map(this::at).ifPresent(open::addAll);
+        }
+        List.copyOf(open).forEach(session -> open.addAll(sharing(session)));
+        settle(open);
+        for (Session session : open) {
+            compare(session.player, session);
+            session.automatic = true;
+        }
+    }
+
+    @Override
+    public void beforeBreak(@NotNull Block block) {
+        if (!sessions.isEmpty() && block.getState(false) instanceof InventoryHolder holder) {
+            beforeChange(holder.getInventory());
         }
     }
 
@@ -140,9 +193,12 @@ public final class ContainerListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onClose(@NotNull InventoryCloseEvent event) {
         if (event.getPlayer() instanceof Player player) {
-            Session session = end(player.getUniqueId());
+            Session session = sessions.get(player.getUniqueId());
             if (session != null) {
+                // While it still counts as a viewer: what the others did must not be left to this comparison.
+                settle(sharing(session));
                 compare(player, session);
+                end(player.getUniqueId());
             }
         }
     }
@@ -204,6 +260,7 @@ public final class ContainerListener implements Listener {
         if (session == null) {
             return;
         }
+        settle(sharing(session));
         if (session.automatic) {
             session.automatic = false;
             session.snapshot = InventoryDiff.copy(session.inventory.getContents());
@@ -212,20 +269,45 @@ public final class ContainerListener implements Listener {
             return;
         }
         threads.runFor(player, () -> {
-            session.pending.set(false);
-            if (sessions.get(player.getUniqueId()) == session) {
+            if (session.pending.getAndSet(false) && sessions.get(player.getUniqueId()) == session) {
                 compare(player, session);
             }
         });
     }
 
-    private void automatic(@NotNull Location location) {
-        for (Session session : viewers.getOrDefault(Place.of(location), Set.of())) {
-            if (session.location.equals(location)) {
+    /**
+     * Records the change of a viewer whose click still waits for its comparison, before anything else changes the
+     * container or takes a new snapshot. At most one viewer of a container ever waits, since every click settles
+     * the one before it.
+     */
+    private void settle(@NotNull Collection<Session> open) {
+        for (Session session : open) {
+            if (session.pending.getAndSet(false)) {
                 compare(session.player, session);
-                session.automatic = true;
             }
         }
+    }
+
+    private @NotNull List<Session> at(@NotNull Location location) {
+        return viewers.getOrDefault(Place.of(location), Set.of()).stream()
+                .filter(session -> session.location.equals(location)).toList();
+    }
+
+    /**
+     * The other sessions that see some of the same slots. They need not be at the same place: whoever opened a chest
+     * before another one was put beside it still looks at that half alone.
+     */
+    private @NotNull Set<Session> sharing(@NotNull Session session) {
+        Set<Session> others = new LinkedHashSet<>(at(session.location));
+        List<Inventory> parts = session.inventory instanceof DoubleChestInventory chest
+                ? List.of(chest.getLeftSide(), chest.getRightSide()) : List.of(session.inventory);
+        for (Inventory part : parts) {
+            for (HumanEntity viewer : List.copyOf(part.getViewers())) {
+                Optional.ofNullable(sessions.get(viewer.getUniqueId())).ifPresent(others::add);
+            }
+        }
+        others.remove(session);
+        return others;
     }
 
     private void compare(@NotNull Player player, @NotNull Session session) {
@@ -236,13 +318,11 @@ public final class ContainerListener implements Listener {
         }
         List<InventoryDiff.Delta> deltas = InventoryDiff.diff(session.snapshot, current);
         session.snapshot = current;
+        // Each from its own view: one of them may see a single chest where the other sees the double one, and has lost
+        // what this one moved from half to half. Clicks that cancel out may lie before and after another one opened it.
+        sharing(session).forEach(other -> other.snapshot = InventoryDiff.copy(other.inventory.getContents()));
         if (deltas.isEmpty()) {
             return;
-        }
-        for (Session other : viewers.getOrDefault(session.place, Set.of())) {
-            if (other != session && other.location.equals(session.location)) {
-                other.snapshot = current;
-            }
         }
         if (session.location.getWorld() == null
                 || !recorder.enabled(LogCategory.CONTAINERS, session.location.getWorld())) {

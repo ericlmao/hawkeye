@@ -55,6 +55,7 @@ logging.quit-snapshots
 logging.teleport-snapshots
 logging.death-snapshots
 logging.virtual-containers
+logging.worldedit
 logging.liquid-tracking
 logging.attached-blocks
 logging.disabled-worlds
@@ -217,6 +218,17 @@ inspect.no-history
 rollback.started
 rollback.progress
 rollback.finished
+rollback.unapplied
+rollback.unapplied-place
+rollback.unapplied-more
+rollback.reason-no-room
+rollback.reason-items-gone
+rollback.reason-block-gone
+rollback.reason-world-not-loaded
+rollback.reason-out-of-reach
+rollback.reason-failed
+rollback.waiting
+rollback.outdated
 rollback.nothing-to-do
 rollback.too-large
 rollback.default-radius-used
@@ -229,6 +241,7 @@ rollback.nothing-to-undo
 rollback.already-running
 rollback.network-job
 rollback.network-job-finished
+rollback.network-unapplied
 rollback.network-job-failed
 rollback.mode-rollback
 rollback.mode-restore

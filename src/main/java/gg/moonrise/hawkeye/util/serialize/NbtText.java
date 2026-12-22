@@ -23,9 +23,9 @@ import org.jetbrains.annotations.Nullable;
  * Text components stored in NBT (item names, book pages, entity custom names), read without a server. A
  * component is a string (plain text, or the JSON form in data from before Minecraft 1.21.5), a list (the
  * first element with the rest as its siblings) or a compound with the keys of the JSON form ({@code text},
- * {@code extra}, {@code color}, {@code bold} as a byte, ...). Click events are dropped everywhere: these
- * components are shown to the staff member who looks an event up, and a command hidden in one must never run
- * as them.
+ * {@code extra}, {@code color}, {@code bold} as a byte, ...). Click events are dropped from everything that is
+ * shown: the staff member who looks an event up must never run a command hidden in one. Only
+ * {@link #textWithClicks} keeps them.
  */
 public final class NbtText {
 
@@ -45,11 +45,26 @@ public final class NbtText {
      * @return the component, or empty when the tag is not a text component
      */
     public static @NotNull Optional<Component> text(@Nullable NbtTag value) {
+        return component(value, false);
+    }
+
+    /**
+     * {@link #text} with its click events, for text that goes back where it was (a sign that runs a command).
+     * Never show it to anyone.
+     *
+     * @param value the tag, or {@code null}
+     * @return the component, or empty when the tag is not a text component
+     */
+    public static @NotNull Optional<Component> textWithClicks(@Nullable NbtTag value) {
+        return component(value, true);
+    }
+
+    private static @NotNull Optional<Component> component(@Nullable NbtTag value, boolean clicks) {
         NbtTag tag = unwrap(value);
         return switch (tag) {
-            case NbtTag.NbtString string -> Optional.of(fromString(string.value()));
-            case NbtTag.NbtCompound compound -> Optional.of(fromTree(json(compound), compound));
-            case NbtTag.NbtList list -> Optional.of(fromTree(json(list), list));
+            case NbtTag.NbtString string -> Optional.of(fromString(string.value(), clicks));
+            case NbtTag.NbtCompound compound -> Optional.of(fromTree(json(compound, clicks), compound));
+            case NbtTag.NbtList list -> Optional.of(fromTree(json(list, clicks), list));
             case null, default -> Optional.empty();
         };
     }
@@ -67,10 +82,11 @@ public final class NbtText {
                 || trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"");
     }
 
-    private static @NotNull Component fromString(@NotNull String value) {
+    private static @NotNull Component fromString(@NotNull String value, boolean clicks) {
         if (looksLikeJson(value)) {
             try {
-                return GsonComponentSerializer.gson().deserializeFromTree(withoutClicks(strictJson(value)));
+                JsonElement tree = strictJson(value);
+                return GsonComponentSerializer.gson().deserializeFromTree(clicks ? tree : withoutClicks(tree));
             } catch (IOException | RuntimeException e) {
                 // Plain text that only looks like JSON ("[Chapter 1]").
             }
@@ -107,8 +123,8 @@ public final class NbtText {
         }
     }
 
-    /** The NBT form of a component as its JSON form, without click events. */
-    private static @NotNull JsonElement json(@NotNull NbtTag tag) {
+    /** The NBT form of a component as its JSON form, with or without click events. */
+    private static @NotNull JsonElement json(@NotNull NbtTag tag, boolean clicks) {
         return switch (tag) {
             case NbtTag.NbtByte value -> value.value() == 0 || value.value() == 1
                     ? new JsonPrimitive(value.value() == 1) : new JsonPrimitive(value.value());
@@ -141,14 +157,15 @@ public final class NbtText {
             }
             case NbtTag.NbtList list -> {
                 JsonArray array = new JsonArray();
-                list.values().forEach(element -> array.add(json(Objects.requireNonNull(unwrap(element)))));
+                list.values().forEach(element -> array.add(json(Objects.requireNonNull(unwrap(element)),
+                        clicks)));
                 yield array;
             }
             case NbtTag.NbtCompound compound -> {
                 JsonObject object = new JsonObject();
                 compound.values().forEach((key, value) -> {
-                    if (!CLICK_KEYS.contains(key)) {
-                        object.add(key, json(value));
+                    if (clicks || !CLICK_KEYS.contains(key)) {
+                        object.add(key, json(value, clicks));
                     }
                 });
                 yield object;

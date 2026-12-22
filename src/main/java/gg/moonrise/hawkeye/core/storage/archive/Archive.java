@@ -31,6 +31,7 @@ import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLTransactionRollbackException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -110,6 +111,9 @@ public final class Archive {
     private final @NotNull SegmentRepository segmentRepository;
     private final @NotNull SegmentCache cache;
     private final @NotNull SegmentIndex segmentIndex;
+    /** The SQL state of a transaction that only has to run again. */
+    private static final String RETRY = "40001";
+
     private final @NotNull SegmentReader reader;
     /** Per shard: the id of the newest hot row left behind as unencodable; passes read after it. */
     private final Map<String, Long> skipFloors = new ConcurrentHashMap<>();
@@ -355,14 +359,14 @@ public final class Archive {
      * @param connection a connection
      * @param shard      the shard
      * @param filter     the filter
+     * @param wanted     the ids to return; no rows are built for the others
      * @return the archived events, in no particular order
      * @throws SQLException when reading fails
      */
     public @NotNull List<EventRow> findAll(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter) throws SQLException {
-        return reader.read(connection, shard, filter, 0, false, null);
+            @NotNull EventFilter filter, @NotNull LongPredicate wanted) throws SQLException {
+        return reader.readAll(connection, shard, filter, wanted);
     }
-
 
     /**
      * Counts archived events matching a filter, every candidate segment.
@@ -427,7 +431,10 @@ public final class Archive {
                 }
                 Optional<int[]> stored = segmentRepository.flagsForUpdate(connection, sql, segment.id());
                 if (stored.isEmpty()) {
-                    continue;
+                    // Compacted, purged or converted since this transaction listed it: its events are in another
+                    // segment now, which only a new transaction is sure to see.
+                    throw new SQLTransactionRollbackException("segment " + segment.id() + " was replaced meanwhile",
+                            RETRY);
                 }
                 long[] rowIds = reader.shared(connection, shard, segment, reader.header(shard, segment)).ids();
                 BitSet flags = new BitSet(rowIds.length);

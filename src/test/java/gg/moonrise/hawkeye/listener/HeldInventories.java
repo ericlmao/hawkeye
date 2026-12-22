@@ -1,12 +1,19 @@
 package gg.moonrise.hawkeye.listener;
 
+import java.lang.reflect.Proxy;
+import java.util.Arrays;
+import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.block.BlockState;
+import org.bukkit.block.Container;
+import org.bukkit.block.DoubleChest;
 import org.bukkit.entity.Entity;
 import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.mockbukkit.mockbukkit.inventory.ChestInventoryMock;
@@ -78,6 +85,63 @@ public final class HeldInventories {
      */
     public static @NotNull Inventory dropper(@Nullable InventoryHolder holder) {
         return new Dropper(holder);
+    }
+
+    /**
+     * The inventory two chests share as a double chest, which MockBukkit does not join. It answers what finding and
+     * reading it asks for and nothing else.
+     *
+     * @param left  Bukkit's left side
+     * @param right the other one
+     * @return the inventory
+     */
+    public static @NotNull DoubleChestInventory joined(@NotNull Inventory left, @NotNull Inventory right) {
+        return (DoubleChestInventory) Proxy.newProxyInstance(HeldInventories.class.getClassLoader(),
+                new Class<?>[] {DoubleChestInventory.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getLeftSide" -> left;
+                    case "getRightSide" -> right;
+                    case "getType" -> InventoryType.CHEST;
+                    case "getSize" -> left.getSize() + right.getSize();
+                    case "getHolder" -> new DoubleChest((DoubleChestInventory) proxy);
+                    case "getContents" -> Stream.of(left, right).flatMap(half -> Arrays.stream(half.getContents()))
+                            .toArray(ItemStack[]::new);
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+    }
+
+    /**
+     * The live inventory of a container block, as Paper opens it for a player: at the block, held by it.
+     *
+     * @param block a barrel or single chest
+     * @return a view of its contents
+     */
+    public static @NotNull Inventory of(@NotNull Container block) {
+        return new Opened(block);
+    }
+
+    private static final class Opened extends ChestInventoryMock {
+
+        private final Container block;
+
+        private Opened(@NotNull Container block) {
+            super(block, 27);
+            this.block = block;
+        }
+
+        @Override
+        public @Nullable ItemStack @NotNull [] getContents() {
+            return block.getInventory().getContents();
+        }
+
+        @Override
+        public @Nullable InventoryHolder getHolder(boolean useSnapshot) {
+            return getHolder();
+        }
+
+        @Override
+        public @NotNull Location getLocation() {
+            return block.getLocation();
+        }
     }
 
     private static final class Chest extends ChestInventoryMock {

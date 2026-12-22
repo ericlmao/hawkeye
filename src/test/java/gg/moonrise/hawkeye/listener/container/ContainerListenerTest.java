@@ -11,8 +11,8 @@ import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.util.List;
 import java.util.Map;
-import org.bukkit.Material;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Item;
@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockbukkit.mockbukkit.inventory.InventoryMock;
 
 public class ContainerListenerTest {
 
@@ -116,6 +117,22 @@ public class ContainerListenerTest {
         StoredEvent once = Recorded.onlyAt(30, Action.CONTAINER_DEPOSIT);
         assertEquals("Alex", once.actor().name(), "seen by two viewers, recorded once");
         assertEquals(5, once.amount());
+        // Both click before the comparison a tick later: each keeps what they did.
+        click(player);
+        shared.addItem(new ItemStack(Material.IRON_INGOT, 2));
+        click(other);
+        shared.addItem(new ItemStack(Material.GOLD_INGOT, 3));
+        server.getScheduler().performOneTick();
+        assertEquals(List.of("Alex minecraft:iron_ingot", "Steve minecraft:gold_ingot"),
+                Recorded.at(30, Action.CONTAINER_DEPOSIT).stream().skip(1)
+                        .map(event -> event.actor().name() + " " + event.subject()).toList());
+        click(player);
+        shared.removeItem(new ItemStack(Material.EMERALD, 5));
+        // Closed before the click was compared.
+        other.closeInventory();
+        server.getScheduler().performOneTick();
+        assertEquals("Alex", Recorded.onlyAt(30, Action.CONTAINER_WITHDRAW).actor().name());
+        other.openInventory(shared);
         player.closeInventory();
         assertEquals(1, listener.sessions());
         other.disconnect();
@@ -183,6 +200,48 @@ public class ContainerListenerTest {
         open.addItem(item.getItemStack().clone());
         player.closeInventory();
         assertTrue(Recorded.at(80, Action.CONTAINER_DEPOSIT).isEmpty(), "a ground item picked up by an open hopper");
+
+        Inventory openedAlone = chestAt(91);
+        player.openInventory(openedAlone);
+        Inventory joined = HeldInventories.joined(chestAt(90), openedAlone);
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(above, pushed, joined, true));
+        openedAlone.addItem(pushed.clone());
+        player.closeInventory();
+        assertTrue(Recorded.at(91, Action.CONTAINER_DEPOSIT).isEmpty(),
+                "a hopper filling a chest that became half of a double chest after it was opened");
+    }
+
+    @Test
+    public void aHalfOpenedAloneAndTheDoubleChestItBecameRecordEachChangeOnce() {
+        PlayerMock steve = server.addPlayer("Steve");
+        InventoryMock left = (InventoryMock) chestAt(100);
+        InventoryMock right = (InventoryMock) chestAt(101);
+        player.openInventory(right);
+        steve.openInventory(HeldInventories.joined(left, right));
+        // Whoever opens a double chest is a viewer of both halves.
+        left.addViewer(steve);
+        right.addViewer(steve);
+
+        click(steve);
+        right.addItem(new ItemStack(Material.DIAMOND, 5));
+        server.getScheduler().performOneTick();
+        // From half to half, which is nothing to record.
+        click(steve);
+        right.removeItem(new ItemStack(Material.DIAMOND, 4));
+        left.addItem(new ItemStack(Material.DIAMOND, 4));
+        server.getScheduler().performOneTick();
+        click(player);
+        right.addItem(new ItemStack(Material.EMERALD, 3));
+        // Before Alex's click was compared.
+        click(steve);
+        left.addItem(new ItemStack(Material.COAL, 2));
+        server.getScheduler().performOneTick();
+        player.closeInventory();
+        steve.closeInventory();
+
+        assertEquals(List.of("Steve minecraft:diamond 5", "Steve minecraft:coal 2", "Alex minecraft:emerald 3"),
+                Recorded.byX(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).stream()
+                        .map(event -> event.actor().name() + " " + event.subject() + " " + event.amount()).toList());
     }
 
     private Inventory chestAt(int x) {

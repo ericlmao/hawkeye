@@ -35,7 +35,8 @@ public sealed interface DispatchOutcome {
      * Writing a job failed.
      *
      * @param reason why
+     * @param sent   whether another server had got its job by then
      */
-    record Failed(@NotNull String reason) implements DispatchOutcome {
+    record Failed(@NotNull String reason, boolean sent) implements DispatchOutcome {
     }
 }

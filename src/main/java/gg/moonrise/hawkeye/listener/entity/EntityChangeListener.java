@@ -46,6 +46,8 @@ public final class EntityChangeListener implements Listener {
         Block block = event.getBlock();
         if (recorder.enabled(LogCategory.ENTITY_CHANGES, block.getWorld())) {
             blocks.changed(Actors.of(event.getEntity()), block, block.getBlockData(), event.getBlockData());
+        } else {
+            blocks.unrecorded(block);
         }
     }
 

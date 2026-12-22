@@ -37,6 +37,11 @@ log4jCore = "2.22.1"
 # log4j for the tests, as paper-api 26.3 (the tests' server API) brings log4j-api.
 log4jTest = "2.26.0"
 
+# FastAsyncWorldEdit: it has WorldEdit's API and its own chunk processors. Optional on a server, whose plugin
+# provides the classes; worldedit code compiles against it and uses only what WorldEdit 7.3 has too, apart from
+# ChunkEdits.
+fawe = "2.16.3"
+
 # Testing
 junitJupiter = "6.1.3"
 junitPlatformLauncher = "6.1.3"
@@ -77,6 +82,10 @@ re2j = { module = "com.google.re2j:re2j", version.ref = "re2j" }
 log4jCore = { module = "org.apache.logging.log4j:log4j-core", version.ref = "log4jCore" }
 log4jCoreTest = { module = "org.apache.logging.log4j:log4j-core", version.ref = "log4jTest" }
 log4jSlf4jTest = { module = "org.apache.logging.log4j:log4j-slf4j2-impl", version.ref = "log4jTest" }
+
+# WorldEdit integration (provided by the server's plugin). Libs holds the NBT library WorldEdit's API uses.
+fawe = { module = "com.fastasyncworldedit:FastAsyncWorldEdit-Core", version.ref = "fawe" }
+faweLibs = { module = "com.fastasyncworldedit:FastAsyncWorldEdit-Libs-Core", version.ref = "fawe" }
 
 # Testing
 junitJupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junitJupiter" }

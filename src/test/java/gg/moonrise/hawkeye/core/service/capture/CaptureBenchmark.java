@@ -2,9 +2,12 @@ package gg.moonrise.hawkeye.core.service.capture;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import gg.moonrise.hawkeye.core.service.rollback.apply.RunState;
 import gg.moonrise.hawkeye.core.service.rollback.apply.WorldWriter;
+import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
+import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.HeldInventories;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
@@ -248,11 +251,12 @@ public class CaptureBenchmark {
         List<PlannedChange> changes = new ArrayList<>();
         for (int index = 0; index < ROLLED_BACK; index++) {
             changes.add(new PlannedChange.SetBlock(BlockPositions.pack(index % 100, 64 + index / 10_000,
-                    (index / 100) % 100), states.get(index % states.size()), SignPatch.NONE, List.of()));
+                    (index / 100) % 100), states.get(index % states.size()), new byte[0], SignPatch.NONE,
+                    ContainerSwap.NONE, true, List.of((long) index)));
         }
         measure("rolled-back block", ROLLED_BACK, () -> () -> {
             for (PlannedChange change : changes) {
-                writer.apply(world, change);
+                writer.apply(world, change, new RunState(new UndoLimits()));
             }
         });
     }

@@ -46,19 +46,40 @@ public final class SegmentReader {
     private final @NotNull SegmentIndex segmentIndex;
 
     /**
-     * Reads candidate segments in order: all of them, or with {@code best} until none can improve the page.
+     * Reads candidate segments in order until none can improve the page.
      *
      * @param connection  a connection
      * @param shard       the shard
      * @param filter      the filter
      * @param cursor      the exclusive keyset bound, 0 for none
      * @param newestFirst the order
-     * @param best        the best ids so far, or {@code null} to read every candidate
+     * @param best        the best ids so far
      * @return the matching rows
      * @throws SQLException when reading fails, or the thread was interrupted (SQL state {@code 70100})
      */
     public @NotNull List<EventRow> read(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter, long cursor, boolean newestFirst, @Nullable BestIds best) throws SQLException {
+            @NotNull EventFilter filter, long cursor, boolean newestFirst, @NotNull BestIds best) throws SQLException {
+        return read(connection, shard, filter, cursor, newestFirst, best, id -> true);
+    }
+
+    /**
+     * Reads every candidate segment, oldest first.
+     *
+     * @param connection a connection
+     * @param shard      the shard
+     * @param filter     the filter
+     * @param wanted     the ids to return; no rows are built for the others
+     * @return the matching rows
+     * @throws SQLException when reading fails, or the thread was interrupted (SQL state {@code 70100})
+     */
+    public @NotNull List<EventRow> readAll(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter, @NotNull LongPredicate wanted) throws SQLException {
+        return read(connection, shard, filter, 0, false, null, wanted);
+    }
+
+    private @NotNull List<EventRow> read(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter, long cursor, boolean newestFirst, @Nullable BestIds best,
+            @NotNull LongPredicate wanted) throws SQLException {
         List<EventRow> found = new ArrayList<>();
         PayloadRule items = filter.filtersPayloads() ? filter.payloadRule() : null;
         ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
@@ -81,7 +102,8 @@ public final class SegmentReader {
                 }
                 SharedColumns shared = shared(connection, shard, segment, header);
                 LongPredicate idRule = idRule(segment, header, filter, cursor, newestFirst);
-                found.addAll(best == null ? match.rows(shared, idRule, items) : match.rows(shared, idRule, items, best));
+                found.addAll(best == null ? match.rows(shared, wanted.and(idRule), items)
+                        : match.rows(shared, idRule, items, best));
             }
         }
     }

@@ -21,6 +21,7 @@ import gg.moonrise.hawkeye.core.service.rollback.RollbackMode;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackOutcome;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackRequest;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackService;
+import gg.moonrise.hawkeye.core.service.rollback.apply.Unapplied;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.entity.job.JobKind;
 import gg.moonrise.hawkeye.entity.job.JobResult;
@@ -32,6 +33,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
@@ -177,33 +179,45 @@ public final class RollbackCommand implements PaperCommand {
             Message.of(messages.getNetworkPreview()).send(sender);
             return;
         }
+        // /hawkeye undo only reverses the last operation, which is now one that runs elsewhere, if it gets there.
+        Consumer<Boolean> sent = rollbackService.sendingJob(RollbackIssuer.of(sender).key());
         JobKind kind = mode == RollbackMode.ROLLBACK ? JobKind.ROLLBACK : JobKind.RESTORE;
         String issuer = sender instanceof Player player ? player.getName() : RollbackIssuer.CONSOLE;
         JobWatcher watcher = (server, result) -> threads.runFor(sender, () -> tellJob(sender, mode, server, result));
-        networkJobs.dispatch(kind, query, issuer, watcher).whenComplete((outcome, error) -> threads.runFor(sender,
-                () -> {
-                    DispatchOutcome reply = outcome != null ? outcome : new DispatchOutcome.Failed(
-                            Objects.requireNonNullElse(error.getMessage(), error.getClass().getSimpleName()));
-                    switch (reply) {
-                        case DispatchOutcome.Dispatched dispatched -> Message.of(messages().getNetworkDispatched())
-                                .send(sender, mode(mode), Placeholder.unparsed("servers",
-                                        String.join(", ", dispatched.servers())));
-                        case DispatchOutcome.NoServers none -> Message.of(messages().getNetworkNoServers()).send(sender);
-                        case DispatchOutcome.NotReady notReady -> Message.of(general().getStorageNotReady()).send(sender);
-                        case DispatchOutcome.Failed failed -> Message.of(general().getOperationFailed()).send(sender,
-                                Placeholder.unparsed("reason", failed.reason()));
-                    }
-                }));
+        networkJobs.dispatch(kind, query, issuer, watcher).whenComplete((outcome, error) -> {
+            DispatchOutcome reply = outcome != null ? outcome : new DispatchOutcome.Failed(
+                    Objects.requireNonNullElse(error.getMessage(), error.getClass().getSimpleName()), true);
+            sent.accept(reply instanceof DispatchOutcome.Dispatched
+                    || reply instanceof DispatchOutcome.Failed failed && failed.sent());
+            threads.runFor(sender, () -> {
+                switch (reply) {
+                    case DispatchOutcome.Dispatched dispatched -> Message.of(messages().getNetworkDispatched())
+                            .send(sender, mode(mode), Placeholder.unparsed("servers",
+                                    String.join(", ", dispatched.servers())));
+                    case DispatchOutcome.NoServers none -> Message.of(messages().getNetworkNoServers()).send(sender);
+                    case DispatchOutcome.NotReady notReady -> Message.of(general().getStorageNotReady()).send(sender);
+                    case DispatchOutcome.Failed failed -> Message.of(general().getOperationFailed()).send(sender,
+                            Placeholder.unparsed("reason", failed.reason()));
+                }
+            });
+        });
     }
 
     private void tellJob(@NotNull CommandSender sender, @NotNull RollbackMode mode, @NotNull String server,
             @NotNull JobResult result) {
         switch (result) {
-            case JobResult.Applied applied -> Message.of(messages().getNetworkJobFinished()).send(sender, mode(mode),
-                    Placeholder.unparsed("server", server),
-                    Placeholder.unparsed("blocks", Long.toString(applied.blocks())),
-                    Placeholder.unparsed("items", Long.toString(applied.items())),
-                    Placeholder.unparsed("entities", Long.toString(applied.entities())));
+            case JobResult.Applied applied -> {
+                Message.of(messages().getNetworkJobFinished()).send(sender, mode(mode),
+                        Placeholder.unparsed("server", server),
+                        Placeholder.unparsed("blocks", Long.toString(applied.blocks())),
+                        Placeholder.unparsed("items", Long.toString(applied.items())),
+                        Placeholder.unparsed("entities", Long.toString(applied.entities())));
+                if (applied.unapplied() > 0) {
+                    Message.of(messages().getNetworkUnapplied()).send(sender, mode(mode),
+                            Placeholder.unparsed("server", server),
+                            Placeholder.unparsed("events", Long.toString(applied.unapplied())));
+                }
+            }
             case JobResult.Failed failed -> Message.of(messages().getNetworkJobFailed()).send(sender, mode(mode),
                     Placeholder.unparsed("server", server), Placeholder.unparsed("reason", failed.reason()));
         }
@@ -220,13 +234,16 @@ public final class RollbackCommand implements PaperCommand {
     private void tell(@NotNull CommandSender sender, @NotNull RollbackOutcome outcome) {
         RollbackMessages messages = messages();
         switch (outcome) {
-            case RollbackOutcome.Applied applied -> Message.of(messages.getFinished()).send(sender,
-                    mode(applied.mode()),
-                    Placeholder.unparsed("events", Integer.toString(applied.events())),
-                    Placeholder.unparsed("blocks", Integer.toString(applied.blocks())),
-                    Placeholder.unparsed("items", Integer.toString(applied.items())),
-                    Placeholder.unparsed("entities", Integer.toString(applied.entities())),
-                    Placeholder.unparsed("seconds", String.format(Locale.ROOT, "%.1f", applied.seconds())));
+            case RollbackOutcome.Applied applied -> {
+                Message.of(messages.getFinished()).send(sender,
+                        mode(applied.mode()),
+                        Placeholder.unparsed("events", Integer.toString(applied.events())),
+                        Placeholder.unparsed("blocks", Integer.toString(applied.blocks())),
+                        Placeholder.unparsed("items", Integer.toString(applied.items())),
+                        Placeholder.unparsed("entities", Integer.toString(applied.entities())),
+                        Placeholder.unparsed("seconds", String.format(Locale.ROOT, "%.1f", applied.seconds())));
+                tellUnapplied(sender, applied.mode(), applied.unapplied());
+            }
             case RollbackOutcome.Previewed previewed -> Message.of(messages.getPreviewShown()).send(sender,
                     mode(previewed.mode()),
                     Placeholder.unparsed("blocks", Integer.toString(previewed.blocks())),
@@ -247,6 +264,43 @@ public final class RollbackCommand implements PaperCommand {
             case RollbackOutcome.Failed failed -> Message.of(general().getOperationFailed()).send(sender,
                     Placeholder.unparsed("reason", failed.reason()));
         }
+    }
+
+    /** Lists what was left alone, so nothing goes missing without a word. */
+    private void tellUnapplied(@NotNull CommandSender sender, @NotNull RollbackMode mode,
+            Unapplied.@NotNull Report report) {
+        if (report.isEmpty()) {
+            return;
+        }
+        RollbackMessages messages = messages();
+        Message.of(messages.getUnapplied()).send(sender, mode(mode),
+                Placeholder.unparsed("events", Integer.toString(report.events())));
+        for (Unapplied unapplied : report.first()) {
+            Message.of(messages.getUnappliedPlace()).send(sender,
+                    Placeholder.parsed("reason", reason(unapplied.reason())),
+                    Placeholder.unparsed("amount", Integer.toString(unapplied.amount())),
+                    Placeholder.unparsed("what", unapplied.what().replaceFirst("^minecraft:", "")),
+                    Placeholder.unparsed("world", unapplied.world()),
+                    Placeholder.unparsed("x", Integer.toString(unapplied.x())),
+                    Placeholder.unparsed("y", Integer.toString(unapplied.y())),
+                    Placeholder.unparsed("z", Integer.toString(unapplied.z())));
+        }
+        if (report.places() > report.first().size()) {
+            Message.of(messages.getUnappliedMore()).send(sender,
+                    Placeholder.unparsed("count", Integer.toString(report.places() - report.first().size())));
+        }
+    }
+
+    private @NotNull String reason(Unapplied.@NotNull Reason reason) {
+        RollbackMessages messages = messages();
+        return switch (reason) {
+            case NO_ROOM -> messages.getReasonNoRoom();
+            case ITEMS_GONE -> messages.getReasonItemsGone();
+            case BLOCK_GONE -> messages.getReasonBlockGone();
+            case WORLD_NOT_LOADED -> messages.getReasonWorldNotLoaded();
+            case OUT_OF_REACH -> messages.getReasonOutOfReach();
+            case FAILED -> messages.getReasonFailed();
+        };
     }
 
     private @NotNull TagResolver.Single mode(@NotNull RollbackMode mode) {
@@ -280,6 +334,21 @@ public final class RollbackCommand implements PaperCommand {
             TagResolver.Single modeName = mode(mode);
             threads.runFor(sender, () -> Message.of(template).send(sender, modeName,
                     Placeholder.unparsed("events", Long.toString(events))));
+        }
+
+        @Override
+        public void waiting(@NotNull RollbackMode mode) {
+            String template = messages().getWaiting();
+            TagResolver.Single modeName = mode(mode);
+            threads.runFor(sender, () -> Message.of(template).send(sender, modeName));
+        }
+
+        @Override
+        public void outdated(@NotNull RollbackMode mode, int events) {
+            String template = messages().getOutdated();
+            TagResolver.Single modeName = mode(mode);
+            threads.runFor(sender, () -> Message.of(template).send(sender, modeName,
+                    Placeholder.unparsed("events", Integer.toString(events))));
         }
 
         @Override

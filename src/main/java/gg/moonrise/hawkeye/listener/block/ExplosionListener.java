@@ -51,6 +51,8 @@ public final class ExplosionListener implements Listener {
     public void onEntityExplode(@NotNull EntityExplodeEvent event) {
         if (records(event.getEntity().getWorld(), event.getExplosionResult(), event.blockList())) {
             record(Actors.of(event.getEntity()), event.blockList());
+        } else {
+            event.blockList().forEach(blocks::unrecorded);
         }
     }
 
@@ -62,6 +64,7 @@ public final class ExplosionListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockExplode(@NotNull BlockExplodeEvent event) {
         if (!recorder.enabled(LogCategory.EXPLOSIONS, event.getBlock().getWorld())) {
+            event.blockList().forEach(blocks::unrecorded);
             return;
         }
         Actor actor = causes.recentCause(event.getBlock()).orElse(Actors.EXPLOSION);

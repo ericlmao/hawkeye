@@ -59,6 +59,8 @@ public final class Actors {
     public static final Actor SPONGE = Actor.source("sponge");
     /** A portal forming. */
     public static final Actor PORTAL = Actor.source("portal");
+    /** A WorldEdit edit no player made (the console, or another plugin editing through WorldEdit). */
+    public static final Actor WORLDEDIT = Actor.source("worldedit");
 
     private Actors() {
     }

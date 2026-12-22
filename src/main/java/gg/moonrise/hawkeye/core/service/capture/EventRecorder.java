@@ -127,10 +127,12 @@ public final class EventRecorder {
      * @param actor    who or what placed it
      * @param replaced the block's state before the placement
      * @param placed   the placed state
+     * @param contents what the placed block holds, or {@code null} for nothing
      */
-    public void blockPlace(@NotNull Actor actor, @NotNull BlockState replaced, @NotNull BlockData placed) {
-        record(Action.BLOCK_PLACE, actor, replaced.getWorld(), replaced.getX(), replaced.getY(), replaced.getZ(),
-                placed.getAsString(), replaced.getBlockData().getAsString(), 0, null);
+    public void blockPlace(@NotNull Actor actor, @NotNull BlockState replaced, @NotNull BlockData placed,
+            @Nullable DeferredPayload contents) {
+        recordWithContents(Action.BLOCK_PLACE, actor, replaced.getWorld(), replaced.getX(), replaced.getY(),
+                replaced.getZ(), placed.getAsString(), replaced.getBlockData().getAsString(), 0, contents);
     }
 
     /**

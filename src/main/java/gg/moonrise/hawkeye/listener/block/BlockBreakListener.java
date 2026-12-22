@@ -36,6 +36,7 @@ public final class BlockBreakListener implements Listener {
     public void onBreak(@NotNull BlockBreakEvent event) {
         Block block = event.getBlock();
         if (!recorder.enabled(LogCategory.BLOCK_BREAK, block.getWorld())) {
+            blocks.unrecorded(block);
             return;
         }
         Actor actor = Actors.of(event.getPlayer());

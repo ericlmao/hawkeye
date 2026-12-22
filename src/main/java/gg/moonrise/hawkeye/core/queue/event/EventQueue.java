@@ -3,18 +3,23 @@ package gg.moonrise.hawkeye.core.queue.event;
 import gg.moonrise.hawkeye.config.file.WriterSettings;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.Queued;
+import gg.moonrise.hawkeye.entity.event.QueuedEdit;
 import gg.moonrise.hawkeye.entity.event.QueuedEvent;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The hand-off between the game threads and the writer. {@link #offer} is lock-free and never blocks:
@@ -24,22 +29,47 @@ import org.jetbrains.annotations.NotNull;
  * the database is unreachable) until {@link #wake()} is called or the delay passes: a backed-up queue
  * does not end a pause, so the writer never spins on a queue it cannot drain. An event whose payload is still
  * to be encoded ({@link QueuedEvent}) is resolved by {@link #drain}, on the writer's thread.
+ *
+ * <p>An edit that changes whole chunks queues each as one entry ({@link QueuedEdit}), in order with the single
+ * events but counted apart, so a large edit takes no place from what players do. It produces them faster than they
+ * are written: on a thread that may be held up it calls {@link #awaitRoom} before it begins the next chunk.
  */
+@Slf4j
 @SpringComponent
 @RequiredArgsConstructor
 public final class EventQueue {
 
+    /** How long {@link #awaitRoom} waits for a writer that takes nothing. */
+    private static final long STALLED_NANOS = TimeUnit.SECONDS.toNanos(5);
+
     private final @NotNull HawkeyeConfigProvider configProvider;
-    private final ConcurrentLinkedQueue<QueuedEvent> events = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<Queued> events = new ConcurrentLinkedQueue<>();
+    /** Single events waiting. */
     private final AtomicInteger size = new AtomicInteger();
+    /** Blocks of the edits waiting. */
+    private final AtomicInteger editedBlocks = new AtomicInteger();
     private final LongAdder accepted = new LongAdder();
     private final LongAdder dropped = new LongAdder();
     private final ReentrantLock lock = new ReentrantLock();
-    /** Signalled by a full batch and by {@link #wake()}. */
+    /** Signalled by a full batch, by {@link #wake()} and by whoever waits for room. */
     private final Condition work = lock.newCondition();
     /** Signalled by {@link #wake()} only. */
     private final Condition woke = lock.newCondition();
+    /** Signalled when the writer took events while someone waits in {@link #awaitRoom}. */
+    private final Condition room = lock.newCondition();
+    private final AtomicInteger waitingForRoom = new AtomicInteger();
     private volatile boolean woken;
+    /** Whether the last wait for room ended without the writer taking anything. */
+    private volatile boolean stalled;
+    /** When the writer last stored something, in {@link System#nanoTime()}. */
+    private volatile long progressNanos = System.nanoTime();
+    /** Whether the last events are being taken: whatever comes now is not written any more. */
+    private volatile boolean closed;
+    private final AtomicBoolean told = new AtomicBoolean();
+    /** The edit whose events are being taken; used by the writer thread only. */
+    private @Nullable QueuedEdit taking;
+    /** What was taken of {@link #accepted}; written by the writer thread only. */
+    private volatile long taken;
 
     /**
      * Queues an event for writing.
@@ -55,11 +85,39 @@ public final class EventQueue {
             dropped.increment();
             return false;
         }
-        events.add(event);
+        // Counted first: whoever reads the count then never misses an event ahead of theirs.
         accepted.increment();
+        events.add(event);
         if (queued % writer.batchSize() == 0) {
             signalBatch();
         }
+        return true;
+    }
+
+    /**
+     * Queues what an edit does to a piece of the world. A source that may be held up is never refused while the
+     * writer works, even over the capacity: it waits in {@link #awaitRoom} before it begins more. Without that, the
+     * edit is dropped once as many blocks wait as the queue holds events.
+     *
+     * @param edit    the edit's part
+     * @param mayWait whether its source calls {@link #awaitRoom}
+     * @return {@code false} when it was dropped
+     */
+    public boolean offer(@NotNull QueuedEdit edit, boolean mayWait) {
+        int blocks = edit.blocks();
+        if (closed || (stalled || !mayWait)
+                && editedBlocks.get() >= configProvider.get().writer().queueCapacity()) {
+            return refuse(blocks);
+        }
+        accepted.add(blocks);
+        editedBlocks.addAndGet(blocks);
+        events.add(edit);
+        if (closed && events.remove(edit)) {
+            // Closed in between, and not among the last ones taken.
+            editedBlocks.addAndGet(-blocks);
+            return refuse(blocks);
+        }
+        signalBatch();
         return true;
     }
 
@@ -87,54 +145,171 @@ public final class EventQueue {
      * @param deadlineNanos when to stop, in {@link System#nanoTime()}
      */
     public void prepare(long deadlineNanos) {
-        for (QueuedEvent event : events) {
+        for (Queued queued : events) {
             if (woken || System.nanoTime() - deadlineNanos >= 0) {
                 return;
             }
-            event.prepare();
+            if (queued instanceof QueuedEvent event) {
+                event.prepare();
+            }
         }
     }
 
     /**
-     * Takes up to {@code max} events, oldest first, encoding the payloads capture left for later.
+     * Takes events, oldest first, encoding the payloads capture left for later.
      *
-     * @param max the most events
+     * @param max how many are enough; the last part of an edit may go over it
      * @return the events
      */
     public @NotNull List<PendingEvent> drain(int max) {
-        List<PendingEvent> batch = new ArrayList<>(Math.min(max, Math.max(16, size.get())));
+        List<PendingEvent> batch = new ArrayList<>(Math.min(max, Math.max(16, size())));
+        boolean took = false;
         while (batch.size() < max) {
-            QueuedEvent event = events.poll();
-            if (event == null) {
+            if (taking != null) {
+                takePart(taking, batch);
+                took = true;
+                continue;
+            }
+            Queued next = events.poll();
+            if (next == null) {
                 break;
             }
-            size.decrementAndGet();
-            batch.add(event.resolve());
+            took = true;
+            switch (next) {
+                case QueuedEvent event -> {
+                    size.decrementAndGet();
+                    taken++;
+                    batch.add(event.resolve());
+                }
+                case QueuedEdit edit -> taking = edit;
+            }
+        }
+        // Also without an event: an edit that changed nothing after all made room too.
+        if (took) {
+            signalRoom();
         }
         return batch;
     }
 
-    /**
-     * Takes every event, for the shutdown spool. Payloads are encoded until the deadline; after it, an event whose
-     * payload is not encoded yet is taken without its items ({@link QueuedEvent#resolveWithoutItems}), so a long
-     * queue of item copies cannot hold the shutdown past its timeout.
-     *
-     * @param encodeByNanos when to stop encoding, in {@link System#nanoTime()}
-     * @return the events, and how many lost their items
-     */
-    public @NotNull Remaining drainAll(long encodeByNanos) {
-        List<PendingEvent> all = new ArrayList<>(Math.max(16, size.get()));
-        int withoutItems = 0;
-        for (QueuedEvent event = events.poll(); event != null; event = events.poll()) {
-            size.decrementAndGet();
-            if (!event.encoded() && System.nanoTime() - encodeByNanos >= 0) {
-                withoutItems++;
-                all.add(event.resolveWithoutItems());
-            } else {
-                all.add(event.resolve());
+    private void takePart(@NotNull QueuedEdit edit, @NotNull List<PendingEvent> into) {
+        boolean more = false;
+        try {
+            more = edit.take(into);
+        } finally {
+            if (!more) {
+                taking = null;
+                editedBlocks.addAndGet(-edit.blocks());
+                taken += edit.blocks();
             }
         }
-        return new Remaining(all, withoutItems);
+    }
+
+    /**
+     * Waits while the queue is more than half full, so whoever fills it goes no faster than the writer. Gives up
+     * when the writer neither takes nor stores anything for five seconds (the database is down), and then no longer
+     * waits until it does again: from then on a full queue drops what is offered. An interrupt ends
+     * the wait and stays set.
+     *
+     * <p>Only for threads that may be held up: never one that runs the game, nor one that holds a lock such a
+     * thread may want.
+     */
+    public void awaitRoom() {
+        awaitRoom(STALLED_NANOS);
+    }
+
+    /**
+     * {@link #awaitRoom()} with another patience.
+     *
+     * @param stalledNanos how long to wait for a writer that does nothing
+     */
+    void awaitRoom(long stalledNanos) {
+        if (!crowded()) {
+            return;
+        }
+        int enough = configProvider.get().writer().queueCapacity() / 2;
+        lock.lock();
+        waitingForRoom.incrementAndGet();
+        // The writer may be waiting for a full batch, which is not going to come while this waits for the writer.
+        work.signalAll();
+        try {
+            while (!stalled && crowded(enough)) {
+                if (!room.await(stalledNanos, TimeUnit.NANOSECONDS)
+                        && crowded(enough) && System.nanoTime() - progressNanos >= stalledNanos) {
+                    stalled = true;
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            waitingForRoom.decrementAndGet();
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Whether {@link #awaitRoom()} would wait.
+     *
+     * @return {@code true} while the queue is more than half full and the writer works
+     */
+    public boolean crowded() {
+        return !stalled && crowded(configProvider.get().writer().queueCapacity() / 2);
+    }
+
+    private boolean crowded(int enough) {
+        return size.get() > enough || editedBlocks.get() > enough;
+    }
+
+    private boolean refuse(int blocks) {
+        dropped.add(blocks);
+        if (closed && !told.getAndSet(true)) {
+            log.error("An edit goes on while the server stops; what it changes from now on is not logged");
+        }
+        return false;
+    }
+
+    /** Refuses edits from now on: their threads go on while the server stops, after the last events were taken. */
+    public void close() {
+        closed = true;
+    }
+
+    /**
+     * Takes every event, for the shutdown spool. Payloads are encoded until the deadline; after it, an event whose
+     * payload is not encoded yet is taken without its items ({@link QueuedEvent#resolveWithoutItems}) and edits are
+     * left out, so neither a long queue of item copies nor a huge edit holds the shutdown past its timeout and
+     * costs everything else that waits.
+     *
+     * @param encodeByNanos when to stop encoding, in {@link System#nanoTime()}
+     * @return the events, and what was lost
+     */
+    public @NotNull Remaining drainAll(long encodeByNanos) {
+        List<PendingEvent> all = new ArrayList<>(Math.max(16, size()));
+        int withoutItems = 0;
+        int editedLeft = 0;
+        for (Queued next = taking != null ? taking : events.poll(); next != null; next = events.poll()) {
+            boolean late = System.nanoTime() - encodeByNanos >= 0;
+            switch (next) {
+                case QueuedEvent event -> {
+                    size.decrementAndGet();
+                    boolean bare = late && !event.encoded();
+                    withoutItems += bare ? 1 : 0;
+                    all.add(bare ? event.resolveWithoutItems() : event.resolve());
+                }
+                case QueuedEdit edit -> {
+                    editedBlocks.addAndGet(-edit.blocks());
+                    if (late) {
+                        editedLeft += edit.left();
+                    } else {
+                        while (edit.take(all)) {
+                            // Part by part.
+                        }
+                    }
+                }
+            }
+        }
+        taking = null;
+        dropped.add(editedLeft);
+        signalRoom();
+        return new Remaining(all, withoutItems, editedLeft);
     }
 
     /**
@@ -142,12 +317,14 @@ public final class EventQueue {
      *
      * @param events       the events, oldest first
      * @param withoutItems how many were taken without their items, the deadline having passed
+     * @param editedLeft   how many blocks of edits were left out, the deadline having passed
      */
-    public record Remaining(@NotNull List<PendingEvent> events, int withoutItems) {
+    public record Remaining(@NotNull List<PendingEvent> events, int withoutItems, int editedLeft) {
     }
 
     /**
-     * Waits until a full batch is queued, {@link #wake()} is called or the timeout passes.
+     * Waits until a full batch is queued, someone waits in {@link #awaitRoom}, {@link #wake()} is called or the
+     * timeout passes.
      *
      * @param timeoutMillis the longest wait
      * @throws InterruptedException when the writer thread is interrupted
@@ -156,7 +333,8 @@ public final class EventQueue {
         long remaining = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         lock.lock();
         try {
-            while (!woken && size.get() < configProvider.get().writer().batchSize() && remaining > 0) {
+            while (!woken && waitingForRoom.get() == 0 && size() < configProvider.get().writer().batchSize()
+                    && remaining > 0) {
                 remaining = work.awaitNanos(remaining);
             }
             woken = false;
@@ -217,16 +395,40 @@ public final class EventQueue {
     }
 
     /**
-     * Events waiting to be written.
+     * Tells the queue that the writer stored a batch. It takes many batches at once, so the queue would not see for
+     * a while that a slow database still works.
+     */
+    public void progressed() {
+        progressNanos = System.nanoTime();
+        stalled = false;
+    }
+
+    /** Lets the threads in {@link #awaitRoom} look again. */
+    private void signalRoom() {
+        stalled = false;
+        if (waitingForRoom.get() == 0) {
+            return;
+        }
+        lock.lock();
+        try {
+            room.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Events waiting to be written, an edit's blocks as one each.
      *
      * @return the queue length
      */
     public int size() {
-        return size.get();
+        return size.get() + editedBlocks.get();
     }
 
     /**
-     * Events accepted since start.
+     * What was queued since start, an edit's blocks as one event each: once {@link #taken()} has reached it, the
+     * writer has everything queued before this call.
      *
      * @return the count
      */
@@ -235,7 +437,16 @@ public final class EventQueue {
     }
 
     /**
-     * Events dropped because the queue was full.
+     * What the writer took since start, counted like {@link #accepted()}; an edit counts when its last event is out.
+     *
+     * @return the count
+     */
+    public long taken() {
+        return taken;
+    }
+
+    /**
+     * Events dropped because the queue was full, an edit's blocks as one each.
      *
      * @return the count
      */

@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.file.LogCategory;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.CauseTracker;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
+import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.moss.spring.SpringComponent;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +22,7 @@ import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.hanging.HangingBreakEvent;
 import org.bukkit.event.player.PlayerBucketEntityEvent;
 import org.bukkit.event.vehicle.VehicleDestroyEvent;
+import org.bukkit.inventory.InventoryHolder;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -43,6 +45,7 @@ public final class EntityRemoveListener implements Listener {
     private final @NotNull EventRecorder recorder;
     private final @NotNull CauseTracker causes;
     private final @NotNull VehicleDamage vehicleDamage;
+    private final @NotNull OpenContainers viewers;
 
     /**
      * Records a painting or item frame breaking. {@link HangingBreakByEntityEvent} shares this event's
@@ -60,13 +63,17 @@ public final class EntityRemoveListener implements Listener {
     }
 
     /**
-     * Records a boat or minecart destroyed.
+     * Records a boat or minecart destroyed. What it carried leaves with it, not by the hand of someone who has it
+     * open.
      *
      * @param event the event
      */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onVehicleDestroy(@NotNull VehicleDestroyEvent event) {
         Vehicle vehicle = event.getVehicle();
+        if (vehicle instanceof InventoryHolder holder) {
+            viewers.beforeChange(holder.getInventory());
+        }
         if (!recorder.enabled(LogCategory.ENTITIES, vehicle.getWorld())) {
             return;
         }

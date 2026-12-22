@@ -10,6 +10,7 @@ import java.util.Collection;
 import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Set;
+import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -18,7 +19,10 @@ import org.jetbrains.annotations.NotNull;
  * ({@link PlanBuilder}).
  */
 @SpringComponent
+@RequiredArgsConstructor
 public final class RollbackPlanner {
+
+    private final @NotNull ItemBlocks itemBlocks;
 
     /**
      * The query an operation reads: the issuer's filter narrowed to the actions it reverses (only
@@ -52,10 +56,12 @@ public final class RollbackPlanner {
      *
      * @param mode    rollback or restore
      * @param options what to include and where to start
+     * @param limits  what the undone operation left for this one, empty when it is not an undo
      * @return an empty builder
      */
-    public @NotNull PlanBuilder builder(@NotNull RollbackMode mode, @NotNull PlanOptions options) {
-        return new PlanBuilder(mode, options);
+    public @NotNull PlanBuilder builder(@NotNull RollbackMode mode, @NotNull PlanOptions options,
+            @NotNull UndoLimits limits) {
+        return new PlanBuilder(mode, options, itemBlocks, limits);
     }
 
     /**
@@ -68,7 +74,7 @@ public final class RollbackPlanner {
      */
     public @NotNull RollbackPlan plan(@NotNull RollbackMode mode, @NotNull Collection<StoredEvent> events,
             @NotNull PlanOptions options) {
-        PlanBuilder builder = builder(mode, options);
+        PlanBuilder builder = builder(mode, options, new UndoLimits());
         events.forEach(builder::add);
         return builder.build();
     }

@@ -30,6 +30,7 @@ history, and logs that take megabytes instead of gigabytes.
 - [Error and crash files](#error-and-crash-files)
 - [Running several servers](#running-several-servers)
 - [Importing from CoreProtect](#importing-from-coreprotect)
+- [WorldEdit and FastAsyncWorldEdit](#worldedit-and-fastasyncworldedit)
 - [Server versions](#server-versions)
 - [API for other plugins](#api-for-other-plugins)
 - [Contributing](#contributing)
@@ -335,10 +336,11 @@ whoever broke the wall.
 
 | Category | Details |
 |---|---|
-| Blocks | Breaks (with container contents and sign text), places, multi-block places, buckets and waterlogging |
+| Blocks | Breaks and places (with container contents, sign text and style, spawner mobs, head owners, banner patterns, names and plugin data), multi-block places, buckets and waterlogging |
 | Attached blocks | Torches, signs, rails, redstone, flowers and anything else that falls when its support goes |
 | Explosions | Every destroyed block, blamed on the player who lit, placed, clicked or hit the cause, else the entity (`#creeper`) |
 | Fire, fluids, pistons | Burning, lighting, water and lava flow, stone and obsidian forming, sponges, pistons |
+| WorldEdit, FastAsyncWorldEdit | Every block an edit, paste, brush, undo or redo changes, with what the old and new block hold, under the player who made it, else `#worldedit` (`worldedit`) |
 | Natural | Leaf decay, melting, snow and ice, grass/vine/sculk spread, tree and mushroom growth, portals, cauldrons |
 | Crop growth | Ripe crops and newly grown blocks as one `#growth` event (`crop-growth-stages` records every stage) |
 | Signs | Edits with the text before and after, per side |
@@ -356,6 +358,13 @@ whoever broke the wall.
 
 **What a rollback reverses:** blocks, container items, item frame and armour stand items, killed and
 destroyed entities (respawned), and placed entities (removed). Everything else is history only.
+
+**What it refuses to do:** create or lose items. Rollbacks and restores on a server run one after the other, an
+applied preview skips what someone else rolled back in the meantime, and `/he undo` reverses only what your last
+one changed. When a container is full, or the items to take out are gone, those events stay as they were and the
+reply lists the places. Run the same command again once there is room. After an undo, use `/he restore` with the
+same parameters for that: a second `/he undo` reverses the undo. The few cases it cannot tell apart are listed
+under [known limits](docs/knowledge/rollback.md#known-limits).
 
 ## ► Configuration
 
@@ -571,6 +580,23 @@ counts every skipped row by reason.
 (`com.clickhouse:clickhouse-jdbc:0.10.0`, classifier `all`).
 
 </details>
+
+## ► WorldEdit and FastAsyncWorldEdit
+
+Install either one next to Hawkeye; there is nothing to set up. Each changed block is one event (two when a block
+that held something is replaced: broken with its contents, then placed), so you look an edit up and roll it back like
+anything else: `/he rollback u:Alex t:10m r:#world`. Good to know:
+
+- A FastAsyncWorldEdit edit that fills more than half of the write queue (`writer.queue-capacity`) continues at the
+  speed the database writes, instead of losing events. Only the edit waits, not the server. If the database stops
+  answering, the edit goes on after five seconds and events that no longer fit are dropped and counted in `/he status`.
+- What a mask, a region or a limit refuses isn't recorded, except the contents of a container a FastAsyncWorldEdit
+  mask keeps: the edit still puts the pasted contents into it, so that is an event like any other.
+- WorldEdit works on the server thread, where Hawkeye never waits. One edit larger than the queue has room for
+  (1,000,000 blocks by default) loses the rest, counted the same way.
+- Entities and biomes an edit pastes or removes aren't recorded.
+- With `fast-placement: false` in FastAsyncWorldEdit's `config.yml`, its edits aren't recorded; the console says so.
+- Turn it off with `logging.worldedit: false`.
 
 ## ► Server versions
 

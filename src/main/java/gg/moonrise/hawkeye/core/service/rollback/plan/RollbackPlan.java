@@ -6,25 +6,22 @@ import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Everything a rollback or restore changes, grouped by chunk in the order the chunks are applied,
- * and the events to flag once it is applied.
+ * Everything a rollback or restore changes, grouped by chunk in the order the chunks are applied. Every
+ * event it undoes or redoes belongs to one of the changes ({@link PlannedChange#events}).
  *
- * @param mode     the mode
- * @param chunks   the chunks, nearest to the issuer first
- * @param eventIds the events this plan undoes or redoes
+ * @param mode   the mode
+ * @param chunks the chunks, nearest to the issuer first
  */
-public record RollbackPlan(@NotNull RollbackMode mode, @NotNull List<ChunkPlan> chunks, @NotNull List<Long> eventIds) {
+public record RollbackPlan(@NotNull RollbackMode mode, @NotNull List<ChunkPlan> chunks) {
 
     /**
-     * Copies the lists.
+     * Copies the chunks.
      *
-     * @param mode     the mode
-     * @param chunks   the chunks
-     * @param eventIds the events
+     * @param mode   the mode
+     * @param chunks the chunks
      */
     public RollbackPlan {
         chunks = List.copyOf(chunks);
-        eventIds = List.copyOf(eventIds);
     }
 
     /**
@@ -33,7 +30,7 @@ public record RollbackPlan(@NotNull RollbackMode mode, @NotNull List<ChunkPlan> 
      * @return {@code true} when no event is undone or redone
      */
     public boolean isEmpty() {
-        return eventIds.isEmpty();
+        return chunks.isEmpty();
     }
 
     /**
@@ -43,6 +40,24 @@ public record RollbackPlan(@NotNull RollbackMode mode, @NotNull List<ChunkPlan> 
      */
     public @NotNull Stream<PlannedChange> changes() {
         return chunks.stream().flatMap(chunk -> chunk.changes().stream());
+    }
+
+    /**
+     * Every event the plan undoes or redoes.
+     *
+     * @return the ids, oldest first
+     */
+    public @NotNull List<Long> eventIds() {
+        return changes().flatMap(change -> change.events().stream()).sorted().toList();
+    }
+
+    /**
+     * How many events the plan undoes or redoes.
+     *
+     * @return the count
+     */
+    public int events() {
+        return changes().mapToInt(change -> change.events().size()).sum();
     }
 
     /**

@@ -1,0 +1,216 @@
+# WorldEdit and FastAsyncWorldEdit edits are recorded and rolled back, block data included. Needs one of the two in
+# plugins/ and a flat overworld (level-type=minecraft:flat), so y -60 is above the grass layer.
+hawkeye status => connected
+hawkeye purge t:1s => Purge done
+forceload add 0 0 31 15
+fill 0 -60 0 31 -53 15 minecraft:air
+setblock 3 -60 2 minecraft:spawner{SpawnData:{entity:{id:"minecraft:blaze"}},SpawnCount:7s} => Changed the block
+setblock 4 -60 2 minecraft:player_head[rotation=5]{profile:{name:"HawkHead",id:[I;1,2,3,4],properties:[{name:"textures",value:"e30="}]}} => Changed the block
+setblock 5 -60 3 minecraft:white_banner[rotation=3]{CustomName:'"Flag"',patterns:[{pattern:"minecraft:cross",color:"red"},{pattern:"minecraft:creeper",color:"black"}]} => Changed the block
+setblock 5 -60 4 minecraft:oak_sign[rotation=2]{is_waxed:1b,PublicBukkitValues:{"shop:price":"5"},front_text:{color:"red",has_glowing_text:1b,messages:['"a"','{"text":"b","color":"gold","click_event":{"action":"run_command","command":"/help"},"clickEvent":{"action":"run_command","value":"/help"}}','""','""']},back_text:{color:"light_blue",messages:['""','""','""','""']}} => Changed the block
+setblock 3 -60 5 minecraft:barrel{CustomName:'"Shop"',PublicBukkitValues:{"shop:owner":"Alex"},Items:[{Slot:3b,id:"minecraft:diamond",count:5}]} => Changed the block
+setblock 2 -60 4 minecraft:red_shulker_box{Items:[{Slot:9b,id:"minecraft:emerald",count:7,components:{"minecraft:enchantment_glint_override":true}}]} => Changed the block
+setblock 7 -60 7 minecraft:chest[waterlogged=true]{Items:[{Slot:0b,id:"minecraft:gold_ingot",count:9}]} => Changed the block
+setblock 8 -60 2 minecraft:campfire{Items:[{Slot:1b,id:"minecraft:beef",count:1}],CookingTotalTimes:[I;600,600,600,600]} => Changed the block
+setblock 9 -60 3 minecraft:beehive{bees:[{entity_data:{id:"minecraft:bee"},min_ticks_in_hive:600000,ticks_in_hive:5}]} => Changed the block
+setblock 10 -60 4 minecraft:chest{LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:7L} => Changed the block
+setblock 11 -60 5 minecraft:decorated_pot{item:{id:"minecraft:apple",count:3}} => Changed the block
+setblock 12 -60 6 minecraft:lectern[has_book=true]{Book:{id:"minecraft:writable_book",count:1}} => Changed the block
+setblock 13 -60 7 minecraft:jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_cat",count:1}} => Changed the block
+setblock 9 -60 9 minecraft:command_block{Command:"say hi",CustomName:'"Cmd"'} => Changed the block
+data modify storage hawkeye:before spawner set from block 3 -60 2
+data modify storage hawkeye:before head set from block 4 -60 2
+data modify storage hawkeye:before banner set from block 5 -60 3
+data modify storage hawkeye:before sign set from block 5 -60 4
+data modify storage hawkeye:before barrel set from block 3 -60 5
+data modify storage hawkeye:before shulker set from block 2 -60 4
+data modify storage hawkeye:before chest set from block 7 -60 7
+data modify storage hawkeye:before bees set from block 9 -60 3 bees[0].entity_data
+data modify storage hawkeye:before loot set from block 10 -60 4
+data modify storage hawkeye:before pot set from block 11 -60 5 item
+data modify storage hawkeye:before lectern set from block 12 -60 6 Book
+data modify storage hawkeye:before jukebox set from block 13 -60 7 RecordItem
+data modify storage hawkeye:before command set from block 9 -60 9
+data modify storage hawkeye:before food set from block 8 -60 2 Items
+# 1. A region set over everything, and back.
+execute run /world world
+execute run /pos1 0,-60,0
+execute run /pos2 15,-53,15
+execute run /set minecraft:stone => Operation completed
+execute if block 3 -60 2 minecraft:stone if block 7 -60 7 minecraft:stone if block 15 -53 15 minecraft:stone => Test passed
+hawkeye lookup u:#worldedit t:1h r:#world #count
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 15 -53 15 minecraft:air if block 0 -60 0 minecraft:air if block 7 -60 7 minecraft:chest[waterlogged=true] if block 4 -60 2 minecraft:player_head[rotation=5] => Test passed
+data modify storage hawkeye:before spawner set from block 3 -60 2 => Nothing changed
+data modify storage hawkeye:before head set from block 4 -60 2 => Nothing changed
+data modify storage hawkeye:before banner set from block 5 -60 3 => Nothing changed
+data modify storage hawkeye:before sign set from block 5 -60 4 => Nothing changed
+data modify storage hawkeye:before barrel set from block 3 -60 5 => Nothing changed
+data modify storage hawkeye:before shulker set from block 2 -60 4 => Nothing changed
+data modify storage hawkeye:before chest set from block 7 -60 7 => Nothing changed
+data modify storage hawkeye:before bees set from block 9 -60 3 bees[0].entity_data => Nothing changed
+data modify storage hawkeye:before loot set from block 10 -60 4 => Nothing changed
+data modify storage hawkeye:before pot set from block 11 -60 5 item => Nothing changed
+data modify storage hawkeye:before lectern set from block 12 -60 6 Book => Nothing changed
+data modify storage hawkeye:before jukebox set from block 13 -60 7 RecordItem => Nothing changed
+data modify storage hawkeye:before command set from block 9 -60 9 => Nothing changed
+data modify storage hawkeye:before food set from block 8 -60 2 Items => Nothing changed
+# 2. A paste brings its contents: a rollback removes them, a restore puts them back.
+execute run /copy => blocks affected
+fill 0 -60 0 31 -53 15 minecraft:air => Successfully filled
+hawkeye purge t:1s => Purge done
+execute run /paste -o => asted
+hawkeye lookup u:#worldedit a:place i:barrel t:1h r:#world #count => Matching events: 1
+execute if block 3 -60 5 minecraft:barrel if block 5 -60 4 minecraft:oak_sign if block 9 -60 3 minecraft:beehive => Test passed
+kill @e[type=minecraft:item]
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 3 -60 5 minecraft:air if block 5 -60 4 minecraft:air if block 9 -60 3 minecraft:air => Test passed
+execute unless entity @e[type=minecraft:item] => Test passed
+hawkeye restore u:#worldedit t:1h r:#world => Finished the restore
+data modify storage hawkeye:before spawner set from block 3 -60 2 => Nothing changed
+data modify storage hawkeye:before head set from block 4 -60 2 => Nothing changed
+data modify storage hawkeye:before banner set from block 5 -60 3 => Nothing changed
+data modify storage hawkeye:before sign set from block 5 -60 4 => Nothing changed
+data modify storage hawkeye:before barrel set from block 3 -60 5 => Nothing changed
+data modify storage hawkeye:before shulker set from block 2 -60 4 => Nothing changed
+data modify storage hawkeye:before chest set from block 7 -60 7 => Nothing changed
+data modify storage hawkeye:before loot set from block 10 -60 4 => Nothing changed
+data modify storage hawkeye:before pot set from block 11 -60 5 item => Nothing changed
+data modify storage hawkeye:before command set from block 9 -60 9 => Nothing changed
+data modify storage hawkeye:before food set from block 8 -60 2 Items => Nothing changed
+# 3. Undo and redo are edits too. The paste over air is undone and made again.
+hawkeye purge t:1s => Purge done
+execute run /undo => ndid
+hawkeye lookup u:#worldedit a:break i:barrel t:1h r:#world #count => Matching events: 1
+execute run /redo => edid
+hawkeye lookup u:#worldedit a:place i:barrel t:1h r:#world #count => Matching events: 1
+# 4. The same block set over a barrel empties it, over a sign it may blank it: both come back.
+say waiting, so the purge takes the redo with it
+say waiting, so the purge takes the redo with it
+hawkeye purge t:1s => Purge done
+execute run /pos1 3,-60,5
+execute run /pos2 3,-60,5
+execute run /set minecraft:barrel[facing=north,open=false] => Operation completed
+execute unless data block 3 -60 5 Items[0] => Test passed
+execute run /pos1 5,-60,4
+execute run /pos2 5,-60,4
+execute run /set minecraft:oak_sign[rotation=2,waterlogged=false] => Operation completed
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+data modify storage hawkeye:before barrel set from block 3 -60 5 => Nothing changed
+data modify storage hawkeye:before sign set from block 5 -60 4 => Nothing changed
+# 5. Half a double chest comes back joined to the other half, each with its own items.
+setblock 1 -60 12 minecraft:chest[facing=north,type=right]{Items:[{Slot:2b,id:"minecraft:emerald",count:3}]} => Changed the block
+setblock 0 -60 12 minecraft:chest[facing=north,type=left]{Items:[{Slot:4b,id:"minecraft:diamond",count:2}]} => Changed the block
+hawkeye purge t:1s => Purge done
+execute run /pos1 0,-60,12
+execute run /pos2 0,-60,12
+execute run /set minecraft:air => Operation completed
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 0 -60 12 minecraft:chest[type=left] if block 1 -60 12 minecraft:chest[type=right] => Test passed
+execute if data block 0 -60 12 Items[{Slot:4b,count:2}] if data block 1 -60 12 Items[{Slot:2b,count:3}] => Test passed
+hawkeye restore u:#worldedit t:1h r:#world => Finished the restore
+execute if block 0 -60 12 minecraft:air if block 1 -60 12 minecraft:chest[type=single] => Test passed
+# 6. Both halves of a double chest are pasted over with other contents, of which someone takes all: a rollback does not
+# take what it put into the one half for what is missing from the other. Both ways round.
+setblock 20 -60 2 minecraft:chest[facing=north,type=left] => Changed the block
+setblock 21 -60 2 minecraft:chest[facing=north,type=right]{Items:[{Slot:0b,id:"minecraft:diamond",count:10}]} => Changed the block
+setblock 20 -60 4 minecraft:chest[facing=north,type=left]{Items:[{Slot:0b,id:"minecraft:diamond",count:10}]} => Changed the block
+setblock 21 -60 4 minecraft:chest[facing=north,type=right] => Changed the block
+execute run /pos1 20,-60,2
+execute run /pos2 21,-60,4
+execute run /copy => blocks affected
+item replace block 20 -60 2 container.0 with minecraft:diamond 10 => Replaced
+item replace block 21 -60 2 container.0 with minecraft:air => Replaced
+item replace block 20 -60 4 container.0 with minecraft:air => Replaced
+item replace block 21 -60 4 container.0 with minecraft:diamond 10 => Replaced
+hawkeye purge t:1s => Purge done
+execute run /paste -o => asted
+execute if data block 21 -60 2 Items[{count:10}] if data block 20 -60 4 Items[{count:10}] unless data block 20 -60 2 Items[0] => Test passed
+item replace block 21 -60 2 container.0 with minecraft:air => Replaced
+item replace block 20 -60 4 container.0 with minecraft:air => Replaced
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if data block 20 -60 2 Items[{count:10}] unless data block 21 -60 2 Items[0] => Test passed
+execute if data block 21 -60 4 Items[{count:10}] unless data block 20 -60 4 Items[0] => Test passed
+# 7. A mask keeps a barrel out of a paste. FastAsyncWorldEdit still loads the pasted contents into it: they go again.
+setblock 24 -60 2 minecraft:barrel{Items:[{Slot:0b,id:"minecraft:diamond",count:5}]} => Changed the block
+execute run /pos1 24,-60,2
+execute run /pos2 24,-60,2
+execute run /copy => blocks affected
+item replace block 24 -60 2 container.0 with minecraft:emerald 3 => Replaced
+hawkeye purge t:1s => Purge done
+execute run /gmask air
+execute run /paste -o => asted
+execute run /gmask
+hawkeye rollback u:#worldedit t:1h r:#world
+execute if data block 24 -60 2 Items[{id:"minecraft:emerald",count:3}] unless data block 24 -60 2 Items[{id:"minecraft:diamond"}] => Test passed
+# 8. A double chest that goes takes along what others put in, and an undo returns it to the half it was in.
+fill 20 -60 6 24 -60 8 minecraft:air
+kill @e[type=minecraft:item]
+hawkeye purge t:1s => Purge done
+execute run /pos1 22,-60,7
+execute run /pos2 22,-60,7
+execute run /set minecraft:chest[facing=north,type=left] => Operation completed
+execute run /pos1 23,-60,7
+execute run /pos2 23,-60,7
+execute run /set minecraft:chest[facing=north,type=right] => Operation completed
+execute if block 22 -60 7 minecraft:chest[type=left] if block 23 -60 7 minecraft:chest[type=right] => Test passed
+item replace block 22 -60 7 container.4 with minecraft:diamond 5 => Replaced
+item replace block 23 -60 7 container.6 with minecraft:emerald 3 => Replaced
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 22 -60 7 minecraft:air if block 23 -60 7 minecraft:air unless entity @e[type=minecraft:item] => Test passed
+hawkeye undo => Finished the restore
+execute if data block 22 -60 7 Items[{Slot:4b,id:"minecraft:diamond",count:5}] unless data block 22 -60 7 Items[{id:"minecraft:emerald"}] => Test passed
+execute if data block 23 -60 7 Items[{Slot:6b,id:"minecraft:emerald",count:3}] unless data block 23 -60 7 Items[{id:"minecraft:diamond"}] => Test passed
+# 9. A barrel with a name and items set where an edit took one away, and one in place of an edit's hopper: a rollback
+# moves the items on or takes them along, and an undo brings both barrels back whole.
+fill 20 -60 10 24 -60 12 minecraft:air
+hawkeye purge t:1s => Purge done
+setblock 22 -60 11 minecraft:barrel => Changed the block
+execute run /pos1 22,-60,11
+execute run /pos2 22,-60,11
+execute run /set minecraft:air => Operation completed
+execute run /pos1 23,-60,11
+execute run /pos2 23,-60,11
+execute run /set minecraft:hopper => Operation completed
+setblock 22 -60 11 minecraft:barrel{CustomName:'"Bob"',Items:[{Slot:2b,id:"minecraft:diamond",count:5}]} => Changed the block
+setblock 23 -60 11 minecraft:barrel{CustomName:'"Bob"',Items:[{Slot:3b,id:"minecraft:emerald",count:3}]} => Changed the block
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 23 -60 11 minecraft:air if data block 22 -60 11 Items[{id:"minecraft:diamond",count:5}] unless data block 22 -60 11 CustomName => Test passed
+hawkeye undo => Finished the restore
+execute if data block 22 -60 11 CustomName if data block 22 -60 11 Items[{id:"minecraft:diamond",count:5}] => Test passed
+execute if data block 23 -60 11 CustomName if data block 23 -60 11 Items[{id:"minecraft:emerald",count:3}] => Test passed
+# 10. A chest whose loot was not generated yet stays that way: a rollback does not look into it.
+setblock 24 -60 11 minecraft:chest{LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:7L} => Changed the block
+data modify storage hawkeye:before loot set from block 24 -60 11
+execute run /pos1 24,-60,11
+execute run /pos2 24,-60,11
+execute run /copy => blocks affected
+say waiting, so the purge takes the undo with it
+say waiting, so the purge takes the undo with it
+hawkeye purge t:1s => Purge done
+execute run /set minecraft:air => Operation completed
+execute run /undo => ndid
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+data modify storage hawkeye:before loot set from block 24 -60 11 => Nothing changed
+setblock 24 -60 11 minecraft:barrel{Items:[{Slot:2b,id:"minecraft:diamond",count:5}]} => Changed the block
+execute run /paste -o => asted
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 24 -60 11 minecraft:barrel{Items:[{Slot:2b,id:"minecraft:diamond",count:5}]} unless data block 24 -60 11 Items[1] => Test passed
+hawkeye undo => Finished the restore
+data modify storage hawkeye:before loot set from block 24 -60 11 => Nothing changed
+# 11. A chest set where an edit took stone away, and broken by the next edit: a rollback to the stone drops what was in
+# it, and an undo takes that away again.
+setblock 21 -60 11 minecraft:stone => Changed the block
+kill @e[type=minecraft:item]
+say waiting, so the purge takes the last edits with it
+say waiting, so the purge takes the last edits with it
+hawkeye purge t:1s => Purge done
+execute run /pos1 21,-60,11
+execute run /pos2 21,-60,11
+execute run /set minecraft:air => Operation completed
+setblock 21 -60 11 minecraft:chest{Items:[{Slot:2b,id:"minecraft:diamond",count:6}]} => Changed the block
+execute run /set minecraft:air => Operation completed
+hawkeye rollback u:#worldedit t:1h r:#world => Finished the rollback
+execute if block 21 -60 11 minecraft:stone if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:diamond",count:6}}] => Test passed
+hawkeye undo => Finished the restore
+execute if block 21 -60 11 minecraft:air unless entity @e[type=minecraft:item] => Test passed

@@ -9,12 +9,15 @@ import gg.moonrise.hawkeye.core.service.capture.ItemEncoder;
 import gg.moonrise.hawkeye.core.service.capture.container.PlayerContentsTest;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
+import gg.moonrise.hawkeye.entity.payload.SignStyle;
+import gg.moonrise.hawkeye.support.WaxableSign;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import java.util.List;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
+import org.bukkit.DyeColor;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -73,8 +76,7 @@ public class BlockContentsTest {
 
     @Test
     public void aSignKeepsItsTextAsJsonBeforeAndNothingAfter() {
-        Block block = world.getBlockAt(0, 64, 0);
-        block.setType(Material.OAK_SIGN);
+        Block block = WaxableSign.at(world.getBlockAt(0, 64, 0), Material.OAK_SIGN);
         assertTrue(BlockContents.of(block).isEmpty(), "a blank sign has no contents");
         Component line = Component.text("Keep out", NamedTextColor.RED);
         ((Sign) block.getState()).getSide(Side.FRONT).line(1, line);
@@ -86,13 +88,23 @@ public class BlockContentsTest {
         assertEquals(List.of(), sign.before().back());
         assertEquals(SignSides.EMPTY, sign.after());
 
-        Block backOnly = world.getBlockAt(1, 64, 0);
-        backOnly.setType(Material.OAK_SIGN);
+        Block backOnly = WaxableSign.at(world.getBlockAt(1, 64, 0), Material.OAK_SIGN);
         ((Sign) backOnly.getState()).getSide(Side.BACK).line(0, Component.text("Hello"));
         Payload.Sign back = (Payload.Sign) built(BlockContents.of(backOnly).orElseThrow(() ->
                 new AssertionError("a sign with text on its back only has contents")));
         assertEquals(List.of(), back.before().front());
         assertEquals(4, back.before().back().size());
+        assertEquals(SignStyle.PLAIN, back.style());
+
+        Block blank = WaxableSign.at(world.getBlockAt(2, 64, 0), Material.OAK_SIGN);
+        Sign dyed = (Sign) blank.getState();
+        dyed.getSide(Side.FRONT).setColor(DyeColor.LIGHT_BLUE);
+        dyed.getSide(Side.BACK).setGlowingText(true);
+        dyed.setWaxed(true);
+        dyed.update(true, false);
+        assertEquals(new Payload.Sign(SignSides.EMPTY, SignSides.EMPTY,
+                new SignStyle("light_blue", false, "black", true, true)),
+                built(BlockContents.of(blank).orElseThrow(() -> new AssertionError("a dyed sign without text"))));
     }
 
     private static Payload built(DeferredPayload contents) {

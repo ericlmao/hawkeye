@@ -47,11 +47,12 @@ public final class RollbackPreviews implements Disableable {
      *
      * @param request         the operation it previews
      * @param plan            its plan
+     * @param events          the plan's events
      * @param player          who sees it
      * @param expiresAtMillis when it expires, Unix milliseconds
      */
-    public record Preview(@NotNull RollbackRequest request, @NotNull RollbackPlan plan, @NotNull Player player,
-            long expiresAtMillis) {
+    public record Preview(@NotNull RollbackRequest request, @NotNull RollbackPlan plan, @NotNull EventIdSet events,
+            @NotNull Player player, long expiresAtMillis) {
     }
 
     /**
@@ -65,7 +66,9 @@ public final class RollbackPreviews implements Disableable {
      */
     public @NotNull Preview show(@NotNull RollbackRequest request, @NotNull RollbackPlan plan, @NotNull Player player,
             int minutes) {
-        Preview preview = new Preview(request, plan, player, clock.millis() + TimeUnit.MINUTES.toMillis(minutes));
+        // The ids are collected here, off the server thread: there can be millions.
+        Preview preview = new Preview(request, plan, EventIdSet.of(plan.eventIds()), player,
+                clock.millis() + TimeUnit.MINUTES.toMillis(minutes));
         Preview previous = previews.put(player.getUniqueId(), preview);
         if (previous != null) {
             revert(previous);
@@ -81,7 +84,7 @@ public final class RollbackPreviews implements Disableable {
 
     /**
      * Takes a player's preview to apply it; the player keeps seeing the planned blocks, which the
-     * applied change then makes real.
+     * applied change then makes real. Where it does not, {@link #revert} shows the real ones.
      *
      * @param player the player's UUID
      * @return the preview, or empty when they have none (or it expired)
@@ -193,7 +196,12 @@ public final class RollbackPreviews implements Disableable {
         }
     }
 
-    private void revert(@NotNull Preview preview) {
+    /**
+     * Sends the real blocks of a preview to its player, read on each chunk's own thread.
+     *
+     * @param preview the preview
+     */
+    public void revert(@NotNull Preview preview) {
         Player player = preview.player();
         for (ChunkPlan chunk : preview.plan().chunks()) {
             List<PlannedChange> blocks = List.copyOf(blocks(chunk));

@@ -65,7 +65,7 @@ public final class HawkeyeApiService implements HawkeyeApi, Enableable, Disablea
 
     @Override
     public void logPlacement(@NotNull Actor actor, @NotNull BlockState replaced, @NotNull BlockData placed) {
-        recorder.blockPlace(actor, replaced, placed);
+        recorder.blockPlace(actor, replaced, placed, null);
     }
 
     @Override

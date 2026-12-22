@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.util.codec;
 
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
+import gg.moonrise.hawkeye.entity.payload.SignStyle;
 import gg.moonrise.hawkeye.util.codec.binary.ByteReader;
 import gg.moonrise.hawkeye.util.codec.binary.ByteWriter;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
@@ -10,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.zip.DataFormatException;
@@ -23,7 +25,9 @@ import org.jetbrains.annotations.NotNull;
  * NBT), which a body compressed alone would hide. Rows from earlier builds may carry text and sign bodies of at
  * least 128 bytes deflated; they read the same. Item and entity bytes (raw NBT, or Paper's gzip NBT in rows from
  * earlier builds), inventories, player inventory snapshots and virtual container items included, are stored as
- * they are handed over. The format is a data contract: tags are never reused.
+ * they are handed over. The format is a data contract: tags are never reused. A sign's style and a block's own
+ * data follow the sign's text and the block's slots when there are any: rows from earlier builds end before them,
+ * and an earlier build reading a newer row stops before them.
  */
 public final class PayloadCodec {
 
@@ -41,6 +45,9 @@ public final class PayloadCodec {
     private static final int ENTITY_INFO = 9;
     private static final int DEFLATED = 0x80;
     private static final int TYPE_MASK = 0x7F;
+    private static final int FRONT_GLOWS = 1;
+    private static final int BACK_GLOWS = 2;
+    private static final int WAXED = 4;
 
     private PayloadCodec() {
     }
@@ -58,12 +65,17 @@ public final class PayloadCodec {
                 ByteWriter body = new ByteWriter(128);
                 writeSides(body, sign.before());
                 writeSides(body, sign.after());
+                if (sign.style() != null || sign.data().length > 0) {
+                    writeStyle(body, Objects.requireNonNullElse(sign.style(), SignStyle.PLAIN));
+                    body.writeRaw(sign.data());
+                }
                 yield tagged(SIGN, body.toByteArray());
             }
             case Payload.Item item -> tagged(ITEM, item.bytes());
             case Payload.Inventory inventory -> {
-                ByteWriter body = new ByteWriter(64 * inventory.slots().size() + 4);
+                ByteWriter body = new ByteWriter(64 * inventory.slots().size() + inventory.data().length + 4);
                 writeSlots(body, inventory.slots());
+                body.writeRaw(inventory.data());
                 yield tagged(INVENTORY, body.toByteArray());
             }
             case Payload.Snapshot snapshot -> {
@@ -101,9 +113,10 @@ public final class PayloadCodec {
         ByteReader in = new ByteReader(body);
         return switch (tag & TYPE_MASK) {
             case TEXT -> new Payload.Text(new String(body, StandardCharsets.UTF_8));
-            case SIGN -> new Payload.Sign(readSides(in), readSides(in));
+            case SIGN -> new Payload.Sign(readSides(in), readSides(in), in.hasRemaining() ? readStyle(in) : null,
+                    in.readRemaining());
             case ITEM -> new Payload.Item(body);
-            case INVENTORY -> new Payload.Inventory(readSlots(in));
+            case INVENTORY -> new Payload.Inventory(readSlots(in), in.readRemaining());
             case SNAPSHOT -> new Payload.Snapshot(in.readString(), readSlots(in));
             case VIRTUAL_ITEM -> new Payload.VirtualItem(in.readString(), in.readRemaining());
             case ENTITY -> new Payload.Entity(body);
@@ -282,6 +295,18 @@ public final class PayloadCodec {
     private static void writeSides(@NotNull ByteWriter out, @NotNull SignSides sides) {
         writeLines(out, sides.front());
         writeLines(out, sides.back());
+    }
+
+    private static void writeStyle(@NotNull ByteWriter out, @NotNull SignStyle style) {
+        out.writeVarLong((style.frontGlowing() ? FRONT_GLOWS : 0) | (style.backGlowing() ? BACK_GLOWS : 0)
+                | (style.waxed() ? WAXED : 0));
+        out.writeString(style.frontColor()).writeString(style.backColor());
+    }
+
+    private static @NotNull SignStyle readStyle(@NotNull ByteReader in) {
+        int flags = in.readVarInt();
+        return new SignStyle(in.readString(), (flags & FRONT_GLOWS) != 0, in.readString(), (flags & BACK_GLOWS) != 0,
+                (flags & WAXED) != 0);
     }
 
     private static void writeLines(@NotNull ByteWriter out, @NotNull List<String> lines) {

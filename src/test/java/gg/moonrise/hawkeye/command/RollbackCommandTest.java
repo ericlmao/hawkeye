@@ -18,6 +18,8 @@ import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.bukkit.Location;
@@ -26,6 +28,7 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -241,12 +244,73 @@ public class RollbackCommandTest {
         Block block = broken(alex, 3, 64, 2, "minecraft:stone");
         TestPlugins.flush();
 
+        // As if no server were registered: nothing is sent, so the last operation here can still be undone.
+        commands.run(alex, ROLLBACK);
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback: 1 block(s)");
+        long seen = serverSeen(0);
         commands.run(alex, "hawkeye rollback u:alex t:1h s:#network");
+        RollbackTestSupport.tickUntilReply(server, alex, "No registered server matches");
+        serverSeen(seen);
+        commands.run(alex, "hawkeye undo");
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the restore: 1 block(s)");
+        assertEquals(Material.AIR, block.getType());
+
+        commands.run(alex, "hawkeye rollback u:alex t:1h s:#network");
+        // Already while it is being sent.
+        commands.run(alex, "hawkeye undo");
 
         List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "rollback done on server");
+        assertTrue(replies.stream().anyMatch(line -> line.contains("no rollback or restore to undo")),
+                replies.toString());
         assertEquals(Material.STONE, block.getType());
         assertTrue(replies.stream().anyMatch(line -> line.contains("Sent the rollback to server")), replies.toString());
         assertTrue(event(3, 64, 2).rolledBack());
+    }
+
+    @Test
+    public void whatCouldNotBeAppliedOrWasAlreadyDoneIsSaid() throws Exception {
+        PlayerMock steve = server.addPlayer("Steve");
+        broken(alex, 3, 64, 2, "minecraft:stone");
+        broken(alex, 4, 64, 2, "minecraft:stone");
+        // Six withdrawals from containers that are gone; the reply lists the first five places.
+        for (int x = 5; x <= 10; x++) {
+            recorder.container(Action.CONTAINER_WITHDRAW, Actors.of(alex), new Location(world, x, 64, 2),
+                    new ItemStack(Material.DIAMOND), 3);
+        }
+        TestPlugins.flush();
+        commands.run(alex, ROLLBACK + " #preview");
+        RollbackTestSupport.tickUntilReply(server, alex, "Previewing 2 block(s)");
+        steve.addAttachment(plugin, Permissions.ROLLBACK, true);
+        steve.teleport(new Location(world, 3.5, 64, 2.5));
+        commands.run(steve, "hawkeye rollback u:alex t:1h r:0 a:block");
+        RollbackTestSupport.tickUntilReply(server, steve, "Finished the rollback: 1 block(s)");
+
+        commands.run(alex, "hawkeye apply");
+
+        List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "- and 1 more");
+        assertEquals("1 event(s) were already changed by another rollback or restore; leaving them out.",
+                replies.getFirst());
+        assertTrue(replies.stream().anyMatch(line -> line.startsWith("Finished the rollback: 1 block(s), 0 item ")),
+                replies.toString());
+        assertTrue(replies.contains("6 event(s) could not be applied and stay as they were:"), replies.toString());
+        assertTrue(replies.contains("- world 5 64 2: diamond, nothing there to put it in or take it from"),
+                replies.toString());
+        assertFalse(event(5, 64, 2).rolledBack());
+        // Where someone else was faster, the player sees the real block again.
+        RollbackTestSupport.tickUntil(server, () -> alex.sent(4, 64, 2, Material.STONE), alex.changes::toString);
+    }
+
+    /** Sets when this server was last seen and returns the time before; 0 is a server that never ran here. */
+    private long serverSeen(long millis) throws Exception {
+        String table = storage.home().database().sql().tables().server();
+        return storage.home().database().transaction(connection -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet row = statement.executeQuery("SELECT last_seen FROM " + table)) {
+                long before = row.next() ? row.getLong(1) : 0;
+                statement.executeUpdate("UPDATE " + table + " SET last_seen = " + millis);
+                return before;
+            }
+        });
     }
 
     private @NotNull Block broken(@NotNull Player player, int x, int y, int z, @NotNull String state) {

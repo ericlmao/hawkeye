@@ -10,6 +10,7 @@ import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.support.WaxableSign;
 import java.util.ArrayList;
 import java.util.List;
 import net.kyori.adventure.text.Component;
@@ -76,7 +77,7 @@ public class AttachedBlockListenerTest {
         destroy(torch);
         assertEquals("#creeper", at(12, Action.BLOCK_BREAK).actor().name());
 
-        Block sign = block(20, 64, Material.OAK_SIGN);
+        Block sign = WaxableSign.at(world.getBlockAt(20, 64, 0), Material.OAK_SIGN);
         ((Sign) sign.getState()).getSide(Side.FRONT).line(0, Component.text("Hello"));
         destroy(sign);
         StoredEvent physics = at(20, Action.BLOCK_BREAK);

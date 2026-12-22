@@ -15,6 +15,24 @@ public interface RollbackListener {
     };
 
     /**
+     * Another rollback or restore is running; this one starts once it is over.
+     *
+     * @param mode the mode
+     */
+    default void waiting(@NotNull RollbackMode mode) {
+    }
+
+    /**
+     * Another operation dealt with part of what a preview showed, or of what an undo is about to reverse, so only
+     * the rest is done.
+     *
+     * @param mode   the mode
+     * @param events how many events are left out
+     */
+    default void outdated(@NotNull RollbackMode mode, int events) {
+    }
+
+    /**
      * The matching events were counted and the operation starts.
      *
      * @param mode   the mode

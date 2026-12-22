@@ -6,10 +6,12 @@ import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackMode;
+import gg.moonrise.hawkeye.core.service.rollback.apply.HolderBlocks;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlanBuilder;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlanOptions;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlanner;
+import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
@@ -61,7 +63,7 @@ public class RollbackPlanBenchmark {
         BenchResults results = new BenchResults(folder.resolve("rollback-plan.tsv"));
         EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
                 new ActorRepository()), Archives.create());
-        RollbackPlanner planner = new RollbackPlanner();
+        RollbackPlanner planner = new RollbackPlanner(new HolderBlocks());
         PlanOptions options = new PlanOptions(true, true, null);
         try (SqliteHarness harness = SqliteHarness.open(databaseFolder)) {
             for (Map.Entry<String, LookupQuery> entry : queries(targets).entrySet()) {
@@ -81,8 +83,8 @@ public class RollbackPlanBenchmark {
             @NotNull RollbackPlanner planner, @NotNull PlanOptions options, @NotNull LookupQuery query)
             throws SQLException {
         long count = store.count(harness.shard(), query, SCOPE);
-        PlanBuilder builder = planner.builder(RollbackMode.ROLLBACK, options);
-        List<StoredEvent> events = store.findAll(harness.shard(), query, SCOPE);
+        PlanBuilder builder = planner.builder(RollbackMode.ROLLBACK, options, new UndoLimits());
+        List<StoredEvent> events = store.findAll(harness.shard(), query, SCOPE, id -> true);
         events.forEach(builder::add);
         if (events.size() != count) {
             throw new IllegalStateException("counted " + count + " events but read " + events.size());

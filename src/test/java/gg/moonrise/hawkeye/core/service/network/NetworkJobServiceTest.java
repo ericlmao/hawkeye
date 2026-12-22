@@ -68,12 +68,12 @@ public class NetworkJobServiceTest {
         home.database().read(connection -> {
             jobs.claim(connection, home.database().sql(), job.id(), System.currentTimeMillis());
             jobs.finish(connection, home.database().sql(), job.id(), JobStatus.DONE,
-                    new JobResult.Applied(7, 1, 0, 30).encode(), System.currentTimeMillis());
+                    new JobResult.Applied(7, 1, 0, 30, 0).encode(), System.currentTimeMillis());
             return null;
         });
         service.pollSoon();
         awaitResult("creative");
-        assertEquals(new JobResult.Applied(7, 1, 0, 30), results.get("creative"));
+        assertEquals(new JobResult.Applied(7, 1, 0, 30, 0), results.get("creative"));
         assertEquals(0, service.watchedJobs());
 
         // This server applies its own jobs.
