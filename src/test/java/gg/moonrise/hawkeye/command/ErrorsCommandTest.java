@@ -37,7 +37,7 @@ public class ErrorsCommandTest {
         plugin = TestPlugins.load();
         commands = TestPlugins.commands();
         console = server.getConsoleSender();
-        // MockBukkit cannot build Cloud's command manager, which Hawkeye logs as a startup error: start clean.
+        // MockBukkit's library loader may warn about the host name at enable, which is filed too: start clean.
         plugin.diagnostics().orElseThrow().errorLog().flush().get(5, TimeUnit.SECONDS);
         TestPlugins.bean(ErrorReportService.class).markReviewed().get(5, TimeUnit.SECONDS);
         TestPlugins.drain(console);

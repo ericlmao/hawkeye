@@ -161,9 +161,10 @@
   `getClass().getPackageName()`, which would then be the whole class path. Tests load
   `support.TestHawkeyePlugin`, which repeats `MossPaper.onLoad` with the real base package. In tests
   the engine is not relocated, so its own beans (`PlayerArgument`, `Cooldowns`, ...) are not scanned.
-- MockBukkit cannot build Cloud's `PaperCommandManager`: `HawkeyeCommandRegistry` logs the failure and
-  the plugin still enables. Tests register the command beans on `support.TestCommandManager`
-  (`TestPlugins.commands()`).
+- MockBukkit fires `LifecycleEvents.COMMANDS` on the first `ServerMock#dispatchCommand`, so a test can run a command
+  through the server's dispatcher (`PaperCommandsMock.INSTANCE.getDispatcherInternal()`); the namespace there is the
+  test plugin's name. Most tests register the command beans on `support.TestCommandManager`
+  (`TestPlugins.commands()`), which runs a command in process and waits for it.
 - `MockBukkit.load(Class)` gives the plugin a synthetic descriptor (version `0.0.0`): compare against
   `getPluginMeta().getVersion()`, never a literal. MockBukkit does not register the permissions of a
   `paper-plugin.yml`.

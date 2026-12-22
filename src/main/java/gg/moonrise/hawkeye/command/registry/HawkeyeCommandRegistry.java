@@ -7,6 +7,8 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.Commands;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -21,8 +23,6 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.incendo.cloud.CommandManager;
 import org.incendo.cloud.annotations.AnnotationParser;
 import org.incendo.cloud.annotations.Command;
-import org.incendo.cloud.execution.ExecutionCoordinator;
-import org.incendo.cloud.paper.PaperCommandManager;
 import org.incendo.cloud.parser.ParserDescriptor;
 import org.incendo.cloud.parser.ParserRegistry;
 import org.incendo.cloud.suggestion.FilteringSuggestionProcessor;
@@ -31,7 +31,7 @@ import org.springframework.beans.factory.ObjectProvider;
 
 /**
  * Registers every {@link PaperCommand} bean's Cloud annotations (and every {@link CloudArgument}
- * parser bean) with a Brigadier-backed {@link PaperCommandManager}. It replaces the plugin-engine
+ * parser bean) with a {@link BrigadierCommandManager}. It replaces the plugin-engine
  * registry, which the shadow jar excludes because it runs handlers on Cloud's async coordinator:
  * here handlers run on the calling thread ({@code simpleCoordinator}), so commands that touch the
  * world need no extra hop, and commands with slow work schedule it themselves or return a future.
@@ -54,14 +54,23 @@ public final class HawkeyeCommandRegistry implements Enableable {
     @Override
     public void onEnable() {
         try {
-            PaperCommandManager<CommandSourceStack> paper = PaperCommandManager.builder()
-                    .executionCoordinator(ExecutionCoordinator.<CommandSourceStack>simpleCoordinator())
-                    .buildOnEnable(plugin);
-            int groups = register(paper);
+            BrigadierCommandManager brigadier = new BrigadierCommandManager(plugin.getPluginMeta());
+            int groups = register(brigadier);
+            plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
+                    event -> publish(brigadier, event.registrar()));
             log.info("Registered {} command group(s)", groups);
         } catch (RuntimeException | LinkageError e) {
-            // Cloud's Brigadier mapper reflects on server internals (and cannot run on MockBukkit).
+            // Recording goes on without commands.
             log.error("The commands could not be registered", e);
+        }
+    }
+
+    /** Paper stops the server when a handler of its commands event throws; Hawkeye without commands still records. */
+    private static void publish(@NotNull BrigadierCommandManager brigadier, @NotNull Commands registrar) {
+        try {
+            brigadier.publish(registrar);
+        } catch (RuntimeException | LinkageError e) {
+            log.error("The commands could not be given to the server", e);
         }
     }
 
