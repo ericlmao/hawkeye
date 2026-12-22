@@ -38,6 +38,9 @@ sentence that explains it below, and the other columns with their titles in smal
 knows the explaining column by its title ("What it does", "Effect" and a few more), and the tables that compare two
 things and stay side by side by the title of their first column. Add a new title there.
 
+Put a "not released yet" label into a cell or into the sentence above the table. In the title of a column it disappears on
+a phone.
+
 ### Commands and configuration
 
 Put commands a reader can type in an `mc` block. It colours the parameters, and the copy button copies the whole block,

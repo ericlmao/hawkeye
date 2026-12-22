@@ -21,9 +21,13 @@ what the code does not show.
 - `--hk-gutter` is the outer edge of both layouts. Starlight's menu, header and article widths are set from it, so the
   header stands still between the front page and the others.
 - Pagefind keeps saying "Searching" when its index does not arrive, and for an unknown word it finds pages with a part of
-  it ("rolback" gave "r:"). `src/scripts/search.ts` notices both and shows a sentence and a list of pages. It reads
-  Pagefind's own markup, so try it again after an update of Starlight: block `pagefind/index/` in the browser and search,
-  then search for "rolback".
+  it ("rolback" gave "r:"). `src/scripts/search.ts` notices both and shows a sentence and a list of pages. It also puts the
+  sections whose title has the searched words first: Pagefind lists a page's three best sections in the order of the page.
+  It reads Pagefind's own markup, so try it again after an update of Starlight: block `pagefind/index/` in the browser and
+  search, then search for "rolback", "house destroyed" (no page has both words) and "griefed house".
+- Table headings are kept out of the search (`tables.mjs`), because an excerpt would print them like a sentence. A short
+  word that should lead to one page can carry `data-pagefind-weight`, as `/he rb` does on the page about rollbacks.
+- A headless browser hides scrollbars. Start it without `--hide-scrollbars` to see what most Windows users see.
 - Search ranking: `termFrequency: 1` in `astro.config.mjs` put the wanted page first for 23 of 24 test queries, Starlight's
   own 0.1 for 21. Test with real queries after a change, for example "griefed house", "lost item" and "purge".
 - `h1#_top` belongs to Starlight's "On this page" script. The `data-pagefind-meta` in `PageTitle.astro` tells the search that

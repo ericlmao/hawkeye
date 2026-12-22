@@ -3,6 +3,10 @@
 
 const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
+/** Whether one of the texts holds the start of the word, also when the word is a plural: "ores" is in "diamond_ore". */
+const within = (word: string, texts: string[]) =>
+  [word, word.replace(/s$/, ''), word.replace(/es$/, '')].some(form => form.length > 2 && texts.some(text => text.includes(form.slice(0, 4))));
+
 /** @param help the list of pages that stands under an empty field, with one sentence for each `data-search` state */
 export function completeSearch(frame: HTMLElement, help: HTMLElement) {
   const dialog = frame.closest('dialog')!;
@@ -15,13 +19,14 @@ export function completeSearch(frame: HTMLElement, help: HTMLElement) {
     const query = field()?.value.trim();
     if (query === undefined) return undefined;
     if (query === '') return 'empty';
-    if (/^No /.test(message())) return 'nothing';
+    const nothing = words(query).length > 1 ? 'not-all' : 'nothing';
+    if (/^No /.test(message())) return nothing;
     if (!links().length) return undefined;
     if (frame.querySelector('.pagefind-ui__loading')) return 'found';
     // Pagefind shortens an unknown word until something matches: "rolback" finds "r:".
     const long = words(query).filter(word => word.length > 3);
     const marked = [...frame.querySelectorAll('mark')].map(mark => mark.textContent!.toLowerCase());
-    return long.length && !long.some(word => marked.some(mark => mark.includes(word.slice(0, 4)))) ? 'nothing' : 'found';
+    return long.length && !long.some(word => within(word, marked)) ? nothing : 'found';
   };
 
   let timer: number | undefined;
@@ -33,7 +38,7 @@ export function completeSearch(frame: HTMLElement, help: HTMLElement) {
       if (frame.dataset.search !== 'failed') delete frame.dataset.search;
       timer = window.setTimeout(() => (frame.dataset.search = 'failed'), 4000);
     }
-    frame.querySelectorAll<HTMLElement>('.pagefind-ui__result').forEach(tidy);
+    frame.querySelectorAll<HTMLElement>('.pagefind-ui__result').forEach(result => tidy(result, words(field()?.value ?? '')));
   };
   frame.addEventListener('input', check);
   new MutationObserver(check).observe(frame, { childList: true, subtree: true, characterData: true });
@@ -62,8 +67,19 @@ export function completeSearch(frame: HTMLElement, help: HTMLElement) {
   help.querySelector('button')!.addEventListener('click', () => location.reload());
 }
 
-/** The text of a result often starts with the end of the title above it, and a section can repeat the text of its page. */
-function tidy(result: HTMLElement) {
+/**
+ * Sections whose title has the words of the search come first. The text of a result often starts with the end of the title
+ * above it, and a section can repeat the text of its page.
+ */
+function tidy(result: HTMLElement, query: string[]) {
+  const sections = [...result.querySelectorAll<HTMLElement>('.pagefind-ui__result-nested')];
+  const fits = new Map(sections.map(section => {
+    const title = words(section.querySelector('.pagefind-ui__result-link')!.textContent!);
+    return [section, query.filter(word => title.includes(word) || within(word, title)).length];
+  }));
+  const sorted = [...sections].sort((a, b) => fits.get(b)! - fits.get(a)!);
+  if (sorted.some((section, i) => section !== sections[i])) sections[0].before(...sorted);
+
   for (const text of result.querySelectorAll<HTMLElement>('.pagefind-ui__result-excerpt')) {
     const title = text.previousElementSibling?.textContent?.trim().split(/\s+/) ?? [];
     const start = text.textContent!.trimStart();
@@ -78,6 +94,8 @@ function tidy(result: HTMLElement) {
       left -= cut;
     }
   }
+  // Pagefind cuts the text around a match and does not show that it did.
+  for (const text of result.querySelectorAll('.pagefind-ui__result-excerpt')) text.toggleAttribute('data-cut', /^\s*\p{Ll}/u.test(text.textContent!));
   const [page, ...others] = [...result.querySelectorAll<HTMLElement>('.pagefind-ui__result-excerpt')];
   if (page && !page.closest('.pagefind-ui__result-nested')) page.hidden = others.some(other => other.textContent === page.textContent);
 }

@@ -23,6 +23,8 @@ export const tables = {
       // The narrow layout takes the table apart with CSS; the roles keep it a table for screen readers.
       const role = (node, value) => stack && node && context.setProperty(node, 'role', value);
       role(table, 'table');
+      // The search would print the titles of the columns as if they were a sentence.
+      if (head) context.setProperty(head, 'data-pagefind-ignore', '');
       role(head, 'rowgroup');
       role(body, 'rowgroup');
       elements(head, 'tr').forEach(row => {

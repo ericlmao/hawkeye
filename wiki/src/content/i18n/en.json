@@ -1,0 +1,5 @@
+{
+  "pagefind.one_result": "[COUNT] page for [SEARCH_TERM]",
+  "pagefind.many_results": "[COUNT] pages for [SEARCH_TERM]",
+  "pagefind.load_more": "Load more pages"
+}

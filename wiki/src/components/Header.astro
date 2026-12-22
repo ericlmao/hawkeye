@@ -31,6 +31,7 @@ const starts = await Promise.all(
           pick one of these:
         </p>
         <p data-for="nothing">No page has this word. Check the spelling, or pick one of these:</p>
+        <p data-for="not-all">No page has all of these words. Try one of them alone, or pick one of these:</p>
       </div>
       <p class="title">Often opened</p>
       <ul role="list">{starts.map(({ href, title }) => <li><a href={href}>{title}</a></li>)}<li><a href={url('/#pages')}>Every page</a></li></ul>
@@ -75,11 +76,41 @@ const starts = await Promise.all(
   showCurrent(menu);
   menu?.addEventListener('toggle', () => showCurrent(menu));
 
-  // "On this page" follows the reader, also when it is longer than the screen.
+  // "On this page" follows the reader, also when it is longer than the screen. The last sections of a page can be too short
+  // to reach the top of the screen: where the page ends, the section that was asked for is the current one, or else the last.
   const contents = document.querySelector('.right-sidebar-panel');
-  if (contents) {
-    new MutationObserver(() => showCurrent(contents.parentElement, contents)).observe(contents, { subtree: true, attributeFilter: ['aria-current'] });
-  }
+  const lists = document.querySelectorAll<HTMLElement & { current: Element }>('starlight-toc, mobile-starlight-toc');
+  const replaced = new Map<Element, { from: Element; to: Element }>();
+  const markEnd = () => {
+    const end = innerHeight + scrollY > document.documentElement.scrollHeight - 2;
+    for (const list of lists) {
+      const now = list.querySelector('[aria-current]');
+      const before = replaced.get(list);
+      if (!end) {
+        if (before && now === before.to) list.current = before.from;
+        replaced.delete(list);
+        continue;
+      }
+      const links = [...list.querySelectorAll<HTMLAnchorElement>('a')];
+      const asked = links.find(({ hash }) => hash === location.hash && document.getElementById(decodeURIComponent(hash.slice(1)))!.getBoundingClientRect().top > 0);
+      const to = asked ?? links.at(-1);
+      if (!now || !to || now === to) continue;
+      replaced.set(list, { from: before?.from ?? now, to });
+      list.current = to;
+    }
+  };
+  let still: number | undefined;
+  const settle = () => {
+    clearTimeout(still);
+    still = window.setTimeout(markEnd, 100);
+  };
+  addEventListener('scroll', settle, { passive: true });
+  const follow = new MutationObserver(() => {
+    showCurrent(contents?.parentElement ?? null, contents);
+    settle();
+  });
+  lists.forEach(list => follow.observe(list, { subtree: true, attributeFilter: ['aria-current'] }));
+
   const dropdown = document.querySelector<HTMLDetailsElement>('#starlight__mobile-toc');
   dropdown?.addEventListener('toggle', () => showCurrent(dropdown.querySelector('.dropdown')));
   dropdown?.addEventListener('focusout', event => {
@@ -99,7 +130,8 @@ const starts = await Promise.all(
     display: none;
   }
   :global([data-search='failed']) .states [data-for='failed'],
-  :global([data-search='nothing']) .states [data-for='nothing'] {
+  :global([data-search='nothing']) .states [data-for='nothing'],
+  :global([data-search='not-all']) .states [data-for='not-all'] {
     display: block;
     margin-bottom: 1.25rem;
     color: var(--sl-color-gray-2);

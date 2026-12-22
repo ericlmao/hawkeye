@@ -23,12 +23,21 @@ const prefixBase = {
   },
 };
 
+/** A figure stays with its unit: "13.5 million" does not end one line with "13.5". */
+const wholeFigures = {
+  name: 'whole-figures',
+  text(node, context) {
+    const value = node.value.replace(/(\d) (?=(?:million|billion|percent|seconds?|minutes?|hours?|days?|bytes?|blocks?|events?|[GMK]B|[mµ]?s)\b)/g, '$1\u00a0');
+    if (value !== node.value && context.parent(node)?.tagName !== 'code') context.replaceNode(node, { type: 'text', value });
+  },
+};
+
 export default defineConfig({
   site,
   base,
   trailingSlash: 'always',
   markdown: {
-    processor: satteri({ features: { smartPunctuation: false }, hastPlugins: [prefixBase, wholeWords, tables] }),
+    processor: satteri({ features: { smartPunctuation: false }, hastPlugins: [prefixBase, wholeWords, wholeFigures, tables] }),
   },
   integrations: [
     starlight({

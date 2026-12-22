@@ -38,9 +38,12 @@ Open the link that spark gives you and search for `gg.moonrise.hawkeye`. In `/he
 
 ## Cost of recording
 
+In every table on this page, "Now" is the current source code <NewerThan release="26.4" /> and "Before" is an older
+development build ([which one](#how-this-was-measured)).
+
 Measured on a real Paper 1.21.1 server, in microseconds of server-thread time for each action:
 
-| Action | Before | Now <NewerThan release="26.4" /> |
+| Action | Before | Now |
 |---|---:|---:|
 | Hopper moves cobblestone | 1.2 | 0.7 |
 | Hopper moves a named, enchanted sword | 35.8 | 0.8 |
