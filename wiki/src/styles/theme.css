@@ -502,6 +502,11 @@ html button.sl-menu-button.sl-menu-button {
   }
 }
 
+/* The bar under the header starts where the text starts. */
+mobile-starlight-toc summary {
+  padding-inline: var(--sl-content-pad-x);
+}
+
 /* ---------- Code ---------- */
 
 .expressive-code .frame.none pre {
