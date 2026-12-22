@@ -138,9 +138,12 @@ public class HawkeyePluginErrorLogTest {
         });
         relay.start();
         try {
-            File data = server.getPluginManager().createTemporaryDirectory("TestHawkeyePlugin-0.0.0");
-            Files.writeString(data.toPath().resolve("config.yml"), "error-reports:\n  webhook-url: 'http://127.0.0.1:"
-                    + relay.getAddress().getPort() + "/api/webhooks/1/token'\n");
+            for (String plugin : List.of("FailingHawkeyePlugin", "TestHawkeyePlugin")) {
+                File data = server.getPluginManager().createTemporaryDirectory(plugin + "-0.0.0");
+                Files.writeString(data.toPath().resolve("config.yml"), "error-reports:\n  webhook-url: "
+                        + "'http://127.0.0.1:" + relay.getAddress().getPort() + "/api/webhooks/1/token'\n");
+            }
+            MockBukkit.load(FailingHawkeyePlugin.class);
             TestHawkeyePlugin plugin = TestPlugins.load();
             Logger writer = LoggerFactory.getLogger(EventWriter.class);
             for (int attempt = 1; attempt <= 3; attempt++) {
@@ -151,7 +154,7 @@ public class HawkeyePluginErrorLogTest {
             server.getPluginManager().disablePlugin(plugin);
 
             assertTrue(bodies.stream().anyMatch(body -> body.contains("\"title\":\"Crash on server\"")
-                    && body.contains("The commands could not be registered")), "MockBukkit's startup error: " + bodies);
+                    && body.contains("Hawkeye could not load and is disabled")), "the failed start: " + bodies);
             // The attached file holds every problem of its minute; the embed names the one reported.
             List<String> writerReports = bodies.stream()
                     .filter(body -> body.contains("\"description\":\"```\\nThe writer loop failed")).toList();

@@ -98,6 +98,21 @@
   layers in MapLike[{}]` when it creates a flat world from `level-type=minecraft:flat` with no
   `generator-settings`; the world is the classic flat one all the same. CoreProtect 25.0 defaults to
   `database-type: duckdb` (`database.duckdb`); `sqlite` gives the `database.db` the import scenarios use.
+- Commands use no Minecraft class (verified 2026-12-22). Minecraft 26.4 removed
+  `net.minecraft.commands.synchronization.ArgumentTypeInfos`, which Cloud 2.0.1's `PaperCommandManager` looks up by
+  reflection in its constructor, so on 26.4 no command registered (Incendo/cloud-minecraft#176; the fix, #175, is not
+  merged). `command.registry.BrigadierCommandManager` builds the same Brigadier tree from `cloud-brigadier` and gives
+  it to Paper's `Commands` registrar, and registers none of Cloud's Bukkit parsers. Do not go back to
+  `PaperCommandManager`: Hawkeye's arguments are words, numbers and text, and an NMS lookup breaks again with the
+  next Minecraft version. Old and new jar gave the same console replies on Paper 1.21.1 build 133 and 26.3 build 277.
+  A protocol client got the same command tree from both on 1.21.1 (byte for byte) and the same names on 26.3. On
+  26.4 build 71 with LuckPerms 5.5.95 and on 26.4.1 build 81 (both alpha builds) it saw no command without op, the whole tree
+  with op, and got replies and suggestions, also after `/minecraft:reload`. An old LuckPerms makes Paper 26.4 fail
+  to send any plugin's command tree (`Unsupported predicate ...`, `Invalid argument type: string()`).
+- A raw protocol client for a version no library knows yet: packet ids come from
+  `java -DbundlerMainClass=net.minecraft.data.Main -jar cache/mojang_<version>.jar --reports`
+  (`reports/packets.json`). Test servers need `white-list=false` (26.x turns the whitelist on by default) and
+  `network-compression-threshold=-1` (26.4 changed when compression starts during login).
 - Dialogs (verified 2026-11-27): Paper's dialog API (`io.papermc.paper.dialog`,
   `io.papermc.paper.registry.data.dialog`) is in paper-api 1.21.8, 1.21.11 and 26.3 with the same classes,
   except that `DialogAction.staticAction` takes a raw `ClickEvent` on 1.21.x (Adventure 4) and a
@@ -176,12 +191,11 @@
   `crash/Crash-...txt` (the startup thread's ERROR) on both, and `tnt-rollback.txt` passed on both with no
   `errors` or `crash` folder written. Not run on Folia.
 - Without an SLF4J provider on the test class path every `@Slf4j` call was a no-op; the tests now log into a
-  real log4j (root `warn`, a `Null` appender), and every plugin load in a test writes error and crash files in
-  MockBukkit's temporary data folder (MockBukkit cannot build Cloud's manager, which Hawkeye logs as an ERROR at
-  enable: a crash file). `core.diagnostic.ConsoleLines` (tests) records what the console would print. The tests
-  have no JUL-to-log4j bridge (no `log4j-jul`), so a MockBukkit plugin's `getLogger()` line goes to JUL's console
-  handler (stderr) and never reaches the filter; a test stands in for Paper's bridge by logging to log4j under the
-  plugin's name.
+  real log4j (root `warn`, a `Null` appender), so a plugin load in a test that logs a problem writes its error or
+  crash file in MockBukkit's temporary data folder. `core.diagnostic.ConsoleLines` (tests) records what the console
+  would print. The tests have no JUL-to-log4j bridge (no `log4j-jul`), so a MockBukkit plugin's `getLogger()` line
+  goes to JUL's console handler (stderr) and never reaches the filter; a test stands in for Paper's bridge by
+  logging to log4j under the plugin's name.
 
 - Review and webhook (verified 2026-11-25): a file counts as reviewed once it is in `errors/reviewed/` or
   `crash/reviewed/` (`core.diagnostic.ReportFiles`). The move runs on the error log's writer thread, between two

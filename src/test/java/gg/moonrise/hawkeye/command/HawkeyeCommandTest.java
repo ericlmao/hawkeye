@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.command;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.message.DevMessages;
@@ -8,6 +9,7 @@ import gg.moonrise.hawkeye.config.message.GeneralMessages;
 import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.support.TestCommandManager;
+import gg.moonrise.hawkeye.support.TestCommandSource;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.ui.lookup.AwaitReplies;
@@ -16,6 +18,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.incendo.cloud.internal.CommandNode;
 import org.junit.jupiter.api.AfterEach;
@@ -24,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.command.ConsoleCommandSenderMock;
+import org.mockbukkit.mockbukkit.command.brigadier.PaperCommandsMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 public class HawkeyeCommandTest {
@@ -111,6 +115,28 @@ public class HawkeyeCommandTest {
         assertEquals(helpLines, TestPlugins.drain(console).size());
         aliased.run(console, "hawkeye help");
         assertEquals(helpLines, TestPlugins.drain(console).size());
+    }
+
+    @Test
+    public void theServerRunsEveryNameOfACommandAndHidesItFromAPlayerWithoutItsPermission() {
+        // The server's own dispatch. MockBukkit has none of Minecraft's classes, so registering must not need any:
+        // Cloud's PaperCommandManager did, and Paper 26.4 without ArgumentTypeInfos had no Hawkeye command at all.
+        int helpLines = new GeneralMessages().getHelp().size();
+        String namespace = plugin.getName().toLowerCase(Locale.ROOT) + ":";
+        for (String line : List.of("hawkeye help", "he help", namespace + "hawkeye help", namespace + "he help")) {
+            server.dispatchCommand(console, line);
+            assertEquals(helpLines, TestPlugins.drain(console).size(), line);
+        }
+        server.dispatchCommand(console, "he rs w:nowhere");
+        assertEquals(List.of("This server has no world called nowhere."), TestPlugins.drain(console));
+
+        PlayerMock steve = server.addPlayer("Steve");
+        steve.addAttachment(plugin, Permissions.HELP, true);
+        CommandSourceStack source = new TestCommandSource(steve);
+        com.mojang.brigadier.tree.CommandNode<CommandSourceStack> root =
+                PaperCommandsMock.INSTANCE.getDispatcherInternal().getRoot().getChild("he");
+        assertTrue(root.getChild("help").canUse(source));
+        assertFalse(root.getChild("rollback").canUse(source), "hidden from the client");
     }
 
     @Test
