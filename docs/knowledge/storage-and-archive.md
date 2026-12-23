@@ -28,6 +28,20 @@
   Before that a purge batch held the write lock for up to 8 re-encodes and a catch-up batch for reading and
   decoding 64 segments; see "Concurrency facts" for the measured stalls.
 
+## When nothing can be saved (verified 2026-12-23)
+
+- A full disk still answers reads, `SELECT 1` and `Connection#isValid`: only a write shows it (`[SQLITE_FULL]
+  Insertion failed because database is full`). So `EventWriter.save` writes the heartbeat when it has nothing else to
+  write, and `/hawkeye status` reports the writer's failure, not the pool's.
+- A locked SQLite file answers after the 15 s busy timeout. A refused rollback came back after up to 11.5 s, and
+  `/hawkeye status` calls a write unanswered after 5 s (`EventWriter.UNANSWERED_MILLIS`).
+- Checked on Paper 1.21.1 and 26.3: a rollback, restore and undo were refused with the world unchanged while another
+  process held `BEGIN IMMEDIATE`, and while the disk was full; the rollback worked 2 s after there was space again.
+- A disk is full without root rights through an `LD_PRELOAD` library that makes `pwrite64`, `write` and `fallocate`
+  fail with `ENOSPC` for files that would grow under one folder while a flag file exists. A `tmpfs` needs `unshare`,
+  which this host refuses.
+- With a full disk at shutdown the spool file cannot be written either. Those events are lost, and the log says so.
+
 ## Archive format 3 (verified 2026-12-10)
 
 - `SegmentRepackBenchmark` (opt-in: `HAWKEYE_BENCH_REPACK=<hawkeye.db>`, opened read-only;

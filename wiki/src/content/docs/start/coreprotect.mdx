@@ -73,7 +73,8 @@ rows come over.
 
 | Comes over | Does not come over |
 |---|---|
-| Broken and placed blocks with their exact state, and clicks on blocks | Contents of shulker boxes, banner patterns, owners of player heads, texts of command blocks |
+| Broken and placed blocks with their exact state, and clicks on blocks | Custom names and locks of blocks |
+| The mob of a spawner, the owner and skin of a player head, the patterns of a banner, the contents of a shulker box, the command of a command block <NewerThan release="26.4" /> | The slots of the items in a shulker box. They come back from the first slot on. CoreProtect does not store them |
 | Items put into and taken out of containers, dropped, picked up, thrown, crafted, traded or worn out, with names, enchantments and other data | Ingredients used in crafting, items given to villagers |
 | Text on signs | Colour, glow and wax of signs |
 | Kills | The killed animal itself. A rollback cannot bring it back |
@@ -82,6 +83,14 @@ rows come over.
 | Whether something was already rolled back | Everything before 1 January 2025 |
 
 Keep the CoreProtect database if you need the events from before 2025.
+
+CoreProtect versions before 23 stored only the owner of a head. Decorative heads with their own skin from that time
+come back without the skin.
+
+:::note[Imported with Hawkeye 26.4 or older?]
+That history has the blocks, but not what was in the second line of the table. Running the import again does not add it,
+because it only brings new rows.
+:::
 
 At the end, Hawkeye tells you how many rows it skipped, and why. Some skipped rows are normal. A row counts as "unknown"
 when CoreProtect's own database has no name for its world, block, item or entity any more, or when Hawkeye cannot store

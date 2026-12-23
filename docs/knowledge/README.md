@@ -9,10 +9,10 @@ update them in the same change when you learn something durable or an entry stop
 | Page | Read when |
 |---|---|
 | [architecture.md](architecture.md) | Core Hawkeye facts, capture cost on server thread, concurrency, item, text and container searches, read/write paths |
-| [storage-and-archive.md](storage-and-archive.md) | SQLite transactions, Archive format 3, SQLite space and WAL behavior |
+| [storage-and-archive.md](storage-and-archive.md) | SQLite transactions, a full disk or locked database, Archive format 3, SQLite space and WAL behavior |
 | [rollback.md](rollback.md) | Changing rollback, restore, preview or undo: item rules, container lifetimes, known limits |
 | [multi-instance.md](multi-instance.md) | Shared startup, event identity, ownership, routing and multi-instance checks |
-| [coreprotect-import.md](coreprotect-import.md) | CoreProtect import mapping and migration quirks |
+| [coreprotect-import.md](coreprotect-import.md) | CoreProtect import mapping, its block data formats and migration quirks |
 | [versions-and-errors.md](versions-and-errors.md) | MC version support matrix and error-log handling |
 | [dev-and-environment.md](dev-and-environment.md) | Dev mode, credentials, global settings YAML gotchas, host environment |
 | [build-and-release.md](build-and-release.md) | Gradle build (`ai-brief`), test forks, release workflow |

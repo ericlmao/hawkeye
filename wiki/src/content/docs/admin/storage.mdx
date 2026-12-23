@@ -270,7 +270,34 @@ The game goes on. Events wait in memory and are written when the database is bac
   them.
 - If you stop the server before the events are written, Hawkeye saves them in `plugins/Hawkeye/spool/` and writes them
   on the next start. Do not delete that folder. If the server crashes, the events in memory are lost.
-- Lookups and rollbacks do not work until the database answers.
+- Lookups do not work until the database answers.
+- Rollbacks, restores, previews and undos do not run while events wait that cannot be saved
+  <NewerThan release="26.4" />. This also holds for a full disk and a locked SQLite file, where lookups still work. See
+  [events are not being saved](#events-are-not-being-saved).
+
+## Events are not being saved
+
+`/he status` shows the problem <NewerThan release="26.4" />:
+
+```text
+Server: survival (node 1) on SQLITE: connected, but events are not being saved ([SQLITE_FULL] Insertion failed because database is full (database or disk is full))
+Not saving since 9s ago: 96 event(s) wait. Rollbacks and restores do not run until they are saved.
+```
+
+Hawkeye can still read the database, but it cannot write the newest events. A rollback would miss them and could give
+items back a second time, so it does not start and changes nothing.
+
+| Reason | What to do |
+|---|---|
+| `SQLITE_FULL`, or `disk is full` | Free space on the disk that holds the database. Do it before you stop the server: with a full disk, Hawkeye cannot save the waiting events to `spool/` either, and they are lost |
+| `SQLITE_BUSY`, or `the database does not answer a write` | Another program holds the database. See ["database is locked"](/help/faq/#database-is-locked-or-sqlite_busy) |
+| `the database is not ready` | It cannot be reached. The first line of the status shows why |
+
+You do not have to restart. Hawkeye tries again by itself, and rollbacks work as soon as the events are stored. The
+number of waiting events includes those that an earlier shutdown saved in `plugins/Hawkeye/spool/`, which are tried again
+every 30 seconds.
+
+Events that were dropped because the queue was full are gone and do not hold a rollback back. `/he status` counts them.
 
 ## Backup and updates
 

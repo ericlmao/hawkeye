@@ -70,7 +70,7 @@ All of them need `hawkeye.import`. [Move from CoreProtect](/start/coreprotect/) 
 | Command | Permission | What it does |
 |---|---|---|
 | `/he`, `/he help` | `hawkeye.help` | Shows the version, or the list of commands |
-| `/he status` | `hawkeye.admin` | Shows whether the database answers, how many events wait to be stored or were lost, the size and last run of the archive, and open network jobs. On SQLite also the size of the database file |
+| `/he status` | `hawkeye.admin` | Shows whether the database answers and saves events, with its error if it does not, how many events wait to be stored or were lost, the size and last run of the archive, and open network jobs. On SQLite also the size of the database file |
 | `/he reload` | `hawkeye.admin` | Reads `config.yml` and `messages.yml` again, and names the changes that need a restart |
 | `/he network` | `hawkeye.network` | Lists the [servers of your network](/admin/network/) and when each was last seen |
 | `/he errors` <NewerThan release="26.4" /> | `hawkeye.errors` | Lists [error and crash files](/admin/errors/) that nobody has reviewed |

@@ -30,6 +30,13 @@ second release in a quarter).
   `logging.worldedit` (on). Needs WorldEdit 7.3 or FastAsyncWorldEdit 2.11.2 or newer. A large FastAsyncWorldEdit edit
   slows down to the speed of the database instead of overflowing the write queue, and takes no room in it from what
   players do. What a mask, region or limit refuses is not recorded. Entities and biomes are not recorded.
+- `/hawkeye import coreprotect` brings over what CoreProtect kept of the blocks that hold more than a state: the mob
+  of a spawner, the owner and skin of a head, the patterns and name of a banner, what was in a shulker box that was
+  broken or placed, and the command of a command block. Lookups show it and rollbacks put it back. CoreProtect
+  stores no slots for a shulker box, so its items come back from the first slot on; before CoreProtect 23 it kept only
+  the owner of a head, so a head with a custom skin from then comes back without it. The final log line counts blocks
+  whose data could not be read. History that was imported before keeps its plain blocks: a repeated import only adds
+  new rows.
 - Search chat and commands with `text:` (aliases `content:`, `message:`, `msg:`): a case-insensitive "contains",
   quoted phrases, several values for any of them, or `text:/regex/` (case-insensitive RE2 syntax, at most 256
   characters, always linear time: no lookaround or backreferences). It reads only `chat` and `command` actions;
@@ -233,6 +240,15 @@ second release in a quarter).
   `/hawkeye lookup` (new `messages.yml` key `rollback.count-refused`).
 - Right-clicking either half of a double chest with the inspector shows the transactions of both. They are stored at
   one half, so the other one answered "No history for this block."
+- Rollbacks, restores, `/hawkeye apply`, `/hawkeye undo` and new previews do not run while events are not saved (the
+  disk is full, the database is locked, or events an earlier shutdown wrote to `plugins/Hawkeye/spool/` are not stored
+  yet). They read the database without those events before, so a rollback could give items back that someone had
+  already returned. The sender gets the reason and how many events wait, nothing is changed, and the command works
+  again as soon as the events are stored. A network rollback fails on that server with the same reason. New
+  `messages.yml` key `rollback.unsaved`.
+- `/hawkeye status` says "connected, but events are not being saved" with the database's error when writing fails,
+  since when, and how many events wait. It said "connected" on a full disk and on a locked SQLite file. New
+  `messages.yml` keys `status.state-not-saving` and `status.status-not-saving`.
 - A rollback no longer duplicates or loses items:
   - Stopping the server during a rollback or restore keeps the flags of what was already changed. They were stored
     only after the last chunk, so the same command then changed those places a second time.
@@ -341,6 +357,8 @@ second release in a quarter).
 - `scripts/smoke/dev-data.txt` runs dev mode on a real server: fake data is generated, looked up and rolled
   back, and a long run reports its progress and is cancelled. `scripts/smoke/run.py` now waits up to a minute
   for an expected reply that takes longer than three seconds.
+- `scripts/smoke/coreprotect-generate-blocks.txt` and `coreprotect-import-blocks.txt` write spawners, heads, banners,
+  and shulker boxes with a real CoreProtect, and check on a real server that an import and a rollback bring them back.
 - The test suite is half its size and runs in half the time: 1,324 test methods down to 652, and a median of 303 s
   down to 143 s for `./gradlew test --rerun`. Coverage rose and a mutation comparison found no lost signal. The
   policy behind the cut, and the rules for new tests, are in `docs/testing.md`, the `test-review` skill and

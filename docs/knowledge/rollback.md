@@ -11,8 +11,8 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   the same command again changes nothing.
 - Container events are stored at the left half of a double chest; the contents recorded with a break are the broken
   half's own 27 slots. `BlockInventories.empty`/`fill` work on the half, `ItemStore` on the whole chest.
-- Imported CoreProtect history has no contents with a break. It writes them as withdrawals next to it, which is why a
-  withdrawal within a second of a break without contents belongs to the container that broke.
+- Imported CoreProtect history has no contents with a break, except a shulker box's. It writes them as withdrawals next
+  to it, which is why a withdrawal within a second of a break without contents belongs to the container that broke.
 - Hand-picked sequences stopped finding mistakes long before random ones did (2026-12-22). A throwaway model that
   places, breaks, fills, rolls back and undoes at random on MockBukkit blocks, and compares the items with what they
   must be, found six more within minutes. Compare in this order: only the player's own events, then others touching
@@ -122,6 +122,8 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   despawn. An undo takes away only what still lies there and has not merged into another stack.
 - An undo returns the container as the rollback found it. When someone rolled back, emptied the container and undid the
   rollback, running it again returns the recorded items again; so does applying a preview made before that.
+- Events dropped from a full write queue are gone: a rollback runs without them. `/hawkeye status` counts them.
+- A spool file that can never be written holds every rollback back until it is written or taken out of `spool/`.
 - Flags wait for the database. When it cannot be reached while the server stops in the middle of a rollback, they are
   lost, and the log says that the same command would change those places a second time.
 - A click in a jukebox or on a shelf in the very tick a rollback changes it can be recorded with the wrong amount.

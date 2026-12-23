@@ -127,6 +127,14 @@ You can safely run the same command again, because it only picks up what is stil
 give a longer time if you waited. If an undo left events out, run `/he restore` with the parameters of the rollback
 instead of a second undo.
 
+### When a rollback does not start
+
+"The rollback did not run and nothing was changed: the newest events are not saved yet" means that the database takes no
+new events, for example because the disk is full <NewerThan release="26.4" />. The rollback would miss what just happened
+and could give items back twice. Restores, previews, `/he apply` and `/he undo` wait for the same reason. `/he status` shows the error, and
+[Databases and storage](/admin/storage/#events-are-not-being-saved) says what to do about it. Then run the command again. A
+preview you wanted to apply is still there.
+
 ## Redo a rollback with a restore
 
 A restore makes changes happen again that were rolled back.

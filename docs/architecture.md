@@ -18,7 +18,7 @@ commit as the code.
 | Sharding | None | Each server writes to its home shard; network lookups fan out to every shard and merge by id |
 | Network operations | None | Durable network jobs (rollback/restore on other servers) with a Redis or database-polling bus |
 | Freshness | Lookups miss events still in the 500 ms queue | Every lookup first flushes the local queue (read-your-writes) |
-| Durability | Queue lost on crash or database outage | Events stay queued through outages with retry and back-off, and are spooled to disk on shutdown when the database is unreachable |
+| Durability | Queue lost on crash or database outage | Events stay queued through outages with retry and back-off, and are spooled to disk on shutdown when the database is unreachable. Rollbacks wait for them: none runs while an event is not stored |
 
 ## Storage format
 
@@ -620,10 +620,23 @@ one `server` row and one `import_state` row per source.
   lists beside the meta (colours, effects, patterns, modifiers, firework explosions, and the items inside a
   bundle or crossbow, each rebuilt the same way). One that does not decode leaves the event without a
   payload.
+- **Block data** (`mapping.block`). A break or placement of a spawner, head, banner, shulker box or command block gets
+  the payload the live recorder would have stored ([Block data](#block-data)). `BlockReferences` reads what
+  CoreProtect keeps elsewhere next to each page of `block` rows, batched by id: a head's row in `skull` (owner and
+  skin) and a spawned entity's UUID in `entity_spawn`. A spawner's `data` is the id of its mob in the entity
+  dictionary; everything else is in the `meta` column, as a serialized list of maps or, from CoreProtect 25 on DuckDB
+  and ClickHouse, in its own binary form (`CompactBlockMeta`, starts with `CB`). `ServerBlockDataDecoder` builds the
+  block's item from it through the Bukkit API (`BlockStateMeta`, `SkullMeta`, `BannerMeta`), behind the same
+  `ObjectInputFilter` and 4 MB limit as item blobs; a shulker box keeps at most 27 items and 8 MiB. A part that does not decode is left out, the rest
+  is kept and the block is counted once in the final log line. A shulker box's items are written as the contents of
+  the break or placement, not as block data. CoreProtect logs what it took out of a broken container as container rows
+  of the same second; a break that carries contents, and later block rows at that place in that second, are therefore
+  stamped one place later (`RowBase.later`), so those rows sort in front of it.
 - **Batching.** Mapped events collect into a batch that closes when it holds `archive.segment-events`
   events, when a million rows were consumed without filling one, when every table is read to its end,
-  or on cancel. Except at the end it closes only between two seconds of the source (it never splits a
-  second; twice the events or rows close it regardless), so a cancelled and resumed import numbers every
+  or on cancel. It also closes when its payloads reach 24 MiB (`ImportService.BATCH_BYTES`, half of what one archive
+  segment may hold), which only shulker boxes and long texts do. Except at the end it closes only between two seconds
+  of the source (it never splits a second; twice the events, rows or bytes close it regardless), so a cancelled and resumed import numbers every
   event exactly as an uninterrupted one.
 - **Checkpoint and resume floor.** Closing a batch adds it to the run's private `IdAssigner` and takes
   it whole, then writes the segment and the next checkpoint (per table the last row consumed, the
@@ -763,6 +776,14 @@ step, in `core.service.rollback`:
 - **One operation at a time per server** (`RollbackTurns`, in the order they were asked for), from flushing the
   write queue until every flag is stored. Two at once would both read an event as not rolled back and both put its
   items back. Previews do not wait. Servers need no lock between them: each changes only its own worlds or zones.
+- **Nothing runs on a gap.** A rollback, restore, undo, applied preview, new preview and a network job first ask the
+  writer to store everything captured so far (`EventWriter.save`) and stop with `RollbackOutcome.Unsaved` when it
+  cannot, or when spool files of an earlier run are not stored yet: planned without an event, they would return items
+  that were already returned. With nothing to write, the writer proves with a heartbeat that the database takes
+  writes, since a full disk still answers every read. A preview that cannot be applied stays with its player. Lookups
+  only need `flush`, and read what is stored when it fails. Events dropped from a full queue are gone and hold nothing
+  back. `/hawkeye status` shows the same failure (`WriterStats.failure`), also for a write that has not been answered
+  for five seconds.
 - **A preview is a picture.** Applying it reads its events again and drops those that another operation dealt with
   since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone, and within
   `UndoLimits`: items that were already gone from a container the operation replaced are not created again, what went
