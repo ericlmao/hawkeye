@@ -134,6 +134,8 @@ public final class EventWriter implements Enableable, Disableable {
     private @Nullable Failure lastFailure;
     private boolean spoolReplayed;
     private boolean spoolScanned;
+    /** When this run began, Unix milliseconds; what is in the spool then is older. */
+    private long startedMillis;
     private long spoolRetryAtMillis;
     private boolean floorSet;
     /**
@@ -157,6 +159,7 @@ public final class EventWriter implements Enableable, Disableable {
 
     @Override
     public void onEnable() {
+        startedMillis = clock.millis();
         running = true;
         storage.ready().thenRun(queue::wake);
         thread.execute(this::run);
@@ -461,13 +464,15 @@ public final class EventWriter implements Enableable, Disableable {
             askedSinceMillis = 0;
         }
         long newestSlot = newestId == 0 ? -1 : EventIds.slot(newestId);
-        if (!spoolScanned) {
-            // A file that cannot be read yet may hold ranks up to now.
-            newestSlot = Math.max(newestSlot, EventIds.slot(EventIds.floor(clock.millis())));
-        }
-        assigner.floor(Math.max(newestSlot, spoolReplay.newestSlot()) + 1);
+        assigner.floor(Math.max(newestSlot, newestSpooledSlot()) + 1);
         floorSet = true;
         return true;
+    }
+
+    /** The newest slot of the spool's events. A file that cannot be read yet was written before this run began. */
+    private long newestSpooledSlot() {
+        return spoolScanned ? spoolReplay.newestSlot()
+                : Math.max(spoolReplay.newestSlot(), EventIds.slot(EventIds.floor(startedMillis)));
     }
 
     /**
@@ -619,8 +624,8 @@ public final class EventWriter implements Enableable, Disableable {
             // The spool files not replayed yet hold ranks too; what this run spools must come after them,
             // also when the database (and with it the stored newest id) was never reached.
             healthy = healthy && establishFloor(ready.get());
-            spoolReplay.scan();
-            assigner.floor(spoolReplay.newestSlot() + 1);
+            spoolScanned = spoolReplay.scan();
+            assigner.floor(newestSpooledSlot() + 1);
         }
         while (healthy && System.nanoTime() - deadline < 0) {
             if (numbered.isEmpty()) {

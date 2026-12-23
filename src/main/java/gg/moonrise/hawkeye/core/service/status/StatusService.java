@@ -35,6 +35,9 @@ public final class StatusService {
     /** How long the status waits for the database, a little longer than a write takes to count as unanswered. */
     private static final long WAIT_MILLIS = EventWriter.UNANSWERED_MILLIS + 500;
 
+    /** How long a read that hangs is shared, before a new one finds out whether the database answers again. */
+    private static final long SHARED_NANOS = TimeUnit.MINUTES.toNanos(1);
+
     private final @NotNull StorageManager storage;
     private final @NotNull EventWriter writer;
     private final @NotNull HawkeyeConfigProvider configProvider;
@@ -43,8 +46,10 @@ public final class StatusService {
     private final @NotNull HawkeyeExecutors executors;
     private final @NotNull Archiver archiver;
     private final @NotNull SpaceReclaimer reclaimer;
-    /** The last read of the figures; one that hangs is not joined by more, which would use up the query threads. */
+
+    /** The last read of the figures; one that hangs is shared, as more of them would use up the query threads. */
     private @Nullable CompletableFuture<Figures> reading;
+    private long readingSinceNanos;
 
     /**
      * The status with the archive's size, read from the database on a query thread. When no event is waiting, so
@@ -66,7 +71,8 @@ public final class StatusService {
     }
 
     private synchronized @NotNull CompletableFuture<Figures> figures() {
-        if (reading == null || reading.isDone()) {
+        if (reading == null || reading.isDone() || System.nanoTime() - readingSinceNanos > SHARED_NANOS) {
+            readingSinceNanos = System.nanoTime();
             reading = read();
         }
         return reading;
@@ -75,7 +81,10 @@ public final class StatusService {
     private @NotNull CompletableFuture<Figures> read() {
         try {
             return CompletableFuture.supplyAsync(() -> storage.readyNow().map(this::figures).orElse(Figures.UNKNOWN),
-                    executors.query());
+                    executors.query()).exceptionally(error -> {
+                        log.warn("Could not read the archive's size for the status", error);
+                        return Figures.UNKNOWN;
+                    });
         } catch (RejectedExecutionException e) {
             return CompletableFuture.completedFuture(Figures.UNKNOWN);
         }

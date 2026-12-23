@@ -203,8 +203,8 @@ public final class IdAssigner {
         }
         List<Buffered> moved = new ArrayList<>();
         below.values().forEach(moved::addAll);
-        below.clear();
         buffered.computeIfAbsent(floor, key -> new ArrayList<>()).addAll(moved);
+        below.clear();
     }
 
     /**

@@ -17,8 +17,9 @@ Read this before you update from 26.4:
   read the history that 26.4.1 packs, and network lookups there would leave it out.
 - Keep a copy of the database. 26.4 cannot open it again once 26.4.1 has updated it.
 - The first start needs internet access again, for one new library.
-- A SQLite database is rewritten once, two minutes after the first start, so that its file can shrink from then on.
-  Saving and lookups wait for it, a few seconds per 100 MB. `archive.reclaim-space: false` leaves it out.
+- A SQLite database with up to 4 GiB of data may be rewritten once, two minutes after the first start, so that its file
+  can shrink from then on. Saving, lookups and rollbacks wait for it, a few seconds per 100 MB.
+  `archive.reclaim-space: false` leaves it out.
 - WorldEdit and FastAsyncWorldEdit edits are recorded from the first start. `logging.worldedit: false` turns that off.
 - `/hawkeye rollback u:<player> t:<age>` without `r:` now covers every world of the server, not only the default radius
   around you.
