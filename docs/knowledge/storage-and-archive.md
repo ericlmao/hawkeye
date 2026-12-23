@@ -36,8 +36,8 @@
 - A locked SQLite file answers after the 15 s busy timeout. A refused rollback came back after up to 11.5 s, and
   `/hawkeye status` calls a write unanswered after 5 s (`EventWriter.UNANSWERED_MILLIS`).
 - MariaDB leaves a write without an answer for as long as somebody holds `FLUSH TABLES WITH READ LOCK` (a backup does).
-  A rollback waited 47 s on one before `save` got a limit of its own: 15 s for one write, no limit while batches go
-  through. The writer's thread hangs in that write, so another thread gives the answer.
+  A rollback waited 47 s on one before `save` got a limit of its own: 15 s for one statement, no limit while batches go
+  through. The writer's thread hangs in that statement, so another thread gives the answer.
 - What an earlier run left in the spool counts as not saved until it is stored: also when the folder or a file in it
   cannot be opened. Only a damaged file is moved aside (`.broken`), because no later attempt can read it.
 - An `OutOfMemoryError` while events move from the queue to the writer may lose some, and nobody can tell which. The

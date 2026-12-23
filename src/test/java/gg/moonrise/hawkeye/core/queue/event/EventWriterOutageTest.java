@@ -27,6 +27,7 @@ import gg.moonrise.hawkeye.entity.storage.WriterStats;
 import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -37,6 +38,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
@@ -244,10 +246,10 @@ public class EventWriterOutageTest {
             StatusService.Status shown = status.full().get(10, TimeUnit.SECONDS).status();
             assertTrue(shown.counters().failure().isPresent(), shown.toString());
             waiting = writer.save();
-            // MySQL and MariaDB may leave a write without an answer for hours; a rollback is refused before that.
+            // MySQL and MariaDB may give no answer for hours; a rollback is refused before that.
             writer.tune(500, 0);
             SaveResult.Unsaved unanswered = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
-            assertEquals("the database does not answer a write", unanswered.reason());
+            assertEquals("the database does not answer", unanswered.reason());
             statement.execute("ROLLBACK");
         }
         assertInstanceOf(SaveResult.Saved.class, waiting.get(20, TimeUnit.SECONDS));
@@ -260,10 +262,17 @@ public class EventWriterOutageTest {
         TestPlugins.flush();
         EventSpool spool = TestPlugins.bean(EventSpool.class);
         for (boolean wholeFolder : new boolean[] {true, false}) {
-            Path file = spool.write(List.of(placed(1), placed(2)));
+            // Numbered in the second that is running, as a server restarted at once leaves them.
+            long slot = EventIds.stampSlot(TestPlugins.bean(EventClock.class).next());
+            int rank = wholeFolder ? 0 : 2;
+            Path file = spool.write(List.of(placed(1).withStamp(EventIds.slotStamp(slot, rank)),
+                    placed(2).withStamp(EventIds.slotStamp(slot, rank + 1))));
+            long rows = events(database);
+            EventQueue queue = new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class));
+            queue.offer(placed(3));
             Path closed = wholeFolder ? file.getParent() : file;
             Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(closed);
-            EventWriter writer = new EventWriter(new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class)),
+            EventWriter writer = new EventWriter(queue,
                     TestPlugins.bean(StorageManager.class), TestPlugins.bean(EventStore.class), spool,
                     new SpoolReplay(spool), TestPlugins.bean(EventClock.class),
                     TestPlugins.bean(HawkeyeConfigProvider.class));
@@ -275,14 +284,17 @@ public class EventWriterOutageTest {
                 SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
                 assertTrue(unsaved.reason().startsWith("the spool cannot be read"), unsaved.reason());
                 assertEquals(unsaved.reason(), writer.stats().failure().orElseThrow().reason());
+                await(() -> writer.stats().written() == 1);
 
                 // Once it can be read, its events are counted and stored without a restart.
                 try (RefusedWrites refused = RefusedWrites.ofEvents(database)) {
                     Files.setPosixFilePermissions(closed, permissions);
-                    assertUnsaved(2, save(writer));
+                    // The pass that is under way may still have met the closed file.
+                    await(() -> writer.stats().unsaved() == 2);
+                    awaitRefused(writer);
                 }
                 awaitSaved(writer);
-                assertEquals(2, writer.stats().written(), writer.stats().toString());
+                assertEquals(rows + 3, events(database), "the new event took the id of a spooled one");
             } finally {
                 if (Files.exists(closed)) {
                     Files.setPosixFilePermissions(closed, permissions);
@@ -290,6 +302,17 @@ public class EventWriterOutageTest {
                 writer.onDisable();
             }
         }
+    }
+
+    private static long events(@NotNull Database database) throws SQLException {
+        return database.transaction(connection -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet count = statement.executeQuery("SELECT count(*) FROM "
+                            + database.sql().tables().event())) {
+                count.next();
+                return count.getLong(1);
+            }
+        });
     }
 
     /** How often the error files name a problem. */
@@ -314,6 +337,16 @@ public class EventWriterOutageTest {
         }
         assertInstanceOf(SaveResult.Saved.class, result);
         assertTrue(writer.stats().failure().isEmpty(), writer.stats().toString());
+    }
+
+    /** Asks until the answer is that of {@link RefusedWrites}. */
+    private static void awaitRefused(@NotNull EventWriter writer) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        String reason;
+        do {
+            reason = assertInstanceOf(SaveResult.Unsaved.class, save(writer)).reason();
+        } while (!reason.contains(RefusedWrites.REASON) && System.nanoTime() < deadline);
+        assertTrue(reason.contains(RefusedWrites.REASON), reason);
     }
 
     private static @NotNull SaveResult save(@NotNull EventWriter writer) throws Exception {

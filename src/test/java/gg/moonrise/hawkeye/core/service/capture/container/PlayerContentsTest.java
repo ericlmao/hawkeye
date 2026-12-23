@@ -91,6 +91,11 @@ public class PlayerContentsTest {
         };
 
         assertNull(DeferredPayload.item(huge).encoded(new ItemEncoder()));
+
+        DeferredPayload chest = DeferredPayload.inventory(List.of(new DeferredPayload.ItemSlot(0, huge),
+                new DeferredPayload.ItemSlot(1, new ItemStack(Material.APPLE))), null);
+        Payload.Inventory kept = (Payload.Inventory) PayloadCodec.decode(chest.encoded(new ItemEncoder()));
+        assertEquals(List.of(1), kept.slots().stream().map(Payload.Slot::index).toList(), "the rest is kept");
     }
 
     /**

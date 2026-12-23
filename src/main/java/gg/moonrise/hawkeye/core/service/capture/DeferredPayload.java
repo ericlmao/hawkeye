@@ -307,6 +307,9 @@ public abstract sealed class DeferredPayload {
         } catch (Exception | LinkageError | AssertionError | StackOverflowError e) {
             log.debug("Could not serialize a {}; the event is recorded without it", item.getType(), e);
             return Optional.empty();
+        } catch (OutOfMemoryError e) {
+            log.warn("No memory to serialize an item; its event is recorded without it", e);
+            return Optional.empty();
         }
     }
 

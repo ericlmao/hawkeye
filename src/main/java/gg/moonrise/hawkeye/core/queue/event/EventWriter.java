@@ -81,19 +81,19 @@ public final class EventWriter implements Enableable, Disableable {
     private static final int MIN_HELD = 32_768;
     private static final long SPOOL_RETRY_MILLIS = 30_000;
 
-    /** A write the database has not answered for this long counts as not saving: a locked one says so only later. */
+    /** A database that has not answered the writer for this long counts as not saving: a locked one fails only later. */
     public static final long UNANSWERED_MILLIS = 5_000;
 
     /**
-     * How long {@link #save()} waits for such a write. SQLite gives up by itself about as fast; a table locked on
-     * MySQL or MariaDB may hold a write for hours.
+     * How long {@link #save()} waits for such an answer. SQLite gives up by itself about as fast; a table locked on
+     * MySQL or MariaDB may hold the writer up for hours.
      */
     private static final long PATIENCE_MILLIS = 15_000;
 
     /** Why nothing is saved while no attempt has failed yet. */
     private static final String NOT_READY = "the database is not ready";
     private static final String STOPPING = "the server is stopping";
-    private static final String UNANSWERED = "the database does not answer a write";
+    private static final String UNANSWERED = "the database does not answer";
 
     /**
      * How long past the shutdown deadline the queued items may still be serialized; the rest of the five seconds
@@ -120,8 +120,8 @@ public final class EventWriter implements Enableable, Disableable {
     private final AtomicLong lastFlushMillis = new AtomicLong();
     /** Why events cannot be saved now; {@code null} while everything that was tried is stored. */
     private final AtomicReference<SaveFailure> failure = new AtomicReference<>();
-    /** When the write that is being tried now began, Unix milliseconds; 0 between writes. */
-    private volatile long writeSinceMillis;
+    /** When the statement the writer waits for now began, Unix milliseconds; 0 between them. */
+    private volatile long askedSinceMillis;
     private final CompletableFuture<Void> stopped = new CompletableFuture<>();
     private final IdAssigner assigner = new IdAssigner();
     /** Events with final stamps, waiting to be written; the head is the batch being retried. */
@@ -147,7 +147,7 @@ public final class EventWriter implements Enableable, Disableable {
     /**
      * Shortens the long waits for tests.
      *
-     * @param patience   how long {@link #save()} waits for a write without an answer, in milliseconds
+     * @param patience   how long {@link #save()} waits for a database without an answer, in milliseconds
      * @param spoolRetry how long after a failed attempt the spool is tried again, in milliseconds
      */
     void tune(long patience, long spoolRetry) {
@@ -190,7 +190,7 @@ public final class EventWriter implements Enableable, Disableable {
      * Writes everything queued so far like {@link #flush()} and tells whether the database now holds every event
      * captured before the call, those an earlier run left in the spool included. With nothing to write it makes a
      * small test write, so a database that takes no writes is noticed too. It waits as long as events are being
-     * stored, but not for a single write the database leaves without an answer.
+     * stored, but not for a single statement the database leaves without an answer.
      *
      * @return the result; never fails exceptionally
      */
@@ -202,9 +202,9 @@ public final class EventWriter implements Enableable, Disableable {
 
     /** Looks after the delay, then every second at most, whether the database has stopped answering. */
     private void giveUp(@NotNull CompletableFuture<SaveResult> saved, long delayMillis) {
-        // Not on the writer's thread, which hangs in that write, nor on one that writes to the same database.
+        // Not on the writer's thread, which hangs in that statement, nor on one that writes to the same database.
         CompletableFuture.delayedExecutor(delayMillis, TimeUnit.MILLISECONDS).execute(() -> {
-            long since = writeSinceMillis;
+            long since = askedSinceMillis;
             if (saved.isDone()) {
                 return;
             }
@@ -239,7 +239,7 @@ public final class EventWriter implements Enableable, Disableable {
 
     private @Nullable SaveFailure notSaving() {
         SaveFailure failed = failure.get();
-        long since = writeSinceMillis;
+        long since = askedSinceMillis;
         return failed == null && since > 0 && clock.millis() - since >= UNANSWERED_MILLIS
                 ? new SaveFailure(UNANSWERED, since) : failed;
     }
@@ -379,7 +379,7 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     private boolean takesWrites(@NotNull StorageState.Ready ready) {
-        writeSinceMillis = clock.millis();
+        askedSinceMillis = clock.millis();
         try {
             storage.writeHeartbeat(ready);
             consecutiveFailures = 0;
@@ -390,7 +390,7 @@ public final class EventWriter implements Enableable, Disableable {
             }
             return false;
         } finally {
-            writeSinceMillis = 0;
+            askedSinceMillis = 0;
         }
     }
 
@@ -448,6 +448,7 @@ public final class EventWriter implements Enableable, Disableable {
             spoolScanned = spoolReplay.scan();
         }
         long newestId;
+        askedSinceMillis = clock.millis();
         try {
             newestId = store.newestId(ready.home());
         } catch (SQLException | RuntimeException e) {
@@ -456,8 +457,14 @@ public final class EventWriter implements Enableable, Disableable {
                         consecutiveFailures, reason(e));
             }
             return false;
+        } finally {
+            askedSinceMillis = 0;
         }
         long newestSlot = newestId == 0 ? -1 : EventIds.slot(newestId);
+        if (!spoolScanned) {
+            // A file that cannot be read yet may hold ranks up to now.
+            newestSlot = Math.max(newestSlot, EventIds.slot(EventIds.floor(clock.millis())));
+        }
         assigner.floor(Math.max(newestSlot, spoolReplay.newestSlot()) + 1);
         floorSet = true;
         return true;
@@ -475,7 +482,6 @@ public final class EventWriter implements Enableable, Disableable {
         if (!spoolScanned) {
             // It could not be read when the floor was set. Now it may be.
             spoolScanned = spoolReplay.scan();
-            assigner.floor(spoolReplay.newestSlot() + 1);
         }
         try {
             spoolReplayed = spoolReplay.replay(batch -> running && write(ready, batch), settings().batchSize());
@@ -486,6 +492,7 @@ public final class EventWriter implements Enableable, Disableable {
                         reason(e));
             }
         }
+        assigner.floor(spoolReplay.newestSlot() + 1);
         if (!spoolReplayed) {
             spoolRetryAtMillis = clock.millis() + spoolRetryMillis;
         }
@@ -520,7 +527,7 @@ public final class EventWriter implements Enableable, Disableable {
 
     private boolean write(@NotNull StorageState.Ready ready, @NotNull List<PendingEvent> batch) {
         long start = System.nanoTime();
-        writeSinceMillis = clock.millis();
+        askedSinceMillis = clock.millis();
         try {
             store.write(ready.home(), ready.node(), storage.worldScope(), batch);
             queue.progressed();
@@ -537,7 +544,7 @@ public final class EventWriter implements Enableable, Disableable {
             }
             return false;
         } finally {
-            writeSinceMillis = 0;
+            askedSinceMillis = 0;
         }
     }
 

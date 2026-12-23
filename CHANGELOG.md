@@ -13,7 +13,13 @@ Read this before you update from 26.4:
 - Servers that share one MySQL, MariaDB or PostgreSQL database have to be updated together: stop all of them, replace the
   jar on each, then start them. The schema moves to version 10. A server that starts with 26.4 after that refuses the
   database and records nothing.
+- Servers with databases of their own that list each other under `network.shards` belong in the same update: 26.4 cannot
+  read the history that 26.4.1 packs, and network lookups there would leave it out.
 - Keep a copy of the database. 26.4 cannot open it again once 26.4.1 has updated it.
+- The first start needs internet access again, for one new library.
+- A SQLite database is rewritten once, two minutes after the first start, so that its file can shrink from then on.
+  Saving and lookups wait for it, a few seconds per 100 MB. `archive.reclaim-space: false` leaves it out.
+- WorldEdit and FastAsyncWorldEdit edits are recorded from the first start. `logging.worldedit: false` turns that off.
 - `/hawkeye rollback u:<player> t:<age>` without `r:` now covers every world of the server, not only the default radius
   around you.
 - Whoever imported from CoreProtect with 26.4 keeps that history, but its spawners, heads, banners and shulker boxes stay
@@ -75,7 +81,7 @@ Read this before you update from 26.4:
   `invalid-chunk-radius`, `conflicting-parameters`, `coordinates-need-world`, `worldedit-missing`, `no-selection`,
   `selection-not-cuboid` and `no-actions-left`.
 - Network jobs with the new item, text or container filters use query version 4, so a server built before them
-  refuses the job instead of rolling back more. Purges refuse every new parameter.
+  refuses the job instead of rolling back more. Purges refuse these new parameters.
 
 - Route coordinate clicks through a player's cross-server command with `lookup.teleport-command`. Supports
   `{world}`, `{x}`, `{y}`, `{z}` and `{server}`. Blank keeps the existing click templates.
@@ -226,12 +232,11 @@ Read this before you update from 26.4:
   `plugins/Hawkeye/errors` and `crash`. `scripts/smoke/run.py` also fails on an ERROR of Hawkeye's class loggers,
   not only of the `Hawkeye` logger.
 
-- Faster archive reads and writes, same stored bytes: a page of a lookup builds only the archived events that
+- Faster archive reads and writes: a page of a lookup builds only the archived events that
   can be on it instead of every match of each segment it reads (an oldest-first page of 1,000 over a busy history
   went from 414 to 44 ms in the benchmark), planning a rollback reads each archive segment once instead of once
   per 5,000 events (a 112,000-event rollback planned in 1.1 s instead of 3.0 s), and encoding a segment of
-  262,144 events takes about a third less time. Segments, segment index rows and payloads are byte for byte what
-  earlier builds wrote.
+  262,144 events takes about a third less time.
 
 - Smaller archive: zstd frames no longer repeat their length inside the frame, rolled-back flags of archived
   events are stored as runs where that is smaller (a rolled-back crater of 50,000 rows takes a few bytes instead
