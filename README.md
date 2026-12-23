@@ -195,7 +195,7 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he import status`, `/he import cancel` | `hawkeye.import` | Shows or stops the running import |
 | `/he dev generate <count> [days]` | `hawkeye.dev` | [Dev mode](#dev-mode) only: writes generated fake history |
 | `/he dev status`, `/he dev cancel` | `hawkeye.dev` | Shows or stops the running generation |
-| `/he status` | `hawkeye.admin` | Queue, writer and database health; on SQLite the file size and its free pages; the age of the oldest event waiting to be archived, the last successful archiving run and, when runs fail, how many in a row and the last error (`messages.yml` `status.status-database`, `status-archiving`, `status-archiving-failed`) |
+| `/he status` | `hawkeye.admin` | Queue, writer and database health; the database's error, since when and how many events wait while they cannot be saved; on SQLite the file size and its free pages; the age of the oldest event waiting to be archived, the last successful archiving run and, when runs fail, how many in a row and the last error (`messages.yml` `status.status-database`, `status-archiving`, `status-archiving-failed`) |
 | `/he network` | `hawkeye.network` | Every server on the network and its heartbeat |
 | `/he reload` | `hawkeye.admin` | Reloads `config.yml` and `messages.yml` |
 | `/he errors` | `hawkeye.errors` | Lists the [error and crash files](#error-and-crash-files) waiting for review |
@@ -363,7 +363,8 @@ whoever broke the wall.
 **What a rollback reverses:** blocks, sign text, container items, item frame and armour stand items, killed and
 destroyed entities (respawned, except players), and placed entities (removed). Everything else is history only.
 
-**What it refuses to do:** create or lose items. Rollbacks and restores on a server run one after the other, an
+**What it refuses to do:** create or lose items. While the newest events cannot be saved (a full disk, a locked
+database), no rollback, restore, preview or undo runs, because it would miss them. Rollbacks and restores on a server run one after the other, an
 applied preview skips what someone else rolled back in the meantime, and `/he undo` reverses only what your last
 one changed. When a container is full, or the items to take out are gone, those events stay as they were and the
 reply lists the places. Run the same command again once there is room. After an undo, use `/he restore` with the
@@ -571,14 +572,19 @@ every 30 seconds; `/he import status` shows it any time.
 <summary>What comes over and what doesn't</summary>
 
 **Carried over:** block breaks, places and interactions with full block states, container and item
-transactions (with names, enchantments and other components), sign text, kills, entity spawns, paintings,
-item frames, armour stands, end crystals, chat, commands, sessions, shearing, leashing, and which rows
-CoreProtect had already rolled back.
+transactions (with names, enchantments and other components), spawner mobs, head owners and skins, banner
+patterns, the contents of broken and placed shulker boxes, command-block commands, sign text, kills, entity
+spawns, paintings, item frames, armour stands, end crystals, chat, commands, sessions, shearing, leashing,
+and which rows CoreProtect had already rolled back.
 
-**Not carried over:** killed entities' data (an imported kill can't be respawned), block-entity extras
-(command-block commands, banner patterns, shulker contents, skull owners), sign colours, glow and wax, the
-username log, rows from before 2025-01-01, and actions Hawkeye has no equivalent for. The final reply
-counts every skipped row by reason.
+**Not carried over:** killed entities' data (an imported kill can't be respawned), sign colours, glow and wax,
+the username log, rows from before 2025-01-01, and actions Hawkeye has no equivalent for. The final reply
+counts every skipped row by reason. CoreProtect does not store everything about a block either: a shulker box's
+items have no slots there (they come back from the first slot on), and versions before 23 kept no head skins,
+only owners (a player's head shows today's skin, a decorative head none).
+
+**Imported with release 26.4?** That history has plain spawners, heads, banners and shulker boxes, and running the
+import again only adds new rows.
 
 **Offline servers:** the DuckDB and ClickHouse drivers are downloaded on first use into
 `plugins/Hawkeye/drivers/`. Without internet access, put them there yourself:

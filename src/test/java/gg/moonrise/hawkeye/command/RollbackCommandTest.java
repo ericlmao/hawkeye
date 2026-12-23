@@ -15,6 +15,7 @@ import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
@@ -147,6 +148,47 @@ public class RollbackCommandTest {
         assertTrue(event(3, 64, 2).rolledBack());
         commands.run(alex, "hawkeye apply");
         RollbackTestSupport.tickUntilReply(server, alex, "You have no preview to apply or cancel.");
+    }
+
+    @Test
+    public void nothingRunsWhileTheNewestEventsAreNotSavedAndAPreviewWaitsForThem() throws Exception {
+        alex.addAttachment(plugin, Permissions.NETWORK, true);
+        Block done = broken(alex, 3, 64, 2, "minecraft:stone");
+        TestPlugins.flush();
+        commands.run(alex, ROLLBACK);
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
+        Block previewed = broken(alex, 4, 64, 2, "minecraft:stone");
+        TestPlugins.flush();
+        commands.run(alex, ROLLBACK + " #preview");
+        RollbackTestSupport.tickUntilReply(server, alex, "Previewing 1 block(s)");
+        alex.changes.clear();
+
+        Block unsaved;
+        try (RefusedWrites refused = RefusedWrites.ofEvents(storage.home().database())) {
+            unsaved = broken(alex, 5, 64, 2, "minecraft:stone");
+            for (String command : List.of(ROLLBACK, "hawkeye restore u:alex t:1h r:10", ROLLBACK + " #preview",
+                    "hawkeye apply", "hawkeye undo")) {
+                commands.run(alex, command);
+                List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "did not run and nothing was "
+                        + "changed: the newest events are not saved yet (");
+                assertEquals(1, replies.size(), command + ": " + replies);
+                assertTrue(replies.getFirst().contains(RefusedWrites.REASON)
+                        && replies.getFirst().contains("1 event(s) waiting"), command + ": " + replies);
+            }
+            commands.run(alex, "hawkeye rollback u:alex t:1h s:#network");
+            RollbackTestSupport.tickUntilReply(server, alex, "rollback failed on server: the newest events are not "
+                    + "saved yet: ");
+        }
+        assertEquals(List.of(Material.STONE, Material.AIR, Material.AIR),
+                List.of(done.getType(), previewed.getType(), unsaved.getType()));
+        assertEquals(List.of(), alex.changes, "the preview is still shown");
+
+        commands.run(alex, "hawkeye apply");
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback: 1 block(s)");
+        assertEquals(Material.STONE, previewed.getType());
+        commands.run(alex, ROLLBACK);
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback: 1 block(s)");
+        assertEquals(Material.STONE, unsaved.getType());
     }
 
     @Test

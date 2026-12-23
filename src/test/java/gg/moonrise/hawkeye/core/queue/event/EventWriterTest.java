@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.queue.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
@@ -21,7 +22,9 @@ import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
+import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.codec.SpoolCodec;
@@ -51,7 +54,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.bukkit.World;
@@ -269,6 +272,11 @@ public class EventWriterTest {
         assertTrue(EventIds.slot(placed.getFirst().id()) > EventIds.slot(newestSpooled),
                 "new ids start past every spooled slot");
         assertEquals(1, spooledFiles().size(), "the spool file waits for its next attempt");
+        // The three events in it are missing all the same: a rollback must not run without them.
+        SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class,
+                TestPlugins.bean(EventWriter.class).save().get(20, TimeUnit.SECONDS));
+        assertEquals(3, unsaved.waiting());
+        assertTrue(unsaved.reason().contains("writer test"), unsaved.reason());
     }
 
     @Test
@@ -286,7 +294,7 @@ public class EventWriterTest {
         writer.onEnable();
         try {
             writer.flush().get(20, TimeUnit.SECONDS);
-            clock.failNext();
+            clock.failNext(new IllegalStateException("writer test"));
             queue.offer(placed(1));
             writer.flush().get(20, TimeUnit.SECONDS);
             assertTrue(writer.stats().failures() > 0, writer.stats().toString());
@@ -298,10 +306,27 @@ public class EventWriterTest {
                 writer.flush().get(20, TimeUnit.SECONDS);
             } while (writer.stats().queued() > 0 && System.nanoTime() < deadline);
             assertEquals(0, writer.stats().queued(), writer.stats().toString());
+            assertInstanceOf(SaveResult.Saved.class, writer.save().get(20, TimeUnit.SECONDS), "nothing is lost");
+
+            // An event is gone when the server runs out of memory on its way to the database. The writer goes on, but
+            // a rollback must not run without that event.
+            long written = writer.stats().written();
+            queue.offer(() -> {
+                throw new OutOfMemoryError("writer test");
+            });
+            queue.offer(placed(3));
+            long storing = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (writer.stats().written() == written && System.nanoTime() < storing) {
+                writer.flush().get(20, TimeUnit.SECONDS);
+            }
+            SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class,
+                    writer.save().get(20, TimeUnit.SECONDS));
+            assertEquals("some events may be lost (writer test), restart the server", unsaved.reason());
+            assertEquals(unsaved.reason(), writer.stats().failure().orElseThrow().reason());
         } finally {
             writer.onDisable();
         }
-        assertEquals(List.of(1, 2), rows(ready).stream().map(Row::x).sorted().toList());
+        assertEquals(List.of(1, 2, 3), rows(ready).stream().map(Row::x).sorted().toList());
     }
 
     @Test
@@ -322,15 +347,17 @@ public class EventWriterTest {
             reader.onEnable();
             try {
                 reader.flush().get(20, TimeUnit.SECONDS);
-                execute(database, "ALTER TABLE " + table + "_hidden RENAME TO " + table);
-                hidden = false;
-                execute(database, failInserts(ready));
-                // No write succeeds before this one fails: it continues the run of failures the read began.
-                queue.offer(placed(0));
+                // No write succeeds before the event's fails: it continues the run of failures the read began.
+                try (RefusedWrites heartbeats = RefusedWrites.ofHeartbeats(database)) {
+                    execute(database, "ALTER TABLE " + table + "_hidden RENAME TO " + table);
+                    hidden = false;
+                    execute(database, failInserts(ready));
+                    queue.offer(placed(0));
 
-                String writeFailed = awaitShown(console, reader,
-                        "Could not write 1 event(s), keeping them queued (attempt ");
-                assertFalse(writeFailed.contains("(attempt 1)"), writeFailed);
+                    String writeFailed = awaitShown(console, reader,
+                            "Could not write 1 event(s), keeping them queued (attempt ");
+                    assertFalse(writeFailed.contains("(attempt 1)"), writeFailed);
+                }
                 assertTrue(shown(console).stream().anyMatch(line -> line.startsWith(
                         "Could not read the newest stored id, keeping captured events queued (attempt 1): ")),
                         shown(console).toString());
@@ -469,19 +496,20 @@ public class EventWriterTest {
         return (System.currentTimeMillis() - EventIds.EPOCH_MILLIS) / EventIds.SLOT_MILLIS;
     }
 
-    /** The system clock, except that the first reading after {@link #failNext()} throws. */
+    /** The system clock, except that the first reading after {@link #failNext} throws. */
     private static final class FailingClock extends Clock {
 
-        private final AtomicBoolean fail = new AtomicBoolean();
+        private final AtomicReference<RuntimeException> next = new AtomicReference<>();
 
-        private void failNext() {
-            fail.set(true);
+        private void failNext(@NotNull RuntimeException failure) {
+            next.set(failure);
         }
 
         @Override
         public long millis() {
-            if (fail.compareAndSet(true, false)) {
-                throw new IllegalStateException("writer test");
+            RuntimeException failure = next.getAndSet(null);
+            if (failure != null) {
+                throw failure;
             }
             return System.currentTimeMillis();
         }

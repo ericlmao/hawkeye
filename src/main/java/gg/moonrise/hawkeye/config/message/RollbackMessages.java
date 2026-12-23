@@ -97,6 +97,13 @@ public final class RollbackMessages {
     @Comment("Reply to /hawkeye undo without a previous rollback or restore.")
     private String nothingToUndo = "<red>You have no rollback or restore to undo.";
 
+    @Comment({"Reply when a rollback, restore, preview, apply or undo does not run because the database does not save",
+            "the newest events (a full disk, a locked database). Placeholders: <mode>, <reason> (the database's",
+            "error), <events> (how many wait)."})
+    private String unsaved = "<red>The <mode> did not run and nothing was changed: the newest events are not saved yet "
+            + "(<reason>), and it would miss them.</red> <gray><white><events></white> event(s) waiting. Try again "
+            + "when <white>/hawkeye status</white> shows no error.";
+
     @Comment("Reply when another rollback by the same sender is still running.")
     private String alreadyRunning = "<red>Your previous rollback or restore is still running.";
 

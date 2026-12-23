@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.queue.id;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.action.Action;
@@ -8,6 +9,7 @@ import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -151,6 +153,18 @@ public class IdAssignerTest {
         assertEquals(List.of("d", "e", "next"), labels(second));
         assertEquals(List.of(EventIds.slotStamp(SLOT + 1, 0), EventIds.slotStamp(SLOT + 1, 1),
                 EventIds.slotStamp(SLOT + 1, 2)), stamps(second));
+    }
+
+    @Test
+    public void aFailureLeavesNothingCountedThatIsNoLongerHeld() {
+        // Stands for running out of memory. A count that stays too high stops the writer from taking events for good.
+        IdAssigner assigner = new IdAssigner();
+        assertThrows(NullPointerException.class, () -> assigner.add(Arrays.asList(placed("a", 1, "world", 0), null)));
+        assertEquals(1, assigner.pending());
+
+        assigner.add(List.of(placed("no world", 2, null, 0)));
+        assertThrows(NullPointerException.class, () -> assigner.take(closedAt(SLOT), false));
+        assertEquals(0, assigner.pending());
     }
 
     private static @NotNull List<PendingEvent> takeAll(@NotNull List<PendingEvent> events) {

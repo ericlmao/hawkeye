@@ -85,15 +85,20 @@ public final class IdAssigner {
      * @param events the events, with capture stamps
      */
     public void add(@NotNull List<PendingEvent> events) {
-        for (PendingEvent event : events) {
-            long slot = Math.max(EventIds.stampSlot(event.stamp()), floor);
-            if (lastList == null || slot != lastSlot) {
-                lastList = buffered.computeIfAbsent(slot, key -> new ArrayList<>());
-                lastSlot = slot;
+        int added = 0;
+        try {
+            for (PendingEvent event : events) {
+                long slot = Math.max(EventIds.stampSlot(event.stamp()), floor);
+                if (lastList == null || slot != lastSlot) {
+                    lastList = buffered.computeIfAbsent(slot, key -> new ArrayList<>());
+                    lastSlot = slot;
+                }
+                lastList.add(new Buffered(event, EventOrder.byPlace(event.action().code()), sequence++));
+                added++;
             }
-            lastList.add(new Buffered(event, EventOrder.byPlace(event.action().code()), sequence++));
+        } finally {
+            pending += added;
         }
-        pending += events.size();
     }
 
     /**
@@ -112,6 +117,8 @@ public final class IdAssigner {
                 break;
             }
             List<Buffered> entries = buffered.pollFirstEntry().getValue();
+            // Before the work that needs memory: a count that stayed too high would keep the writer from taking more.
+            pending -= entries.size();
             entries.sort(ORDER);
             int rank = counters.getOrDefault(slot, 0);
             int numbered = 0;
@@ -123,11 +130,11 @@ public final class IdAssigner {
                 numbered++;
             }
             counters.put(slot, rank);
-            pending -= numbered;
             if (numbered < entries.size()) {
                 // The slot is full: the rest moves on to the next slot, which is never older than they are.
                 buffered.computeIfAbsent(slot + 1, key -> new ArrayList<>())
                         .addAll(entries.subList(numbered, entries.size()));
+                pending += entries.size() - numbered;
             }
         }
         forgetOldCounters();
@@ -196,8 +203,8 @@ public final class IdAssigner {
         }
         List<Buffered> moved = new ArrayList<>();
         below.values().forEach(moved::addAll);
-        below.clear();
         buffered.computeIfAbsent(floor, key -> new ArrayList<>()).addAll(moved);
+        below.clear();
     }
 
     /**

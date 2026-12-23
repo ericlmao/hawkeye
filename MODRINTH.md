@@ -60,14 +60,14 @@ Add `co` to `root-aliases` in `commands.yml` and your staff keep typing `/co i`,
 <summary>What the import carries over, and what it can't</summary>
 
 **Carried over:** block breaks, places and interactions with their full block states, container and
-item transactions (with names, enchantments and other components), sign text, kills, entity spawns,
-paintings, item frames, armour stands, end crystals, chat, commands, sessions, shearing, leashing, and
-which rows CoreProtect had already rolled back.
+item transactions (with names, enchantments and other components), spawner mobs, head owners and skins,
+banner patterns, the contents of broken and placed shulker boxes, command-block commands, sign text,
+kills, entity spawns, paintings, item frames, armour stands, end crystals, chat, commands, sessions,
+shearing, leashing, and which rows CoreProtect had already rolled back.
 
-**Not carried over:** a killed entity's data (so an imported kill can't be respawned by a rollback),
-block-entity extras such as command-block commands and banner patterns, sign colours, glow and wax,
-CoreProtect's username log, rows from before 2025-01-01, and actions Hawkeye has no equivalent for. The
-final reply counts every skipped row by reason.
+**Not carried over:** a killed entity's data (so an imported kill can't be respawned by a rollback), sign
+colours, glow and wax, CoreProtect's username log, rows from before 2025-01-01, and actions Hawkeye has no
+equivalent for. The final reply counts every skipped row by reason.
 
 **Good to know:**
 
@@ -192,7 +192,7 @@ The root command is `/hawkeye`, with the alias `/he`. You can change every alias
 | `/he purge t:<age> [r:#world] [w:<worlds>]` | `hawkeye.purge` | Deletes data older than the age |
 | `/he import coreprotect [source]` | `hawkeye.import` | Imports a CoreProtect database |
 | `/he import status`, `/he import cancel` | `hawkeye.import` | Shows or stops the running import |
-| `/he status` | `hawkeye.admin` | Shows queue, writer and database health |
+| `/he status` | `hawkeye.admin` | Shows queue, writer and database health, with the error while events cannot be saved |
 | `/he network` | `hawkeye.network` | Lists every server on the network and its heartbeat |
 | `/he reload` | `hawkeye.admin` | Reloads the configuration and messages |
 | `/he errors` | `hawkeye.errors` | Lists the error and crash files waiting for review |

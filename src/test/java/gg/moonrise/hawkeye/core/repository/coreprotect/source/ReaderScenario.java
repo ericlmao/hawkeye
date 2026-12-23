@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
+import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
 import gg.moonrise.hawkeye.entity.importer.source.SourceNames;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
@@ -91,6 +92,13 @@ public final class ReaderScenario {
         add(rows, block(row, t, alex, world, 7, 70, 5, 0, odd, new int[0], 3, 3, null));
         row = db.block(++t, null, at(null, 0, 0, 0), 0, 0, null, 0, 0);
         add(rows, block(row, t, 0, SourceRow.NO_WORLD, 0, 0, 0, 0, 0, new int[0], 0, 0, null));
+        long owned = db.skull(ALEX.toString(), "https://textures.minecraft.net/texture/ab");
+        long blankHead = db.skull(" ", null);
+        row = db.block(++t, alex, at(world, 8, 70, 5), stone, owned, METADATA, null, 0, 0);
+        add(rows, new SourceRow.Block(row, t, alex, world, 8, 70, 5, stone, owned, new int[0], 0, 0, null, METADATA,
+                new SourceHead(ALEX.toString(), "https://textures.minecraft.net/texture/ab")));
+        row = db.block(++t, alex, at(world, 8, 71, 5), stone, blankHead, null, 1, 0);
+        add(rows, block(row, t, alex, world, 8, 71, 5, stone, blankHead, new int[0], 1, 0, null));
         db.skipRowIds("block", GAP);
         long later = t + 90L * 24 * 60 * 60;
         row = db.block(later, blank, at(world, 1, 2, 3), stone, 0, String.valueOf(east), 1, 0);
@@ -188,7 +196,8 @@ public final class ReaderScenario {
     public static @NotNull String describe(@NotNull SourceRow row) {
         return switch (row) {
             case SourceRow.Block block -> block.toString().replaceAll("blockData=\\[I@[0-9a-f]+",
-                    "blockData=" + Arrays.toString(block.blockData()));
+                    "blockData=" + Arrays.toString(block.blockData())).replaceAll("meta=\\[B@[0-9a-f]+",
+                    "meta=" + Arrays.toString(block.meta()));
             case SourceRow.Container container -> container.toString().replaceAll("metadata=\\[B@[0-9a-f]+",
                     "metadata=" + Arrays.toString(container.metadata()));
             case SourceRow.Item item -> item.toString().replaceAll("metadata=\\[B@[0-9a-f]+",
@@ -200,7 +209,7 @@ public final class ReaderScenario {
     private static @NotNull SourceRow.Block block(long rowId, long time, int user, int world, int x, int y, int z,
             int type, long data, int @NotNull [] blockData, int action, int rolledBack, UUID entity) {
         return new SourceRow.Block(rowId, time, user, world, x, y, z, type, data, blockData, action, rolledBack,
-                entity);
+                entity, null, null);
     }
 
     private static void add(@NotNull Map<SourceTable, List<String>> rows, @NotNull SourceRow row) {

@@ -92,14 +92,41 @@ public sealed interface SourceRow {
      * @param z          z
      * @param type       the {@code material_map} id, or for a kill or spawn the {@code entity_map} id
      * @param data       the legacy data value; a kill's {@code entity} rowid (a killed player's user
-     *                   rowid when {@code type} is 0); a spawn's {@code entity_spawn} rowid
+     *                   rowid when {@code type} is 0); a spawn's {@code entity_spawn} rowid; a spawner's
+     *                   {@code entity_map} id; a head's {@code skull} rowid
      * @param blockData  the {@code blockdata_map} ids of the block state, empty when NULL
      * @param action     the action code
      * @param rolledBack the rolled-back bits (bit 1: undone by a rollback)
      * @param entity     the {@code entity_spawn} UUID of a spawn row, when known
+     * @param meta       what the block held (a banner's patterns, a shulker box's items, a command), as CoreProtect
+     *                   serialized it, or {@code null}
+     * @param head       the {@code skull} row {@code data} names, when there is one; of a head only when the block is
      */
     record Block(long rowId, long time, int user, int world, int x, int y, int z, int type, long data,
-            int @NotNull [] blockData, int action, int rolledBack, @Nullable UUID entity) implements SourceRow {
+            int @NotNull [] blockData, int action, int rolledBack, @Nullable UUID entity, byte @Nullable [] meta,
+            @Nullable SourceHead head) implements SourceRow {
+
+        /**
+         * A copy with the spawned entity.
+         *
+         * @param uuid its UUID, or {@code null} when unknown
+         * @return the copy
+         */
+        public @NotNull Block withEntity(@Nullable UUID uuid) {
+            return new Block(rowId, time, user, world, x, y, z, type, data, blockData, action, rolledBack, uuid, meta,
+                    head);
+        }
+
+        /**
+         * A copy with the head's owner.
+         *
+         * @param owner the {@code skull} row, or {@code null} when there is none
+         * @return the copy
+         */
+        public @NotNull Block withHead(@Nullable SourceHead owner) {
+            return new Block(rowId, time, user, world, x, y, z, type, data, blockData, action, rolledBack, entity,
+                    meta, owner);
+        }
 
         @Override
         public @NotNull SourceTable table() {

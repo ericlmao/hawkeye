@@ -63,7 +63,8 @@ public final class CoreProtectFixture implements AutoCloseable {
         /**
          * An older CoreProtect: no {@code entity_container}, {@code entity_interaction},
          * {@code entity_spawn}, {@code blockdata_map} or {@code database_lock}; {@code block} without
-         * {@code blockdata}; {@code sign} without colours, {@code face}, back lines and {@code rolled_back}.
+         * {@code blockdata}; {@code skull} without {@code skin}; {@code sign} without colours, {@code face},
+         * back lines and {@code rolled_back}.
          */
         LEGACY
     }
@@ -245,6 +246,18 @@ public final class CoreProtectFixture implements AutoCloseable {
     }
 
     /**
+     * A {@code skull} row.
+     *
+     * @param owner the owner's UUID or name, or {@code null}
+     * @param skin  the skin, or {@code null}
+     * @return its rowid, which a head's {@code block.data} refers to
+     * @throws SQLException when inserting fails
+     */
+    public long skull(@Nullable String owner, @Nullable String skin) throws SQLException {
+        return insert("skull", values("time", 0, "owner", owner, "skin", skin));
+    }
+
+    /**
      * A {@code version} row; the first one is CoreProtect's install record.
      *
      * @param time    Unix seconds
@@ -266,7 +279,7 @@ public final class CoreProtectFixture implements AutoCloseable {
     }
 
     /**
-     * A {@code block} row.
+     * A {@code block} row without {@code meta}.
      *
      * @param time       Unix seconds
      * @param user       the user rowid, or {@code null}
@@ -281,8 +294,28 @@ public final class CoreProtectFixture implements AutoCloseable {
      */
     public long block(long time, @Nullable Integer user, @NotNull Place at, int type, long data,
             @Nullable String blockData, int action, int rolledBack) throws SQLException {
+        return block(time, user, at, type, data, null, blockData, action, rolledBack);
+    }
+
+    /**
+     * A {@code block} row.
+     *
+     * @param time       Unix seconds
+     * @param user       the user rowid, or {@code null}
+     * @param at         where
+     * @param type       the {@code material_map} id
+     * @param data       the data value (a head's {@code skull} rowid, a spawner's {@code entity_map} id)
+     * @param meta       the {@code meta} blob, or {@code null}
+     * @param blockData  the {@code blockdata} text, or {@code null}
+     * @param action     the action code
+     * @param rolledBack the rolled-back bits
+     * @return the rowid
+     * @throws SQLException when inserting fails
+     */
+    public long block(long time, @Nullable Integer user, @NotNull Place at, int type, long data,
+            byte @Nullable [] meta, @Nullable String blockData, int action, int rolledBack) throws SQLException {
         Map<String, Object> values = event(time, user, at);
-        values.putAll(values("type", type, "data", data, "blockdata",
+        values.putAll(values("type", type, "data", data, "meta", meta, "blockdata",
                 blockData == null ? null : blockData.getBytes(StandardCharsets.UTF_8), "action", action,
                 "rolled_back", rolledBack));
         return insert("block", values);

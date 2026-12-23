@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockDataDecoder;
 import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockRowMapper;
 import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockStates;
 import gg.moonrise.hawkeye.core.service.importer.mapping.item.ItemDecoder;
@@ -14,6 +15,7 @@ import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.importer.SkipReason;
+import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
 import gg.moonrise.hawkeye.entity.importer.source.SourceNames;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
@@ -23,11 +25,13 @@ import gg.moonrise.hawkeye.entity.payload.SignSides;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
@@ -44,6 +48,7 @@ public class RowMapperTest {
     private static final int BLANK = 3;
     private static final int LONG_NAME = 4;
     private static final int STEVE = 5;
+    private static final int RENAMED = 6;
     private static final int WORLD = 1;
 
     private static final int STONE = 1;
@@ -53,6 +58,9 @@ public class RowMapperTest {
     private static final int SWORD = 5;
     private static final int CHEST = 6;
     private static final int ARMOR_STAND = 7;
+    private static final int SPAWNER = 8;
+    private static final int WALL_HEAD = 9;
+    private static final int BOX = 10;
     private static final int EAST = 1;
     private static final int BOTTOM = 2;
     private static final int ZOMBIE_TYPE = 1;
@@ -61,11 +69,12 @@ public class RowMapperTest {
     private static final SourceNames NAMES = new SourceNames(
             Map.of(USER, new SourceUser("Alex", ALEX), TNT, new SourceUser("#tnt", null),
                     BLANK, new SourceUser(" ", ALEX), LONG_NAME, new SourceUser(LONG, ALEX),
-                    STEVE, new SourceUser("Steve", null)),
+                    STEVE, new SourceUser("Steve", null), RENAMED, new SourceUser("Alexa", ALEX)),
             Map.of(WORLD, "world"),
             Map.of(STONE, "minecraft:stone", STAIRS, "minecraft:oak_stairs", SIGN, "minecraft:oak_sign",
                     PAINTING, "minecraft:painting", SWORD, "minecraft:diamond_sword", CHEST, "chest",
-                    ARMOR_STAND, "minecraft:armor_stand"),
+                    ARMOR_STAND, "minecraft:armor_stand", SPAWNER, "minecraft:spawner", WALL_HEAD,
+                    "minecraft:player_wall_head", BOX, "minecraft:shulker_box"),
             Map.of(EAST, "facing=east", BOTTOM, "half=bottom"),
             Map.of(ZOMBIE_TYPE, "zombie", SHEEP, "sheep"));
 
@@ -85,7 +94,31 @@ public class RowMapperTest {
         }
     };
 
-    private final RowMapper mapper = new RowMapper(NAMES, MARKED, DECODER, (T + 10_000) * 1000L);
+    /** Turns a mob or an owner into block data naming it, and a blob into an item in the first slot. */
+    private static final BlockDataDecoder BLOCK_DATA = new BlockDataDecoder() {
+        @Override
+        public @NotNull Optional<Payload.Inventory> spawner(@NotNull String entity) {
+            return Optional.of(data(entity));
+        }
+
+        @Override
+        public @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head,
+                @NotNull Function<UUID, Optional<String>> players) {
+            return Optional.of(data(head.owner() + players.apply(ALEX).orElseThrow()));
+        }
+
+        @Override
+        public @NotNull Optional<Payload.Inventory> stored(@NotNull String material, byte @NotNull [] meta) {
+            return Optional.of(new Payload.Inventory(List.of(new Payload.Slot(0, meta))));
+        }
+
+        @Override
+        public long failures() {
+            return 0;
+        }
+    };
+
+    private final RowMapper mapper = new RowMapper(NAMES, MARKED, DECODER, BLOCK_DATA, (T + 10_000) * 1000L);
 
     @Test
     public void blockBreaksPlacesAndInteractionsCarryTheFullState() {
@@ -122,6 +155,38 @@ public class RowMapperTest {
     }
 
     @Test
+    public void aBrokenOrPlacedBlockCarriesWhatItHeld() {
+        SourceHead head = new SourceHead("Notch", null);
+        for (int action : new int[] {BlockRowMapper.BREAK, BlockRowMapper.PLACE}) {
+            assertEquals(data("minecraft:zombie"), payload(event(held(SPAWNER, ZOMBIE_TYPE, action, null, null))));
+            assertEquals(data("NotchAlexa"), payload(event(held(WALL_HEAD, 3, action, null, head))),
+                    "the name of the newest user row");
+            assertEquals(new Payload.Inventory(List.of(new Payload.Slot(0, ITEM))),
+                    payload(event(held(BOX, 0, action, ITEM, null))));
+            assertNull(event(held(STONE, 3, action, null, head)).data(), "data names a head only of a head");
+        }
+        assertNull(event(held(BOX, 0, BlockRowMapper.INTERACT, ITEM, null)).data());
+
+        SourceRow.Block empty = held(SPAWNER, 0, BlockRowMapper.PLACE, null, null);
+        assertNull(event(empty).data());
+        assertTrue(mapper.knows(empty));
+        SourceRow.Block later = held(SPAWNER, 99, BlockRowMapper.PLACE, null, null);
+        assertNull(event(later).data());
+        assertFalse(mapper.knows(later), "a mob logged after the dictionaries were read");
+    }
+
+    @Test
+    public void aBreakWithItemsAndWhatFollowsItAreNumberedAfterTheItemRowsOfTheirSecond() {
+        assertEquals(EventIds.stamp(T * 1000, 0), event(held(BOX, 0, BlockRowMapper.PLACE, ITEM, null)).stamp());
+        assertEquals(EventIds.stamp(T * 1000, 1), event(held(BOX, 0, BlockRowMapper.BREAK, ITEM, null)).stamp());
+        assertEquals(EventIds.stamp(T * 1000, 1), event(block(STONE, new int[0], 1, 0)).stamp());
+        assertEquals(EventIds.stamp(T * 1000, 0), event(container(SourceTable.CONTAINER, SWORD, 1, null, 0)).stamp());
+        assertEquals(EventIds.stamp(T * 1000, 0), event(block(STONE, new int[0], 1, 0, T, 11, 64, -20)).stamp());
+        assertEquals(EventIds.stamp((T + 1) * 1000, 0), event(block(STONE, new int[0], 0, 0, T + 1, 10, 64, -20))
+                .stamp());
+    }
+
+    @Test
     public void entitiesLoggedAsBlocksBecomeEntityEvents() {
         PendingEvent removed = event(block(PAINTING, new int[0], 0, 0));
         assertEquals(Action.ENTITY_REMOVE, removed.action());
@@ -155,13 +220,15 @@ public class RowMapperTest {
 
     @Test
     public void aKilledPlayerKeepsTheirNameAndUuid() {
-        PendingEvent kill = event(new SourceRow.Block(1, T, TNT, WORLD, 10, 64, -20, 0, USER, new int[0], 3, 0, null));
+        PendingEvent kill = event(new SourceRow.Block(1, T, TNT, WORLD, 10, 64, -20, 0, USER, new int[0], 3, 0, null,
+                null, null));
         assertEquals("minecraft:player", kill.subject());
         assertEquals("#tnt", kill.actor().name());
         assertEquals(new Payload.EntityInfo(ALEX, "Alex", 0), payload(kill));
 
         // A victim without a UUID is not a player: nothing to show beyond the type.
-        assertNull(event(new SourceRow.Block(1, T, USER, WORLD, 10, 64, -20, 0, STEVE, new int[0], 3, 0, null))
+        assertNull(event(new SourceRow.Block(1, T, USER, WORLD, 10, 64, -20, 0, STEVE, new int[0], 3, 0, null, null,
+                null))
                 .data());
     }
 
@@ -369,11 +436,22 @@ public class RowMapperTest {
 
     private static SourceRow.Block block(int type, int[] blockData, int action, int rolledBack, long time, int x,
             int y, int z) {
-        return new SourceRow.Block(1, time, USER, WORLD, x, y, z, type, 0, blockData, action, rolledBack, null);
+        return new SourceRow.Block(1, time, USER, WORLD, x, y, z, type, 0, blockData, action, rolledBack, null, null,
+                null);
+    }
+
+    private static SourceRow.Block held(int type, long data, int action, byte[] meta, SourceHead head) {
+        return new SourceRow.Block(1, T, USER, WORLD, 10, 64, -20, type, data, new int[0], action, 0, null, meta,
+                head);
+    }
+
+    private static @NotNull Payload.Inventory data(@NotNull String text) {
+        return new Payload.Inventory(List.of(), text.getBytes(StandardCharsets.UTF_8));
     }
 
     private static SourceRow.Block entityBlock(int type, int action, UUID entity, int rolledBack) {
-        return new SourceRow.Block(1, T, USER, WORLD, 10, 64, -20, type, 7, new int[0], action, rolledBack, entity);
+        return new SourceRow.Block(1, T, USER, WORLD, 10, 64, -20, type, 7, new int[0], action, rolledBack, entity,
+                null, null);
     }
 
     private static SourceRow.Container container(SourceTable table, int type, int action, byte[] metadata,

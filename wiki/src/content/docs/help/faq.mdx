@@ -68,6 +68,12 @@ A rollback always needs `t:`, so that nobody undoes the whole history by acciden
 - The parameters find nothing. Run them with `/he lookup` first.
 - They find only events that cannot be reversed, such as chat, dropped items or ender chests.
 
+### "The newest events are not saved yet"
+
+The database takes no new events, so a rollback would miss them <NewerThan release="26.4" />. Nothing was changed.
+`/he status` shows the error, mostly a full disk or a locked file. [Databases and
+storage](/admin/storage/#events-are-not-being-saved) has the steps for each. Afterwards, run the same command again.
+
 ### Hawkeye asks me to run /hawkeye confirm
 
 The rollback names no player and no place, so it would change every world <NewerThan release="26.4" />. This happens in
@@ -144,7 +150,8 @@ Only one program at a time can write to an SQLite file, and something else is us
 - Never let two servers use the same SQLite file. Servers that share a history need MySQL, MariaDB or PostgreSQL.
 - On a busy server, release 26.4 can cause this itself while it packs old events. Newer versions do not.
 
-Hawkeye tries again by itself. Until then, the events wait in memory.
+Hawkeye tries again by itself. Until then, the events wait in memory, and rollbacks do not run
+<NewerThan release="26.4" />.
 
 ### What happens when the database is down?
 

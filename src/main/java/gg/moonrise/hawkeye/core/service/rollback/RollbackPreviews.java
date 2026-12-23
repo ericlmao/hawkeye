@@ -102,6 +102,21 @@ public final class RollbackPreviews implements Disableable {
     }
 
     /**
+     * Gives a player the preview back that {@link #take} took, when nothing of it was applied.
+     *
+     * @param preview the preview
+     * @return {@code false} when it expired meanwhile, the player left or they have a newer one
+     */
+    public boolean putBack(@NotNull Preview preview) {
+        UUID player = preview.player().getUniqueId();
+        if (preview.expiresAtMillis() <= clock.millis() || previews.putIfAbsent(player, preview) != null) {
+            return false;
+        }
+        // Asked last: leaving drops the player's preview only when it is there.
+        return preview.player().isOnline() || !previews.remove(player, preview);
+    }
+
+    /**
      * Drops a player's preview and sends the real blocks back.
      *
      * @param player the player's UUID

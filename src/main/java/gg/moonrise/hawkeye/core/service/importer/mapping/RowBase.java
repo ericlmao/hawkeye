@@ -19,6 +19,15 @@ import org.jetbrains.annotations.Nullable;
 public record RowBase(long stamp, @NotNull String world, long position, @NotNull Actor actor) {
 
     /**
+     * The same row, numbered after the others of its second at its position.
+     *
+     * @return a base with a later stamp in the same second
+     */
+    public @NotNull RowBase later() {
+        return new RowBase(stamp + 1, world, position, actor);
+    }
+
+    /**
      * The event of this row.
      *
      * @param action     what happened

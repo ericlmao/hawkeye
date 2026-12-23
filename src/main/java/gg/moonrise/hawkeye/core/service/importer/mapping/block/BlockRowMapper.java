@@ -10,9 +10,11 @@ import gg.moonrise.hawkeye.entity.importer.SkipReason;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.payload.SignSides;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Maps CoreProtect's {@code block} rows: breaks, places and interactions of blocks (and of the hanging
@@ -41,18 +43,31 @@ public final class BlockRowMapper {
     public static final Set<String> BLOCK_ENTITIES = Set.of("minecraft:painting", "minecraft:item_frame",
             "minecraft:glow_item_frame", "minecraft:armor_stand", "minecraft:end_crystal");
 
+    /** The block whose {@code data} is the {@code entity_map} id of the mob it spawns. */
+    public static final String SPAWNER = "minecraft:spawner";
+
+    /** The blocks whose {@code data} is a {@code skull} rowid. */
+    private static final Set<String> HEADS = Set.of("minecraft:player_head", "minecraft:player_wall_head");
+
     private final @NotNull SourceNameResolver names;
     private final @NotNull SignMemory signs;
+    private final @NotNull BlockDataDecoder data;
+    /** Where a block broke with the items in it during {@link #second}. */
+    private final Set<Place> emptied = new HashSet<>();
+    private long second = Long.MIN_VALUE;
 
     /**
      * A mapper.
      *
      * @param names the source's names
      * @param signs the sign memory shared with the sign rows
+     * @param data  the decoder of what a block held
      */
-    public BlockRowMapper(@NotNull SourceNameResolver names, @NotNull SignMemory signs) {
+    public BlockRowMapper(@NotNull SourceNameResolver names, @NotNull SignMemory signs,
+            @NotNull BlockDataDecoder data) {
         this.names = names;
         this.signs = signs;
+        this.data = data;
     }
 
     /**
@@ -113,12 +128,47 @@ public final class BlockRowMapper {
             };
         }
         String state = names.blockState(material, row.blockData());
+        Payload held = row.action() == INTERACT ? null : held(row, material).orElse(null);
+        RowBase ordered = order(row, base, held);
         return switch (row.action()) {
-            case BREAK -> base.event(Action.BLOCK_BREAK, state, AIR, 0, signText(row, base.position()).orElse(null),
-                    rolledBack);
-            case PLACE -> base.event(Action.BLOCK_PLACE, state, AIR, 0, null, rolledBack);
-            default -> base.event(Action.INTERACT, state, state, 0, null, rolledBack);
+            case BREAK -> ordered.event(Action.BLOCK_BREAK, state, AIR, 0,
+                    held != null ? held : signText(row, base.position()).orElse(null), rolledBack);
+            case PLACE -> ordered.event(Action.BLOCK_PLACE, state, AIR, 0, held, rolledBack);
+            default -> ordered.event(Action.INTERACT, state, state, 0, null, rolledBack);
         };
+    }
+
+    /** What a broken or placed block held beyond its state. */
+    private @NotNull Optional<Payload> held(@NotNull SourceRow.Block row, @NotNull String material) {
+        if (material.equals(SPAWNER)) {
+            return spawned(row).flatMap(data::spawner).map(Payload.class::cast);
+        }
+        if (HEADS.contains(material)) {
+            return Optional.ofNullable(row.head()).flatMap(head -> data.head(head, names::player))
+                    .map(Payload.class::cast);
+        }
+        return Optional.ofNullable(row.meta()).flatMap(meta -> data.stored(material, meta)).map(Payload.class::cast);
+    }
+
+    private @NotNull Optional<String> spawned(@NotNull SourceRow.Block row) {
+        return row.data() <= 0 || row.data() > Integer.MAX_VALUE ? Optional.empty() : names.entity((int) row.data());
+    }
+
+    /**
+     * Rows of one second have no order between tables, and block rows come first. A block that broke with its items in
+     * it has to follow what was put in and taken out in its last second, or that would belong to a container after it;
+     * so it is numbered last at its position, with the block rows that follow it there.
+     */
+    private @NotNull RowBase order(@NotNull SourceRow.Block row, @NotNull RowBase base, @Nullable Payload held) {
+        if (row.time() != second) {
+            second = row.time();
+            emptied.clear();
+        }
+        Place place = new Place(row.world(), base.position());
+        if (row.action() == BREAK && held instanceof Payload.Inventory inventory && !inventory.slots().isEmpty()) {
+            emptied.add(place);
+        }
+        return emptied.contains(place) ? base.later() : base;
     }
 
     /** The text a {@code sign} break row left for this break, as a broken sign's payload. */
@@ -145,5 +195,14 @@ public final class BlockRowMapper {
 
     private static @NotNull MappedRow skip(@NotNull SkipReason reason) {
         return new MappedRow.Skipped(reason);
+    }
+
+    /**
+     * A block position.
+     *
+     * @param world    the source's world id
+     * @param position the packed position
+     */
+    private record Place(int world, long position) {
     }
 }

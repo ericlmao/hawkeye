@@ -152,7 +152,7 @@ public class SourceMergeTest {
             case ITEM -> new SourceRow.Item(rowId, time, 1, 1, 0, 0, 0, 1, 1, null, 2);
             case SIGN -> new SourceRow.Sign(rowId, time, 1, 1, 0, 0, 0, 1, 0, List.of("", "", "", "", "", "", "", ""),
                     0);
-            default -> new SourceRow.Block(rowId, time, 1, 1, 0, 0, 0, 1, 0, new int[0], 1, 0, null);
+            default -> new SourceRow.Block(rowId, time, 1, 1, 0, 0, 0, 1, 0, new int[0], 1, 0, null, null, null);
         };
     }
 

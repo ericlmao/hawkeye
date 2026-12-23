@@ -9,6 +9,9 @@ import gg.moonrise.hawkeye.config.message.DevMessages;
 import gg.moonrise.hawkeye.config.message.GeneralMessages;
 import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.queue.event.EventWriter;
+import gg.moonrise.hawkeye.core.sql.Database;
+import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestCommandSource;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
@@ -21,7 +24,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.incendo.cloud.internal.CommandNode;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -196,5 +201,33 @@ public class HawkeyeCommandTest {
         assertTrue(replies.stream().anyMatch(line -> line.contains("Archiving: oldest waiting event")
                 && line.contains("last successful run not since start")), replies.toString());
         assertTrue(replies.stream().noneMatch(line -> line.contains("Archiving failed")), replies.toString());
+    }
+
+    @Test
+    public void statusShowsWhyEventsAreNotSavedAlsoWhenNoneIsWaiting() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        TestPlugins.flush();
+        assertTrue(status().stream().anyMatch(line -> line.endsWith("on SQLITE: connected")));
+
+        try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
+            List<String> replies = status();
+            assertTrue(replies.stream().anyMatch(line -> line.contains("connected, but events are not being saved (")
+                    && line.contains(RefusedWrites.REASON)), replies.toString());
+            assertTrue(replies.stream().anyMatch(line -> line.startsWith("Not saving since ")
+                    && line.contains("0 event(s) wait.")), replies.toString());
+        }
+        // The writer tries again by itself; asked right after a failed attempt, it would still tell about that one.
+        EventWriter writer = TestPlugins.bean(EventWriter.class);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (writer.stats().failure().isPresent() && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertTrue(status().stream().anyMatch(line -> line.endsWith("on SQLITE: connected")));
+    }
+
+    private @NotNull List<String> status() {
+        commands.run(console, "hawkeye status");
+        return AwaitReplies.until(server, console,
+                received -> received.stream().anyMatch(line -> line.contains("Archiving:")));
     }
 }

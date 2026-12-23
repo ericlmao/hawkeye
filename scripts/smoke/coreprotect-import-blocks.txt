@@ -1,0 +1,23 @@
+# Imports the database coreprotect-generate-blocks.txt made (copied to plugins/CoreProtect, no CoreProtect jar) and
+# rolls it back: every block has to come back with what it held (MockBukkit cannot serialize a spawner's mob). Needs a
+# fresh flat overworld and a fresh Hawkeye database, within three hours of generating, on the same Minecraft version or
+# a newer one. CoreProtect does not tell the slots of a box, so its items fill it from the first slot on.
+hawkeye status => connected
+forceload add 0 0
+hawkeye import coreprotect => Import done
+hawkeye import coreprotect => Import done: 0 event(s)
+hawkeye lookup u:#tnt i:red_shulker_box t:3h r:#world => broke red_shulker_box
+hawkeye rollback u:#tnt t:3h r:#world => Finished the rollback
+execute if block 3 -60 2 minecraft:spawner{SpawnData:{entity:{id:"minecraft:blaze"}}} => Test passed
+execute if block 2 -60 2 minecraft:spawner{SpawnData:{entity:{id:"minecraft:mooshroom"}}} => Test passed
+execute if block 4 -60 2 minecraft:player_head[rotation=5]{profile:{id:[I;1,2,3,4],properties:[{name:"textures"}]}} => Test passed
+execute if block 5 -60 2 minecraft:player_wall_head[facing=south]{profile:{id:[I;5,6,7,8]}} => Test passed
+execute if block 5 -60 3 minecraft:white_banner[rotation=3]{patterns:[{pattern:"minecraft:cross",color:"red"},{pattern:"minecraft:creeper",color:"black"}]} => Test passed
+execute if block 5 -60 4 minecraft:light_blue_wall_banner[facing=east]{patterns:[{pattern:"minecraft:rhombus",color:"lime"}]} => Test passed
+execute if block 2 -60 4 minecraft:red_shulker_box{Items:[{Slot:0b,id:"minecraft:emerald",count:7},{Slot:1b,id:"minecraft:diamond_sword",components:{"minecraft:damage":5}},{Slot:2b,id:"minecraft:potion",components:{"minecraft:potion_contents":{potion:"minecraft:swiftness",custom_color:16711680}}}]} => Test passed
+data get block 4 -60 2 profile
+data get block 2 -60 4 Items
+hawkeye restore u:#tnt t:3h r:#world => Finished the restore
+execute if block 2 -60 4 minecraft:air if block 3 -60 2 minecraft:air if block 4 -60 2 minecraft:air => Test passed
+hawkeye undo => Finished
+execute if data block 2 -60 4 Items[2] => Test passed

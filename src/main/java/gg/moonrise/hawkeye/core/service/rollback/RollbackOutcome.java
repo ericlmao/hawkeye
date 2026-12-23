@@ -79,6 +79,17 @@ public sealed interface RollbackOutcome {
     }
 
     /**
+     * The database does not take the newest events (its disk is full, it is locked), so the operation would miss
+     * them: nothing was changed.
+     *
+     * @param mode    the mode
+     * @param reason  what the database said
+     * @param waiting events not stored yet
+     */
+    record Unsaved(@NotNull RollbackMode mode, @NotNull String reason, int waiting) implements RollbackOutcome {
+    }
+
+    /**
      * The query names other servers. A server only changes its own worlds; other servers get network
      * jobs, which this build does not dispatch yet.
      */

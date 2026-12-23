@@ -4,10 +4,12 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.file.HawkeyeConfig;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectSources;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.service.importer.mapping.block.ServerBlockDataDecoder;
 import gg.moonrise.hawkeye.core.service.importer.mapping.block.ServerBlockStates;
 import gg.moonrise.hawkeye.core.service.importer.mapping.item.ServerItemDecoder;
 import gg.moonrise.hawkeye.core.service.importer.pipeline.ImportRun;
 import gg.moonrise.hawkeye.core.service.importer.pipeline.RunSettings;
+import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.importer.ImportStore;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
@@ -50,6 +52,12 @@ public final class ImportService {
     /** Rows after which a checkpoint is written even when they filled no segment. */
     public static final long CHECKPOINT_ROWS = 1_000_000;
 
+    /**
+     * Payload bytes after which a segment is written with fewer events than usual: half of what fits the payload frame,
+     * because a segment ends only between two seconds of the source unless it reaches twice this.
+     */
+    public static final long BATCH_BYTES = Archive.PAYLOAD_BUDGET / 2;
+
     /** Rows read from one source table at a time. */
     public static final int PAGE_ROWS = 4_096;
 
@@ -72,6 +80,7 @@ public final class ImportService {
     private volatile ImportRun current;
     private volatile CompletableFuture<ImportOutcome> finished;
     private volatile int batchEvents;
+    private volatile long batchBytes = BATCH_BYTES;
     private volatile long progressMillis = PROGRESS_INTERVAL.toMillis();
     private volatile long settleSeconds;
 
@@ -104,7 +113,7 @@ public final class ImportService {
                 HawkeyeExecutors.threads("Hawkeye-Import-Pack"));
         ExecutorService thread = Executors.newSingleThreadExecutor(HawkeyeExecutors.threads("Hawkeye-Import"));
         ImportRun run = new ImportRun(settings, sources, store, ready.get().home(), clock, pack, listener,
-                new ServerBlockStates(), new ServerItemDecoder());
+                new ServerBlockStates(), new ServerItemDecoder(), new ServerBlockDataDecoder());
         CompletableFuture<ImportOutcome> outcome = new CompletableFuture<>();
         current = run;
         finished = outcome;
@@ -174,10 +183,12 @@ public final class ImportService {
      * events of the smallest configurable segment nor 30 seconds.
      *
      * @param events         events per segment, or 0 for {@code archive.segment-events}
+     * @param bytes          payload bytes per segment
      * @param progressMillis the progress interval
      */
-    void tune(int events, long progressMillis) {
+    void tune(int events, long bytes, long progressMillis) {
         this.batchEvents = events;
+        this.batchBytes = bytes;
         this.progressMillis = progressMillis;
     }
 
@@ -220,7 +231,7 @@ public final class ImportService {
         Path plugins = plugin.getDataPath().toAbsolutePath().getParent();
         int events = batchEvents > 0 ? batchEvents : config.archive().segmentEvents();
         return new RunSettings(source, plugins.resolve(CORE_PROTECT), Path.of("").toAbsolutePath(),
-                config.server().name(), storage.worldScope(), events, CHECKPOINT_ROWS, PAGE_ROWS, progressMillis,
-                coreProtect, clock.millis(), settleSeconds);
+                config.server().name(), storage.worldScope(), events, batchBytes, CHECKPOINT_ROWS, PAGE_ROWS,
+                progressMillis, coreProtect, clock.millis(), settleSeconds);
     }
 }

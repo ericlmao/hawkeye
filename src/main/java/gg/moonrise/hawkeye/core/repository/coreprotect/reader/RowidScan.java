@@ -9,7 +9,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
 import org.jetbrains.annotations.NotNull;
@@ -28,6 +27,9 @@ import org.jetbrains.annotations.NotNull;
  * cursor is re-anchored by time: to the last row stamped at or before the cursor's time.
  */
 public final class RowidScan implements TableScan {
+
+    /** The rows a server sends ahead of the one being read. */
+    private static final int FETCHED = 64;
 
     private final @NotNull Connection connection;
     private final @NotNull SourceSchema schema;
@@ -108,12 +110,12 @@ public final class RowidScan implements TableScan {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, from);
             statement.setLong(2, to);
+            if (schema.dialect() == SourceDialect.MYSQL) {
+                // Connector/J otherwise holds the whole window in memory, whatever the page takes of it.
+                statement.setFetchSize(FETCHED);
+            }
             try (ResultSet rows = statement.executeQuery()) {
-                List<SourceRow> out = new ArrayList<>();
-                while (rows.next()) {
-                    out.add(mapper.map(table, rows));
-                }
-                return out;
+                return mapper.page(table, rows);
             }
         }
     }

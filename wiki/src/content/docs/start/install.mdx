@@ -52,7 +52,7 @@ and avoids storing the same event twice.
 
 | Line | What to look for |
 |---|---|
-| Server | The name of this server, the kind of database, and `connected`. `unavailable` comes with the reason |
+| Server | The name of this server, the kind of database, and `connected`. `unavailable` and [`events are not being saved`](/admin/storage/#events-are-not-being-saved) <NewerThan release="26.4" /> come with the reason |
 | Queue | Events waiting to be written. The number goes up and down, and should not grow for minutes |
 | Dropped | Should be 0. Events are dropped when the queue in memory is full, because the database is down or too slow, or because one WorldEdit edit is larger than the queue |
 | Spooled to disk | Events saved to a file because the server stopped before they were written. The next start writes them |

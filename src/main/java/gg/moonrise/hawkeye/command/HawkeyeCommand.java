@@ -10,12 +10,14 @@ import gg.moonrise.hawkeye.config.provider.ReloadResult;
 import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.entity.storage.ArchiverStatus;
+import gg.moonrise.hawkeye.entity.storage.SaveFailure;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.text.ByteSizes;
 import gg.moonrise.hawkeye.util.text.Durations;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import java.time.Duration;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
@@ -94,8 +96,11 @@ public final class HawkeyeCommand implements PaperCommand {
         StatusMessages messages = configProvider.messages().getStatus();
         StatusService.Counters writer = status.counters();
         int node = status.health() instanceof StatusService.Health.Ready ready ? ready.node() : 0;
+        Optional<SaveFailure> failure = writer.failure().filter(failed -> node != 0);
         Component state = switch (status.health()) {
-            case StatusService.Health.Ready ready -> Message.of(messages.getStateReady()).asComponent();
+            case StatusService.Health.Ready ready -> failure.map(failed -> Message.of(messages.getStateNotSaving())
+                            .asComponent(Placeholder.unparsed("reason", failed.reason())))
+                    .orElseGet(() -> Message.of(messages.getStateReady()).asComponent());
             case StatusService.Health.Connecting connecting -> Message.of(messages.getStateConnecting()).asComponent();
             case StatusService.Health.Failed failed -> Message.of(messages.getStateFailed())
                     .asComponent(Placeholder.unparsed("reason", failed.reason()));
@@ -120,6 +125,10 @@ public final class HawkeyeCommand implements PaperCommand {
                         : ByteSizes.format(full.archive().bytes())),
                 Placeholder.unparsed("jobs-running", Integer.toString(full.jobs().running())),
                 Placeholder.unparsed("jobs-waiting", Integer.toString(full.jobs().waiting()))));
+        failure.ifPresent(failed -> Message.of(messages.getStatusNotSaving()).send(sender,
+                Placeholder.unparsed("events", Integer.toString(writer.unsaved())),
+                Placeholder.parsed("since", ago(messages, System.currentTimeMillis() - failed.sinceMillis())),
+                Placeholder.unparsed("reason", failed.reason())));
         tellBacklog(sender, messages, full.backlog());
     }
 

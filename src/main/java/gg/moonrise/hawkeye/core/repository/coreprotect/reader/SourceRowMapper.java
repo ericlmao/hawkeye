@@ -24,6 +24,12 @@ public final class SourceRowMapper {
     private static final List<String> COMMON = List.of("time", "user", "wid", "x", "y", "z");
     private static final int FIRST_OWN = 2 + COMMON.size();
 
+    /**
+     * The blob bytes after which a page ends early (16 MiB): thousands of full shulker boxes in a row would
+     * otherwise be in memory at once. A page always holds a row, however large.
+     */
+    public static final int PAGE_BYTES = 16 * 1024 * 1024;
+
     private final @NotNull SourceSchema schema;
 
     /**
@@ -55,6 +61,35 @@ public final class SourceRowMapper {
     }
 
     /**
+     * The rows of a result set, up to {@link #PAGE_BYTES} of blobs.
+     *
+     * @param table the table they are read from
+     * @param rows  the result set, before its first row, selected with {@link #projection}
+     * @return the rows, empty only when the result set is
+     * @throws SQLException when reading fails
+     */
+    public @NotNull List<SourceRow> page(@NotNull SourceTable table, @NotNull ResultSet rows) throws SQLException {
+        List<SourceRow> page = new ArrayList<>();
+        long bytes = 0;
+        while (bytes < PAGE_BYTES && rows.next()) {
+            SourceRow row = map(table, rows);
+            page.add(row);
+            bytes += blobBytes(row);
+        }
+        return page;
+    }
+
+    private static int blobBytes(@NotNull SourceRow row) {
+        byte[] blob = switch (row) {
+            case SourceRow.Block block -> block.meta();
+            case SourceRow.Container container -> container.metadata();
+            case SourceRow.Item item -> item.metadata();
+            default -> null;
+        };
+        return blob == null ? 0 : blob.length;
+    }
+
+    /**
      * The row the result set is on.
      *
      * @param table the table it was read from
@@ -77,7 +112,7 @@ public final class SourceRowMapper {
         return switch (table) {
             case BLOCK -> new SourceRow.Block(rowId, time, user, world, x, y, z, rows.getInt(own),
                     rows.getLong(own + 1), blockData(bytes(rows, own + 2)), rows.getInt(own + 3), rows.getInt(own + 4),
-                    null);
+                    null, bytes(rows, own + 5), null);
             case CONTAINER, ENTITY_CONTAINER -> new SourceRow.Container(table, rowId, time, user, world, x, y, z,
                     rows.getInt(own), rows.getInt(own + 1), bytes(rows, own + 2), rows.getInt(own + 3),
                     rows.getInt(own + 4));
@@ -114,7 +149,7 @@ public final class SourceRowMapper {
 
     private static @NotNull List<String> own(@NotNull SourceTable table) {
         return switch (table) {
-            case BLOCK -> List.of("type", "data", "blockdata", "action", "rolled_back");
+            case BLOCK -> List.of("type", "data", "blockdata", "action", "rolled_back", "meta");
             case CONTAINER, ENTITY_CONTAINER -> List.of("type", "amount", "metadata", "action", "rolled_back");
             case ITEM -> List.of("type", "amount", "data", "action");
             case SIGN -> List.of("action", "face", "line_1", "line_2", "line_3", "line_4", "line_5", "line_6",

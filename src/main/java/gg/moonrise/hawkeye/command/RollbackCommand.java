@@ -264,6 +264,10 @@ public final class RollbackCommand implements PaperCommand {
                     Placeholder.unparsed("max", Integer.toString(tooLarge.max())));
             case RollbackOutcome.AlreadyRunning running -> Message.of(messages.getAlreadyRunning()).send(sender);
             case RollbackOutcome.NotReady notReady -> Message.of(general().getStorageNotReady()).send(sender);
+            case RollbackOutcome.Unsaved unsaved -> Message.of(messages.getUnsaved()).send(sender,
+                    mode(unsaved.mode()),
+                    Placeholder.unparsed("reason", unsaved.reason()),
+                    Placeholder.unparsed("events", Integer.toString(unsaved.waiting())));
             case RollbackOutcome.NetworkUnsupported network ->
                     Message.of(messages.getNetworkUnsupported()).send(sender);
             case RollbackOutcome.PreviewNeedsPlayer needsPlayer -> Message.of(general().getPlayersOnly()).send(sender);

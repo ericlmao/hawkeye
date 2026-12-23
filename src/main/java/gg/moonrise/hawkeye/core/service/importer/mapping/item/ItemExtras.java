@@ -5,9 +5,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.bukkit.Color;
 import org.bukkit.FireworkEffect;
@@ -53,7 +54,7 @@ public final class ItemExtras {
     private static final String EFFECT_KEY = "flicker";
 
     /** Attribute name prefixes of the versions before 1.21.3 ({@code generic.attack_damage}). */
-    private static final Set<String> LEGACY_CATEGORIES = Set.of("generic", "player", "zombie", "horse");
+    private static final List<String> LEGACY_CATEGORIES = List.of("generic", "player", "zombie", "horse");
 
     private ItemExtras() {
     }
@@ -141,19 +142,19 @@ public final class ItemExtras {
      * @return the attribute, or empty when this server has none by that name
      */
     public static @NotNull Optional<Attribute> attribute(@NotNull String key) {
+        return attributeNames(key).map(NamespacedKey::fromString).filter(Objects::nonNull)
+                .map(Registry.ATTRIBUTE::get).filter(Objects::nonNull).findFirst();
+    }
+
+    /** The names an attribute may have on this server, best first: as given, as since 1.21.3, and as before it. */
+    static @NotNull Stream<String> attributeNames(@NotNull String key) {
         String name = key.toLowerCase(Locale.ROOT);
-        NamespacedKey parsed = NamespacedKey.fromString(name);
-        Attribute exact = parsed == null ? null : Registry.ATTRIBUTE.get(parsed);
-        if (exact != null) {
-            return Optional.of(exact);
-        }
         String path = name.substring(name.indexOf(':') + 1);
         int separator = path.indexOf('.') > 0 ? path.indexOf('.') : path.indexOf('_');
-        if (separator > 0 && LEGACY_CATEGORIES.contains(path.substring(0, separator))) {
-            NamespacedKey modern = NamespacedKey.fromString(path.substring(separator + 1));
-            return modern == null ? Optional.empty() : Optional.ofNullable(Registry.ATTRIBUTE.get(modern));
-        }
-        return Optional.empty();
+        String modern = separator > 0 && LEGACY_CATEGORIES.contains(path.substring(0, separator))
+                ? path.substring(separator + 1) : path;
+        return Stream.concat(Stream.of(name, modern), LEGACY_CATEGORIES.stream().map(category ->
+                category + "." + modern));
     }
 
     private static void base(@NotNull ItemStack item, @NotNull List<Map<String, Object>> list) {
@@ -197,15 +198,28 @@ public final class ItemExtras {
     private static void contained(@NotNull ItemStack container, @NotNull Map<String, Object> map,
             @NotNull Consumer<ItemStack> add) {
         try {
-            ItemStack inside = ItemStack.deserialize(stringKeys(map.get("0")));
-            apply(inside, lists(map.getOrDefault("1", List.of())));
+            ItemStack inside = stored(map);
             if (!inside.getType().isAir()) {
                 add.accept(inside);
             }
         } catch (RuntimeException e) {
-            // Paper's ItemStack.deserialize also casts and dereferences the map unchecked.
             log.debug("Left out an item inside a {}: {}", container.getType().getKey(), e.toString());
         }
+    }
+
+    /**
+     * Rebuilds a whole item CoreProtect stored inside something else ({@code ItemUtils.serializeItemStack}): a map of
+     * {@code ItemStack#serialize()} without its meta under {@code "0"} and the item's own lists under {@code "1"}.
+     *
+     * @param map the map, with string keys
+     * @return the item, with its amount; may be air
+     * @throws RuntimeException when this server cannot rebuild it (Paper's {@code ItemStack.deserialize} casts and
+     *                          dereferences the map unchecked)
+     */
+    public static @NotNull ItemStack stored(@NotNull Map<String, Object> map) {
+        ItemStack item = ItemStack.deserialize(stringKeys(map.get("0")));
+        apply(item, lists(Objects.requireNonNullElse(map.get("1"), List.of())));
+        return item;
     }
 
     private static void effect(@NotNull ItemStack item, @NotNull Map<String, Object> flags,
@@ -234,8 +248,15 @@ public final class ItemExtras {
         return index < lists.size() ? lists.get(index) : List.of();
     }
 
+    /**
+     * A banner's pattern from {@code Pattern#serialize()}.
+     *
+     * @param map its colour and pattern
+     * @return the pattern
+     * @throws RuntimeException when this server has no such colour or pattern
+     */
     @SuppressWarnings("deprecation")
-    private static @NotNull Pattern pattern(@NotNull Map<String, Object> map) {
+    public static @NotNull Pattern pattern(@NotNull Map<String, Object> map) {
         return new Pattern(map);
     }
 

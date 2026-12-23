@@ -1,0 +1,21 @@
+# Makes a real CoreProtect database for coreprotect-import-blocks.txt: TNT blows up two spawners, two heads, two
+# banners and a shulker box, which CoreProtect logs under #tnt with what they held. Run it on a server that has
+# CoreProtect and not Hawkeye, on Minecraft 1.21.1 or newer, with a flat overworld (level-type=minecraft:flat). Then
+# copy plugins/CoreProtect (config.yml and the database) to the Hawkeye server. CoreProtect 25 writes DuckDB unless its
+# config.yml says `database-type: sqlite`; the two hold a block's data in different forms, so run it with both.
+forceload add 0 0
+fill 0 -60 0 8 -57 8 minecraft:air
+setblock 3 -60 2 minecraft:spawner{SpawnData:{entity:{id:"minecraft:blaze"}}} => Changed the block
+setblock 2 -60 2 minecraft:spawner{SpawnData:{entity:{id:"minecraft:mooshroom"}}} => Changed the block
+setblock 4 -60 2 minecraft:player_head[rotation=5]{profile:{name:"HawkHead",id:[I;1,2,3,4],properties:[{name:"textures",value:"eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvOTJhZjdiNzhlNzMwNjZkYjMyNWI5NDk4MzE0OWZiYjJiZTU3ZDZjMzg4MmI3ZGMxYTA2MjgxYjk4M2Y3YWMwNSJ9fX0="}]}} => Changed the block
+setblock 5 -60 2 minecraft:player_wall_head[facing=south]{profile:{id:[I;5,6,7,8]}} => Changed the block
+setblock 5 -60 3 minecraft:white_banner[rotation=3]{patterns:[{pattern:"minecraft:cross",color:"red"},{pattern:"minecraft:creeper",color:"black"}]} => Changed the block
+setblock 4 -60 4 minecraft:dirt => Changed the block
+setblock 5 -60 4 minecraft:light_blue_wall_banner[facing=east]{patterns:[{pattern:"minecraft:rhombus",color:"lime"}]} => Changed the block
+setblock 2 -60 4 minecraft:red_shulker_box{Items:[{Slot:4b,id:"minecraft:emerald",count:7},{Slot:9b,id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":5}},{Slot:20b,id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:swiftness",custom_color:16711680}}}]} => Changed the block
+execute if data block 2 -60 4 Items[2] => Test passed
+summon minecraft:tnt 3.5 -60 3.5 {fuse:1}
+execute unless block 3 -60 2 minecraft:spawner unless block 2 -60 2 minecraft:spawner unless block 4 -60 2 minecraft:player_head unless block 5 -60 2 minecraft:player_wall_head unless block 5 -60 3 minecraft:white_banner unless block 5 -60 4 minecraft:light_blue_wall_banner unless block 2 -60 4 minecraft:red_shulker_box => Test passed
+say waiting for CoreProtect to write
+say waiting for CoreProtect to write
+say waiting for CoreProtect to write

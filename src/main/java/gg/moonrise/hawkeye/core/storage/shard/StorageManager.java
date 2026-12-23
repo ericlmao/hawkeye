@@ -198,14 +198,25 @@ public final class StorageManager implements Enableable {
         }
     }
 
+    /**
+     * Writes this server's heartbeat, the smallest write there is: it fails while the home database takes none (its
+     * disk is full, another process holds its lock).
+     *
+     * @param ready the ready home shard
+     * @throws SQLException when the database refuses it
+     */
+    public void writeHeartbeat(@NotNull StorageState.Ready ready) throws SQLException {
+        Database database = ready.home().database();
+        database.read(connection -> {
+            serverRepository.heartbeat(connection, database.sql(), ready.node().name(), clock.millis());
+            return null;
+        });
+    }
+
     private void heartbeat() {
         readyNow().ifPresent(readyState -> {
             try {
-                readyState.home().database().read(connection -> {
-                    serverRepository.heartbeat(connection, readyState.home().database().sql(),
-                            readyState.node().name(), clock.millis());
-                    return null;
-                });
+                writeHeartbeat(readyState);
             } catch (SQLException | RuntimeException e) {
                 log.debug("Heartbeat failed", e);
             }

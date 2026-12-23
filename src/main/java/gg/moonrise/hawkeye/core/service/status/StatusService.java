@@ -10,6 +10,8 @@ import gg.moonrise.hawkeye.core.storage.archive.SpaceReclaimer;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.entity.storage.ArchiverStatus;
+import gg.moonrise.hawkeye.entity.storage.SaveFailure;
+import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
 import gg.moonrise.hawkeye.entity.storage.SqliteUsage;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
@@ -18,15 +20,23 @@ import java.sql.SQLException;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /** Collects what {@code /hawkeye status} shows. */
 @Slf4j
 @SpringComponent
 @RequiredArgsConstructor
 public final class StatusService {
+
+    /** How long the status waits for the database, a little longer than a write takes to count as unanswered. */
+    private static final long WAIT_MILLIS = EventWriter.UNANSWERED_MILLIS + 500;
+
+    /** How long a read that hangs is shared, before a new one finds out whether the database answers again. */
+    private static final long SHARED_NANOS = TimeUnit.MINUTES.toNanos(1);
 
     private final @NotNull StorageManager storage;
     private final @NotNull EventWriter writer;
@@ -37,20 +47,46 @@ public final class StatusService {
     private final @NotNull Archiver archiver;
     private final @NotNull SpaceReclaimer reclaimer;
 
+    /** The last read of the figures; one that hangs is shared, as more of them would use up the query threads. */
+    private @Nullable CompletableFuture<Figures> reading;
+    private long readingSinceNanos;
+
     /**
-     * The status with the archive's size, read from the database on a query thread.
+     * The status with the archive's size, read from the database on a query thread. When no event is waiting, so
+     * that nothing would show whether the database takes writes, the writer tries one meanwhile. A database that does
+     * not answer holds the status up for a few seconds only.
      *
-     * @return the full status; the archive figures are -1 when they could not be read
+     * @return the full status; the figures from the database are -1 when they could not be read
      */
     public @NotNull CompletableFuture<Full> full() {
-        Status status = status();
-        Jobs jobs = new Jobs(networkJobs.runningJobs(), networkJobs.watchedJobs());
+        CompletableFuture<Figures> read = figures().copy()
+                .completeOnTimeout(Figures.UNKNOWN, WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        CompletableFuture<SaveResult> tested = storage.readyNow().isEmpty() || writer.stats().queued() > 0
+                ? CompletableFuture.completedFuture(null)
+                : writer.save().copy().completeOnTimeout(null, WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        // The status itself comes last, so it tells of a database that has just not answered.
+        return read.thenCombine(tested, (figures, result) -> new Full(status(), figures.archive(),
+                new Jobs(networkJobs.runningJobs(), networkJobs.watchedJobs()),
+                new Backlog(figures.fileBytes(), figures.freeBytes(), figures.oldestHotId(), archiver.status())));
+    }
+
+    private synchronized @NotNull CompletableFuture<Figures> figures() {
+        if (reading == null || reading.isDone() || System.nanoTime() - readingSinceNanos > SHARED_NANOS) {
+            readingSinceNanos = System.nanoTime();
+            reading = read();
+        }
+        return reading;
+    }
+
+    private @NotNull CompletableFuture<Figures> read() {
         try {
-            return CompletableFuture.supplyAsync(() -> new Full(status, archiveTotals(), jobs, backlog()),
-                    executors.query());
+            return CompletableFuture.supplyAsync(() -> storage.readyNow().map(this::figures).orElse(Figures.UNKNOWN),
+                    executors.query()).exceptionally(error -> {
+                        log.warn("Could not read the archive's size for the status", error);
+                        return Figures.UNKNOWN;
+                    });
         } catch (RejectedExecutionException e) {
-            return CompletableFuture.completedFuture(new Full(status, ArchiveTotals.UNKNOWN, jobs,
-                    new Backlog(-1, -1, -1, archiver.status())));
+            return CompletableFuture.completedFuture(Figures.UNKNOWN);
         }
     }
 
@@ -70,39 +106,48 @@ public final class StatusService {
         WriterStats stats = writer.stats();
         return new Status(configProvider.get().server().name(), configProvider.get().storage().type().name(), health,
                 new Counters(stats.queued(), stats.written(), stats.batches(), stats.dropped(), stats.spooled(),
-                        stats.failures(), stats.lastFlushMillis(), stats.lastError()));
+                        stats.failures(), stats.lastFlushMillis(), stats.unsaved(), stats.saveFailure()));
     }
 
-    private @NotNull ArchiveTotals archiveTotals() {
-        return storage.readyNow().map(ready -> {
-            try {
-                SegmentTotals totals = archive.totals(ready.home());
-                return new ArchiveTotals(totals.events(), totals.segments(), totals.bytes());
-            } catch (SQLException | RuntimeException e) {
-                return ArchiveTotals.UNKNOWN;
+    private @NotNull Figures figures(@NotNull StorageState.Ready ready) {
+        ArchiveTotals totals = archiveTotals(ready);
+        long fileBytes = -1;
+        long freeBytes = -1;
+        long oldest = -1;
+        // Header values and index seeks only.
+        try {
+            Optional<SqliteUsage> usage = reclaimer.usage(ready.home().database());
+            if (usage.isPresent()) {
+                fileBytes = usage.get().fileBytes();
+                freeBytes = usage.get().freeBytes();
             }
-        }).orElse(ArchiveTotals.UNKNOWN);
+            oldest = archive.oldestWaitingId(ready.home());
+        } catch (SQLException | RuntimeException e) {
+            log.debug("Could not read the database's usage for the status", e);
+        }
+        return new Figures(totals, fileBytes, freeBytes, oldest);
     }
 
-    /** The database file's usage (SQLite) and the oldest waiting event: header values and index seeks only. */
-    private @NotNull Backlog backlog() {
-        ArchiverStatus runs = archiver.status();
-        return storage.readyNow().map(ready -> {
-            long fileBytes = -1;
-            long freeBytes = -1;
-            long oldest = -1;
-            try {
-                Optional<SqliteUsage> usage = reclaimer.usage(ready.home().database());
-                if (usage.isPresent()) {
-                    fileBytes = usage.get().fileBytes();
-                    freeBytes = usage.get().freeBytes();
-                }
-                oldest = archive.oldestWaitingId(ready.home());
-            } catch (SQLException | RuntimeException e) {
-                log.debug("Could not read the database's usage for the status", e);
-            }
-            return new Backlog(fileBytes, freeBytes, oldest, runs);
-        }).orElse(new Backlog(-1, -1, -1, runs));
+    private @NotNull ArchiveTotals archiveTotals(@NotNull StorageState.Ready ready) {
+        try {
+            SegmentTotals totals = archive.totals(ready.home());
+            return new ArchiveTotals(totals.events(), totals.segments(), totals.bytes());
+        } catch (SQLException | RuntimeException e) {
+            return ArchiveTotals.UNKNOWN;
+        }
+    }
+
+    /**
+     * What the status reads from the database, -1 for what could not be read.
+     *
+     * @param archive     the archive's size
+     * @param fileBytes   the SQLite file's size
+     * @param freeBytes   the bytes of its free pages
+     * @param oldestHotId the oldest event waiting in the hot table, 0 when none
+     */
+    private record Figures(@NotNull ArchiveTotals archive, long fileBytes, long freeBytes, long oldestHotId) {
+
+        private static final Figures UNKNOWN = new Figures(ArchiveTotals.UNKNOWN, -1, -1, -1);
     }
 
     /**
@@ -204,9 +249,19 @@ public final class StatusService {
      * @param spooled         events spooled to disk
      * @param failures        failed batch attempts
      * @param lastFlushMillis the last batch's duration
-     * @param lastError       the last write error, or empty
+     * @param unsaved         events waiting, with those an earlier run left in the spool
+     * @param saveFailure     why events cannot be saved now, or {@code null} while they can
      */
     public record Counters(int queued, long written, long batches, long dropped, long spooled, long failures,
-            long lastFlushMillis, @NotNull String lastError) {
+            long lastFlushMillis, int unsaved, @Nullable SaveFailure saveFailure) {
+
+        /**
+         * Why events cannot be saved now.
+         *
+         * @return the failure, empty while saving works
+         */
+        public @NotNull Optional<SaveFailure> failure() {
+            return Optional.ofNullable(saveFailure);
+        }
     }
 }

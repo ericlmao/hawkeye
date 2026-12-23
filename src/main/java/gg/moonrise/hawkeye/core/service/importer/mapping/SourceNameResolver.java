@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.StringJoiner;
+import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -26,6 +27,8 @@ public final class SourceNameResolver {
 
     private final @NotNull BlockStates blockStates;
     private final Map<Integer, Actor> actors = new HashMap<>();
+    /** The players' names, filled when one is first asked for. */
+    private final Map<UUID, String> players = new HashMap<>();
     private @NotNull SourceNames names;
 
     /**
@@ -47,6 +50,7 @@ public final class SourceNameResolver {
     public void names(@NotNull SourceNames names) {
         this.names = names;
         actors.clear();
+        players.clear();
     }
 
     /**
@@ -62,9 +66,7 @@ public final class SourceNameResolver {
             return false;
         }
         return switch (row) {
-            case SourceRow.Block block -> block.action() == BlockRowMapper.KILL && block.type() == 0
-                    || (BlockRowMapper.namesEntity(block.action()) ? names.entities() : names.materials())
-                    .containsKey(block.type()) && blockDataKnown(block.blockData());
+            case SourceRow.Block block -> blockKnown(block);
             case SourceRow.Container container -> names.materials().containsKey(container.type());
             case SourceRow.Item item -> names.materials().containsKey(item.type());
             case SourceRow.EntityInteraction interaction -> names.entities().containsKey(interaction.type());
@@ -83,6 +85,21 @@ public final class SourceNameResolver {
      */
     public @NotNull Actor actor(int user) {
         return actors.computeIfAbsent(user, this::resolveActor);
+    }
+
+    /**
+     * The name of a player by UUID: that of the newest user row, when several have the UUID.
+     *
+     * @param uuid the player's UUID
+     * @return the name, or empty when the source never saw the player
+     */
+    public @NotNull Optional<String> player(@NotNull UUID uuid) {
+        if (players.isEmpty()) {
+            names.users().entrySet().stream().sorted(Map.Entry.comparingByKey()).map(Map.Entry::getValue)
+                    .filter(user -> user.uuid() != null && !user.name().isBlank())
+                    .forEach(user -> players.put(user.uuid(), user.name().trim()));
+        }
+        return Optional.ofNullable(players.get(uuid));
     }
 
     /**
@@ -145,6 +162,17 @@ public final class SourceNameResolver {
      */
     public @NotNull String normalize(@NotNull String state) {
         return blockStates.normalize(state);
+    }
+
+    private boolean blockKnown(@NotNull SourceRow.Block block) {
+        if (BlockRowMapper.namesEntity(block.action())) {
+            return block.action() == BlockRowMapper.KILL && block.type() == 0
+                    || names.entities().containsKey(block.type());
+        }
+        String material = names.materials().get(block.type());
+        return material != null && blockDataKnown(block.blockData()) && (block.data() <= 0
+                || !namespaced(material).equals(BlockRowMapper.SPAWNER)
+                || block.data() <= Integer.MAX_VALUE && names.entities().containsKey((int) block.data()));
     }
 
     private boolean blockDataKnown(int @NotNull [] blockData) {

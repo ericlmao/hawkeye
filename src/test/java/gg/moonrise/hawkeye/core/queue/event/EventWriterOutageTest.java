@@ -1,7 +1,9 @@
 package gg.moonrise.hawkeye.core.queue.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.queue.spool.EventSpool;
@@ -11,6 +13,7 @@ import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.DatabaseFactory;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
@@ -19,23 +22,37 @@ import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
+import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
@@ -185,6 +202,204 @@ public class EventWriterOutageTest {
             editing.set(false);
             writer.onDisable();
         }
+    }
+
+    @Test
+    public void savingTellsWhatIsNotStoredAndWhyUntilTheDatabaseTakesWritesAgain() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        EventWriter writer = TestPlugins.bean(EventWriter.class);
+        assertInstanceOf(SaveResult.Saved.class, save(writer));
+
+        try (RefusedWrites refused = RefusedWrites.ofEvents(database)) {
+            TestPlugins.bean(EventQueue.class).offer(placed(1));
+            assertUnsaved(1, save(writer));
+            // Asked during the back-off: tried again at once, not answered with the state before.
+            assertUnsaved(1, save(writer));
+        }
+        awaitSaved(writer);
+
+        // Nothing to store, so only a write of its own shows it, and it stays shown while nobody asks. Each outage is
+        // reported anew, although no event was stored in between.
+        for (int outage = 1; outage <= 2; outage++) {
+            try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
+                assertUnsaved(0, save(writer));
+                long failures = writer.stats().failures();
+                await(() -> writer.stats().failures() > failures);
+                assertEquals(Optional.of(true), writer.stats().failure().map(failure ->
+                        failure.reason().contains(RefusedWrites.REASON)), writer.stats().toString());
+            }
+            await(() -> writer.stats().failure().isEmpty());
+            int reports = outage;
+            await(() -> reported("The database takes no writes (attempt 1): ") == reports);
+        }
+    }
+
+    @Test
+    public void aLockedDatabaseShowsInTheStatusLongBeforeItsWriteFails() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        EventWriter writer = TestPlugins.bean(EventWriter.class);
+        StatusService status = TestPlugins.bean(StatusService.class);
+        CompletableFuture<SaveResult> waiting;
+        try (Connection other = DriverManager.getConnection("jdbc:sqlite:" + plugin.getDataPath().resolve(
+                "hawkeye.db")); Statement statement = other.createStatement()) {
+            statement.execute("BEGIN IMMEDIATE");
+            // The database refuses a write only after a busy timeout of 15 seconds.
+            StatusService.Status shown = status.full().get(10, TimeUnit.SECONDS).status();
+            assertTrue(shown.counters().failure().isPresent(), shown.toString());
+            waiting = writer.save();
+            // MySQL and MariaDB may give no answer for hours; a rollback is refused before that.
+            writer.tune(500, 0);
+            SaveResult.Unsaved unanswered = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
+            assertEquals("the database does not answer", unanswered.reason());
+            statement.execute("ROLLBACK");
+        }
+        assertInstanceOf(SaveResult.Saved.class, waiting.get(20, TimeUnit.SECONDS));
+        assertTrue(status.full().get(10, TimeUnit.SECONDS).status().counters().failure().isEmpty());
+    }
+
+    @Test
+    public void theStatusShowsADatabaseThatAnswersNoReadEither() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        TestPlugins.flush();
+        StatusService status = TestPlugins.bean(StatusService.class);
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        // As a table locked on MySQL or MariaDB does to everyone else.
+        CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> {
+            try {
+                database.exclusive(Duration.ofSeconds(10), connection -> {
+                    held.countDown();
+                    return awaitLatch(release);
+                });
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try {
+            assertTrue(awaitLatch(held));
+            StatusService.Full shown = status.full().get(10, TimeUnit.SECONDS);
+            assertEquals("the database does not answer",
+                    shown.status().counters().failure().orElseThrow().reason());
+            assertEquals(StatusService.ArchiveTotals.UNKNOWN, shown.archive());
+        } finally {
+            release.countDown();
+        }
+        holder.get(10, TimeUnit.SECONDS);
+        await(() -> status.status().counters().failure().isEmpty());
+        assertEquals(0, status.full().get(10, TimeUnit.SECONDS).archive().segments());
+    }
+
+    @Test
+    public void nothingCountsAsSavedWhileTheSpoolCannotBeRead() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        TestPlugins.flush();
+        EventSpool spool = TestPlugins.bean(EventSpool.class);
+        for (boolean wholeFolder : new boolean[] {true, false}) {
+            // Numbered in the second that is running, as a server restarted at once leaves them.
+            long slot = EventIds.stampSlot(TestPlugins.bean(EventClock.class).next());
+            int rank = wholeFolder ? 0 : 2;
+            Path file = spool.write(List.of(placed(1).withStamp(EventIds.slotStamp(slot, rank)),
+                    placed(2).withStamp(EventIds.slotStamp(slot, rank + 1))));
+            long rows = events(database);
+            EventQueue queue = new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class));
+            queue.offer(placed(3));
+            Path closed = wholeFolder ? file.getParent() : file;
+            Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(closed);
+            EventWriter writer = new EventWriter(queue,
+                    TestPlugins.bean(StorageManager.class), TestPlugins.bean(EventStore.class), spool,
+                    new SpoolReplay(spool), TestPlugins.bean(EventClock.class),
+                    TestPlugins.bean(HawkeyeConfigProvider.class));
+            writer.tune(20_000, 0);
+            Files.setPosixFilePermissions(closed, Set.of());
+            try {
+                assumeFalse(Files.isReadable(closed), "root reads everything");
+                writer.onEnable();
+                SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
+                assertTrue(unsaved.reason().startsWith("the spool cannot be read"), unsaved.reason());
+                assertEquals(unsaved.reason(), writer.stats().failure().orElseThrow().reason());
+                await(() -> writer.stats().written() == 1);
+
+                // Once it can be read, its events are counted and stored without a restart.
+                try (RefusedWrites refused = RefusedWrites.ofEvents(database)) {
+                    Files.setPosixFilePermissions(closed, permissions);
+                    // The pass that is under way may still have met the closed file.
+                    await(() -> writer.stats().unsaved() == 2);
+                    awaitRefused(writer);
+                }
+                awaitSaved(writer);
+                assertEquals(rows + 3, events(database), "the new event took the id of a spooled one");
+            } finally {
+                if (Files.exists(closed)) {
+                    Files.setPosixFilePermissions(closed, permissions);
+                }
+                writer.onDisable();
+            }
+        }
+    }
+
+    private static boolean awaitLatch(@NotNull CountDownLatch latch) {
+        try {
+            return latch.await(20, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static long events(@NotNull Database database) throws SQLException {
+        return database.transaction(connection -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet count = statement.executeQuery("SELECT count(*) FROM "
+                            + database.sql().tables().event())) {
+                count.next();
+                return count.getLong(1);
+            }
+        });
+    }
+
+    /** How often the error files name a problem. */
+    private long reported(@NotNull String problem) {
+        try (Stream<Path> files = Files.walk(plugin.getDataPath().resolve("errors"))) {
+            long found = 0;
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                found += Files.readString(file).lines().filter(line -> line.contains(problem)).count();
+            }
+            return found;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Asks until everything is stored: a request that meets the end of a failed attempt gets that one's answer. */
+    private static void awaitSaved(@NotNull EventWriter writer) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        SaveResult result = save(writer);
+        while (!(result instanceof SaveResult.Saved) && System.nanoTime() < deadline) {
+            result = save(writer);
+        }
+        assertInstanceOf(SaveResult.Saved.class, result);
+        assertTrue(writer.stats().failure().isEmpty(), writer.stats().toString());
+    }
+
+    /** Asks until the answer is that of {@link RefusedWrites}. */
+    private static void awaitRefused(@NotNull EventWriter writer) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        String reason;
+        do {
+            reason = assertInstanceOf(SaveResult.Unsaved.class, save(writer)).reason();
+        } while (!reason.contains(RefusedWrites.REASON) && System.nanoTime() < deadline);
+        assertTrue(reason.contains(RefusedWrites.REASON), reason);
+    }
+
+    private static @NotNull SaveResult save(@NotNull EventWriter writer) throws Exception {
+        return writer.save().get(20, TimeUnit.SECONDS);
+    }
+
+    private static void assertUnsaved(int waiting, @NotNull SaveResult result) {
+        SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class, result);
+        assertEquals(waiting, unsaved.waiting());
+        assertTrue(unsaved.reason().contains(RefusedWrites.REASON), unsaved.reason());
     }
 
     /** Settings of their own: small batches and a second to shut down in. */

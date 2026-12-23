@@ -157,3 +157,43 @@
 - Hawkeye is public (`ericlmao/hawkeye`) under the GNU General Public License version 3 (`LICENSE`, the
   owner's choice on 2026-11-26). The engine shaded into the jar and Moss are MIT (their Maven Central
   POMs). Other Moonrise repositories carry no license file unless the owner adds one.
+
+## Block data (verified 2026-12-23)
+
+- Where CoreProtect keeps what a block held, in `block` rows: a spawner's `data` is the `entity_map` id of its mob; a
+  player head's `data` is a `skull` rowid (`owner`: a UUID, or a name in old rows; `skin`: a URL since 23, which
+  writes the texture property's value and signature when the URL cannot be had); banners, shulker boxes and command
+  blocks are in `meta` (`BlockUtils.processMeta`). Breaks and placements carry both alike.
+- `meta` is a Java stream (`BukkitObjectOutputStream` of a `List<Object>`) on SQLite and MySQL, and CoreProtect 25's own
+  compact form on DuckDB and ClickHouse (`BlockMetaCodec`, first bytes `CB`). `CompactBlockMetaTest` holds blobs made
+  by running CoreProtect's own codec: make new ones the same way when its version byte changes, do not write them by
+  hand.
+- A shulker box's list has items without slots (CoreProtect drops empty slots before it writes), so the import fills
+  the box from the first slot on, as CoreProtect's own rollback does. A count or an order can be checked, a slot cannot.
+- When a chest breaks, CoreProtect also logs its items as `container` withdrawals of the same second. For a shulker box
+  it does not (`containerBreakCheck` leaves them out): what the box held is in `meta` alone. Rows of one second have no
+  order between tables and `block` rows are read first, so what a player or hopper put in or took out in the box's last
+  second would come after the break and count for the next container there. `RowBase.later` puts the break behind it.
+- Mob names in `entity_map` are Bukkit's of that time: `ServerBlockDataDecoder.RENAMED` has every name that changed. The
+  name itself is tried first.
+- A head's item is written as raw NBT of 1.21.1 (`HeadItem`), not with a `SkullMeta`. Setting a profile without
+  textures there asks Mojang, one request per head, and an import has thousands.
+- A server looks a head's skin up once it stands in the world, but only for a profile with an id or a name alone (seen
+  on 1.21.1; from 1.21.9 on the client does it). So a head without a skin in `skull` gets no name beside its UUID. With
+  a skin the name comes from CoreProtect's `user` table and stays empty for owners who never joined.
+- `Attribute` was an enum before 1.21.3 and is an interface since. An `ObjectInputStream` cannot read the old constant
+  as a key, which lost the whole item, or the whole shulker box. `ItemMetaStream` reads it as `FormerAttribute`, an enum
+  with the same constants. Test such a blob with one written by the old API, not by the API the tests run on.
+  `ItemExtras.attributeNames` then tries the names of old and new servers, for 1.21.1 only knows
+  `generic.attack_damage`.
+- MySQL's driver loads a whole result into memory unless `setFetchSize` is set, and a page of `block` rows may hold
+  thousands of shulker boxes. `RowidScan` sets it for the MySQL dialect.
+- Not in CoreProtect at all: custom names of shulker boxes and heads, locks, loot tables, a spawner's delay and nested
+  spawn data, a sign's dye, glow and wax on break rows.
+- MockBukkit loses `BlockStateMeta` in `serializeAsBytes`, so the spawner's and the banner's data after the bytes are
+  checked on real servers only.
+- Real-server check: `scripts/smoke/coreprotect-generate-blocks.txt` on Paper 26.3 build 278 with CoreProtect CE 25.0
+  (DuckDB) and on Paper 1.21.1 build 133 with CE 23.2 (SQLite), then `coreprotect-import-blocks.txt` on both and the
+  1.21.1 database on 26.3 too: mobs, heads, patterns and shulker contents came back after a rollback, and after a
+  restore and an undo. A head whose owner is a real account and has no skin in the database got it from Mojang on 1.21.1. Command blocks survive TNT, so they are covered by unit tests alone. Server folders:
+  `~/.cache/hawkeye-ref/smoke/` (may be cleared).
