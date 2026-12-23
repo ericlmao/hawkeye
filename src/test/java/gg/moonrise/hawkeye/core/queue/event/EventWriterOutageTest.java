@@ -42,10 +42,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -257,6 +259,38 @@ public class EventWriterOutageTest {
     }
 
     @Test
+    public void theStatusShowsADatabaseThatAnswersNoReadEither() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        TestPlugins.flush();
+        StatusService status = TestPlugins.bean(StatusService.class);
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        // As a table locked on MySQL or MariaDB does to everyone else.
+        CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> {
+            try {
+                database.exclusive(Duration.ofSeconds(10), connection -> {
+                    held.countDown();
+                    return awaitLatch(release);
+                });
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try {
+            assertTrue(awaitLatch(held));
+            StatusService.Full shown = status.full().get(10, TimeUnit.SECONDS);
+            assertEquals("the database does not answer",
+                    shown.status().counters().failure().orElseThrow().reason());
+            assertEquals(StatusService.ArchiveTotals.UNKNOWN, shown.archive());
+        } finally {
+            release.countDown();
+        }
+        holder.get(10, TimeUnit.SECONDS);
+        await(() -> status.status().counters().failure().isEmpty());
+        assertEquals(0, status.full().get(10, TimeUnit.SECONDS).archive().segments());
+    }
+
+    @Test
     public void nothingCountsAsSavedWhileTheSpoolCannotBeRead() throws Exception {
         Database database = TestPlugins.awaitStorage().home().database();
         TestPlugins.flush();
@@ -301,6 +335,15 @@ public class EventWriterOutageTest {
                 }
                 writer.onDisable();
             }
+        }
+    }
+
+    private static boolean awaitLatch(@NotNull CountDownLatch latch) {
+        try {
+            return latch.await(20, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

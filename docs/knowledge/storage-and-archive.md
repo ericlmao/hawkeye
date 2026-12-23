@@ -38,6 +38,9 @@
 - MariaDB leaves a write without an answer for as long as somebody holds `FLUSH TABLES WITH READ LOCK` (a backup does).
   A rollback waited 47 s on one before `save` got a limit of its own: 15 s for one statement, no limit while batches go
   through. The writer's thread hangs in that statement, so another thread gives the answer.
+- `LOCK TABLES … WRITE` on the event table (MariaDB 11.4) stops reads as well: the writer hangs in its first
+  `SELECT MAX(id)`, and `/hawkeye status` hung in the archive figures until the lock was gone. The status now shows them
+  as `?` after 5.5 s, and one hanging read is not joined by more, which would use up the four query threads.
 - What an earlier run left in the spool counts as not saved until it is stored: also when the folder or a file in it
   cannot be opened. Only a damaged file is moved aside (`.broken`), because no later attempt can read it.
 - An `OutOfMemoryError` while events move from the queue to the writer may lose some, and nobody can tell which. The

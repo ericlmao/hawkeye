@@ -289,7 +289,7 @@ items back a second time, so it does not start and changes nothing.
 | Reason | What to do |
 |---|---|
 | `SQLITE_FULL`, or `disk is full` | Free space on the disk that holds the database. Do it before you stop the server: with a full disk, Hawkeye cannot save the waiting events to `spool/` either, and they are lost |
-| `SQLITE_BUSY`, or `the database does not answer` | Another program holds the database. See ["database is locked"](/help/faq/#database-is-locked-or-sqlite_busy) |
+| `SQLITE_BUSY`, or `the database does not answer` | Another program holds the database. See ["database is locked"](/help/faq/#database-is-locked-or-sqlite_busy). After an update it can also be Hawkeye itself: the console says `Compacting the … database once`, and it ends by itself |
 | `the database is not ready` | It cannot be reached. The first line of the status shows why |
 | `the database does not answer` on MySQL or MariaDB | Something locks the tables, often a backup. Wait until it is done, or end it |
 | `the spool cannot be read` | Hawkeye may not open `plugins/Hawkeye/spool/` or a file in it, where an earlier shutdown saved events. Give the server's user access to it |
