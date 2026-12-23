@@ -292,6 +292,7 @@ items back a second time, so it does not start and changes nothing.
 | `SQLITE_FULL`, or `disk is full` | Free space on the disk that holds the database. Do it before you stop the server: with a full disk, Hawkeye cannot save the waiting events to `spool/` either, and they are lost |
 | `SQLITE_BUSY`, or `the database does not answer a write` | Another program holds the database. See ["database is locked"](/help/faq/#database-is-locked-or-sqlite_busy) |
 | `the database is not ready` | It cannot be reached. The first line of the status shows why |
+| `the spool folder cannot be read` | Hawkeye may not open `plugins/Hawkeye/spool/`, where an earlier shutdown may have saved events. Give the server's user access to it |
 
 You do not have to restart. Hawkeye tries again by itself, and rollbacks work as soon as the events are stored. The
 number of waiting events includes those that an earlier shutdown saved in `plugins/Hawkeye/spool/`, which are tried again

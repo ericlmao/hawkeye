@@ -15,7 +15,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.bukkit.Material;
 import org.bukkit.configuration.serialization.ConfigurationSerializable;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.util.io.BukkitObjectInputStream;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -39,7 +38,7 @@ public final class ServerItemDecoder implements ItemDecoder {
 
     /** The classes the stream's own objects may have. */
     private static final ObjectInputFilter CLASSES = ObjectInputFilter.Config.createFilter("java.lang.*;"
-            + "java.util.*;com.google.common.collect.*;org.bukkit.**;!*");
+            + "java.util.*;com.google.common.collect.*;org.bukkit.**;" + FormerAttribute.class.getName() + ";!*");
 
     /**
      * What the object stream may resolve: {@link #LIMITS} and {@link #CLASSES}, and the objects
@@ -118,9 +117,8 @@ public final class ServerItemDecoder implements ItemDecoder {
      * @throws IOException            when the blob is no such stream or holds a class that is not allowed
      * @throws ClassNotFoundException when the server has no such class
      */
-    @SuppressWarnings("deprecation")
     public static @NotNull Object read(byte @NotNull [] metadata) throws IOException, ClassNotFoundException {
-        try (BukkitObjectInputStream in = new BukkitObjectInputStream(new ByteArrayInputStream(metadata))) {
+        try (ItemMetaStream in = new ItemMetaStream(new ByteArrayInputStream(metadata))) {
             in.setObjectInputFilter(FILTER);
             return in.readObject();
         }

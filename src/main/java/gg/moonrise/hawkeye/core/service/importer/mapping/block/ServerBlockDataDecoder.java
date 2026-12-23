@@ -1,6 +1,5 @@
 package gg.moonrise.hawkeye.core.service.importer.mapping.block;
 
-import com.destroystokyo.paper.profile.PlayerProfile;
 import gg.moonrise.hawkeye.core.service.importer.mapping.item.ItemExtras;
 import gg.moonrise.hawkeye.core.service.importer.mapping.item.ServerItemDecoder;
 import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
@@ -25,7 +24,6 @@ import org.bukkit.entity.EntityType;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BannerMeta;
 import org.bukkit.inventory.meta.BlockStateMeta;
-import org.bukkit.inventory.meta.SkullMeta;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -48,9 +46,23 @@ public final class ServerBlockDataDecoder implements BlockDataDecoder {
     /** The slots of a shulker box. */
     private static final int SHULKER_SLOTS = 27;
 
-    /** Entity types CoreProtect wrote under names the game no longer has. */
-    private static final Map<String, String> RENAMED = Map.of("minecraft:mushroom_cow", "minecraft:mooshroom",
-            "minecraft:snowman", "minecraft:snow_golem", "minecraft:pig_zombie", "minecraft:zombified_piglin");
+    /**
+     * Other names of entities: CoreProtect writes Bukkit's, which differed from the game's until 1.20.5, and a few of
+     * the game's own changed since. Used for a name the server does not know.
+     */
+    private static final Map<String, String> RENAMED = Map.ofEntries(Map.entry("mushroom_cow", "mooshroom"),
+            Map.entry("snowman", "snow_golem"), Map.entry("pig_zombie", "zombified_piglin"),
+            Map.entry("zombie_pigman", "zombified_piglin"), Map.entry("primed_tnt", "tnt"),
+            Map.entry("ender_crystal", "end_crystal"), Map.entry("minecart_chest", "chest_minecart"),
+            Map.entry("minecart_command", "command_block_minecart"),
+            Map.entry("minecart_furnace", "furnace_minecart"), Map.entry("minecart_hopper", "hopper_minecart"),
+            Map.entry("minecart_mob_spawner", "spawner_minecart"), Map.entry("minecart_tnt", "tnt_minecart"),
+            Map.entry("dropped_item", "item"), Map.entry("firework", "firework_rocket"),
+            Map.entry("thrown_exp_bottle", "experience_bottle"), Map.entry("lightning", "lightning_bolt"),
+            Map.entry("ender_signal", "eye_of_ender"), Map.entry("leash_hitch", "leash_knot"),
+            Map.entry("fishing_hook", "fishing_bobber"), Map.entry("splash_potion", "potion"),
+            Map.entry("potion", "splash_potion"), Map.entry("boat", "oak_boat"),
+            Map.entry("chest_boat", "oak_chest_boat"));
 
     private final AtomicLong failures = new AtomicLong();
 
@@ -71,11 +83,9 @@ public final class ServerBlockDataDecoder implements BlockDataDecoder {
      * @throws IllegalArgumentException when the server has no such entity or a spawner cannot spawn it
      */
     @NotNull ItemStack spawnerItem(@NotNull String entity) {
-        NamespacedKey key = NamespacedKey.fromString(RENAMED.getOrDefault(entity, entity));
-        EntityType type = key == null ? null : Registry.ENTITY_TYPE.get(key);
-        if (type == null) {
-            throw new IllegalArgumentException("the server has no entity " + entity);
-        }
+        EntityType type = entityType(entity).or(() -> Optional.ofNullable(RENAMED.get(entity.substring(
+                entity.indexOf(':') + 1))).flatMap(ServerBlockDataDecoder::entityType)).orElseThrow(() ->
+                new IllegalArgumentException("the server has no entity " + entity));
         ItemStack item = new ItemStack(Material.SPAWNER);
         item.editMeta(BlockStateMeta.class, meta -> {
             if (meta.getBlockState() instanceof CreatureSpawner spawner) {
@@ -86,19 +96,19 @@ public final class ServerBlockDataDecoder implements BlockDataDecoder {
         return item;
     }
 
+    private static @NotNull Optional<EntityType> entityType(@NotNull String name) {
+        return Optional.ofNullable(NamespacedKey.fromString(name)).map(Registry.ENTITY_TYPE::get);
+    }
+
     @Override
     public @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head,
             @NotNull Function<UUID, Optional<String>> players) {
         String block = "minecraft:player_head";
         try {
-            Optional<PlayerProfile> profile = HeadProfiles.of(head, players);
-            if (profile.isEmpty()) {
-                return failed(block, "neither its owner nor its skin can be used", null);
-            }
-            ItemStack item = new ItemStack(Material.PLAYER_HEAD);
-            item.editMeta(SkullMeta.class, meta -> meta.setPlayerProfile(profile.get()));
-            return Optional.of(data(item));
-        } catch (RuntimeException | LinkageError e) {
+            Optional<byte[]> item = HeadItem.of(head, players);
+            return item.isEmpty() ? failed(block, "neither its owner nor its skin can be used", null)
+                    : Optional.of(new Payload.Inventory(List.of(), item.get()));
+        } catch (RuntimeException e) {
             return failed(block, e.toString(), e);
         }
     }
@@ -165,14 +175,18 @@ public final class ServerBlockDataDecoder implements BlockDataDecoder {
         Problems problems = new Problems();
         long size = 0;
         for (Object value : values) {
+            if (slots.size() == SHULKER_SLOTS) {
+                problems.add("it holds more than a shulker box can");
+                break;
+            }
             try {
                 ItemStack item = ItemExtras.stored(ItemExtras.stringKeys(value));
                 if (item.isEmpty()) {
                     continue;
                 }
                 byte[] bytes = ItemBytes.serialize(item);
-                if (slots.size() == SHULKER_SLOTS || size + bytes.length > MAX_BYTES) {
-                    problems.add("it holds more than a shulker box can");
+                if (size + bytes.length > MAX_BYTES) {
+                    problems.add("its items are too large");
                     continue;
                 }
                 size += bytes.length;
@@ -187,9 +201,18 @@ public final class ServerBlockDataDecoder implements BlockDataDecoder {
 
     private static @NotNull Optional<Payload.Inventory> commandBlock(@NotNull String material,
             @NotNull List<?> values) {
-        if (values.isEmpty() || !(values.getFirst() instanceof String command) || command.isBlank()) {
-            return Optional.empty();
-        }
+        return values.isEmpty() || !(values.getFirst() instanceof String command) || command.isBlank()
+                ? Optional.empty() : Optional.of(data(commandBlockItem(material, command)));
+    }
+
+    /**
+     * The item of a command block.
+     *
+     * @param material the block's namespaced material
+     * @param command  its command
+     * @return a command block with that command
+     */
+    static @NotNull ItemStack commandBlockItem(@NotNull String material, @NotNull String command) {
         ItemStack item = itemOf(material);
         item.editMeta(BlockStateMeta.class, meta -> {
             if (meta.getBlockState() instanceof CommandBlock block) {
@@ -197,7 +220,7 @@ public final class ServerBlockDataDecoder implements BlockDataDecoder {
                 meta.setBlockState(block);
             }
         });
-        return Optional.of(data(item));
+        return item;
     }
 
     private static @NotNull ItemStack itemOf(@NotNull String material) {

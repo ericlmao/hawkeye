@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.repository.coreprotect.reader.SourceRowMapper;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectFixture.Layout;
 import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
 import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
@@ -124,6 +125,24 @@ public class CoreProtectSourceTest {
             assertEquals(0L, source.remaining(SourceTable.SESSION, SourceCursor.START));
             assertEquals(List.of(1_767_225_600L, 1_767_225_595L), source.read(SourceTable.SIGN, SourceCursor.START, 10)
                     .stream().map(SourceRow::time).toList(), "rowid order, not time order");
+        }
+    }
+
+    @Test
+    public void aPageOfLargeBlobsEndsEarlyAndTheNextOneGoesOnAfterIt() throws SQLException {
+        Path file = folder.resolve("database.db");
+        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
+            int world = db.world("world");
+            int box = db.material("minecraft:shulker_box");
+            for (int i = 0; i < 3; i++) {
+                db.block(T + i, 1, at(world, i, 0, 0), box, 0, new byte[SourceRowMapper.PAGE_BYTES / 2], null, 0, 0);
+            }
+        }
+        try (CoreProtectSource source = open(file)) {
+            List<SourceRow> page = source.read(SourceTable.BLOCK, SourceCursor.START, 10);
+            assertEquals(List.of(T, T + 1), page.stream().map(SourceRow::time).toList());
+            assertEquals(List.of(T + 2), source.read(SourceTable.BLOCK, page.getLast().cursor(), 10).stream()
+                    .map(SourceRow::time).toList());
         }
     }
 

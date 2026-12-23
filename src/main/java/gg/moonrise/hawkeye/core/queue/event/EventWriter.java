@@ -228,30 +228,34 @@ public final class EventWriter implements Enableable, Disableable {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             log.error(LogMarkers.CRASH, "The writer loop failed and stopped", e);
+            failure.set(new SaveFailure("the writer stopped: " + reason(e), System.currentTimeMillis()));
         } finally {
             // A loop that ended by itself has the whole timeout left.
             long deadline = running
                     ? System.nanoTime() + TimeUnit.SECONDS.toNanos(settings().shutdownTimeoutSeconds()) : stopAtNanos;
             // From here on flush() answers at once: nothing would complete a request queued later.
             running = false;
-            shutdownDrain(deadline);
-            takeRequests();
-            release(unsaved());
-            stopped.complete(null);
+            try {
+                shutdownDrain(deadline);
+            } finally {
+                takeRequests();
+                release(unsaved());
+                stopped.complete(null);
+            }
         }
     }
 
     /**
-     * One pass of the loop. An unexpected failure is counted and backed off like a failed batch, so it
-     * never ends the writer while events are still captured and flushes still wait for it.
+     * One pass of the loop. An unexpected failure, a server short of memory included, is counted and backed off like
+     * a failed batch, so it never ends the writer while events are still captured and flushes still wait for it.
      */
     private void writeOnce() throws InterruptedException {
         Pass pass;
         try {
             pass = writeAvailable();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             if (countFailure(Failure.LOOP, e)) {
                 log.error("The writer loop failed (attempt {}), retrying", consecutiveFailures, e);
             }
@@ -334,6 +338,7 @@ public final class EventWriter implements Enableable, Disableable {
         writeSinceMillis = clock.millis();
         try {
             storage.writeHeartbeat(ready);
+            consecutiveFailures = 0;
             return true;
         } catch (SQLException | RuntimeException e) {
             if (countFailure(Failure.TEST, e)) {
@@ -407,7 +412,15 @@ public final class EventWriter implements Enableable, Disableable {
         if (spoolReplayed || clock.millis() < spoolRetryAtMillis) {
             return;
         }
-        spoolReplayed = spoolReplay.replay(batch -> running && write(ready, batch), settings().batchSize());
+        try {
+            spoolReplayed = spoolReplay.replay(batch -> running && write(ready, batch), settings().batchSize());
+        } catch (IOException e) {
+            // Nobody knows which events wait there, so nothing may count as saved until the folder can be read.
+            if (countFailure(Failure.SPOOL, e)) {
+                log.warn("Could not read the events of an earlier run (attempt {}): {}", consecutiveFailures,
+                        reason(e));
+            }
+        }
         if (!spoolReplayed) {
             spoolRetryAtMillis = clock.millis() + SPOOL_RETRY_MILLIS;
         }
@@ -463,7 +476,7 @@ public final class EventWriter implements Enableable, Disableable {
         }
     }
 
-    private static @NotNull String reason(@NotNull Exception e) {
+    private static @NotNull String reason(@NotNull Throwable e) {
         return Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName());
     }
 
@@ -476,7 +489,7 @@ public final class EventWriter implements Enableable, Disableable {
      * @return {@code true} when this attempt is to be logged: the first, one that failed elsewhere than the
      *         attempt before (so a second kind of failure is shown at once), then every 20th
      */
-    private boolean countFailure(@NotNull Failure where, @NotNull Exception e) {
+    private boolean countFailure(@NotNull Failure where, @NotNull Throwable e) {
         failures.incrementAndGet();
         consecutiveFailures++;
         SaveFailure earlier = failure.get();
@@ -629,6 +642,7 @@ public final class EventWriter implements Enableable, Disableable {
     private enum Failure {
         LOOP,
         NEWEST_ID,
+        SPOOL,
         WRITE,
         TEST
     }

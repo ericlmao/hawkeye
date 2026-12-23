@@ -581,7 +581,7 @@ and which rows CoreProtect had already rolled back.
 the username log, rows from before 2025-01-01, and actions Hawkeye has no equivalent for. The final reply
 counts every skipped row by reason. CoreProtect does not store everything about a block either: a shulker box's
 items have no slots there (they come back from the first slot on), and versions before 23 kept no head skins,
-only owners.
+only owners (a player's head shows today's skin, a decorative head none).
 
 **Imported before 26.4.1?** That history has plain spawners, heads, banners and shulker boxes, and running the
 import again only adds new rows.

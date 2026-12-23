@@ -20,6 +20,8 @@ import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.nbt.NbtRoot;
+import gg.moonrise.hawkeye.util.nbt.NbtTag;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import java.io.ByteArrayOutputStream;
@@ -32,13 +34,13 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Predicate;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.util.io.BukkitObjectOutputStream;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -196,10 +198,10 @@ public final class ImportScenario {
 
         StoredEvent head = one(events, T + 21);
         assertEquals(Action.BLOCK_BREAK, head.action());
-        SkullMeta owner = (SkullMeta) ItemBytes.deserialize(((Payload.Inventory) head.payload().orElseThrow()).data())
-                .getItemMeta();
-        assertEquals(ALEX, owner.getPlayerProfile().getId());
-        assertEquals("Alex", owner.getPlayerProfile().getName());
+        NbtTag.NbtCompound profile = NbtRoot.read(((Payload.Inventory) head.payload().orElseThrow()).data()).compound()
+                .compound("components").flatMap(known -> known.compound("minecraft:profile")).orElseThrow();
+        assertEquals(Optional.of(new NbtTag.NbtString("Alex")), profile.get("name"), "the name the user table knows");
+        assertTrue(profile.get("properties").isPresent(), "its skin");
         assertEquals(List.of(sword()), items(one(events, T + 22)));
         List<StoredEvent> last = events.stream().filter(event -> event.epochMillis() == (T + 23) * 1000L).toList();
         assertEquals(List.of(Action.CONTAINER_DEPOSIT, Action.BLOCK_BREAK), last.stream().map(StoredEvent::action)

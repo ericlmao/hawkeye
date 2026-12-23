@@ -1,13 +1,13 @@
 package gg.moonrise.hawkeye.core.service.importer.mapping.block;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.destroystokyo.paper.profile.PlayerProfile;
-import com.destroystokyo.paper.profile.ProfileProperty;
+import gg.moonrise.hawkeye.core.service.importer.mapping.item.ServerItemDecoder;
 import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
 import gg.moonrise.hawkeye.entity.payload.Payload;
+import gg.moonrise.hawkeye.util.nbt.NbtRoot;
+import gg.moonrise.hawkeye.util.nbt.NbtTag;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -29,6 +29,7 @@ import org.bukkit.DyeColor;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
+import org.bukkit.block.CommandBlock;
 import org.bukkit.block.CreatureSpawner;
 import org.bukkit.block.banner.Pattern;
 import org.bukkit.entity.EntityType;
@@ -36,7 +37,6 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BannerMeta;
 import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.util.io.BukkitObjectOutputStream;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
@@ -70,6 +70,7 @@ public class ServerBlockDataDecoderTest {
         // MockBukkit's item bytes drop a spawner's mob, so the item is checked before serializing.
         assertEquals(EntityType.BLAZE, mob("minecraft:blaze"));
         assertEquals(EntityType.MOOSHROOM, mob("minecraft:mushroom_cow"));
+        assertEquals(EntityType.TNT, mob("minecraft:primed_tnt"));
         assertTrue(decoder.spawner("minecraft:blaze").isPresent());
         assertEquals(0, decoder.failures());
         assertEquals(Optional.empty(), decoder.spawner("minecraft:no_such_mob"));
@@ -78,30 +79,45 @@ public class ServerBlockDataDecoderTest {
 
     @Test
     public void aHeadGetsItsOwnerAndSkinFromEveryFormCoreProtectWrote() {
-        PlayerProfile byUuid = profile(ALEX.toString(), SKIN);
-        assertEquals(ALEX, byUuid.getId());
-        assertEquals("Alex", byUuid.getName());
-        assertEquals("{\"textures\":{\"SKIN\":{\"url\":\"" + SKIN + "\"}}}", new String(Base64.getDecoder().decode(
-                textures(byUuid).getValue()), StandardCharsets.UTF_8));
+        NbtTag alex = new NbtTag.NbtIntArray(new int[] {0, 0, 0, 10});
+        String skin = Base64.getEncoder().encodeToString(("{\"textures\":{\"SKIN\":{\"url\":\"" + SKIN + "\"}}}")
+                .getBytes(StandardCharsets.UTF_8));
+        assertEquals(Map.of("name", text("Alex"), "id", alex, "properties", textures(Map.of("value", skin))),
+                profile(ALEX.toString(), SKIN));
+        assertEquals(Map.of("name", text("Alex"), "id", alex, "properties", textures(Map.of("value", "e30=",
+                "signature", "c2ln"))), profile(ALEX.toString(), "profile:e30=:c2ln"));
+        assertEquals(textures(Map.of("value", "e30=")), profile(ALEX.toString(), "profile:e30=").get("properties"));
 
-        PlayerProfile byName = profile("Notch", null);
-        assertEquals("Notch", byName.getName());
-        assertEquals(Set.of(), byName.getProperties());
+        // A server looks the skin up for a UUID or a name alone; with both it takes the head for complete.
+        assertEquals(Map.of("id", alex), profile(ALEX.toString(), null));
+        assertEquals(Map.of("name", text("Notch")), profile("Notch", null));
 
-        PlayerProfile signed = profile(ALEX.toString(), "profile:e30=:c2ln");
-        assertEquals(new ProfileProperty("textures", "e30=", "c2ln"), textures(signed));
-        assertNull(textures(profile(ALEX.toString(), "profile:e30=")).getSignature());
-
-        PlayerProfile decoration = profile(null, SKIN);
-        assertNull(decoration.getName());
-        assertEquals("textures", textures(decoration).getName());
-        assertEquals(decoration.getId(), profile(" ", SKIN).getId(), "the same head stays the same");
+        Map<String, NbtTag> decoration = profile(null, SKIN);
+        assertEquals(Set.of("id", "properties"), decoration.keySet());
+        assertEquals(decoration, profile(" ", SKIN), "the same head stays the same");
         assertEquals(0, decoder.failures());
 
-        assertEquals(Set.of(), profile("Notch", "not a skin\"}").getProperties(), "the owner is still good");
+        assertEquals(Map.of("name", text("Notch")), profile("Notch", "not a skin\"}"), "the owner is still good");
         assertEquals(Optional.empty(), decoder.head(new SourceHead("a name that is far too long", "profile:!"),
                 PLAYERS));
         assertEquals(1, decoder.failures());
+    }
+
+    @Test
+    public void aCommandBlockGetsItsCommandFromBothForms() throws IOException {
+        // MockBukkit's item bytes drop the command, so the item is checked before serializing.
+        BlockStateMeta meta = (BlockStateMeta) ServerBlockDataDecoder.commandBlockItem("minecraft:chain_command_block",
+                "say hello world").getItemMeta();
+        assertEquals("say hello world", ((CommandBlock) meta.getBlockState()).getCommand());
+
+        // Written by CoreProtect 25's own BlockMetaCodec for the same command.
+        byte[] compact = HexFormat.of().parseHex("43420101013c7361792068656c6c6f20776f726c64");
+        for (byte[] stored : List.of(blob(List.of("say hello world")), compact)) {
+            assertEquals(Material.CHAIN_COMMAND_BLOCK, data(decoder.stored("minecraft:chain_command_block", stored))
+                    .getType());
+        }
+        assertEquals(Optional.empty(), decoder.stored("minecraft:command_block", blob(List.of(""))));
+        assertEquals(0, decoder.failures());
     }
 
     @Test
@@ -149,19 +165,26 @@ public class ServerBlockDataDecoderTest {
         assertEquals(1, decoder.failures());
         assertEquals(27, items(decoder.stored(BOX, blob(Collections.nCopies(28, stored(stick))))).size());
         assertEquals(2, decoder.failures());
+        ItemStack large = new ItemStack(Material.STICK);
+        large.editMeta(meta -> meta.displayName(Component.text("x".repeat(500_000))));
+        long bytes = decoder.stored(BOX, blob(Collections.nCopies(27, stored(large)))).orElseThrow().slots().stream()
+                .mapToLong(slot -> slot.item().length).sum();
+        assertTrue(bytes > 1_000_000 && bytes <= ServerBlockDataDecoder.MAX_BYTES, "kept " + bytes);
+        assertEquals(3, decoder.failures());
 
         Pattern stripe = pattern(DyeColor.RED, "stripe_top");
         ItemStack banner = data(decoder.stored("minecraft:white_banner", blob(List.of(DyeColor.WHITE,
                 Map.of("color", "RED", "pattern", "minecraft:no_such_pattern"), new HashMap<>(stripe.serialize())))));
         assertEquals(List.of(stripe), ((BannerMeta) banner.getItemMeta()).getPatterns());
-        assertEquals(3, decoder.failures());
+        assertEquals(4, decoder.failures());
 
         byte[] whole = blob(List.of(stored(stick)));
         assertEquals(Optional.empty(), decoder.stored(BOX, Arrays.copyOf(whole, whole.length / 2)));
         assertEquals(Optional.empty(), decoder.stored(BOX, new byte[] {'C', 'B', 2, 3, 0}), "a later version");
-        assertEquals(5, decoder.failures());
+        assertEquals(Optional.empty(), decoder.stored(BOX, Arrays.copyOf(whole, ServerItemDecoder.MAX_BYTES + 1)));
+        assertEquals(7, decoder.failures());
         assertEquals(Optional.empty(), decoder.stored("minecraft:stone", whole), "no block that keeps any");
-        assertEquals(5, decoder.failures());
+        assertEquals(7, decoder.failures());
     }
 
     private @NotNull EntityType mob(@NotNull String entity) {
@@ -169,13 +192,23 @@ public class ServerBlockDataDecoderTest {
         return ((CreatureSpawner) meta.getBlockState()).getSpawnedType();
     }
 
-    private @NotNull PlayerProfile profile(String owner, String skin) {
-        return ((SkullMeta) data(decoder.head(new SourceHead(owner, skin), PLAYERS)).getItemMeta()).getPlayerProfile();
+    /** The profile component of a head's item. */
+    private @NotNull Map<String, NbtTag> profile(String owner, String skin) {
+        Payload.Inventory head = decoder.head(new SourceHead(owner, skin), PLAYERS).orElseThrow();
+        NbtTag.NbtCompound item = NbtRoot.read(head.data()).compound();
+        assertEquals(Optional.of(text("minecraft:player_head")), item.get("id"));
+        return item.compound("components").flatMap(components -> components.compound("minecraft:profile"))
+                .orElseThrow().values();
     }
 
-    private static @NotNull ProfileProperty textures(@NotNull PlayerProfile profile) {
-        assertEquals(1, profile.getProperties().size());
-        return profile.getProperties().iterator().next();
+    private static @NotNull NbtTag textures(@NotNull Map<String, String> values) {
+        Map<String, NbtTag> property = new HashMap<>(Map.of("name", text("textures")));
+        values.forEach((key, value) -> property.put(key, text(value)));
+        return NbtTag.NbtList.of(NbtTag.COMPOUND, new NbtTag.NbtCompound(property));
+    }
+
+    private static @NotNull NbtTag text(@NotNull String value) {
+        return new NbtTag.NbtString(value);
     }
 
     /** The item that carries a block's data. */

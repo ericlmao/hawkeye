@@ -88,14 +88,15 @@ public final class SourceNameResolver {
     }
 
     /**
-     * The name of a player by UUID.
+     * The name of a player by UUID: that of the newest user row, when several have the UUID.
      *
      * @param uuid the player's UUID
      * @return the name, or empty when the source never saw the player
      */
     public @NotNull Optional<String> player(@NotNull UUID uuid) {
         if (players.isEmpty()) {
-            names.users().values().stream().filter(user -> user.uuid() != null && !user.name().isBlank())
+            names.users().entrySet().stream().sorted(Map.Entry.comparingByKey()).map(Map.Entry::getValue)
+                    .filter(user -> user.uuid() != null && !user.name().isBlank())
                     .forEach(user -> players.put(user.uuid(), user.name().trim()));
         }
         return Optional.ofNullable(players.get(uuid));

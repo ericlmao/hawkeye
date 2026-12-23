@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.queue.event;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.queue.spool.EventSpool;
@@ -12,6 +13,7 @@ import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.DatabaseFactory;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
@@ -27,18 +29,25 @@ import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
@@ -202,18 +211,87 @@ public class EventWriterOutageTest {
             // Asked during the back-off: tried again at once, not answered with the state before.
             assertUnsaved(1, save(writer));
         }
-        assertInstanceOf(SaveResult.Saved.class, save(writer));
-        assertTrue(writer.stats().failure().isEmpty(), writer.stats().toString());
+        awaitSaved(writer);
 
-        // Nothing to store, so only a write of its own shows it, and it stays shown while nobody asks.
-        try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
-            assertUnsaved(0, save(writer));
-            long failures = writer.stats().failures();
-            await(() -> writer.stats().failures() > failures);
-            assertEquals(Optional.of(true), writer.stats().failure().map(failure ->
-                    failure.reason().contains(RefusedWrites.REASON)), writer.stats().toString());
+        // Nothing to store, so only a write of its own shows it, and it stays shown while nobody asks. Each outage is
+        // reported anew, although no event was stored in between.
+        for (int outage = 1; outage <= 2; outage++) {
+            try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
+                assertUnsaved(0, save(writer));
+                long failures = writer.stats().failures();
+                await(() -> writer.stats().failures() > failures);
+                assertEquals(Optional.of(true), writer.stats().failure().map(failure ->
+                        failure.reason().contains(RefusedWrites.REASON)), writer.stats().toString());
+            }
+            await(() -> writer.stats().failure().isEmpty());
+            int reports = outage;
+            await(() -> reported("The database takes no writes (attempt 1): ") == reports);
         }
-        await(() -> writer.stats().failure().isEmpty());
+    }
+
+    @Test
+    public void aLockedDatabaseShowsInTheStatusLongBeforeItsWriteFails() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        EventWriter writer = TestPlugins.bean(EventWriter.class);
+        StatusService status = TestPlugins.bean(StatusService.class);
+        CompletableFuture<SaveResult> waiting;
+        try (Connection other = DriverManager.getConnection("jdbc:sqlite:" + plugin.getDataPath().resolve(
+                "hawkeye.db")); Statement statement = other.createStatement()) {
+            statement.execute("BEGIN IMMEDIATE");
+            // The database refuses a write only after a busy timeout of 15 seconds.
+            StatusService.Status shown = status.full().get(10, TimeUnit.SECONDS).status();
+            assertTrue(shown.counters().failure().isPresent(), shown.toString());
+            waiting = writer.save();
+            statement.execute("ROLLBACK");
+        }
+        assertInstanceOf(SaveResult.Saved.class, waiting.get(20, TimeUnit.SECONDS));
+        assertTrue(status.full().get(10, TimeUnit.SECONDS).status().counters().failure().isEmpty());
+    }
+
+    @Test
+    public void nothingCountsAsSavedWhileTheSpoolFolderCannotBeRead() throws Exception {
+        TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        Path folder = Files.createDirectories(plugin.getDataPath().resolve(EventSpool.FOLDER));
+        Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(folder);
+        Files.setPosixFilePermissions(folder, Set.of());
+        EventWriter writer = writer(new EventQueue(config), TestPlugins.bean(StorageManager.class), config);
+        try {
+            assumeFalse(Files.isReadable(folder), "root reads every folder");
+            writer.onEnable();
+            SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
+            assertTrue(unsaved.reason().startsWith("the spool folder cannot be read"), unsaved.reason());
+            assertTrue(writer.stats().failure().isPresent(), writer.stats().toString());
+        } finally {
+            Files.setPosixFilePermissions(folder, permissions);
+            writer.onDisable();
+        }
+    }
+
+    /** How often the error files name a problem. */
+    private long reported(@NotNull String problem) {
+        try (Stream<Path> files = Files.walk(plugin.getDataPath().resolve("errors"))) {
+            long found = 0;
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                found += Files.readString(file).lines().filter(line -> line.contains(problem)).count();
+            }
+            return found;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Asks until everything is stored: a request that meets the end of a failed attempt gets that one's answer. */
+    private static void awaitSaved(@NotNull EventWriter writer) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        SaveResult result = save(writer);
+        while (!(result instanceof SaveResult.Saved) && System.nanoTime() < deadline) {
+            result = save(writer);
+        }
+        assertInstanceOf(SaveResult.Saved.class, result);
+        assertTrue(writer.stats().failure().isEmpty(), writer.stats().toString());
     }
 
     private static @NotNull SaveResult save(@NotNull EventWriter writer) throws Exception {

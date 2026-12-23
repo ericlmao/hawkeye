@@ -28,6 +28,9 @@ import org.jetbrains.annotations.NotNull;
  */
 public final class RowidScan implements TableScan {
 
+    /** The rows a server sends ahead of the one being read. */
+    private static final int FETCHED = 64;
+
     private final @NotNull Connection connection;
     private final @NotNull SourceSchema schema;
     private final @NotNull SourceRowMapper mapper;
@@ -107,6 +110,10 @@ public final class RowidScan implements TableScan {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, from);
             statement.setLong(2, to);
+            if (schema.dialect() == SourceDialect.MYSQL) {
+                // Connector/J otherwise holds the whole window in memory, whatever the page takes of it.
+                statement.setFetchSize(FETCHED);
+            }
             try (ResultSet rows = statement.executeQuery()) {
                 return mapper.page(table, rows);
             }

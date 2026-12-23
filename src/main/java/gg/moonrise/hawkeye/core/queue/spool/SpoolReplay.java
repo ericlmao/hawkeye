@@ -34,14 +34,14 @@ public final class SpoolReplay {
      * @param batchSize the most events per batch
      * @return {@code true} when nothing is left to replay; {@code false} when a write failed (the file
      *         stays and is replayed again from the start, which inserts nothing twice)
+     * @throws IOException when the folder cannot be listed, so what is left is unknown
      */
-    public boolean replay(@NotNull Predicate<List<PendingEvent>> write, int batchSize) {
+    public boolean replay(@NotNull Predicate<List<PendingEvent>> write, int batchSize) throws IOException {
         List<Path> files;
         try {
             files = spool.files();
         } catch (IOException e) {
-            log.warn("Could not list the spool folder", e);
-            return true;
+            throw new IOException("the spool folder cannot be read (" + e + ")", e);
         }
         for (Path file : files) {
             List<PendingEvent> events = read(file);

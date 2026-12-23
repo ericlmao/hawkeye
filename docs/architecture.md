@@ -616,7 +616,8 @@ one `server` row and one `import_state` row per source.
   `ObjectInputFilter` that allows the stream's own objects only `java.lang`, `java.util`, Guava collections
   and `org.bukkit` classes, at most 4 MB; what `ConfigurationSerialization` rebuilds from a wrapped map (a
   head's profile is Paper's `CraftPlayerProfile`) passes when its class is `ConfigurationSerializable` and
-  not `Serializable`, which the stream cannot construct itself. `ItemExtras` puts back what CoreProtect
+  not `Serializable`, which the stream cannot construct itself. `ItemMetaStream` reads the constants of the `Attribute`
+  enum that servers had before 1.21.3. `ItemExtras` puts back what CoreProtect
   lists beside the meta (colours, effects, patterns, modifiers, firework explosions, and the items inside a
   bundle or crossbow, each rebuilt the same way). One that does not decode leaves the event without a
   payload.
@@ -626,18 +627,19 @@ one `server` row and one `import_state` row per source.
   skin) and a spawned entity's UUID in `entity_spawn`. A spawner's `data` is the id of its mob in the entity
   dictionary; everything else is in the `meta` column, as a serialized list of maps or, from CoreProtect 25 on DuckDB
   and ClickHouse, in its own binary form (`CompactBlockMeta`, starts with `CB`). `ServerBlockDataDecoder` builds the
-  block's item from it through the Bukkit API (`BlockStateMeta`, `SkullMeta`, `BannerMeta`), behind the same
-  `ObjectInputFilter` and 4 MB limit as item blobs; a shulker box keeps at most 27 items and 8 MiB. A part that does not decode is left out, the rest
-  is kept and the block is counted once in the final log line. A shulker box's items are written as the contents of
-  the break or placement, not as block data. CoreProtect logs what it took out of a broken container as container rows
-  of the same second; a break that carries contents, and later block rows at that place in that second, are therefore
-  stamped one place later (`RowBase.later`), so those rows sort in front of it.
+  block's item from it through the Bukkit API (`BlockStateMeta`, `BannerMeta`), behind the same `ObjectInputFilter` and
+  4 MB limit as item blobs; a shulker box keeps at most 27 items and 8 MiB. A head's item is written as NBT
+  (`HeadItem`), because a `SkullMeta` asks Mojang for every owner without a skin. A part that does not decode is left
+  out, the rest is kept and the block is counted once in the final log line. A shulker box's items are written as the
+  contents of the break or placement, not as block data. Rows of one second have no order between the tables, and what
+  went into or out of a box in its last second has to come before its break: a break that carries contents, and later
+  block rows at that place in that second, are therefore stamped one place later (`RowBase.later`).
 - **Batching.** Mapped events collect into a batch that closes when it holds `archive.segment-events`
   events, when a million rows were consumed without filling one, when every table is read to its end,
   or on cancel. It also closes when its payloads reach 24 MiB (`ImportService.BATCH_BYTES`, half of what one archive
   segment may hold), which only shulker boxes and long texts do. Except at the end it closes only between two seconds
-  of the source (it never splits a second; twice the events, rows or bytes close it regardless), so a cancelled and resumed import numbers every
-  event exactly as an uninterrupted one.
+  of the source (it never splits a second; twice the events, rows or bytes close it regardless), so a cancelled and
+  resumed import numbers every event exactly as an uninterrupted one.
 - **Checkpoint and resume floor.** Closing a batch adds it to the run's private `IdAssigner` and takes
   it whole, then writes the segment and the next checkpoint (per table the last row consumed, the
   newest slot written, the counters) in one transaction; a batch that mapped to no event writes the

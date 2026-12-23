@@ -67,8 +67,8 @@ public class ImportCommandTest {
         List<String> replies = RollbackTestSupport.tickUntilReply(server, console, "Skipped");
         assertEquals("Importing CoreProtect history from sqlite " + source.resolve("database.db") + ". Use "
                 + "/he import status to follow it.", replies.getFirst());
-        assertTrue(replies.get(1).startsWith("Import done: 15 event(s) imported from sqlite "), replies.toString());
-        assertTrue(replies.get(1).endsWith(" (15 from this database in all)."), replies.toString());
+        assertTrue(replies.get(1).startsWith("Import done: 19 event(s) imported from sqlite "), replies.toString());
+        assertTrue(replies.get(1).endsWith(" (19 from this database in all)."), replies.toString());
         assertEquals(SKIPPED, replies.get(2));
         assertEquals(3, replies.size(), replies.toString());
         assertEquals(ImportScenario.EVENTS, ImportScenario.all().size());
@@ -82,7 +82,7 @@ public class ImportCommandTest {
         commands.run(console, "he import coreprotect " + source.resolve("database.db"));
 
         List<String> again = RollbackTestSupport.tickUntilReply(server, console, "too recently");
-        assertEquals("Continuing the CoreProtect import from sqlite " + source.resolve("database.db") + ": 15 "
+        assertEquals("Continuing the CoreProtect import from sqlite " + source.resolve("database.db") + ": 19 "
                 + "event(s) were imported before.", again.getFirst());
         assertTrue(again.get(1).startsWith("Import done: 0 event(s)"), again.toString());
         assertEquals("About 1 row(s) were logged too recently or while the import ran; the next run of "

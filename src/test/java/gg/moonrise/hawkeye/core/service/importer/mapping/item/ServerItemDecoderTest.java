@@ -14,6 +14,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -59,6 +60,24 @@ import org.mockbukkit.mockbukkit.profile.PlayerProfileMock;
  * MockBukkit.
  */
 public class ServerItemDecoderTest {
+
+    /**
+     * A list of one modifier map ({@code amount}, {@code name}, {@code slot}, {@code uuid}, {@code operation}) under
+     * {@code Attribute.GENERIC_ATTACK_DAMAGE}, written by a {@code BukkitObjectOutputStream} of Paper 1.21.1.
+     */
+    private static final String CONSTANT_KEYS = "aced0005737200136a6176612e7574696c2e41727261794c6973747881d21d99c7619d03000149000473697a657870000000"
+                + "017704000000017371007e000000000001770400000001737200116a6176612e7574696c2e486173684d61700507dac1c316"
+                + "60d103000246000a6c6f6164466163746f724900097468726573686f6c6478703f4000000000000c77080000001000000001"
+                + "7400096d6f646966696572737371007e0000000000017704000000017371007e00033f4000000000000c7708000000100000"
+                + "00017e72001e6f72672e62756b6b69742e6174747269627574652e4174747269627574650000000000000000120000787200"
+                + "0e6a6176612e6c616e672e456e756d0000000000000000120000787074001547454e455249435f41545441434b5f44414d41"
+                + "4745737200176a6176612e7574696c2e4c696e6b6564486173684d617034c04e5c106cc0fb0200015a000b6163636573734f"
+                + "726465727871007e00033f4000000000000c77080000001000000005740006616d6f756e74737200106a6176612e6c616e67"
+                + "2e446f75626c6580b3c24a296bfb0402000144000576616c7565787200106a6176612e6c616e672e4e756d62657286ac951d"
+                + "0b94e08b0200007870400c0000000000007400046e616d657400056578747261740004736c6f7474000448414e4474000475"
+                + "75696474002430303030303030302d303030302d303030312d303030302d3030303030303030303030327400096f70657261"
+                + "74696f6e737200116a6176612e6c616e672e496e746567657212e2a0a4f781873802000149000576616c75657871007e0010"
+                + "0000000078007878787878";
 
     private final ServerItemDecoder decoder = new ServerItemDecoder();
 
@@ -243,6 +262,11 @@ public class ServerItemDecoderTest {
 
         assertEquals(List.of(modifier), List.copyOf(decoded.getItemMeta().getAttributeModifiers(
                 Attribute.ATTACK_DAMAGE)));
+
+        // Written with the enum Attribute was until Minecraft 1.21.2, as CoreProtect 22 did.
+        ItemStack old = rebuilt("minecraft:iron_sword", HexFormat.of().parseHex(CONSTANT_KEYS));
+        assertEquals(List.of(3.5), old.getItemMeta().getAttributeModifiers(Attribute.ATTACK_DAMAGE).stream()
+                .map(AttributeModifier::getAmount).toList());
 
         assertEquals(Optional.of(Attribute.ATTACK_DAMAGE), ItemExtras.attribute("minecraft:attack_damage"));
         assertEquals(Optional.of(Attribute.ATTACK_DAMAGE), ItemExtras.attribute("minecraft:generic.attack_damage"));

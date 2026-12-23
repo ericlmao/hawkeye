@@ -14,30 +14,6 @@ import org.jetbrains.annotations.NotNull;
  */
 public interface BlockDataDecoder {
 
-    /** Decodes nothing. */
-    BlockDataDecoder NONE = new BlockDataDecoder() {
-        @Override
-        public @NotNull Optional<Payload.Inventory> spawner(@NotNull String entity) {
-            return Optional.empty();
-        }
-
-        @Override
-        public @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head,
-                @NotNull Function<UUID, Optional<String>> players) {
-            return Optional.empty();
-        }
-
-        @Override
-        public @NotNull Optional<Payload.Inventory> stored(@NotNull String material, byte @NotNull [] meta) {
-            return Optional.empty();
-        }
-
-        @Override
-        public long failures() {
-            return 0;
-        }
-    };
-
     /**
      * A spawner's mob.
      *

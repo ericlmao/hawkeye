@@ -3,10 +3,12 @@ package gg.moonrise.hawkeye.core.service.importer.mapping.block;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.bukkit.DyeColor;
 import org.bukkit.FireworkEffect;
@@ -54,8 +56,8 @@ final class CompactBlockMeta {
     /** The texts version 1 has numbers for, in order. */
     private static final List<String> DICTIONARY = List.of("meta-type", "enchants", "repair-cost", "display-name",
             "Damage", "potion-type", "pattern", "stored-enchants", "color", "power", "material", "trim", "ALPHA",
-            "BLUE", "GREEN", "RED", "flicker", "trail", "type", "map-id", "internal", "blockMaterial", "item-name", "unhandled",
-            "pages", "author", "title", "generation", "lore", "custom-model-data", "unbreakable", "item-flags",
+            "BLUE", "GREEN", "RED", "flicker", "trail", "type", "map-id", "internal", "blockMaterial", "item-name",
+            "unhandled", "pages", "author", "title", "generation", "lore", "custom-model-data", "unbreakable", "item-flags",
             "attribute-modifiers", "modifiers", "amount", "operation", "key", "slot", "facing", "base-color",
             "minecraft:unbreaking", "minecraft:mending", "minecraft:efficiency", "minecraft:silk_touch",
             "minecraft:protection", "minecraft:fortune", "minecraft:sharpness", "minecraft:looting",
@@ -66,6 +68,7 @@ final class CompactBlockMeta {
 
     private final byte @NotNull [] data;
     private final List<String> texts = new ArrayList<>();
+    private final Set<String> known = new HashSet<>();
     private int position;
 
     private CompactBlockMeta(byte @NotNull [] data) {
@@ -112,7 +115,7 @@ final class CompactBlockMeta {
 
     private @NotNull List<?> commands() {
         int size = length();
-        List<String> commands = new ArrayList<>(size);
+        List<String> commands = new ArrayList<>();
         for (int i = 0; i < size; i++) {
             commands.add(text());
         }
@@ -137,7 +140,7 @@ final class CompactBlockMeta {
 
     private @NotNull List<?> items() {
         int size = length();
-        List<Object> items = new ArrayList<>(size);
+        List<Object> items = new ArrayList<>();
         for (int i = 0; i < size; i++) {
             items.add(item(0, 1, 1));
         }
@@ -221,7 +224,8 @@ final class CompactBlockMeta {
 
     private @NotNull List<Object> list(int depth) {
         int size = length();
-        List<Object> values = new ArrayList<>(size);
+        // Not made for so many: lists nested in each other could each claim all the bytes that are left.
+        List<Object> values = new ArrayList<>();
         for (int i = 0; i < size; i++) {
             values.add(value(depth + 1));
         }
@@ -298,7 +302,7 @@ final class CompactBlockMeta {
     }
 
     private @NotNull String remember(@NotNull String text) {
-        if (!text.isEmpty() && !texts.contains(text)) {
+        if (!text.isEmpty() && known.add(text)) {
             texts.add(text);
         }
         return text;

@@ -48,6 +48,7 @@ public class RowMapperTest {
     private static final int BLANK = 3;
     private static final int LONG_NAME = 4;
     private static final int STEVE = 5;
+    private static final int RENAMED = 6;
     private static final int WORLD = 1;
 
     private static final int STONE = 1;
@@ -68,7 +69,7 @@ public class RowMapperTest {
     private static final SourceNames NAMES = new SourceNames(
             Map.of(USER, new SourceUser("Alex", ALEX), TNT, new SourceUser("#tnt", null),
                     BLANK, new SourceUser(" ", ALEX), LONG_NAME, new SourceUser(LONG, ALEX),
-                    STEVE, new SourceUser("Steve", null)),
+                    STEVE, new SourceUser("Steve", null), RENAMED, new SourceUser("Alexa", ALEX)),
             Map.of(WORLD, "world"),
             Map.of(STONE, "minecraft:stone", STAIRS, "minecraft:oak_stairs", SIGN, "minecraft:oak_sign",
                     PAINTING, "minecraft:painting", SWORD, "minecraft:diamond_sword", CHEST, "chest",
@@ -158,7 +159,8 @@ public class RowMapperTest {
         SourceHead head = new SourceHead("Notch", null);
         for (int action : new int[] {BlockRowMapper.BREAK, BlockRowMapper.PLACE}) {
             assertEquals(data("minecraft:zombie"), payload(event(held(SPAWNER, ZOMBIE_TYPE, action, null, null))));
-            assertEquals(data("NotchAlex"), payload(event(held(WALL_HEAD, 3, action, null, head))));
+            assertEquals(data("NotchAlexa"), payload(event(held(WALL_HEAD, 3, action, null, head))),
+                    "the name of the newest user row");
             assertEquals(new Payload.Inventory(List.of(new Payload.Slot(0, ITEM))),
                     payload(event(held(BOX, 0, action, ITEM, null))));
             assertNull(event(held(STONE, 3, action, null, head)).data(), "data names a head only of a head");

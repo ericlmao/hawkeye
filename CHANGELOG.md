@@ -34,7 +34,8 @@ second release in a quarter).
   of a spawner, the owner and skin of a head, the patterns and name of a banner, what was in a shulker box that was
   broken or placed, and the command of a command block. Lookups show it and rollbacks put it back. CoreProtect
   stores no slots for a shulker box, so its items come back from the first slot on; before CoreProtect 23 it kept only
-  the owner of a head, so a head with a custom skin from then comes back without it. The final log line counts blocks
+  the owner of a head, so a player's head from then shows the player's current skin and a head with a custom skin comes
+  back without it. The final log line counts blocks
   whose data could not be read. History that was imported before keeps its plain blocks: a repeated import only adds
   new rows.
 - Search chat and commands with `text:` (aliases `content:`, `message:`, `msg:`): a case-insensitive "contains",
@@ -249,6 +250,8 @@ second release in a quarter).
 - `/hawkeye status` says "connected, but events are not being saved" with the database's error when writing fails,
   since when, and how many events wait. It said "connected" on a full disk and on a locked SQLite file. New
   `messages.yml` keys `status.state-not-saving` and `status.status-not-saving`.
+- The CoreProtect import keeps items with attribute modifiers that CoreProtect 22 stored, also on Minecraft 1.21.3 and
+  newer. They came over without their item data.
 - A rollback no longer duplicates or loses items:
   - Stopping the server during a rollback or restore keeps the flags of what was already changed. They were stored
     only after the last chunk, so the same command then changed those places a second time.

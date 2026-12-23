@@ -11,8 +11,9 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   the same command again changes nothing.
 - Container events are stored at the left half of a double chest; the contents recorded with a break are the broken
   half's own 27 slots. `BlockInventories.empty`/`fill` work on the half, `ItemStore` on the whole chest.
-- Imported CoreProtect history has no contents with a break, except a shulker box's. It writes them as withdrawals next
-  to it, which is why a withdrawal within a second of a break without contents belongs to the container that broke.
+- Imported CoreProtect history has no contents with a break, except a shulker box's. For other containers CoreProtect
+  wrote withdrawals next to the break, which is why a withdrawal within a second of a break without contents belongs
+  to the container that broke.
 - Hand-picked sequences stopped finding mistakes long before random ones did (2026-12-22). A throwaway model that
   places, breaks, fills, rolls back and undoes at random on MockBukkit blocks, and compares the items with what they
   must be, found six more within minutes. Compare in this order: only the player's own events, then others touching

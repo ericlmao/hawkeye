@@ -239,6 +239,7 @@ rollback.preview-shown
 rollback.no-preview
 rollback.preview-cancelled
 rollback.nothing-to-undo
+rollback.unsaved
 rollback.already-running
 rollback.network-job
 rollback.network-job-finished
@@ -278,10 +279,12 @@ status.status
 status.state-ready
 status.state-connecting
 status.state-failed
+status.state-not-saving
 status.network-header
 status.network-server
 status.server-online
 status.server-offline
+status.status-not-saving
 status.status-database
 status.status-archiving
 status.status-nothing-waiting

@@ -53,7 +53,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.bukkit.World;
@@ -283,7 +283,7 @@ public class EventWriterTest {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         server.addSimpleWorld("world");
         TestPlugins.flush();
-        // A writer of its own, on its own queue, whose clock throws once: the plugin's writer stays idle.
+        // A writer of its own, on its own queue, whose clock throws twice: the plugin's writer stays idle.
         HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
         EventQueue queue = new EventQueue(config);
         FailingClock clock = new FailingClock();
@@ -293,12 +293,22 @@ public class EventWriterTest {
         writer.onEnable();
         try {
             writer.flush().get(20, TimeUnit.SECONDS);
-            clock.failNext();
+            clock.failNext(new IllegalStateException("writer test"));
             queue.offer(placed(1));
             writer.flush().get(20, TimeUnit.SECONDS);
             assertTrue(writer.stats().failures() > 0, writer.stats().toString());
 
+            // As when the server runs out of memory for a moment.
+            long failures = writer.stats().failures();
+            clock.failNext(new OutOfMemoryError("writer test"));
             queue.offer(placed(2));
+            long failing = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (writer.stats().failures() == failures && System.nanoTime() < failing) {
+                writer.flush().get(20, TimeUnit.SECONDS);
+            }
+            assertTrue(writer.stats().failures() > failures, writer.stats().toString());
+
+            queue.offer(placed(3));
             // A flush that arrives during the back-off is answered at once with what is stored; ask again.
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
             do {
@@ -308,7 +318,7 @@ public class EventWriterTest {
         } finally {
             writer.onDisable();
         }
-        assertEquals(List.of(1, 2), rows(ready).stream().map(Row::x).sorted().toList());
+        assertEquals(List.of(1, 2, 3), rows(ready).stream().map(Row::x).sorted().toList());
     }
 
     @Test
@@ -476,21 +486,24 @@ public class EventWriterTest {
         return (System.currentTimeMillis() - EventIds.EPOCH_MILLIS) / EventIds.SLOT_MILLIS;
     }
 
-    /** The system clock, except that the first reading after {@link #failNext()} throws. */
+    /** The system clock, except that the first reading after {@link #failNext} throws. */
     private static final class FailingClock extends Clock {
 
-        private final AtomicBoolean fail = new AtomicBoolean();
+        private final AtomicReference<Throwable> next = new AtomicReference<>();
 
-        private void failNext() {
-            fail.set(true);
+        private void failNext(@NotNull Throwable failure) {
+            next.set(failure);
         }
 
         @Override
         public long millis() {
-            if (fail.compareAndSet(true, false)) {
-                throw new IllegalStateException("writer test");
+            switch (next.getAndSet(null)) {
+                case Error error -> throw error;
+                case RuntimeException failure -> throw failure;
+                case null, default -> {
+                    return System.currentTimeMillis();
+                }
             }
-            return System.currentTimeMillis();
         }
 
         @Override
