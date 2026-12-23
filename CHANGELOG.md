@@ -267,7 +267,8 @@ Read this before you update from 26.4:
   `messages.yml` key `rollback.unsaved`.
 - `/hawkeye status` says "connected, but events are not being saved" with the database's error when writing fails,
   since when, and how many events wait. It said "connected" on a full disk and on a locked SQLite file, and gave no
-  answer while a table was locked on MySQL or MariaDB; now it comes after six seconds at most. New `messages.yml` keys `status.state-not-saving` and `status.status-not-saving`.
+  answer while a table was locked on MySQL or MariaDB; now it comes after six seconds at most. New
+  `messages.yml` keys `status.state-not-saving` and `status.status-not-saving`.
 - The CoreProtect import keeps the attribute modifiers of items that CoreProtect 22 stored. On Minecraft 1.21.3 and newer
   such an item lost all its data, on older versions its modifiers.
 - A rollback no longer duplicates or loses items:
