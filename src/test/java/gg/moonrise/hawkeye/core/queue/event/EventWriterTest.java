@@ -24,6 +24,7 @@ import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
+import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.codec.SpoolCodec;
@@ -283,7 +284,7 @@ public class EventWriterTest {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         server.addSimpleWorld("world");
         TestPlugins.flush();
-        // A writer of its own, on its own queue, whose clock throws twice: the plugin's writer stays idle.
+        // A writer of its own, on its own queue, whose clock throws once: the plugin's writer stays idle.
         HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
         EventQueue queue = new EventQueue(config);
         FailingClock clock = new FailingClock();
@@ -298,23 +299,30 @@ public class EventWriterTest {
             writer.flush().get(20, TimeUnit.SECONDS);
             assertTrue(writer.stats().failures() > 0, writer.stats().toString());
 
-            // As when the server runs out of memory for a moment.
-            long failures = writer.stats().failures();
-            clock.failNext(new OutOfMemoryError("writer test"));
             queue.offer(placed(2));
-            long failing = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-            while (writer.stats().failures() == failures && System.nanoTime() < failing) {
-                writer.flush().get(20, TimeUnit.SECONDS);
-            }
-            assertTrue(writer.stats().failures() > failures, writer.stats().toString());
-
-            queue.offer(placed(3));
             // A flush that arrives during the back-off is answered at once with what is stored; ask again.
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
             do {
                 writer.flush().get(20, TimeUnit.SECONDS);
             } while (writer.stats().queued() > 0 && System.nanoTime() < deadline);
             assertEquals(0, writer.stats().queued(), writer.stats().toString());
+            assertInstanceOf(SaveResult.Saved.class, writer.save().get(20, TimeUnit.SECONDS), "nothing is lost");
+
+            // An event is gone when the server runs out of memory on its way to the database. The writer goes on, but
+            // a rollback must not run without that event.
+            long written = writer.stats().written();
+            queue.offer(() -> {
+                throw new OutOfMemoryError("writer test");
+            });
+            queue.offer(placed(3));
+            long storing = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (writer.stats().written() == written && System.nanoTime() < storing) {
+                writer.flush().get(20, TimeUnit.SECONDS);
+            }
+            SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class,
+                    writer.save().get(20, TimeUnit.SECONDS));
+            assertEquals("some events may be lost (writer test), restart the server", unsaved.reason());
+            assertEquals(unsaved.reason(), writer.stats().failure().orElseThrow().reason());
         } finally {
             writer.onDisable();
         }
@@ -339,15 +347,17 @@ public class EventWriterTest {
             reader.onEnable();
             try {
                 reader.flush().get(20, TimeUnit.SECONDS);
-                execute(database, "ALTER TABLE " + table + "_hidden RENAME TO " + table);
-                hidden = false;
-                execute(database, failInserts(ready));
-                // No write succeeds before this one fails: it continues the run of failures the read began.
-                queue.offer(placed(0));
+                // No write succeeds before the event's fails: it continues the run of failures the read began.
+                try (RefusedWrites heartbeats = RefusedWrites.ofHeartbeats(database)) {
+                    execute(database, "ALTER TABLE " + table + "_hidden RENAME TO " + table);
+                    hidden = false;
+                    execute(database, failInserts(ready));
+                    queue.offer(placed(0));
 
-                String writeFailed = awaitShown(console, reader,
-                        "Could not write 1 event(s), keeping them queued (attempt ");
-                assertFalse(writeFailed.contains("(attempt 1)"), writeFailed);
+                    String writeFailed = awaitShown(console, reader,
+                            "Could not write 1 event(s), keeping them queued (attempt ");
+                    assertFalse(writeFailed.contains("(attempt 1)"), writeFailed);
+                }
                 assertTrue(shown(console).stream().anyMatch(line -> line.startsWith(
                         "Could not read the newest stored id, keeping captured events queued (attempt 1): ")),
                         shown(console).toString());
@@ -489,21 +499,19 @@ public class EventWriterTest {
     /** The system clock, except that the first reading after {@link #failNext} throws. */
     private static final class FailingClock extends Clock {
 
-        private final AtomicReference<Throwable> next = new AtomicReference<>();
+        private final AtomicReference<RuntimeException> next = new AtomicReference<>();
 
-        private void failNext(@NotNull Throwable failure) {
+        private void failNext(@NotNull RuntimeException failure) {
             next.set(failure);
         }
 
         @Override
         public long millis() {
-            switch (next.getAndSet(null)) {
-                case Error error -> throw error;
-                case RuntimeException failure -> throw failure;
-                case null, default -> {
-                    return System.currentTimeMillis();
-                }
+            RuntimeException failure = next.getAndSet(null);
+            if (failure != null) {
+                throw failure;
             }
+            return System.currentTimeMillis();
         }
 
         @Override

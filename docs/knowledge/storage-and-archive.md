@@ -35,8 +35,16 @@
   write, and `/hawkeye status` reports the writer's failure, not the pool's.
 - A locked SQLite file answers after the 15 s busy timeout. A refused rollback came back after up to 11.5 s, and
   `/hawkeye status` calls a write unanswered after 5 s (`EventWriter.UNANSWERED_MILLIS`).
+- MariaDB leaves a write without an answer for as long as somebody holds `FLUSH TABLES WITH READ LOCK` (a backup does).
+  A rollback waited 47 s on one before `save` got a limit of its own: 15 s for one write, no limit while batches go
+  through. The writer's thread hangs in that write, so another thread gives the answer.
+- What an earlier run left in the spool counts as not saved until it is stored: also when the folder or a file in it
+  cannot be opened. Only a damaged file is moved aside (`.broken`), because no later attempt can read it.
+- An `OutOfMemoryError` while events move from the queue to the writer may lose some, and nobody can tell which. The
+  writer goes on, but nothing counts as saved until a restart (`EventWriter.damage`).
 - Checked on Paper 1.21.1 and 26.3: a rollback, restore and undo were refused with the world unchanged while another
-  process held `BEGIN IMMEDIATE`, and while the disk was full; the rollback worked 2 s after there was space again.
+  process held `BEGIN IMMEDIATE`, and while the disk was full; the rollback worked 2 s after there was space again. On
+  26.3 with MariaDB 11.4 the same held for a read lock and for a paused server.
 - A disk is full without root rights through an `LD_PRELOAD` library that makes `pwrite64`, `write` and `fallocate`
   fail with `ENOSPC` for files that would grow under one folder while a flag file exists. A `tmpfs` needs `unshare`,
   which this host refuses.

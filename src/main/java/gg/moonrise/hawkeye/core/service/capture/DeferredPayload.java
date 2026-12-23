@@ -95,11 +95,11 @@ public abstract sealed class DeferredPayload {
      */
     public final synchronized byte @Nullable [] encoded(@NotNull ItemEncoder items) {
         if (!done) {
-            done = true;
+            leftOut = 0;
             Payload payload;
             try {
                 payload = build(items);
-            } catch (Exception | LinkageError | AssertionError | StackOverflowError e) {
+            } catch (Exception | LinkageError | AssertionError | VirtualMachineError e) {
                 // A serializer's error must not stop the writer, which would lose the batch it was taking.
                 log.warn("Could not serialize an event's items; it is recorded without them", e);
                 payload = fallback();
@@ -118,7 +118,7 @@ public abstract sealed class DeferredPayload {
      */
     public final synchronized byte @Nullable [] encodedWithoutItems() {
         if (!done) {
-            done = true;
+            leftOut = 0;
             finish(withoutItems());
         }
         return encoded;
@@ -136,6 +136,8 @@ public abstract sealed class DeferredPayload {
 
     private void finish(@Nullable Payload payload) {
         encoded = payload == null ? null : PayloadCodec.encode(payload);
+        // Last: when the encoding fails, the copies are still there for another attempt.
+        done = true;
         release();
     }
 

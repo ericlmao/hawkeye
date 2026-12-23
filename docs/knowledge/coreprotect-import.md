@@ -184,6 +184,8 @@
 - `Attribute` was an enum before 1.21.3 and is an interface since. An `ObjectInputStream` cannot read the old constant
   as a key, which lost the whole item, or the whole shulker box. `ItemMetaStream` reads it as `FormerAttribute`, an enum
   with the same constants. Test such a blob with one written by the old API, not by the API the tests run on.
+  `ItemExtras.attributeNames` then tries the names of old and new servers, for 1.21.1 only knows
+  `generic.attack_damage`.
 - MySQL's driver loads a whole result into memory unless `setFetchSize` is set, and a page of `block` rows may hold
   thousands of shulker boxes. `RowidScan` sets it for the MySQL dialect.
 - Not in CoreProtect at all: custom names of shulker boxes and heads, locks, loot tables, a spawner's delay and nested

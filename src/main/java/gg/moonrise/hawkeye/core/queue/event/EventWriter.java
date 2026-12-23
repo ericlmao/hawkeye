@@ -84,6 +84,12 @@ public final class EventWriter implements Enableable, Disableable {
     /** A write the database has not answered for this long counts as not saving: a locked one says so only later. */
     public static final long UNANSWERED_MILLIS = 5_000;
 
+    /**
+     * How long {@link #save()} waits for such a write. SQLite gives up by itself about as fast; a table locked on
+     * MySQL or MariaDB may hold a write for hours.
+     */
+    private static final long PATIENCE_MILLIS = 15_000;
+
     /** Why nothing is saved while no attempt has failed yet. */
     private static final String NOT_READY = "the database is not ready";
     private static final String STOPPING = "the server is stopping";
@@ -130,6 +136,24 @@ public final class EventWriter implements Enableable, Disableable {
     private boolean spoolScanned;
     private long spoolRetryAtMillis;
     private boolean floorSet;
+    /**
+     * Set once events may be gone that were taken from the queue and not numbered yet, or once the writer has ended:
+     * nothing counts as saved from then on, or a rollback would miss them. {@code null} normally.
+     */
+    private @Nullable SaveFailure damage;
+    private volatile long patienceMillis = PATIENCE_MILLIS;
+    private volatile long spoolRetryMillis = SPOOL_RETRY_MILLIS;
+
+    /**
+     * Shortens the long waits for tests.
+     *
+     * @param patience   how long {@link #save()} waits for a write without an answer, in milliseconds
+     * @param spoolRetry how long after a failed attempt the spool is tried again, in milliseconds
+     */
+    void tune(long patience, long spoolRetry) {
+        patienceMillis = patience;
+        spoolRetryMillis = spoolRetry;
+    }
 
     @Override
     public void onEnable() {
@@ -165,12 +189,31 @@ public final class EventWriter implements Enableable, Disableable {
     /**
      * Writes everything queued so far like {@link #flush()} and tells whether the database now holds every event
      * captured before the call, those an earlier run left in the spool included. With nothing to write it makes a
-     * small test write, so a database that takes no writes is noticed too.
+     * small test write, so a database that takes no writes is noticed too. It waits as long as events are being
+     * stored, but not for a single write the database leaves without an answer.
      *
      * @return the result; never fails exceptionally
      */
     public @NotNull CompletableFuture<SaveResult> save() {
-        return request(true);
+        CompletableFuture<SaveResult> saved = request(true);
+        giveUp(saved, patienceMillis);
+        return saved;
+    }
+
+    /** Looks after the delay, then every second at most, whether the database has stopped answering. */
+    private void giveUp(@NotNull CompletableFuture<SaveResult> saved, long delayMillis) {
+        // Not on the writer's thread, which hangs in that write, nor on one that writes to the same database.
+        CompletableFuture.delayedExecutor(delayMillis, TimeUnit.MILLISECONDS).execute(() -> {
+            long since = writeSinceMillis;
+            if (saved.isDone()) {
+                return;
+            }
+            if (since > 0 && clock.millis() - since >= patienceMillis) {
+                saved.complete(new SaveResult.Unsaved(UNANSWERED, unsavedEvents()));
+            } else {
+                giveUp(saved, Math.min(patienceMillis, 1_000));
+            }
+        });
     }
 
     private @NotNull CompletableFuture<SaveResult> request(boolean tested) {
@@ -230,7 +273,9 @@ public final class EventWriter implements Enableable, Disableable {
             Thread.currentThread().interrupt();
         } catch (RuntimeException | Error e) {
             log.error(LogMarkers.CRASH, "The writer loop failed and stopped", e);
-            failure.set(new SaveFailure("the writer stopped: " + reason(e), System.currentTimeMillis()));
+            damage = new SaveFailure("the writer stopped (" + reason(e) + "), restart the server",
+                    System.currentTimeMillis());
+            failure.set(damage);
         } finally {
             // A loop that ended by itself has the whole timeout left.
             long deadline = running
@@ -280,10 +325,10 @@ public final class EventWriter implements Enableable, Disableable {
 
     /**
      * The answer to a request whose events are written: saved, unless events of an earlier run still wait in the
-     * spool. They are older, but a rollback would miss them just the same.
+     * spool or some may be gone. A rollback would miss them just the same.
      */
     private @NotNull SaveResult stored() {
-        return spoolReplayed ? new SaveResult.Saved() : unsaved();
+        return spoolReplayed && damage == null ? new SaveResult.Saved() : unsaved();
     }
 
     /**
@@ -308,8 +353,7 @@ public final class EventWriter implements Enableable, Disableable {
         while (running) {
             takeRequests();
             if (numbered.isEmpty()) {
-                boolean full = fill();
-                number(assigner.take(clock.millis(), full || !waiting.isEmpty()));
+                takeEvents(clock.millis(), !waiting.isEmpty());
             }
             if (numbered.isEmpty()) {
                 if (!wrote && testDue() && !takesWrites(ready.get())) {
@@ -331,7 +375,7 @@ public final class EventWriter implements Enableable, Disableable {
 
     /** Whether a test write is needed: someone asks, or only it can show that an earlier failure is over. */
     private boolean testDue() {
-        return waiting.stream().anyMatch(FlushRequest::tested) || spoolReplayed && failure.get() != null;
+        return waiting.stream().anyMatch(FlushRequest::tested) || spoolReplayed && failure.get() != damage;
     }
 
     private boolean takesWrites(@NotNull StorageState.Ready ready) {
@@ -353,7 +397,24 @@ public final class EventWriter implements Enableable, Disableable {
     /** Forgets the failure once writing works again and nothing an earlier run left is waiting. */
     private void recovered() {
         if (spoolReplayed) {
-            failure.set(null);
+            failure.set(damage);
+        }
+    }
+
+    /**
+     * Moves events from the queue to the numbered ones. When that fails (the server is out of memory), nobody can
+     * tell which of the events on their way are gone.
+     *
+     * @param now the time
+     * @param all whether open seconds are numbered too
+     */
+    private void takeEvents(long now, boolean all) {
+        try {
+            boolean full = fill();
+            number(assigner.take(now, full || all));
+        } catch (RuntimeException | Error e) {
+            damage = new SaveFailure("some events may be lost (" + reason(e) + "), restart the server", now);
+            throw e;
         }
     }
 
@@ -384,8 +445,7 @@ public final class EventWriter implements Enableable, Disableable {
     private boolean establishFloor(@NotNull StorageState.Ready ready) {
         if (!spoolScanned) {
             // Spool files not replayed yet hold ranks too, whether or not they can be written now.
-            spoolReplay.scanNewestSlot();
-            spoolScanned = true;
+            spoolScanned = spoolReplay.scan();
         }
         long newestId;
         try {
@@ -412,17 +472,22 @@ public final class EventWriter implements Enableable, Disableable {
         if (spoolReplayed || clock.millis() < spoolRetryAtMillis) {
             return;
         }
+        if (!spoolScanned) {
+            // It could not be read when the floor was set. Now it may be.
+            spoolScanned = spoolReplay.scan();
+            assigner.floor(spoolReplay.newestSlot() + 1);
+        }
         try {
             spoolReplayed = spoolReplay.replay(batch -> running && write(ready, batch), settings().batchSize());
         } catch (IOException e) {
-            // Nobody knows which events wait there, so nothing may count as saved until the folder can be read.
+            // Nobody knows which events wait there, so nothing may count as saved until they can be read.
             if (countFailure(Failure.SPOOL, e)) {
                 log.warn("Could not read the events of an earlier run (attempt {}): {}", consecutiveFailures,
                         reason(e));
             }
         }
         if (!spoolReplayed) {
-            spoolRetryAtMillis = clock.millis() + SPOOL_RETRY_MILLIS;
+            spoolRetryAtMillis = clock.millis() + spoolRetryMillis;
         }
     }
 
@@ -523,7 +588,12 @@ public final class EventWriter implements Enableable, Disableable {
      */
     private void idle(long delayMillis) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis);
-        queue.prepare(deadline);
+        try {
+            queue.prepare(deadline);
+        } catch (RuntimeException | Error e) {
+            // Only work done ahead: the event stays queued and is encoded when it is taken.
+            log.warn("Could not encode the events that wait for the database", e);
+        }
         long left = deadline - System.nanoTime();
         if (left > 0) {
             queue.pause(TimeUnit.NANOSECONDS.toMillis(left));
@@ -542,12 +612,12 @@ public final class EventWriter implements Enableable, Disableable {
             // The spool files not replayed yet hold ranks too; what this run spools must come after them,
             // also when the database (and with it the stored newest id) was never reached.
             healthy = healthy && establishFloor(ready.get());
-            assigner.floor(spoolReplay.scanNewestSlot() + 1);
+            spoolReplay.scan();
+            assigner.floor(spoolReplay.newestSlot() + 1);
         }
         while (healthy && System.nanoTime() - deadline < 0) {
             if (numbered.isEmpty()) {
-                fill();
-                number(assigner.take(clock.millis(), true));
+                takeEvents(clock.millis(), true);
             }
             if (numbered.isEmpty()) {
                 break;

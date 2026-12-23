@@ -7,8 +7,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.bukkit.Color;
 import org.bukkit.FireworkEffect;
@@ -54,7 +54,7 @@ public final class ItemExtras {
     private static final String EFFECT_KEY = "flicker";
 
     /** Attribute name prefixes of the versions before 1.21.3 ({@code generic.attack_damage}). */
-    private static final Set<String> LEGACY_CATEGORIES = Set.of("generic", "player", "zombie", "horse");
+    private static final List<String> LEGACY_CATEGORIES = List.of("generic", "player", "zombie", "horse");
 
     private ItemExtras() {
     }
@@ -142,19 +142,19 @@ public final class ItemExtras {
      * @return the attribute, or empty when this server has none by that name
      */
     public static @NotNull Optional<Attribute> attribute(@NotNull String key) {
+        return attributeNames(key).map(NamespacedKey::fromString).filter(Objects::nonNull)
+                .map(Registry.ATTRIBUTE::get).filter(Objects::nonNull).findFirst();
+    }
+
+    /** The names an attribute may have on this server, best first: as given, as since 1.21.3, and as before it. */
+    static @NotNull Stream<String> attributeNames(@NotNull String key) {
         String name = key.toLowerCase(Locale.ROOT);
-        NamespacedKey parsed = NamespacedKey.fromString(name);
-        Attribute exact = parsed == null ? null : Registry.ATTRIBUTE.get(parsed);
-        if (exact != null) {
-            return Optional.of(exact);
-        }
         String path = name.substring(name.indexOf(':') + 1);
         int separator = path.indexOf('.') > 0 ? path.indexOf('.') : path.indexOf('_');
-        if (separator > 0 && LEGACY_CATEGORIES.contains(path.substring(0, separator))) {
-            NamespacedKey modern = NamespacedKey.fromString(path.substring(separator + 1));
-            return modern == null ? Optional.empty() : Optional.ofNullable(Registry.ATTRIBUTE.get(modern));
-        }
-        return Optional.empty();
+        String modern = separator > 0 && LEGACY_CATEGORIES.contains(path.substring(0, separator))
+                ? path.substring(separator + 1) : path;
+        return Stream.concat(Stream.of(name, modern), LEGACY_CATEGORIES.stream().map(category ->
+                category + "." + modern));
     }
 
     private static void base(@NotNull ItemStack item, @NotNull List<Map<String, Object>> list) {

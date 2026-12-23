@@ -34,16 +34,10 @@ public final class SpoolReplay {
      * @param batchSize the most events per batch
      * @return {@code true} when nothing is left to replay; {@code false} when a write failed (the file
      *         stays and is replayed again from the start, which inserts nothing twice)
-     * @throws IOException when the folder cannot be listed, so what is left is unknown
+     * @throws IOException when the folder or a file cannot be read, so what is left is unknown; the files stay
      */
     public boolean replay(@NotNull Predicate<List<PendingEvent>> write, int batchSize) throws IOException {
-        List<Path> files;
-        try {
-            files = spool.files();
-        } catch (IOException e) {
-            throw new IOException("the spool folder cannot be read (" + e + ")", e);
-        }
-        for (Path file : files) {
+        for (Path file : files()) {
             List<PendingEvent> events = read(file);
             for (int from = 0; from < events.size(); from += batchSize) {
                 if (!write.test(events.subList(from, Math.min(events.size(), from + batchSize)))) {
@@ -73,29 +67,29 @@ public final class SpoolReplay {
     }
 
     /**
-     * Reads every spool file still waiting, without writing it, and returns the newest slot of all
-     * spooled events seen. The writer uses it at a shutdown that never reached the database, so the
-     * events it spools never take a rank an older spool file already holds. Also counts the events for
-     * {@link #waiting()}.
+     * Reads every spool file still waiting, without writing it, for {@link #newestSlot()} and {@link #waiting()}.
+     * The writer uses it at a shutdown that never reached the database too, so the events it spools never take a
+     * rank an older spool file already holds.
      *
-     * @return the slot, or -1 when there is none
+     * @return {@code false} when some could not be read
      */
-    public long scanNewestSlot() {
+    public boolean scan() {
         int events = 0;
+        boolean complete = true;
         try {
-            for (Path file : spool.files()) {
+            for (Path file : files()) {
                 events += read(file).size();
             }
         } catch (IOException e) {
-            log.warn("Could not list the spool folder", e);
+            log.warn("Could not count the events of an earlier run", e);
+            complete = false;
         }
         waiting = events;
-        return newestSlot;
+        return complete;
     }
 
     /**
-     * How many spooled events are not stored yet, once {@link #scanNewestSlot} has counted them. May be read from
-     * any thread.
+     * How many spooled events are not stored yet, once {@link #scan} has counted them. May be read from any thread.
      *
      * @return the count
      */
@@ -103,13 +97,30 @@ public final class SpoolReplay {
         return waiting;
     }
 
-    /** Reads a file and notes its newest slot; a file that cannot be read is moved aside and reads as empty. */
-    private @NotNull List<PendingEvent> read(@NotNull Path file) {
+    private @NotNull List<Path> files() throws IOException {
+        try {
+            return spool.files();
+        } catch (IOException e) {
+            throw unreadable(e);
+        }
+    }
+
+    private static @NotNull IOException unreadable(@NotNull IOException cause) {
+        return new IOException("the spool cannot be read (" + cause + ")", cause);
+    }
+
+    /**
+     * Reads a file and notes its newest slot. A damaged file is moved aside and reads as empty; one that only cannot
+     * be opened (its permissions, too many open files) stays for the next attempt.
+     */
+    private @NotNull List<PendingEvent> read(@NotNull Path file) throws IOException {
         List<PendingEvent> events;
         try {
             events = spool.read(file);
-        } catch (IOException | RuntimeException e) {
-            log.error("Spool file {} cannot be read; moving it aside", file.getFileName(), e);
+        } catch (IOException e) {
+            throw unreadable(e);
+        } catch (RuntimeException e) {
+            log.error("Spool file {} is damaged; moving it aside", file.getFileName(), e);
             quarantine(file);
             return List.of();
         }

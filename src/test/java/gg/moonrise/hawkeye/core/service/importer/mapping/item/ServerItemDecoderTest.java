@@ -272,6 +272,10 @@ public class ServerItemDecoderTest {
         assertEquals(Optional.of(Attribute.ATTACK_DAMAGE), ItemExtras.attribute("minecraft:generic.attack_damage"));
         assertEquals(Optional.of(Attribute.ATTACK_DAMAGE), ItemExtras.attribute("GENERIC_ATTACK_DAMAGE"));
         assertEquals(Optional.empty(), ItemExtras.attribute("minecraft:no_such_attribute"));
+        // Servers before 1.21.3 know only names with a category.
+        for (String key : List.of("GENERIC_JUMP_STRENGTH", "HORSE_JUMP_STRENGTH", "minecraft:jump_strength")) {
+            assertTrue(ItemExtras.attributeNames(key).anyMatch("generic.jump_strength"::equals), key);
+        }
     }
 
     @Test

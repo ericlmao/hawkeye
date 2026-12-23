@@ -785,7 +785,7 @@ step, in `core.service.rollback`:
   writes, since a full disk still answers every read. A preview that cannot be applied stays with its player. Lookups
   only need `flush`, and read what is stored when it fails. Events dropped from a full queue are gone and hold nothing
   back. `/hawkeye status` shows the same failure (`WriterStats.failure`), also for a write that has not been answered
-  for five seconds.
+  for five seconds; a rollback waits 15 seconds for one.
 - **A preview is a picture.** Applying it reads its events again and drops those that another operation dealt with
   since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone, and within
   `UndoLimits`: items that were already gone from a container the operation replaced are not created again, what went

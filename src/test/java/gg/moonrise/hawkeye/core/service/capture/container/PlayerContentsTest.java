@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.service.capture.container;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import gg.moonrise.hawkeye.core.service.capture.DeferredPayload;
@@ -15,6 +16,7 @@ import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.inventory.EquipmentSlotGroup;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +74,23 @@ public class PlayerContentsTest {
         Payload.Snapshot bare = (Payload.Snapshot) PayloadCodec.decode(late.encodedWithoutItems());
         assertEquals(new Payload.Snapshot("died", List.of()), bare);
         assertEquals(0, contents.amount() - late.leftOut());
+    }
+
+    @Test
+    public void anItemTheServerHasNoMemoryForCostsOnlyItsEventTheItem() {
+        ItemStack huge = new ItemStack(Material.WRITTEN_BOOK) {
+            @Override
+            public @NotNull ItemStack asOne() {
+                return this;
+            }
+
+            @Override
+            public byte @NotNull [] serializeAsBytes() {
+                throw new OutOfMemoryError("contents test");
+            }
+        };
+
+        assertNull(DeferredPayload.item(huge).encoded(new ItemEncoder()));
     }
 
     /**

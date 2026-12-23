@@ -40,6 +40,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -243,6 +244,10 @@ public class EventWriterOutageTest {
             StatusService.Status shown = status.full().get(10, TimeUnit.SECONDS).status();
             assertTrue(shown.counters().failure().isPresent(), shown.toString());
             waiting = writer.save();
+            // MySQL and MariaDB may leave a write without an answer for hours; a rollback is refused before that.
+            writer.tune(500, 0);
+            SaveResult.Unsaved unanswered = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
+            assertEquals("the database does not answer a write", unanswered.reason());
             statement.execute("ROLLBACK");
         }
         assertInstanceOf(SaveResult.Saved.class, waiting.get(20, TimeUnit.SECONDS));
@@ -250,23 +255,40 @@ public class EventWriterOutageTest {
     }
 
     @Test
-    public void nothingCountsAsSavedWhileTheSpoolFolderCannotBeRead() throws Exception {
-        TestPlugins.awaitStorage();
+    public void nothingCountsAsSavedWhileTheSpoolCannotBeRead() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
         TestPlugins.flush();
-        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
-        Path folder = Files.createDirectories(plugin.getDataPath().resolve(EventSpool.FOLDER));
-        Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(folder);
-        Files.setPosixFilePermissions(folder, Set.of());
-        EventWriter writer = writer(new EventQueue(config), TestPlugins.bean(StorageManager.class), config);
-        try {
-            assumeFalse(Files.isReadable(folder), "root reads every folder");
-            writer.onEnable();
-            SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
-            assertTrue(unsaved.reason().startsWith("the spool folder cannot be read"), unsaved.reason());
-            assertTrue(writer.stats().failure().isPresent(), writer.stats().toString());
-        } finally {
-            Files.setPosixFilePermissions(folder, permissions);
-            writer.onDisable();
+        EventSpool spool = TestPlugins.bean(EventSpool.class);
+        for (boolean wholeFolder : new boolean[] {true, false}) {
+            Path file = spool.write(List.of(placed(1), placed(2)));
+            Path closed = wholeFolder ? file.getParent() : file;
+            Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(closed);
+            EventWriter writer = new EventWriter(new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class)),
+                    TestPlugins.bean(StorageManager.class), TestPlugins.bean(EventStore.class), spool,
+                    new SpoolReplay(spool), TestPlugins.bean(EventClock.class),
+                    TestPlugins.bean(HawkeyeConfigProvider.class));
+            writer.tune(20_000, 0);
+            Files.setPosixFilePermissions(closed, Set.of());
+            try {
+                assumeFalse(Files.isReadable(closed), "root reads everything");
+                writer.onEnable();
+                SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
+                assertTrue(unsaved.reason().startsWith("the spool cannot be read"), unsaved.reason());
+                assertEquals(unsaved.reason(), writer.stats().failure().orElseThrow().reason());
+
+                // Once it can be read, its events are counted and stored without a restart.
+                try (RefusedWrites refused = RefusedWrites.ofEvents(database)) {
+                    Files.setPosixFilePermissions(closed, permissions);
+                    assertUnsaved(2, save(writer));
+                }
+                awaitSaved(writer);
+                assertEquals(2, writer.stats().written(), writer.stats().toString());
+            } finally {
+                if (Files.exists(closed)) {
+                    Files.setPosixFilePermissions(closed, permissions);
+                }
+                writer.onDisable();
+            }
         }
     }
 
