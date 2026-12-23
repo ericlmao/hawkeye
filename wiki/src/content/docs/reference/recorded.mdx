@@ -2,7 +2,6 @@
 title: What is recorded
 description: What Hawkeye records, the switch for each part, the action names for a search and what a rollback reverses.
 ---
-import NewerThan from '@components/NewerThan.astro';
 
 Hawkeye records everything on this page unless the table says "off". Each group has a switch in the `logging` section of
 `config.yml`:
@@ -112,11 +111,11 @@ rest.
 | `crop-growth-stages` | **Off.** Every growth step of a crop, if `crop-growth` is on. This makes several events for each plant |
 | `entity-changes` | Blocks changed by endermen, sheep, withers, ravagers and silverfish, falling blocks, trampled farmland and cracked turtle eggs |
 | `dispensers` | Liquids, shulker boxes and other blocks that dispensers placed or took |
-| `worldedit` <NewerThan release="26.4" /> | Blocks changed with [WorldEdit or FAWE](/admin/worldedit/) |
+| `worldedit` | Blocks changed with [WorldEdit or FAWE](/admin/worldedit/) |
 
 With a broken block, Hawkeye stores its items and sign text. It also stores the mob of a spawner, the owner of a head,
 banner patterns, the sherds of a pot, the command of a command block, the block's name and lock, unopened loot, plugin
-data, and the dye, glow and wax of a sign <NewerThan release="26.4" />. Breaks that release 26.4 or older recorded do
+data, and the dye, glow and wax of a sign. Breaks that release 26.4 or older recorded do
 not have these.
 
 Two more settings decide who gets the blame:

@@ -2,7 +2,6 @@
 title: Questions and problems
 description: Why a lookup finds nothing, why a rollback does nothing or waits, what error messages mean, and how to delete old history.
 ---
-import NewerThan from '@components/NewerThan.astro';
 
 If something is wrong, run `/he status` first. The line with the server name should end with `connected`, and "Dropped"
 should be 0.
@@ -49,7 +48,7 @@ Every word needs a letter and a colon in front. Write `u:Steve` for a player and
 ### "The lookup took too long"
 
 A lookup stops after 30 seconds. Add `t:`, `u:` or `r:`, so that Hawkeye has less to read. Searches with `text:`,
-`ench:` or `data:` <NewerThan release="26.4" /> need this most. You can also raise `lookup.timeout-seconds`.
+`ench:` or `data:` need this most. You can also raise `lookup.timeout-seconds`.
 
 ### "Hawkeye's database is not ready yet"
 
@@ -70,13 +69,13 @@ A rollback always needs `t:`, so that nobody undoes the whole history by acciden
 
 ### "The newest events are not saved yet"
 
-The database takes no new events, so a rollback would miss them <NewerThan release="26.4" />. Nothing was changed.
+The database takes no new events, so a rollback would miss them. Nothing was changed.
 `/he status` shows the error, mostly a full disk or a locked file. [Databases and
 storage](/admin/storage/#events-are-not-being-saved) has the steps for each. Afterwards, run the same command again.
 
 ### Hawkeye asks me to run /hawkeye confirm
 
-The rollback names no player and no place, so it would change every world <NewerThan release="26.4" />. This happens in
+The rollback names no player and no place, so it would change every world. This happens in
 the console, with `s:`, or if `rollback.default-radius` is 0. Nothing has changed yet. If you want it, type
 `/he confirm` within 60 seconds. If not, add `u:` or `r:` and run it again.
 
@@ -87,7 +86,7 @@ parts. `0` in the configuration means no limit.
 
 ### The reply says "no room for" and a number
 
-The container is full, so Hawkeye left the items out and did not drop them <NewerThan release="26.4" />. Make room and
+The container is full, so Hawkeye left the items out and did not drop them. Make room and
 run the same command again. It only picks up what is missing. The other reasons are explained in [Rollbacks and
 restores](/guide/rollbacks/).
 
@@ -105,7 +104,7 @@ Run `/he restore` with the parameters of the rollback. Use a longer `t:` if time
 ### The /he command does not exist
 
 1. Type `/plugins`. If Hawkeye is missing or red, it did not start. The reason is in `logs/latest.log`, and also in a
-   file in `plugins/Hawkeye/crash/` <NewerThan release="26.4" />.
+   file in `plugins/Hawkeye/crash/`.
 2. Check your permissions. Hawkeye hides commands from players who may not use them. Operators see all.
 3. On Paper 26.4, Hawkeye 26.4 records but has no commands, and the console says "The commands could not be registered".
    Use a newer version of Hawkeye. [Server versions](/reference/versions/) has more about Minecraft 26.4.
@@ -130,7 +129,7 @@ does not mention it.
 
 If a file has a mistake, the reply to `/he reload` names it and the previous settings stay active.
 
-With [global settings](/admin/global-settings/) <NewerThan release="26.4" /> on, most sections come from the database
+With [global settings](/admin/global-settings/) on, most sections come from the database
 and Hawkeye ignores them in the file. Change them with `/he settings`.
 
 :::caution
@@ -150,8 +149,7 @@ Only one program at a time can write to an SQLite file, and something else is us
 - Never let two servers use the same SQLite file. Servers that share a history need MySQL, MariaDB or PostgreSQL.
 - On a busy server, release 26.4 can cause this itself while it packs old events. Newer versions do not.
 
-Hawkeye tries again by itself. Until then, the events wait in memory, and rollbacks do not run
-<NewerThan release="26.4" />.
+Hawkeye tries again by itself. Until then, the events wait in memory, and rollbacks do not run.
 
 ### What happens when the database is down?
 
@@ -172,7 +170,7 @@ nothing. Update all servers that share a database together.
 
 This deletes everything older than 90 days, forever. You need the permission `hawkeye.purge`. Players can only delete
 what is older than 30 days (`purge.player-minimum-days`). The console has no such limit. Add `r:#world_nether` to purge
-a single world, or `w:world_nether,world_the_end` for several <NewerThan release="26.4" />. A purge refuses all other
+a single world, or `w:world_nether,world_the_end` for several. A purge refuses all other
 parameters.
 
 :::danger

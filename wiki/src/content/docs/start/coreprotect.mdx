@@ -3,7 +3,6 @@ title: Move from CoreProtect
 description: Import your CoreProtect history into Hawkeye, keep the /co command, and see what carries over and what does not.
 ---
 import { Steps } from '@astrojs/starlight/components';
-import NewerThan from '@components/NewerThan.astro';
 
 ```mc
 /he import coreprotect
@@ -74,7 +73,7 @@ rows come over.
 | Comes over | Does not come over |
 |---|---|
 | Broken and placed blocks with their exact state, and clicks on blocks | Custom names and locks of blocks |
-| The mob of a spawner, the owner and skin of a player head, the patterns of a banner, the contents of a shulker box, the command of a command block <NewerThan release="26.4" /> | The slots of the items in a shulker box. They come back from the first slot on. CoreProtect does not store them |
+| The mob of a spawner, the owner and skin of a player head, the patterns of a banner, the contents of a shulker box, the command of a command block | The slots of the items in a shulker box. They come back from the first slot on. CoreProtect does not store them |
 | Items put into and taken out of containers, dropped, picked up, thrown, crafted, traded or worn out, with names, enchantments and other data | Ingredients used in crafting, items given to villagers |
 | Text on signs | Colour, glow and wax of signs |
 | Kills | The killed animal itself. A rollback cannot bring it back |
@@ -96,7 +95,7 @@ At the end, Hawkeye tells you how many rows it skipped, and why. Some skipped ro
 when CoreProtect's own database has no name for its world, block, item or entity any more, or when Hawkeye cannot store
 its position.
 
-Imported history works in lookups, the inspector and rollbacks like any other. Only `ct:` <NewerThan release="26.4" />
+Imported history works in lookups, the inspector and rollbacks like any other. Only `ct:`
 does not find it, because an imported event does not say which kind of container it was.
 
 ## Keep the /co command
@@ -120,13 +119,13 @@ The parameters `u:`, `t:`, `r:`, `a:`, `i:` and `e:` mean the same. These habits
 | In CoreProtect | In Hawkeye |
 |---|---|
 | `/co rollback Notch t:1h` | `u:` is needed: `/he rollback u:Notch t:1h` |
-| A rollback without `r:` covers 10 blocks around you | With `u:` it covers every world of the server <NewerThan release="26.4" />. Without `u:` it is 10 blocks too |
+| A rollback without `r:` covers 10 blocks around you | With `u:` it covers every world of the server. Without `u:` it is 10 blocks too |
 | `r:#nether` | The full name of the world: `r:#world_nether` |
-| `r:#worldedit` or `r:#we` | `#we` on its own, without `r:` <NewerThan release="26.4" /> |
+| `r:#worldedit` or `r:#we` | `#we` on its own, without `r:` |
 | `t:2w,5d` | No commas: `t:2w5d` |
 | `/co l 2` for page 2 | `/he page 2` |
 | `a:item` includes chests | `a:item` is dropping, picking up, crafting, throwing, trading and wearing out. Use `a:container` for chests |
-| `f:/ban` finds commands that start with `/ban` | `text:/^\/ban/` <NewerThan release="26.4" />. It searches chat and commands, not signs |
+| `f:/ban` finds commands that start with `/ban` | `text:/^\/ban/`. It searches chat and commands, not signs |
 | `a:inventory`, `a:username` | Do not exist |
 | `#verbose`, `#silent`, `#summary`, `#optimize` | Do not exist, and the command is refused |
 | `/co purge` in the console keeps the last 24 hours | The console may delete history of any age. Check the number twice |

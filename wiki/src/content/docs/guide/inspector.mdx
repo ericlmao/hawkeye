@@ -3,7 +3,6 @@ title: Inspector
 description: Click a block to see who placed or broke it, or a chest to see who took what. Every click, what it shows, and its limits.
 ---
 import Clip from '@components/Clip.astro';
-import NewerThan from '@components/NewerThan.astro';
 import Shot from '@components/Shot.astro';
 
 ```mc
@@ -22,7 +21,7 @@ ends when you leave the server or lose the permission `hawkeye.inspect`.
 | Left-click a block | Everything recorded at this block |
 | Right-click a container | Items that went in and came out |
 | Right-click any other block | The spot in front of the side you clicked. Use it for a gap where a block is missing |
-| The same with a block in your hand <NewerThan release="26.4" /> | The spot your block would fill. The block is not placed |
+| The same with a block in your hand | The spot your block would fill. The block is not placed |
 
 Chests, barrels, furnaces, hoppers, shulker boxes and similar blocks count as containers here. So do lecterns,
 jukeboxes, decorated pots, chiseled bookshelves and shelves.
@@ -56,7 +55,7 @@ and blocks that were built before you installed Hawkeye look like this until som
 Right-click the chest. `added` means a player put items in, `removed` means they took them out. An event shows up right
 after the click that moved the item, so the chest does not have to be closed first.
 
-With the permission `hawkeye.give`, each line has a `[give]` button behind the item <NewerThan release="26.4" />. Click
+With the permission `hawkeye.give`, each line has a `[give]` button behind the item. Click
 it to get a copy, for example to hand it back to the owner. The thief keeps the original. See [Find and return
 items](/guide/find-items/).
 

@@ -3,7 +3,6 @@ title: API for plugins
 description: Record your plugin's changes in Hawkeye and search the history from your own code.
 ---
 import { Tabs, TabItem } from '@astrojs/starlight/components';
-import NewerThan from '@components/NewerThan.astro';
 
 With `HawkeyeApi`, your plugin can record what it does to blocks, containers and chat, so that staff can look it up and
 roll it back. It can also search the history and count events. The API fires no Bukkit events. It has no method for
@@ -27,7 +26,7 @@ repositories {
 
 dependencies {
     compileOnly("io.papermc.paper:paper-api:1.21.1-R0.1-SNAPSHOT")
-    compileOnly(files("libs/Hawkeye-26.4.jar"))
+    compileOnly(files("libs/Hawkeye-26.4.1.jar"))
 }
 ```
 
@@ -37,15 +36,15 @@ dependencies {
 Install the jar into your local repository once:
 
 ```bash
-mvn install:install-file -Dfile=libs/Hawkeye-26.4.jar -DgroupId=gg.moonrise.hawkeye \
-    -DartifactId=hawkeye -Dversion=26.4 -Dpackaging=jar
+mvn install:install-file -Dfile=libs/Hawkeye-26.4.1.jar -DgroupId=gg.moonrise.hawkeye \
+    -DartifactId=hawkeye -Dversion=26.4.1 -Dpackaging=jar
 ```
 
 ```xml title="pom.xml"
 <dependency>
     <groupId>gg.moonrise.hawkeye</groupId>
     <artifactId>hawkeye</artifactId>
-    <version>26.4</version>
+    <version>26.4.1</version>
     <scope>provided</scope>
 </dependency>
 ```
@@ -270,13 +269,13 @@ Hawkeye, so go back to the server thread, or on Folia to the thread of the playe
 text such as `radius_needs_position: r:10`. The text is for your log. Do not show it to players.
 
 - `origin` is the middle for `r:10`. It may be `null` when the text does not need it.
-- `cr:2`, `at:` and `box:` <NewerThan release="26.4" /> use `origin` too: `cr:2` as the middle, `at:` and `box:` for the
+- `cr:2`, `at:` and `box:` use `origin` too: `cr:2` as the middle, `at:` and `box:` for the
   world. Without an `origin`, name the world of `at:` or `box:` with `w:`.
 - Without a place, the query covers all worlds of the server. The radius limits of `config.yml` do not apply.
 - `s:` works without a permission. If players can type the parameters, check `hawkeye.lookup` and `hawkeye.network`
   yourself.
-- `#worldedit` <NewerThan release="26.4" /> is always refused here, because the API does not know whose selection you mean.
-- `#oldest` <NewerThan release="26.4" /> turns the order around. `#count` and `#preview` have no effect.
+- `#worldedit` is always refused here, because the API does not know whose selection you mean.
+- `#oldest` turns the order around. `#count` and `#preview` have no effect.
 
 ### lookup
 
@@ -357,12 +356,12 @@ public final class ChestHistory {
 
 | Part | Values |
 |---|---|
-| `Area` | `Everywhere()`, `World(name)`, `Worlds(names)` for two or more <NewerThan release="26.4" />, `Box(world, minX, minY, minZ, maxX, maxY, maxZ)` with inclusive limits, `Block(world, x, y, z)` |
+| `Area` | `Everywhere()`, `World(name)`, `Worlds(names)` for two or more, `Box(world, minX, minY, minZ, maxX, maxY, maxZ)` with inclusive limits, `Block(world, x, y, z)` |
 | `TimeWindow` | `ALL`, `last(nowMillis, ageMillis)`, `new TimeWindow(fromMillis, toMillis)` |
 | `RollbackState` for `withRollbackState` | `ANY`, `ACTIVE` for events that are not rolled back, `ROLLED_BACK` |
 
 For players, blocks, item searches and other servers, use `parse`. `withActions`, `withTime`, `withRollbackState` and
-`withArea` <NewerThan release="26.4" /> work on a parsed query too.
+`withArea` work on a parsed query too.
 
 ## Read an event
 
@@ -375,7 +374,7 @@ For players, blocks, item searches and other servers, use `parse`. `withActions`
 | `actor()` | Who: `name()`, `kind()` (`PLAYER` or `SOURCE`) and `uuid()`, which is empty for a source |
 | `action()` | What: a value of `Action`, such as `BLOCK_BREAK` |
 | `subject()` | The block state, item or entity, such as `minecraft:oak_stairs[facing=east]` |
-| `secondaryValue()` | The other block state of a change: what was left after a break, or replaced by a placement. For container events, the kind of container <NewerThan release="26.4" /> |
+| `secondaryValue()` | The other block state of a change: what was left after a break, or replaced by a placement. For container events, the kind of container |
 | `amount()` | How many items |
 | `rolledBack()` | Whether it is rolled back at the moment |
 | `payload()` | Extra data, if there is some |
@@ -392,10 +391,10 @@ For players, blocks, item searches and other servers, use `parse`. `withActions`
 | `VirtualItem` | The item and the name of an inventory that is no block, such as an ender chest |
 | `Entity` | A killed or removed entity |
 | `EntityRef` | The UUID of a placed or spawned entity |
-| `EntityInfo` <NewerThan release="26.4" /> | The UUID, name and maximum health of a named entity or a player |
+| `EntityInfo` | The UUID, name and maximum health of a named entity or a player |
 
 Items and entities are NBT in bytes. Paper wants them compressed with gzip, and newer events are stored without it. This
-class turns an event back into the item it moved. It uses `hasItem()` and `itemNbt()` <NewerThan release="26.4" />.
+class turns an event back into the item it moved. It uses `hasItem()` and `itemNbt()`.
 
 ```java title="EventItems.java"
 import gg.moonrise.hawkeye.entity.event.StoredEvent;

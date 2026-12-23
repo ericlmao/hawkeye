@@ -6,6 +6,19 @@ second release in a quarter).
 
 ## [Unreleased]
 
+## [26.4.1] - 2026-12-23
+
+Read this before you update from 26.4:
+
+- Servers that share one MySQL, MariaDB or PostgreSQL database have to be updated together: stop all of them, replace the
+  jar on each, then start them. The schema moves to version 10. A server that starts with 26.4 after that refuses the
+  database and records nothing.
+- Keep a copy of the database. 26.4 cannot open it again once 26.4.1 has updated it.
+- `/hawkeye rollback u:<player> t:<age>` without `r:` now covers every world of the server, not only the default radius
+  around you.
+- Whoever imported from CoreProtect with 26.4 keeps that history, but its spawners, heads, banners and shulker boxes stay
+  without their contents.
+
 ### Added
 
 - A wiki at <https://ericlmao.github.io/hawkeye/>: installing, a staff guide, the reference of every command,
@@ -243,15 +256,15 @@ second release in a quarter).
   one half, so the other one answered "No history for this block."
 - Rollbacks, restores, `/hawkeye apply`, `/hawkeye undo` and new previews do not run while events are not saved (the
   disk is full, the database is locked, or events an earlier shutdown wrote to `plugins/Hawkeye/spool/` are not stored
-  yet). They read the database without those events before, so a rollback could give items back that someone had
-  already returned. The sender gets the reason and how many events wait, nothing is changed, and the command works
-  again as soon as the events are stored. A network rollback fails on that server with the same reason. New
+  yet or cannot be read). They read the database without those events before, so a rollback could give items back that
+  someone had already returned. The sender gets the reason and how many events wait, nothing is changed, and the command
+  works again as soon as the events are stored. A network rollback fails on that server with the same reason. New
   `messages.yml` key `rollback.unsaved`.
 - `/hawkeye status` says "connected, but events are not being saved" with the database's error when writing fails,
   since when, and how many events wait. It said "connected" on a full disk and on a locked SQLite file. New
   `messages.yml` keys `status.state-not-saving` and `status.status-not-saving`.
-- The CoreProtect import keeps items with attribute modifiers that CoreProtect 22 stored, also on Minecraft 1.21.3 and
-  newer. They came over without their item data.
+- The CoreProtect import keeps the attribute modifiers of items that CoreProtect 22 stored. On Minecraft 1.21.3 and newer
+  such an item lost all its data, on older versions its modifiers.
 - A rollback no longer duplicates or loses items:
   - Stopping the server during a rollback or restore keeps the flags of what was already changed. They were stored
     only after the last chunk, so the same command then changed those places a second time.
@@ -622,5 +635,6 @@ second release in a quarter).
   `scripts/smoke/kill-rollback-basic.txt` and `coreprotect-generate-1.21.txt` run on 1.21.x servers too, and
   `run.py` ignores console colour codes.
 
-[Unreleased]: https://github.com/ericlmao/hawkeye/compare/26.4...HEAD
+[Unreleased]: https://github.com/ericlmao/hawkeye/compare/26.4.1...HEAD
+[26.4.1]: https://github.com/ericlmao/hawkeye/compare/26.4...26.4.1
 [26.4]: https://github.com/ericlmao/hawkeye/releases/tag/26.4

@@ -3,7 +3,6 @@ title: Install Hawkeye
 description: What Hawkeye needs, how to install and update it, which files it creates, and how to check that it records.
 ---
 import { Steps } from '@astrojs/starlight/components';
-import NewerThan from '@components/NewerThan.astro';
 import Shot from '@components/Shot.astro';
 
 Put [the jar](https://modrinth.com/plugin/hawkeye) into `plugins/` and restart the server. Hawkeye records from that
@@ -15,12 +14,12 @@ Hawkeye has these requirements:
 
 | Part | Requirement |
 |---|---|
-| Server | Paper or Folia 1.21.1 to 1.21.11, 26.1.2 or 26.3. One jar runs on all of them. Modrinth also offers it for 26.1, 26.1.1 and 26.2, which are not on the supported list. Minecraft 26.4 is not supported yet: Hawkeye 26.4 [has no commands there](/reference/versions/#minecraft-264). Hawkeye does not load on Spigot |
+| Server | Paper or Folia 1.21.1 to 1.21.11, 26.1.2 or 26.3. One jar runs on all of them. Modrinth also offers it for 26.1, 26.1.1 and 26.2, which are not on the supported list. [Minecraft 26.4](/reference/versions/#minecraft-264) is not supported yet. Hawkeye does not load on Spigot |
 | Java | The version your server needs: 21 for Minecraft 1.21.x, 25 for 26.x |
 | Internet | Paper downloads Hawkeye's libraries on the first start, and new ones after some updates |
 | Database | None for a single server. Hawkeye keeps its own SQLite file |
 
-Hawkeye 26.4 is named after the year and the quarter it came out in, and Minecraft 26.4 is something else. Older Minecraft
+Hawkeye 26.4.1 is named after the year and the quarter it came out in, and Minecraft 26.4 is something else. Older Minecraft
 versions record a few things with less detail. [Server versions](/reference/versions/) lists them.
 
 If several servers should share one history, you also need MySQL 8, MariaDB 10.6 or PostgreSQL 13, or a newer version of
@@ -52,12 +51,12 @@ and avoids storing the same event twice.
 
 | Line | What to look for |
 |---|---|
-| Server | The name of this server, the kind of database, and `connected`. `unavailable` and [`events are not being saved`](/admin/storage/#events-are-not-being-saved) <NewerThan release="26.4" /> come with the reason |
+| Server | The name of this server, the kind of database, and `connected`. `unavailable` and [`events are not being saved`](/admin/storage/#events-are-not-being-saved) come with the reason |
 | Queue | Events waiting to be written. The number goes up and down, and should not grow for minutes |
 | Dropped | Should be 0. Events are dropped when the queue in memory is full, because the database is down or too slow, or because one WorldEdit edit is larger than the queue |
 | Spooled to disk | Events saved to a file because the server stopped before they were written. The next start writes them |
 | Archive | Older events, packed and compressed |
-| Database file and Archiving <NewerThan release="26.4" /> | The size of the SQLite file, and how long the oldest event has waited to be packed |
+| Database file and Archiving | The size of the SQLite file, and how long the oldest event has waited to be packed |
 
 Then break a block and type `/he near`. The block you broke is in the list.
 
@@ -71,10 +70,10 @@ All of them are in `plugins/Hawkeye/`.
 | `messages.yml` | Every text that players see. See [Messages and aliases](/reference/messages/) |
 | `commands.yml` | The short names of the commands, such as `/he` |
 | `hawkeye.db` | The history, if you use SQLite. Files with the same name and an extra ending belong to it |
-| `errors/` and `crash/` <NewerThan release="26.4" /> | Details of warnings and errors. See [Error and crash files](/admin/errors/) |
+| `errors/` and `crash/` | Details of warnings and errors. See [Error and crash files](/admin/errors/) |
 | `spool/` | Events that a shutdown could not write to the database any more. Do not delete it |
 | `drivers/` | Database drivers, only after an import from a DuckDB or ClickHouse database of CoreProtect |
-| `global-settings-cache.yml` <NewerThan release="26.4" /> | A copy of the [global settings](/admin/global-settings/), only if you turn them on. Do not edit it |
+| `global-settings-cache.yml` | A copy of the [global settings](/admin/global-settings/), only if you turn them on. Do not edit it |
 
 You can keep every default. Hawkeye then records everything except hopper transfers and the single growth stages of
 crops. Nothing is deleted until you [set a limit or purge by hand](/help/faq/#how-do-i-delete-old-history).
@@ -115,11 +114,11 @@ your copy from step 2. Update all servers that share a database together, for th
 
 ## Features that are not released yet
 
-This wiki describes the next version of Hawkeye. The label <NewerThan release="26.4" /> marks what the newest release,
-Hawkeye 26.4, does not have. The number is Hawkeye's own version and has nothing to do with Minecraft 26.4.
+This wiki describes the version of Hawkeye that is in development. The label "not released yet" marks what the newest
+release, Hawkeye 26.4.1, does not have. At the moment nothing carries it: everything on these pages is released.
 
-You can wait for the next release, or install a [development
+When something does, you can wait for the next release, or install a [development
 build](https://ci.moonrise.gg/job/hawkeye/job/main/lastSuccessfulBuild/) in the same way as an update. Try it on a test
-server first and keep a copy of your database, because release 26.4 may refuse a database that a newer build has updated.
+server first and keep a copy of your database, because release 26.4.1 may refuse a database that a newer build has updated.
 
 Next, try [your first lookup and rollback](/start/first-steps/). It takes about ten minutes.

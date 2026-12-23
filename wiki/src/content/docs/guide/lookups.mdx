@@ -2,7 +2,6 @@
 title: Lookups
 description: Search what happened on your server by player, time, place, action or text, and read and page through the results.
 ---
-import NewerThan from '@components/NewerThan.astro';
 import Shot from '@components/Shot.astro';
 
 ```mc
@@ -29,7 +28,7 @@ Start with who (`u:`) and when (`t:`), then add what and where:
 | What did Alex take out of containers? | `/he lookup u:Alex t:3d a:-container` |
 | Who killed cows here? | `/he lookup r:30 t:2d a:kill i:cow` |
 | Which blocks did creepers destroy? | `/he lookup u:#creeper r:50 t:1d` |
-| What did Alex do, apart from chat and commands? <NewerThan release="26.4" /> | `/he lookup u:Alex t:1d a:!chat,!command` |
+| What did Alex do, apart from chat and commands? | `/he lookup u:Alex t:1d a:!chat,!command` |
 
 In `a:`, a plus means added or placed and a minus means removed or broken. Without a sign you get both. Names that start
 with `#` are causes that are not players, such as `#creeper` or `#fire`.
@@ -51,10 +50,10 @@ Griefer broke oak planks 2 hours and 13 minutes ago at x 120, y 64, z -310 in th
 |---|---|
 | Time | Hover it for the exact date and time, in the server's time zone |
 | Block, item or entity | Hover it for the full id. A special item also shows its name and enchantments |
-| Killed player or named entity <NewerThan release="26.4" /> | Hover it for the type, the UUID and the maximum health, as far as they were recorded. Shift-click it to put the UUID into your chat box |
+| Killed player or named entity | Hover it for the type, the UUID and the maximum health, as far as they were recorded. Shift-click it to put the UUID into your chat box |
 | Written book, or book and quill | Click it to read it. This works for one hour after the lookup |
 | Inventory snapshot | Hover it for the list of items |
-| `[give]` <NewerThan release="26.4" /> | Click it to get that item again. See [Find and return items](/guide/find-items/#give-an-item-back) |
+| `[give]` | Click it to get that item again. See [Find and return items](/guide/find-items/#give-an-item-back) |
 | Location | Click it to teleport there. You need `hawkeye.teleport` |
 
 A line that is struck through was rolled back. A location that ends in `@creative` belongs to the server `creative`.
@@ -76,7 +75,7 @@ Click `[Next page >]` and `[< Prev]` under the results, or type the page:
 - A page holds 8 events (`lookup.page-size`, 1 to 100).
 
 On a large result the first page shows a lower bound such as `page 1 of 12+`, so it can answer at once. The plus means
-"at least". Hawkeye counts the rest in the background <NewerThan release="26.4" />, and the pages you open after that show the
+"at least". Hawkeye counts the rest in the background, and the pages you open after that show the
 exact number. A line under the first page tells you whether this count is running. If it is not, the last page shows the
 exact number.
 
@@ -90,7 +89,7 @@ Add `#count` to get one number. It always counts everything, so it is exact and 
 
 ## Show the oldest events first
 
-Add `#oldest` <NewerThan release="26.4" /> to start with the first event and read forward. New events land on the last
+Add `#oldest` to start with the first event and read forward. New events land on the last
 page.
 
 ```mc
@@ -124,7 +123,7 @@ distance:
 With `r:` you add a radius to any search. `r:20` is a square that reaches 20 blocks to each side of you and covers the
 full height of the world. `r:20x5` reaches only 5 blocks up and down.
 
-There are more ways to name a place <NewerThan release="26.4" />:
+There are more ways to name a place:
 
 | Place | Parameter |
 |---|---|
@@ -140,7 +139,7 @@ than such a radius.
 
 ### Search certain worlds
 
-`w:` <NewerThan release="26.4" /> keeps a search to the worlds you name. It works together with every other parameter.
+`w:` keeps a search to the worlds you name. It works together with every other parameter.
 
 ```mc
 /he lookup u:Alex w:world_nether,world_the_end t:1d
@@ -159,7 +158,7 @@ To search other servers of your network, add `s:creative` or `s:#network`. See [
 
 ## Search chat and commands
 
-`text:` <NewerThan release="26.4" /> finds chat messages and commands that contain a text. Upper and lower case do not
+`text:` finds chat messages and commands that contain a text. Upper and lower case do not
 matter.
 
 ```mc
@@ -180,7 +179,7 @@ matter.
 
 ## Get results in a window
 
-This is an experiment and off by default <NewerThan release="26.4" />. With `experimental.dialog-lookup: true` in
+This is an experiment and off by default. With `experimental.dialog-lookup: true` in
 `config.yml`, `/he lookup` and `/he near` open a dialog with the same lines, page buttons and a Filters form. Run
 `/he reload` after the change.
 
