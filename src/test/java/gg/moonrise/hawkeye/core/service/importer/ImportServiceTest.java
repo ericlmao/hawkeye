@@ -67,7 +67,7 @@ public class ImportServiceTest {
         TestPlugins.load();
         ready = TestPlugins.awaitStorage();
         service = TestPlugins.bean(ImportService.class);
-        service.tune(0, ImportService.PROGRESS_INTERVAL.toMillis());
+        service.tune(0, ImportService.BATCH_BYTES, ImportService.PROGRESS_INTERVAL.toMillis());
     }
 
     @AfterEach
@@ -91,7 +91,7 @@ public class ImportServiceTest {
         assertEquals(ImportScenario.EVENTS, finished.totals().imported());
         assertEquals(ImportScenario.EVENTS, finished.totals().importedTotal());
         assertEquals(ImportScenario.SKIPPED, ImportScenario.skipped(finished.totals()));
-        assertEquals(21, finished.totals().rowsRead());
+        assertEquals(ImportScenario.ROWS, finished.totals().rowsRead());
         assertEquals(100, finished.totals().percent());
         assertEquals(1, started.size());
         assertFalse(started.getFirst().resumed());
@@ -313,7 +313,7 @@ public class ImportServiceTest {
     public void aCancelledImportResumesToTheSameEvents() throws Exception {
         Path whole = busy("whole", "25.0");
         Path parts = busy("parts", "25.1");
-        service.tune(20, 0);
+        service.tune(20, ImportService.BATCH_BYTES, 0);
 
         ImportOutcome.Finished uninterrupted = assertInstanceOf(ImportOutcome.Finished.class,
                 run(whole.toString(), ImportListener.NONE));
@@ -340,6 +340,29 @@ public class ImportServiceTest {
         List<String> second = ImportScenario.of(NODE + "-2").stream().map(ImportServiceTest::withoutNode).toList();
         assertEquals(300, first.size());
         assertEquals(first, second);
+    }
+
+    @Test
+    public void aSegmentClosesAtItsPayloadBytesAndInsideASecondOnlyAtTwiceThat() throws Exception {
+        Path file = folder.resolve("cp").resolve("database.db");
+        Files.createDirectories(file.getParent());
+        String text = "x".repeat(60);
+        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
+            int world = minimal(db);
+            for (int i = 0; i < 6; i++) {
+                db.chat(ImportScenario.T + 10 + i, 1, at(world, 0, 64, 0), text);
+            }
+            for (int i = 0; i < 9; i++) {
+                db.chat(ImportScenario.T + 20, 1, at(world, 0, 64, 0), text);
+            }
+        }
+        service.tune(0, 100, ImportService.PROGRESS_INTERVAL.toMillis());
+
+        assertInstanceOf(ImportOutcome.Finished.class, run(file.toString(), ImportListener.NONE));
+
+        assertEquals(15, ImportScenario.of(NODE).size());
+        assertEquals(6, count("SELECT COUNT(*) FROM " + ready.home().database().tables().segment()),
+                "three of two seconds each, then four, four and one of the full second");
     }
 
     @Test

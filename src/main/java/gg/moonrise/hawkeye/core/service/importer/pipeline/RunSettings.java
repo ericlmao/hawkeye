@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
  * @param serverName         this server's name (the import node is named after it)
  * @param scope              the world scope imported events are stored under
  * @param batchEvents        events per segment
+ * @param batchBytes         payload bytes after which a segment is written with fewer events
  * @param checkpointRows     rows after which a checkpoint is written even when no segment filled
  * @param pageRows           rows read from one table at a time
  * @param progressMillis     how often the listener hears about progress
@@ -28,6 +29,7 @@ public record RunSettings(
         @NotNull String serverName,
         @NotNull String scope,
         int batchEvents,
+        long batchBytes,
         long checkpointRows,
         int pageRows,
         long progressMillis,

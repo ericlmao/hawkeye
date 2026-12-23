@@ -109,8 +109,17 @@ public final class ServerItemDecoder implements ItemDecoder {
         return CLASSES.checkInput(info);
     }
 
+    /**
+     * Reads the object CoreProtect wrote with a {@code BukkitObjectOutputStream}, letting only the classes of
+     * {@link #FILTER} through.
+     *
+     * @param metadata the blob, at most {@link #MAX_BYTES}
+     * @return the object
+     * @throws IOException            when the blob is no such stream or holds a class that is not allowed
+     * @throws ClassNotFoundException when the server has no such class
+     */
     @SuppressWarnings("deprecation")
-    private static @NotNull Object read(byte @NotNull [] metadata) throws IOException, ClassNotFoundException {
+    public static @NotNull Object read(byte @NotNull [] metadata) throws IOException, ClassNotFoundException {
         try (BukkitObjectInputStream in = new BukkitObjectInputStream(new ByteArrayInputStream(metadata))) {
             in.setObjectInputFilter(FILTER);
             return in.readObject();

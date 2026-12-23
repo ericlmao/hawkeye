@@ -1,10 +1,10 @@
 package gg.moonrise.hawkeye.core.repository.coreprotect.source;
 
 import gg.moonrise.hawkeye.core.repository.coreprotect.driver.SourceDrivers;
+import gg.moonrise.hawkeye.core.repository.coreprotect.reader.BlockReferences;
 import gg.moonrise.hawkeye.core.repository.coreprotect.reader.RowidScan;
 import gg.moonrise.hawkeye.core.repository.coreprotect.reader.SourceNamesReader;
 import gg.moonrise.hawkeye.core.repository.coreprotect.reader.SourceRowMapper;
-import gg.moonrise.hawkeye.core.repository.coreprotect.reader.SpawnUuids;
 import gg.moonrise.hawkeye.core.repository.coreprotect.reader.TableScan;
 import gg.moonrise.hawkeye.core.repository.coreprotect.reader.TimeScan;
 import gg.moonrise.hawkeye.core.repository.coreprotect.schema.SourceDialect;
@@ -51,7 +51,7 @@ public final class CoreProtectSource implements AutoCloseable {
     private final @NotNull Connection connection;
     private final @NotNull SourceSchema schema;
     private final @NotNull TableScan scan;
-    private final @NotNull SpawnUuids spawns;
+    private final @NotNull BlockReferences references;
     private final @NotNull SourceNamesReader names;
 
     private CoreProtectSource(@NotNull SourceSettings settings, @NotNull Connection connection) {
@@ -64,7 +64,7 @@ public final class CoreProtectSource implements AutoCloseable {
             case ROWID -> new RowidScan(connection, schema, mapper);
             case TIME -> new TimeScan(connection, schema, mapper);
         };
-        this.spawns = new SpawnUuids(connection, schema);
+        this.references = new BlockReferences(connection, schema);
         this.names = new SourceNamesReader(connection, schema);
     }
 
@@ -213,7 +213,8 @@ public final class CoreProtectSource implements AutoCloseable {
 
     /**
      * The next rows after a cursor, in scan order. A spawn row ({@code block} action 13) carries its
-     * entity's UUID when {@code entity_spawn} knows it.
+     * entity's UUID when {@code entity_spawn} knows it, a break or place the {@code skull} row its data names.
+     * A page of large blobs ends early ({@link SourceRowMapper#PAGE_BYTES}).
      *
      * @param table a table from {@link #tables()}
      * @param after the last row consumed
@@ -224,7 +225,7 @@ public final class CoreProtectSource implements AutoCloseable {
     public @NotNull List<SourceRow> read(@NotNull SourceTable table, @NotNull SourceCursor after, int limit)
             throws SQLException {
         List<SourceRow> rows = scan.read(table, after, limit);
-        return table == SourceTable.BLOCK ? spawns.resolve(rows) : rows;
+        return table == SourceTable.BLOCK ? references.resolve(rows) : rows;
     }
 
     /**

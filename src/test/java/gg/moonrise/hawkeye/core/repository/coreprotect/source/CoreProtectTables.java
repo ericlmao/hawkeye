@@ -12,8 +12,7 @@ import org.jetbrains.annotations.NotNull;
  * ({@code Database.createSQLiteTableStructures}, {@code createMySQLTableStructures},
  * {@code DuckDBDatabase.createTables}) and, for ClickHouse, from the column names and types of its
  * compatibility views ({@code ClickHouseSchema}). Only what a reader may touch is modelled; columns
- * CoreProtect has and the import never reads ({@code meta}, sign colours) are kept where they shape a
- * row.
+ * CoreProtect has and the import never reads (sign colours) are kept where they shape a row.
  */
 public final class CoreProtectTables {
 
@@ -197,6 +196,7 @@ public final class CoreProtectTables {
         return switch (table.name()) {
             case "block" -> without(table, Set.of("blockdata"));
             case "sign" -> without(table, LEGACY_MISSING_SIGN);
+            case "skull" -> without(table, Set.of("skin"));
             default -> table;
         };
     }
@@ -238,6 +238,8 @@ public final class CoreProtectTables {
                 c("data", Kind.TINY), c("waxed", Kind.TINY), c("face", Kind.TINY), c("line_1", Kind.TEXT),
                 c("line_2", Kind.TEXT), c("line_3", Kind.TEXT), c("line_4", Kind.TEXT), c("line_5", Kind.TEXT),
                 c("line_6", Kind.TEXT), c("line_7", Kind.TEXT), c("line_8", Kind.TEXT), c("rolled_back", Kind.TINY)));
+        tables.add(new Table("skull", List.of(c("time", Kind.TIME), c("owner", Kind.TEXT), c("skin", Kind.TEXT)), true,
+                false));
         tables.add(new Table("user", List.of(c("time", Kind.TIME), c("user", Kind.TEXT), c("uuid", Kind.TEXT)), true,
                 false));
         tables.add(new Table("version", List.of(c("time", Kind.TIME), c("version", Kind.TEXT)), false, false));

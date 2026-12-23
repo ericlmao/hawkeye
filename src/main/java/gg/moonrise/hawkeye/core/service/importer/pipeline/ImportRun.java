@@ -5,6 +5,7 @@ import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectSources
 import gg.moonrise.hawkeye.core.service.importer.ImportListener;
 import gg.moonrise.hawkeye.core.service.importer.ImportOutcome;
 import gg.moonrise.hawkeye.core.service.importer.ImportProgress;
+import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockDataDecoder;
 import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockStates;
 import gg.moonrise.hawkeye.core.service.importer.mapping.item.ItemDecoder;
 import gg.moonrise.hawkeye.core.service.importer.mapping.MappedRow;
@@ -38,9 +39,10 @@ import org.jetbrains.annotations.NotNull;
  * One import of a CoreProtect database (docs/architecture.md, "Imports"): finds and opens the source,
  * takes its checkpoint, k-way merges its tables by time ({@link SourceMerge}), maps each row
  * ({@link RowMapper}) and writes a segment with its checkpoint whenever a batch closes
- * ({@link SegmentWriter}). A batch closes when it holds {@link RunSettings#batchEvents()} events, when
- * {@link RunSettings#checkpointRows()} rows were consumed without filling one, when the source is read to
- * its end, or on cancel; except at the end it closes only between two seconds, so no second of the source
+ * ({@link SegmentWriter}). A batch closes when it holds {@link RunSettings#batchEvents()} events or
+ * {@link RunSettings#batchBytes()} of payload, when {@link RunSettings#checkpointRows()} rows were consumed
+ * without filling one, when the source is read to its end, or on cancel; except at the end it closes only
+ * between two seconds unless it holds twice as much, so in practice no second of the source
  * is split over two runs.
  *
  * <p>A run imports what the source held when it began, up to its {@link RunHorizon}: the start minus the
@@ -74,6 +76,7 @@ public final class ImportRun {
     private final @NotNull ImportListener listener;
     private final @NotNull BlockStates blockStates;
     private final @NotNull ItemDecoder items;
+    private final @NotNull BlockDataDecoder blockData;
     private volatile boolean cancelled;
     private volatile ImportProgress latest;
     private long lastReport;
@@ -90,10 +93,11 @@ public final class ImportRun {
      * @param listener    hears how it goes
      * @param blockStates the server's block state normalisation
      * @param items       the item metadata decoder
+     * @param blockData   the decoder of what blocks held
      */
     public ImportRun(@NotNull RunSettings settings, @NotNull CoreProtectSources sources, @NotNull ImportStore store,
             @NotNull Shard home, @NotNull Clock clock, @NotNull Executor executor, @NotNull ImportListener listener,
-            @NotNull BlockStates blockStates, @NotNull ItemDecoder items) {
+            @NotNull BlockStates blockStates, @NotNull ItemDecoder items, @NotNull BlockDataDecoder blockData) {
         this.settings = settings;
         this.sources = sources;
         this.store = store;
@@ -103,6 +107,7 @@ public final class ImportRun {
         this.listener = listener;
         this.blockStates = blockStates;
         this.items = items;
+        this.blockData = blockData;
     }
 
     /** Asks the run to stop: the batch it is on closes at the next second and is written. */
@@ -172,7 +177,7 @@ public final class ImportRun {
         anchor(source, tables, tally, description);
         RunHorizon horizon = RunHorizon.of(settings.startedMillis(),
                 Math.max(source.settleSeconds(), settings.settleSeconds()), source.timeOrder());
-        RowMapper mapper = new RowMapper(source.names(), blockStates, items, horizon.lastMillis());
+        RowMapper mapper = new RowMapper(source.names(), blockStates, items, blockData, horizon.lastMillis());
         SourceMerge merge = new SourceMerge(source::read, tables, tally::cursor, settings.pageRows(), horizon);
         RowEstimate estimate = new RowEstimate(source::remaining, description);
         if (resumed) {
@@ -237,6 +242,7 @@ public final class ImportRun {
     private @NotNull Batch fill(@NotNull CoreProtectSource source, @NotNull SourceMerge merge,
             @NotNull RowMapper mapper, @NotNull RunTally tally, @NotNull Reporter reporter) throws SQLException {
         List<PendingEvent> events = new ArrayList<>();
+        long bytes = 0;
         boolean refreshed = false;
         long lastTime = Long.MIN_VALUE;
         while (true) {
@@ -245,7 +251,7 @@ public final class ImportRun {
                 // Every table is read to its end, or the next row in merge order lies past the horizon.
                 return new Batch(events, true);
             }
-            if (overfull(events, tally) || closing(events, tally) && head.get().time() != lastTime) {
+            if (overfull(events, bytes, tally) || closing(events, bytes, tally) && head.get().time() != lastTime) {
                 return new Batch(events, false);
             }
             SourceRow row = merge.next();
@@ -254,7 +260,10 @@ public final class ImportRun {
                 refreshed = true;
             }
             switch (mapper.map(row)) {
-                case MappedRow.Mapped mapped -> events.add(mapped.event());
+                case MappedRow.Mapped mapped -> {
+                    events.add(mapped.event());
+                    bytes += mapped.event().data() == null ? 0 : mapped.event().data().length;
+                }
                 case MappedRow.Skipped skipped -> tally.skipped(skipped.reason());
             }
             tally.consumed(row);
@@ -265,14 +274,14 @@ public final class ImportRun {
         }
     }
 
-    /** Twice the events or rows that close a batch: it closes even inside a second (never in practice). */
-    private boolean overfull(@NotNull List<PendingEvent> events, @NotNull RunTally tally) {
-        return events.size() >= 2L * settings.batchEvents()
+    /** Twice what closes a batch: it closes even inside a second (never in practice). */
+    private boolean overfull(@NotNull List<PendingEvent> events, long bytes, @NotNull RunTally tally) {
+        return events.size() >= 2L * settings.batchEvents() || bytes >= 2 * settings.batchBytes()
                 || tally.sinceCheckpoint() >= 2 * settings.checkpointRows();
     }
 
-    private boolean closing(@NotNull List<PendingEvent> events, @NotNull RunTally tally) {
-        return cancelled || events.size() >= settings.batchEvents()
+    private boolean closing(@NotNull List<PendingEvent> events, long bytes, @NotNull RunTally tally) {
+        return cancelled || events.size() >= settings.batchEvents() || bytes >= settings.batchBytes()
                 || tally.sinceCheckpoint() >= settings.checkpointRows();
     }
 
@@ -299,9 +308,9 @@ public final class ImportRun {
 
     private void logEnd(@NotNull String how, @NotNull String description, @NotNull ImportProgress totals) {
         log.info("The CoreProtect import from {} {}: {} event(s) in {} s ({} in all), {} row(s) read, skipped {}, "
-                        + "{} displaced, {} item blob(s) could not be decoded", description, how, totals.imported(),
-                Math.round(totals.seconds()), totals.importedTotal(), totals.rowsRead(), totals.skipped(),
-                totals.displaced(), items.failures());
+                        + "{} displaced, {} item blob(s) and the data of {} block(s) could not be decoded", description,
+                how, totals.imported(), Math.round(totals.seconds()), totals.importedTotal(), totals.rowsRead(), totals.skipped(),
+                totals.displaced(), items.failures(), blockData.failures());
     }
 
     private static void notify(@NotNull Runnable call) {

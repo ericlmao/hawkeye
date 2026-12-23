@@ -62,9 +62,7 @@ public final class SourceNameResolver {
             return false;
         }
         return switch (row) {
-            case SourceRow.Block block -> block.action() == BlockRowMapper.KILL && block.type() == 0
-                    || (BlockRowMapper.namesEntity(block.action()) ? names.entities() : names.materials())
-                    .containsKey(block.type()) && blockDataKnown(block.blockData());
+            case SourceRow.Block block -> blockKnown(block);
             case SourceRow.Container container -> names.materials().containsKey(container.type());
             case SourceRow.Item item -> names.materials().containsKey(item.type());
             case SourceRow.EntityInteraction interaction -> names.entities().containsKey(interaction.type());
@@ -145,6 +143,17 @@ public final class SourceNameResolver {
      */
     public @NotNull String normalize(@NotNull String state) {
         return blockStates.normalize(state);
+    }
+
+    private boolean blockKnown(@NotNull SourceRow.Block block) {
+        if (BlockRowMapper.namesEntity(block.action())) {
+            return block.action() == BlockRowMapper.KILL && block.type() == 0
+                    || names.entities().containsKey(block.type());
+        }
+        String material = names.materials().get(block.type());
+        return material != null && blockDataKnown(block.blockData()) && (block.data() <= 0
+                || !namespaced(material).equals(BlockRowMapper.SPAWNER)
+                || block.data() <= Integer.MAX_VALUE && names.entities().containsKey((int) block.data()));
     }
 
     private boolean blockDataKnown(int @NotNull [] blockData) {

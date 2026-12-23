@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.importer.mapping;
 
+import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockDataDecoder;
 import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockRowMapper;
 import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockStates;
 import gg.moonrise.hawkeye.core.service.importer.mapping.item.ItemDecoder;
@@ -21,7 +22,8 @@ import org.jetbrains.annotations.NotNull;
 /**
  * Turns CoreProtect rows into Hawkeye events (docs/architecture.md, "Imports"). Every event is stamped at
  * its row's second ({@code EventIds.stamp(time * 1000, 0)}): the import's id assigner breaks ties by the
- * order events are added, which is the source order. A row is skipped, never an error, when it is older
+ * order events are added, which is the source order ({@link BlockRowMapper} puts a break behind it that has to
+ * follow the item rows of its second). A row is skipped, never an error, when it is older
  * than Hawkeye's epoch or later than the run's horizon ({@link SkipReason#BEFORE_EPOCH}; the run only
  * hands over such a row when it is stamped too far ahead to be a row CoreProtect just logged), when
  * its world, material, entity or position cannot be resolved or stored
@@ -49,13 +51,14 @@ public final class RowMapper {
      * @param names       the source's dictionaries
      * @param blockStates the server's block state normalisation
      * @param itemDecoder the item metadata decoder
+     * @param blockData   the decoder of what a block held
      * @param nowMillis   the last millisecond the run imports (its horizon): later rows are skipped
      */
     public RowMapper(@NotNull SourceNames names, @NotNull BlockStates blockStates, @NotNull ItemDecoder itemDecoder,
-            long nowMillis) {
+            @NotNull BlockDataDecoder blockData, long nowMillis) {
         this.names = new SourceNameResolver(names, blockStates);
         SignMemory memory = new SignMemory();
-        this.blocks = new BlockRowMapper(this.names, memory);
+        this.blocks = new BlockRowMapper(this.names, memory, blockData);
         this.signs = new SignRowMapper(this.names, memory);
         this.items = new ItemRowMapper(this.names, itemDecoder);
         this.nowMillis = nowMillis;

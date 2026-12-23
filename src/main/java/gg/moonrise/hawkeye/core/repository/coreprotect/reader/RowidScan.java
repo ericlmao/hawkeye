@@ -9,7 +9,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
 import org.jetbrains.annotations.NotNull;
@@ -109,11 +108,7 @@ public final class RowidScan implements TableScan {
             statement.setLong(1, from);
             statement.setLong(2, to);
             try (ResultSet rows = statement.executeQuery()) {
-                List<SourceRow> out = new ArrayList<>();
-                while (rows.next()) {
-                    out.add(mapper.map(table, rows));
-                }
-                return out;
+                return mapper.page(table, rows);
             }
         }
     }

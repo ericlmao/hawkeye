@@ -38,6 +38,7 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.util.io.BukkitObjectOutputStream;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -46,7 +47,7 @@ import org.jetbrains.annotations.Nullable;
  * One CoreProtect history for the import tests on every engine: {@link #populate} writes a row of every
  * kind (plus rows to skip for each reason) and {@link #verify} checks what the import made of them. Needs
  * MockBukkit (the item blob is real item meta). Every row has a second of its own, so each event's id is
- * exactly its row's time.
+ * exactly its row's time, except a shulker box's last deposit and its break.
  */
 public final class ImportScenario {
 
@@ -59,12 +60,18 @@ public final class ImportScenario {
     /** The zombie the scenario spawns. */
     public static final UUID ZOMBIE = UUID.fromString("00000000-0000-0000-0000-0000000000ee");
 
+    /** Rows the scenario writes. */
+    public static final int ROWS = 25;
+
     /** Events the scenario imports. */
-    public static final int EVENTS = 15;
+    public static final int EVENTS = 19;
 
     /** Rows the scenario skips, by reason. */
     public static final Map<SkipReason, Long> SKIPPED = Map.of(SkipReason.BEFORE_EPOCH, 2L,
             SkipReason.NO_EQUIVALENT, 1L, SkipReason.FOLDED, 2L, SkipReason.UNKNOWN_REFERENCE, 1L);
+
+    /** Where the scenario's shulker box stands. */
+    private static final int BOX_X = 11;
 
     /** Where the scenario's sign stands. */
     public static final int SIGN_X = 7;
@@ -118,6 +125,14 @@ public final class ImportScenario {
         db.session(T + 18, alex, at(world, 0, 70, 0), 1);
         db.entityInteraction(T + 19, alex, at(world, 8, 64, 8), sheep, 1);
         db.block(T + 20, alex, at(world, 9, 64, 9), 999, 0, null, 1, 0);
+
+        long skull = db.skull(ALEX.toString(), "http://textures.minecraft.net/texture/ab12");
+        db.block(T + 21, alex, at(world, 10, 64, 10), db.material("minecraft:player_head"), skull, null, 0, 0);
+        int box = db.material("minecraft:shulker_box");
+        db.block(T + 22, alex, at(world, BOX_X, 64, 11), box, 0, contents(sword()), null, 1, 0);
+        db.block(T + 23, alex, at(world, BOX_X, 64, 11), box, 0, contents(sword(), new ItemStack(Material.STICK, 5)),
+                null, 0, 0);
+        db.container(T + 23, alex, at(world, BOX_X, 64, 11), stick, 5, null, 1, 0);
     }
 
     /**
@@ -178,6 +193,17 @@ public final class ImportScenario {
         assertEquals(Action.COMMAND, one(events, T + 17).action());
         assertEvent(one(events, T + 18), Action.JOIN, "", null, 0, 70, 0, alex);
         assertEvent(one(events, T + 19), Action.ENTITY_SHEAR, "minecraft:sheep", null, 8, 64, 8, alex);
+
+        StoredEvent head = one(events, T + 21);
+        assertEquals(Action.BLOCK_BREAK, head.action());
+        SkullMeta owner = (SkullMeta) ItemBytes.deserialize(((Payload.Inventory) head.payload().orElseThrow()).data())
+                .getItemMeta();
+        assertEquals(ALEX, owner.getPlayerProfile().getId());
+        assertEquals(List.of(sword()), items(one(events, T + 22)));
+        List<StoredEvent> last = events.stream().filter(event -> event.epochMillis() == (T + 23) * 1000L).toList();
+        assertEquals(List.of(Action.CONTAINER_DEPOSIT, Action.BLOCK_BREAK), last.stream().map(StoredEvent::action)
+                .toList(), "a break with items follows what was put in during its second");
+        assertEquals(List.of(sword(), new ItemStack(Material.STICK, 5)), items(last.getLast()));
     }
 
     /**
@@ -221,13 +247,36 @@ public final class ImportScenario {
      * @param item the item
      * @return the blob
      */
-    @SuppressWarnings("deprecation")
     public static byte @NotNull [] metadata(@NotNull ItemStack item) {
-        List<List<Map<String, Object>>> lists = new ArrayList<>();
-        lists.add(new ArrayList<>(List.of(new HashMap<>(item.getItemMeta().serialize()))));
+        return blob(lists(item));
+    }
+
+    /** A shulker box's {@code meta}, written the way CoreProtect writes it. */
+    private static byte @NotNull [] contents(@NotNull ItemStack... items) {
+        List<Map<Integer, Object>> maps = new ArrayList<>();
+        for (ItemStack item : items) {
+            ItemStack plain = item.clone();
+            plain.setItemMeta(null);
+            maps.add(new HashMap<>(Map.of(0, new HashMap<>(plain.serialize()), 1, lists(item))));
+        }
+        return blob(maps);
+    }
+
+    private static @NotNull List<List<Map<String, Object>>> lists(@NotNull ItemStack item) {
+        return item.hasItemMeta() ? new ArrayList<>(List.of(new ArrayList<>(List.of(
+                new HashMap<>(item.getItemMeta().serialize()))))) : new ArrayList<>();
+    }
+
+    private static @NotNull List<ItemStack> items(@NotNull StoredEvent event) {
+        return ((Payload.Inventory) event.payload().orElseThrow()).slots().stream()
+                .map(slot -> ItemBytes.deserialize(slot.item())).toList();
+    }
+
+    @SuppressWarnings("deprecation")
+    private static byte @NotNull [] blob(@NotNull Object value) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (BukkitObjectOutputStream out = new BukkitObjectOutputStream(bytes)) {
-            out.writeObject(lists);
+            out.writeObject(value);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

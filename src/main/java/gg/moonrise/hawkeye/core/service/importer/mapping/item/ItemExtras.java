@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -197,15 +198,28 @@ public final class ItemExtras {
     private static void contained(@NotNull ItemStack container, @NotNull Map<String, Object> map,
             @NotNull Consumer<ItemStack> add) {
         try {
-            ItemStack inside = ItemStack.deserialize(stringKeys(map.get("0")));
-            apply(inside, lists(map.getOrDefault("1", List.of())));
+            ItemStack inside = stored(map);
             if (!inside.getType().isAir()) {
                 add.accept(inside);
             }
         } catch (RuntimeException e) {
-            // Paper's ItemStack.deserialize also casts and dereferences the map unchecked.
             log.debug("Left out an item inside a {}: {}", container.getType().getKey(), e.toString());
         }
+    }
+
+    /**
+     * Rebuilds a whole item CoreProtect stored inside something else ({@code ItemUtils.serializeItemStack}): a map of
+     * {@code ItemStack#serialize()} without its meta under {@code "0"} and the item's own lists under {@code "1"}.
+     *
+     * @param map the map, with string keys
+     * @return the item, with its amount; may be air
+     * @throws RuntimeException when this server cannot rebuild it (Paper's {@code ItemStack.deserialize} casts and
+     *                          dereferences the map unchecked)
+     */
+    public static @NotNull ItemStack stored(@NotNull Map<String, Object> map) {
+        ItemStack item = ItemStack.deserialize(stringKeys(map.get("0")));
+        apply(item, lists(Objects.requireNonNullElse(map.get("1"), List.of())));
+        return item;
     }
 
     private static void effect(@NotNull ItemStack item, @NotNull Map<String, Object> flags,
@@ -234,8 +248,15 @@ public final class ItemExtras {
         return index < lists.size() ? lists.get(index) : List.of();
     }
 
+    /**
+     * A banner's pattern from {@code Pattern#serialize()}.
+     *
+     * @param map its colour and pattern
+     * @return the pattern
+     * @throws RuntimeException when this server has no such colour or pattern
+     */
     @SuppressWarnings("deprecation")
-    private static @NotNull Pattern pattern(@NotNull Map<String, Object> map) {
+    public static @NotNull Pattern pattern(@NotNull Map<String, Object> map) {
         return new Pattern(map);
     }
 
