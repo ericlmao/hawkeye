@@ -12,6 +12,7 @@ import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
+import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.moss.spring.Disableable;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
@@ -41,7 +42,9 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Rollback, restore, preview, apply, cancel and undo on this server's worlds.
  *
- * <p>An operation flushes the write queue (so it sees every event captured before the command), counts and
+ * <p>An operation first has the write queue stored, so it sees every event captured before the command; while the
+ * database does not take them it changes nothing ({@link RollbackOutcome.Unsaved}), because an event it misses would
+ * be undone wrongly, or a second time. It then counts and
  * reads the matching events of this server's worlds on the home shard on the query executor and plans the
  * result ({@link RollbackReader}), then changes the world chunk by chunk on each chunk's region
  * ({@link ChunkApplier}) while the flags of the events it settled are stored ({@link RollbackFlags}).
@@ -159,6 +162,9 @@ public final class RollbackService implements Disableable {
                 false, listener);
         return exclusively(request, () -> inTurn(ready.get().home(), request, new Only(previewed, new UndoLimits())))
                 .whenComplete((outcome, error) -> {
+                    if (outcome instanceof RollbackOutcome.Unsaved && previews.putBack(preview)) {
+                        return;
+                    }
                     if (!(outcome instanceof RollbackOutcome.Applied applied && applied.events() == previewed.size())) {
                         previews.revert(preview);
                     }
@@ -279,29 +285,42 @@ public final class RollbackService implements Disableable {
                 throw ChunkApplier.cutShort();
             }
             long start = System.nanoTime();
-            return read(home, request, only).thenCompose(planning -> {
-                int left = planning instanceof RollbackReader.Planning.Planned planned ? planned.plan().events() : 0;
-                if (only != null && left < only.events().size()) {
-                    notify(() -> request.listener().outdated(request.mode(), only.events().size() - left));
+            return read(home, request, only).thenCompose(planning -> switch (planning) {
+                case RollbackReader.Planning.Refused refused -> {
+                    if (!(refused.outcome() instanceof RollbackOutcome.Unsaved)) {
+                        tellOutdated(request, only, 0);
+                    }
+                    yield done(refused.outcome());
                 }
-                return switch (planning) {
-                    case RollbackReader.Planning.Refused refused -> done(refused.outcome());
-                    case RollbackReader.Planning.Planned planned -> apply(home, request, planned.plan(), number, start);
-                };
+                case RollbackReader.Planning.Planned planned -> {
+                    tellOutdated(request, only, planned.plan().events());
+                    yield apply(home, request, planned.plan(), number, start);
+                }
             });
         }, () -> notify(() -> request.listener().waiting(request.mode())));
     }
 
+    /** Says how many of the events an operation is about were dealt with by someone else since. */
+    private static void tellOutdated(@NotNull RollbackRequest request, @Nullable Only only, int left) {
+        if (only != null && left < only.events().size()) {
+            notify(() -> request.listener().outdated(request.mode(), only.events().size() - left));
+        }
+    }
+
     private @NotNull CompletableFuture<RollbackReader.Planning> read(@NotNull Shard home,
             @NotNull RollbackRequest request, @Nullable Only only) {
-        return writer.flush().thenCompose(ignored -> onQuery(() -> {
-            try {
-                return only == null ? reader.read(home, request) : reader.reread(home, request, only.events(),
-                        only.limits());
-            } catch (SQLException e) {
-                throw new CompletionException(e);
-            }
-        }));
+        return writer.save().thenCompose(saved -> switch (saved) {
+            case SaveResult.Unsaved unsaved -> CompletableFuture.completedFuture(new RollbackReader.Planning.Refused(
+                    new RollbackOutcome.Unsaved(request.mode(), unsaved.reason(), unsaved.waiting())));
+            case SaveResult.Saved everything -> onQuery(() -> {
+                try {
+                    return only == null ? reader.read(home, request) : reader.reread(home, request, only.events(),
+                            only.limits());
+                } catch (SQLException e) {
+                    throw new CompletionException(e);
+                }
+            });
+        });
     }
 
     private @NotNull RollbackOutcome preview(@NotNull RollbackRequest request, @NotNull RollbackPlan plan) {

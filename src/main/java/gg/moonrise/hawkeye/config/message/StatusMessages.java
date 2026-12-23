@@ -32,6 +32,10 @@ public final class StatusMessages {
     @Comment("<state> while the database is unreachable. Placeholder: <reason>.")
     private String stateFailed = "<red>unavailable (<reason>)</red>";
 
+    @Comment({"<state> while the database is connected but does not save events (a full disk, a locked database).",
+            "Placeholder: <reason> (the database's error)."})
+    private String stateNotSaving = "<red>connected, but events are not being saved (<reason>)</red>";
+
     @Comment("First line of /hawkeye network.")
     private String networkHeader = "<#7dd3fc>----- Hawkeye network -----";
 
@@ -45,6 +49,11 @@ public final class StatusMessages {
 
     @Comment("<state> of a server without a recent heartbeat.")
     private String serverOffline = "<red>offline</red>";
+
+    @Comment({"Sent after the status lines while events are not being saved. Placeholders: <events> (how many wait),",
+            "<since> (when it began, as status-ago), <reason> (the database's error)."})
+    private String statusNotSaving = "<red>Not saving since <since>: <white><events></white> event(s) wait. Rollbacks and "
+            + "restores do not run until they are saved.";
 
     @Comment({"Sent after the status lines on SQLite: the database file. Placeholders: <file-size>, <free-size> (free",
             "pages inside the file, given back to the file system after archiving runs)."})

@@ -11,6 +11,8 @@ import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.storage.SaveFailure;
+import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.log.LogMarkers;
@@ -59,12 +61,14 @@ import org.jetbrains.annotations.Nullable;
  * spool: a file that cannot be written yet is tried again later while logging goes on.
  *
  * <p>{@link #flush()} gives read-your-writes: lookups call it first, so they see every event captured
- * before the command.
+ * before the command. {@link #save()} does the same for what must not miss an event (rollbacks) and says whether
+ * everything is stored.
  *
  * <p>While the database is not ready the writer sleeps a flush interval at a time, and after a failed batch
  * it backs off; neither sleep is cut short by a backed-up queue (only by a flush request, the database
  * becoming ready or shutdown), so an outage costs no CPU and the retries really slow down. A flush request
- * is answered as soon as its attempt is over: when that failed, the caller reads what is already stored.
+ * is answered as soon as its attempt is over: when that failed, a lookup reads what is already stored and a
+ * rollback does not run.
  */
 @Slf4j
 @SpringComponent
@@ -76,6 +80,14 @@ public final class EventWriter implements Enableable, Disableable {
     /** The fewest events the assigner may hold before the writer stops draining the queue into it. */
     private static final int MIN_HELD = 32_768;
     private static final long SPOOL_RETRY_MILLIS = 30_000;
+
+    /** A write the database has not answered for this long counts as not saving: a locked one says so only later. */
+    public static final long UNANSWERED_MILLIS = 5_000;
+
+    /** Why nothing is saved while no attempt has failed yet. */
+    private static final String NOT_READY = "the database is not ready";
+    private static final String STOPPING = "the server is stopping";
+    private static final String UNANSWERED = "the database does not answer a write";
 
     /**
      * How long past the shutdown deadline the queued items may still be serialized; the rest of the five seconds
@@ -100,7 +112,10 @@ public final class EventWriter implements Enableable, Disableable {
     private final AtomicLong spooled = new AtomicLong();
     private final AtomicLong failures = new AtomicLong();
     private final AtomicLong lastFlushMillis = new AtomicLong();
-    private final AtomicReference<String> lastError = new AtomicReference<>("");
+    /** Why events cannot be saved now; {@code null} while everything that was tried is stored. */
+    private final AtomicReference<SaveFailure> failure = new AtomicReference<>();
+    /** When the write that is being tried now began, Unix milliseconds; 0 between writes. */
+    private volatile long writeSinceMillis;
     private final CompletableFuture<Void> stopped = new CompletableFuture<>();
     private final IdAssigner assigner = new IdAssigner();
     /** Events with final stamps, waiting to be written; the head is the batch being retried. */
@@ -144,14 +159,26 @@ public final class EventWriter implements Enableable, Disableable {
      *         (the events then stay queued and the caller reads what is already stored)
      */
     public @NotNull CompletableFuture<Void> flush() {
-        if (!running) {
-            return CompletableFuture.completedFuture(null);
-        }
-        FlushRequest request = new FlushRequest(new CompletableFuture<>(), queue.accepted());
+        return request(false).thenApply(result -> null);
+    }
+
+    /**
+     * Writes everything queued so far like {@link #flush()} and tells whether the database now holds every event
+     * captured before the call, those an earlier run left in the spool included. With nothing to write it makes a
+     * small test write, so a database that takes no writes is noticed too.
+     *
+     * @return the result; never fails exceptionally
+     */
+    public @NotNull CompletableFuture<SaveResult> save() {
+        return request(true);
+    }
+
+    private @NotNull CompletableFuture<SaveResult> request(boolean tested) {
+        FlushRequest request = new FlushRequest(new CompletableFuture<>(), queue.accepted(), tested);
         flushRequests.add(request);
         if (!running) {
-            // The loop ended between the check and the add and may have released its last requests.
-            request.done().complete(null);
+            // The loop has ended, or ends right now, and may have released its last requests.
+            request.done().complete(unsaved());
         }
         queue.wake();
         return request.done();
@@ -163,8 +190,31 @@ public final class EventWriter implements Enableable, Disableable {
      * @return a snapshot
      */
     public @NotNull WriterStats stats() {
-        return new WriterStats(queue.size() + assigner.pending() + numberedCount, written.get(), batches.get(),
-                queue.dropped(), spooled.get(), failures.get(), lastFlushMillis.get(), lastError.get());
+        return new WriterStats(queued(), unsavedEvents(), written.get(), batches.get(), queue.dropped(),
+                spooled.get(), failures.get(), lastFlushMillis.get(), notSaving());
+    }
+
+    private @Nullable SaveFailure notSaving() {
+        SaveFailure failed = failure.get();
+        long since = writeSinceMillis;
+        return failed == null && since > 0 && clock.millis() - since >= UNANSWERED_MILLIS
+                ? new SaveFailure(UNANSWERED, since) : failed;
+    }
+
+    private int queued() {
+        return queue.size() + assigner.pending() + numberedCount;
+    }
+
+    /** Events not stored yet: in memory, and in the spool files of an earlier run. */
+    private int unsavedEvents() {
+        return queued() + spoolReplay.waiting();
+    }
+
+    /** The answer to a request whose events are not all stored. */
+    private @NotNull SaveResult unsaved() {
+        SaveFailure failed = failure.get();
+        String reason = failed != null ? failed.reason() : running ? NOT_READY : STOPPING;
+        return new SaveResult.Unsaved(reason, unsavedEvents());
     }
 
     private void run() {
@@ -188,7 +238,7 @@ public final class EventWriter implements Enableable, Disableable {
             running = false;
             shutdownDrain(deadline);
             takeRequests();
-            release();
+            release(unsaved());
             stopped.complete(null);
         }
     }
@@ -208,19 +258,35 @@ public final class EventWriter implements Enableable, Disableable {
             pass = Pass.FAILED;
         }
         // Answered before any sleep: a failed attempt's callers read what is stored, not wait out the outage.
-        release();
         switch (pass) {
-            case DONE -> {
+            case DONE -> release(stored());
+            case NOT_READY -> {
+                release(unsaved());
+                idle(settings().flushIntervalMillis());
             }
-            case NOT_READY -> idle(settings().flushIntervalMillis());
-            case FAILED -> backOff();
+            case FAILED -> {
+                release(unsaved());
+                backOff();
+            }
+            case STOPPED -> {
+                // The end of the loop answers, once it is known what could still be written.
+            }
         }
+    }
+
+    /**
+     * The answer to a request whose events are written: saved, unless events of an earlier run still wait in the
+     * spool. They are older, but a rollback would miss them just the same.
+     */
+    private @NotNull SaveResult stored() {
+        return spoolReplayed ? new SaveResult.Saved() : unsaved();
     }
 
     /**
      * Writes the spool, then every numbered event, until nothing is ready or a batch fails. Open seconds are
      * numbered too while someone waits for a flush. A flush is answered as soon as the events queued before it are
-     * stored: under a steady load (a large edit) the pass itself may go on for minutes.
+     * stored: under a steady load (a large edit) the pass itself may go on for minutes. When there was nothing to
+     * write, the heartbeat tests that the database takes writes if anything depends on it ({@link #testDue}).
      *
      * @return how the pass ended
      */
@@ -234,6 +300,7 @@ public final class EventWriter implements Enableable, Disableable {
             return Pass.FAILED;
         }
         replaySpool(ready.get());
+        boolean wrote = false;
         while (running) {
             takeRequests();
             if (numbered.isEmpty()) {
@@ -241,16 +308,48 @@ public final class EventWriter implements Enableable, Disableable {
                 number(assigner.take(clock.millis(), full || !waiting.isEmpty()));
             }
             if (numbered.isEmpty()) {
+                if (!wrote && testDue() && !takesWrites(ready.get())) {
+                    return Pass.FAILED;
+                }
+                recovered();
                 return Pass.DONE;
             }
             if (!writeNumbered(ready.get(), () -> running)) {
                 return Pass.FAILED;
             }
+            wrote = true;
             if (numbered.isEmpty() && assigner.pending() == 0) {
-                release(request -> request.events() <= queue.taken());
+                release(stored(), request -> request.events() <= queue.taken());
             }
         }
-        return Pass.DONE;
+        return Pass.STOPPED;
+    }
+
+    /** Whether a test write is needed: someone asks, or only it can show that an earlier failure is over. */
+    private boolean testDue() {
+        return waiting.stream().anyMatch(FlushRequest::tested) || spoolReplayed && failure.get() != null;
+    }
+
+    private boolean takesWrites(@NotNull StorageState.Ready ready) {
+        writeSinceMillis = clock.millis();
+        try {
+            storage.writeHeartbeat(ready);
+            return true;
+        } catch (SQLException | RuntimeException e) {
+            if (countFailure(Failure.TEST, e)) {
+                log.warn("The database takes no writes (attempt {}): {}", consecutiveFailures, reason(e));
+            }
+            return false;
+        } finally {
+            writeSinceMillis = 0;
+        }
+    }
+
+    /** Forgets the failure once writing works again and nothing an earlier run left is waiting. */
+    private void recovered() {
+        if (spoolReplayed) {
+            failure.set(null);
+        }
     }
 
     /**
@@ -289,7 +388,7 @@ public final class EventWriter implements Enableable, Disableable {
         } catch (SQLException | RuntimeException e) {
             if (countFailure(Failure.NEWEST_ID, e)) {
                 log.warn("Could not read the newest stored id, keeping captured events queued (attempt {}): {}",
-                        consecutiveFailures, lastError.get());
+                        consecutiveFailures, reason(e));
             }
             return false;
         }
@@ -343,6 +442,7 @@ public final class EventWriter implements Enableable, Disableable {
 
     private boolean write(@NotNull StorageState.Ready ready, @NotNull List<PendingEvent> batch) {
         long start = System.nanoTime();
+        writeSinceMillis = clock.millis();
         try {
             store.write(ready.home(), ready.node(), storage.worldScope(), batch);
             queue.progressed();
@@ -350,31 +450,39 @@ public final class EventWriter implements Enableable, Disableable {
             batches.incrementAndGet();
             lastFlushMillis.set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             consecutiveFailures = 0;
+            recovered();
             return true;
         } catch (SQLException | RuntimeException e) {
             if (countFailure(Failure.WRITE, e)) {
                 log.warn("Could not write {} event(s), keeping them queued (attempt {}): {}", batch.size(),
-                        consecutiveFailures, lastError.get());
+                        consecutiveFailures, reason(e));
             }
             return false;
+        } finally {
+            writeSinceMillis = 0;
         }
+    }
+
+    private static @NotNull String reason(@NotNull Exception e) {
+        return Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName());
     }
 
     /**
      * Counts a failure for the stats and the back-off. Each caller logs with a format string of its own:
      * the error log tells problems apart by it.
      *
-     * @param failure where it failed
-     * @param e       what it threw
+     * @param where where it failed
+     * @param e     what it threw
      * @return {@code true} when this attempt is to be logged: the first, one that failed elsewhere than the
      *         attempt before (so a second kind of failure is shown at once), then every 20th
      */
-    private boolean countFailure(@NotNull Failure failure, @NotNull Exception e) {
+    private boolean countFailure(@NotNull Failure where, @NotNull Exception e) {
         failures.incrementAndGet();
         consecutiveFailures++;
-        lastError.set(Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName()));
-        boolean changed = failure != lastFailure;
-        lastFailure = failure;
+        SaveFailure earlier = failure.get();
+        failure.set(new SaveFailure(reason(e), earlier == null ? clock.millis() : earlier.sinceMillis()));
+        boolean changed = where != lastFailure;
+        lastFailure = where;
         return changed || consecutiveFailures == 1 || consecutiveFailures % 20 == 0;
     }
 
@@ -388,7 +496,7 @@ public final class EventWriter implements Enableable, Disableable {
         long delay = Math.min(max, MIN_RETRY_MILLIS << Math.min(consecutiveFailures, 10));
         queue.clearWake();
         takeRequests();
-        release();
+        release(unsaved());
         if (!running) {
             // onDisable cleared running before its wake, which the line above may have forgotten.
             return;
@@ -466,7 +574,7 @@ public final class EventWriter implements Enableable, Disableable {
      * Completes flush requests. A caller's dependent stage runs here, on the writer thread, and may throw
      * (an executor that rejects its task); that must never stop the writer.
      */
-    private void release(@NotNull Predicate<FlushRequest> answered) {
+    private void release(@NotNull SaveResult result, @NotNull Predicate<FlushRequest> answered) {
         for (Iterator<FlushRequest> requests = waiting.iterator(); requests.hasNext();) {
             FlushRequest request = requests.next();
             if (!answered.test(request)) {
@@ -474,15 +582,15 @@ public final class EventWriter implements Enableable, Disableable {
             }
             requests.remove();
             try {
-                request.done().complete(null);
+                request.done().complete(result);
             } catch (RuntimeException e) {
                 log.warn("A flush waiter failed on the writer thread", e);
             }
         }
     }
 
-    private void release() {
-        release(request -> true);
+    private void release(@NotNull SaveResult result) {
+        release(result, request -> true);
     }
 
     private void takeRequests() {
@@ -496,8 +604,9 @@ public final class EventWriter implements Enableable, Disableable {
      *
      * @param done   completed once they are stored, or could not be
      * @param events how many events the queue had accepted by then
+     * @param tested whether a database that takes no writes is to be noticed even when there is nothing to write
      */
-    private record FlushRequest(@NotNull CompletableFuture<Void> done, long events) {
+    private record FlushRequest(@NotNull CompletableFuture<SaveResult> done, long events, boolean tested) {
     }
 
     private @NotNull WriterSettings settings() {
@@ -510,14 +619,17 @@ public final class EventWriter implements Enableable, Disableable {
         DONE,
         /** The home database is not ready yet (connecting, failed, incompatible). */
         NOT_READY,
-        /** Reading the floor or writing a batch failed; back off. */
-        FAILED
+        /** Reading the floor or writing failed; back off. */
+        FAILED,
+        /** The writer is being stopped. */
+        STOPPED
     }
 
     /** Where an attempt failed; each logs with its own format string. */
     private enum Failure {
         LOOP,
         NEWEST_ID,
-        WRITE
+        WRITE,
+        TEST
     }
 }

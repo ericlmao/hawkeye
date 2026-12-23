@@ -24,6 +24,8 @@ public final class SpoolReplay {
 
     private final @NotNull EventSpool spool;
     private long newestSlot = -1;
+    /** Events in the files not stored yet, as last scanned. */
+    private volatile int waiting;
 
     /**
      * Replays every spool file.
@@ -48,6 +50,7 @@ public final class SpoolReplay {
                     return false;
                 }
             }
+            waiting = Math.max(0, waiting - events.size());
             try {
                 spool.delete(file);
                 if (!events.isEmpty()) {
@@ -72,19 +75,32 @@ public final class SpoolReplay {
     /**
      * Reads every spool file still waiting, without writing it, and returns the newest slot of all
      * spooled events seen. The writer uses it at a shutdown that never reached the database, so the
-     * events it spools never take a rank an older spool file already holds.
+     * events it spools never take a rank an older spool file already holds. Also counts the events for
+     * {@link #waiting()}.
      *
      * @return the slot, or -1 when there is none
      */
     public long scanNewestSlot() {
+        int events = 0;
         try {
             for (Path file : spool.files()) {
-                read(file);
+                events += read(file).size();
             }
         } catch (IOException e) {
             log.warn("Could not list the spool folder", e);
         }
+        waiting = events;
         return newestSlot;
+    }
+
+    /**
+     * How many spooled events are not stored yet, once {@link #scanNewestSlot} has counted them. May be read from
+     * any thread.
+     *
+     * @return the count
+     */
+    public int waiting() {
+        return waiting;
     }
 
     /** Reads a file and notes its newest slot; a file that cannot be read is moved aside and reads as empty. */

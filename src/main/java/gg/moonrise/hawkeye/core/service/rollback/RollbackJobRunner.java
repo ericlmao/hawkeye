@@ -49,6 +49,8 @@ public final class RollbackJobRunner implements JobRunner {
                     + large.max());
             case RollbackOutcome.AlreadyRunning running -> new JobResult.Failed("another job from this issuer is running");
             case RollbackOutcome.NotReady notReady -> new JobResult.Failed("the database is not ready");
+            case RollbackOutcome.Unsaved unsaved -> new JobResult.Failed("the newest events are not saved yet: "
+                    + unsaved.reason());
             case RollbackOutcome.Failed failed -> new JobResult.Failed(failed.reason());
             case RollbackOutcome.Previewed previewed -> new JobResult.Failed("unexpected preview");
             case RollbackOutcome.PreviewCancelled cancelled -> new JobResult.Failed("unexpected preview");

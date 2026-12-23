@@ -10,6 +10,7 @@ import gg.moonrise.hawkeye.core.storage.archive.SpaceReclaimer;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.entity.storage.ArchiverStatus;
+import gg.moonrise.hawkeye.entity.storage.SaveFailure;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
 import gg.moonrise.hawkeye.entity.storage.SqliteUsage;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
@@ -18,15 +19,21 @@ import java.sql.SQLException;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /** Collects what {@code /hawkeye status} shows. */
 @Slf4j
 @SpringComponent
 @RequiredArgsConstructor
 public final class StatusService {
+
+    /** How long the status waits for the test write, a little longer than one takes to count as unanswered. */
+    private static final long TEST_MILLIS = EventWriter.UNANSWERED_MILLIS + 500;
 
     private final @NotNull StorageManager storage;
     private final @NotNull EventWriter writer;
@@ -38,11 +45,20 @@ public final class StatusService {
     private final @NotNull SpaceReclaimer reclaimer;
 
     /**
-     * The status with the archive's size, read from the database on a query thread.
+     * The status with the archive's size, read from the database on a query thread. When no event is waiting, so
+     * that nothing would show whether the database takes writes, the writer tries one first.
      *
      * @return the full status; the archive figures are -1 when they could not be read
      */
     public @NotNull CompletableFuture<Full> full() {
+        if (storage.readyNow().isEmpty() || writer.stats().queued() > 0) {
+            return gather();
+        }
+        return writer.save().copy().orTimeout(TEST_MILLIS, TimeUnit.MILLISECONDS)
+                .handle((result, unanswered) -> gather()).thenCompose(Function.identity());
+    }
+
+    private @NotNull CompletableFuture<Full> gather() {
         Status status = status();
         Jobs jobs = new Jobs(networkJobs.runningJobs(), networkJobs.watchedJobs());
         try {
@@ -70,7 +86,7 @@ public final class StatusService {
         WriterStats stats = writer.stats();
         return new Status(configProvider.get().server().name(), configProvider.get().storage().type().name(), health,
                 new Counters(stats.queued(), stats.written(), stats.batches(), stats.dropped(), stats.spooled(),
-                        stats.failures(), stats.lastFlushMillis(), stats.lastError()));
+                        stats.failures(), stats.lastFlushMillis(), stats.unsaved(), stats.saveFailure()));
     }
 
     private @NotNull ArchiveTotals archiveTotals() {
@@ -204,9 +220,19 @@ public final class StatusService {
      * @param spooled         events spooled to disk
      * @param failures        failed batch attempts
      * @param lastFlushMillis the last batch's duration
-     * @param lastError       the last write error, or empty
+     * @param unsaved         events waiting, with those an earlier run left in the spool
+     * @param saveFailure     why events cannot be saved now, or {@code null} while they can
      */
     public record Counters(int queued, long written, long batches, long dropped, long spooled, long failures,
-            long lastFlushMillis, @NotNull String lastError) {
+            long lastFlushMillis, int unsaved, @Nullable SaveFailure saveFailure) {
+
+        /**
+         * Why events cannot be saved now.
+         *
+         * @return the failure, empty while saving works
+         */
+        public @NotNull Optional<SaveFailure> failure() {
+            return Optional.ofNullable(saveFailure);
+        }
     }
 }

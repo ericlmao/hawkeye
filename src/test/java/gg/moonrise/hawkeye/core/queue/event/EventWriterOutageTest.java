@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.queue.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
@@ -19,7 +20,9 @@ import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
+import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
@@ -185,6 +188,42 @@ public class EventWriterOutageTest {
             editing.set(false);
             writer.onDisable();
         }
+    }
+
+    @Test
+    public void savingTellsWhatIsNotStoredAndWhyUntilTheDatabaseTakesWritesAgain() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        EventWriter writer = TestPlugins.bean(EventWriter.class);
+        assertInstanceOf(SaveResult.Saved.class, save(writer));
+
+        try (RefusedWrites refused = RefusedWrites.ofEvents(database)) {
+            TestPlugins.bean(EventQueue.class).offer(placed(1));
+            assertUnsaved(1, save(writer));
+            // Asked during the back-off: tried again at once, not answered with the state before.
+            assertUnsaved(1, save(writer));
+        }
+        assertInstanceOf(SaveResult.Saved.class, save(writer));
+        assertTrue(writer.stats().failure().isEmpty(), writer.stats().toString());
+
+        // Nothing to store, so only a write of its own shows it, and it stays shown while nobody asks.
+        try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
+            assertUnsaved(0, save(writer));
+            long failures = writer.stats().failures();
+            await(() -> writer.stats().failures() > failures);
+            assertEquals(Optional.of(true), writer.stats().failure().map(failure ->
+                    failure.reason().contains(RefusedWrites.REASON)), writer.stats().toString());
+        }
+        await(() -> writer.stats().failure().isEmpty());
+    }
+
+    private static @NotNull SaveResult save(@NotNull EventWriter writer) throws Exception {
+        return writer.save().get(20, TimeUnit.SECONDS);
+    }
+
+    private static void assertUnsaved(int waiting, @NotNull SaveResult result) {
+        SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class, result);
+        assertEquals(waiting, unsaved.waiting());
+        assertTrue(unsaved.reason().contains(RefusedWrites.REASON), unsaved.reason());
     }
 
     /** Settings of their own: small batches and a second to shut down in. */

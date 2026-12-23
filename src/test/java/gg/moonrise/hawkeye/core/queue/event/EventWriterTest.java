@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.queue.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
@@ -21,6 +22,7 @@ import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
@@ -269,6 +271,11 @@ public class EventWriterTest {
         assertTrue(EventIds.slot(placed.getFirst().id()) > EventIds.slot(newestSpooled),
                 "new ids start past every spooled slot");
         assertEquals(1, spooledFiles().size(), "the spool file waits for its next attempt");
+        // The three events in it are missing all the same: a rollback must not run without them.
+        SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class,
+                TestPlugins.bean(EventWriter.class).save().get(20, TimeUnit.SECONDS));
+        assertEquals(3, unsaved.waiting());
+        assertTrue(unsaved.reason().contains("writer test"), unsaved.reason());
     }
 
     @Test
