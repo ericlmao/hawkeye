@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import net.kyori.adventure.text.Component;
 import org.bukkit.DyeColor;
 import org.bukkit.Material;
@@ -47,6 +48,8 @@ import org.mockbukkit.mockbukkit.MockBukkit;
 public class ServerBlockDataDecoderTest {
 
     private static final UUID ALEX = UUID.fromString("00000000-0000-0000-0000-00000000000a");
+    private static final Function<UUID, Optional<String>> PLAYERS = uuid -> uuid.equals(ALEX) ? Optional.of("Alex")
+            : Optional.empty();
     private static final String SKIN = "http://textures.minecraft.net/texture/ab12";
     private static final String BOX = "minecraft:shulker_box";
 
@@ -77,6 +80,7 @@ public class ServerBlockDataDecoderTest {
     public void aHeadGetsItsOwnerAndSkinFromEveryFormCoreProtectWrote() {
         PlayerProfile byUuid = profile(ALEX.toString(), SKIN);
         assertEquals(ALEX, byUuid.getId());
+        assertEquals("Alex", byUuid.getName());
         assertEquals("{\"textures\":{\"SKIN\":{\"url\":\"" + SKIN + "\"}}}", new String(Base64.getDecoder().decode(
                 textures(byUuid).getValue()), StandardCharsets.UTF_8));
 
@@ -89,12 +93,14 @@ public class ServerBlockDataDecoderTest {
         assertNull(textures(profile(ALEX.toString(), "profile:e30=")).getSignature());
 
         PlayerProfile decoration = profile(null, SKIN);
+        assertNull(decoration.getName());
         assertEquals("textures", textures(decoration).getName());
         assertEquals(decoration.getId(), profile(" ", SKIN).getId(), "the same head stays the same");
         assertEquals(0, decoder.failures());
 
         assertEquals(Set.of(), profile("Notch", "not a skin\"}").getProperties(), "the owner is still good");
-        assertEquals(Optional.empty(), decoder.head(new SourceHead("a name that is far too long", "profile:!")));
+        assertEquals(Optional.empty(), decoder.head(new SourceHead("a name that is far too long", "profile:!"),
+                PLAYERS));
         assertEquals(1, decoder.failures());
     }
 
@@ -164,7 +170,7 @@ public class ServerBlockDataDecoderTest {
     }
 
     private @NotNull PlayerProfile profile(String owner, String skin) {
-        return ((SkullMeta) data(decoder.head(new SourceHead(owner, skin))).getItemMeta()).getPlayerProfile();
+        return ((SkullMeta) data(decoder.head(new SourceHead(owner, skin), PLAYERS)).getItemMeta()).getPlayerProfile();
     }
 
     private static @NotNull ProfileProperty textures(@NotNull PlayerProfile profile) {

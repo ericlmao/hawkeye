@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
@@ -100,8 +101,9 @@ public class RowMapperTest {
         }
 
         @Override
-        public @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head) {
-            return Optional.of(data(head.owner()));
+        public @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head,
+                @NotNull Function<UUID, Optional<String>> players) {
+            return Optional.of(data(head.owner() + players.apply(ALEX).orElseThrow()));
         }
 
         @Override
@@ -156,7 +158,7 @@ public class RowMapperTest {
         SourceHead head = new SourceHead("Notch", null);
         for (int action : new int[] {BlockRowMapper.BREAK, BlockRowMapper.PLACE}) {
             assertEquals(data("minecraft:zombie"), payload(event(held(SPAWNER, ZOMBIE_TYPE, action, null, null))));
-            assertEquals(data("Notch"), payload(event(held(WALL_HEAD, 3, action, null, head))));
+            assertEquals(data("NotchAlex"), payload(event(held(WALL_HEAD, 3, action, null, head))));
             assertEquals(new Payload.Inventory(List.of(new Payload.Slot(0, ITEM))),
                     payload(event(held(BOX, 0, action, ITEM, null))));
             assertNull(event(held(STONE, 3, action, null, head)).data(), "data names a head only of a head");

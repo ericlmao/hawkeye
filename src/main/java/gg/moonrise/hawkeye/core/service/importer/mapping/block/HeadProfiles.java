@@ -8,6 +8,7 @@ import java.util.Base64;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.bukkit.Bukkit;
 import org.jetbrains.annotations.NotNull;
@@ -34,15 +35,19 @@ final class HeadProfiles {
     /**
      * Builds the profile. A head with a skin and no owner gets the same made-up UUID each time.
      *
-     * @param head the {@code skull} row
+     * @param head    the {@code skull} row
+     * @param players the names of players by UUID: a server takes a profile with a UUID and a skin for complete and
+     *                never asks for its name, which the head's item shows
      * @return the profile, or empty when neither its owner nor its skin can be used
      * @throws IllegalArgumentException when the owner has the length of a UUID and is none
      */
-    static @NotNull Optional<PlayerProfile> of(@NotNull SourceHead head) {
+    static @NotNull Optional<PlayerProfile> of(@NotNull SourceHead head,
+            @NotNull Function<UUID, Optional<String>> players) {
         String owner = Objects.requireNonNullElse(head.owner(), "").trim();
         String skin = Objects.requireNonNullElse(head.skin(), "").trim();
         UUID uuid = owner.length() == UUID_LENGTH ? UUID.fromString(owner) : null;
-        String name = NAME.matcher(owner).matches() ? owner : null;
+        String name = (uuid == null ? Optional.of(owner) : players.apply(uuid))
+                .filter(known -> NAME.matcher(known).matches()).orElse(null);
         Optional<ProfileProperty> textures = textures(skin);
         if (uuid == null && name == null) {
             if (textures.isEmpty()) {

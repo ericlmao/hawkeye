@@ -11,7 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -85,10 +87,11 @@ public final class ServerBlockDataDecoder implements BlockDataDecoder {
     }
 
     @Override
-    public @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head) {
+    public @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head,
+            @NotNull Function<UUID, Optional<String>> players) {
         String block = "minecraft:player_head";
         try {
-            Optional<PlayerProfile> profile = HeadProfiles.of(head);
+            Optional<PlayerProfile> profile = HeadProfiles.of(head, players);
             if (profile.isEmpty()) {
                 return failed(block, "neither its owner nor its skin can be used", null);
             }

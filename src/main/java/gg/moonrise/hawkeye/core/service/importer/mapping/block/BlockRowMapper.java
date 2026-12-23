@@ -144,7 +144,8 @@ public final class BlockRowMapper {
             return spawned(row).flatMap(data::spawner).map(Payload.class::cast);
         }
         if (HEADS.contains(material)) {
-            return Optional.ofNullable(row.head()).flatMap(data::head).map(Payload.class::cast);
+            return Optional.ofNullable(row.head()).flatMap(head -> data.head(head, names::player))
+                    .map(Payload.class::cast);
         }
         return Optional.ofNullable(row.meta()).flatMap(meta -> data.stored(material, meta)).map(Payload.class::cast);
     }

@@ -3,6 +3,8 @@ package gg.moonrise.hawkeye.core.service.importer.mapping.block;
 import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Function;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -20,7 +22,8 @@ public interface BlockDataDecoder {
         }
 
         @Override
-        public @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head) {
+        public @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head,
+                @NotNull Function<UUID, Optional<String>> players) {
             return Optional.empty();
         }
 
@@ -46,10 +49,12 @@ public interface BlockDataDecoder {
     /**
      * A player head's owner and skin.
      *
-     * @param head the {@code skull} row
-     * @return the head's data, or empty when neither can be used
+     * @param head    the {@code skull} row
+     * @param players the names of players by UUID, for the row holds either of the two
+     * @return the head's data, or empty when neither owner nor skin can be used
      */
-    @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head);
+    @NotNull Optional<Payload.Inventory> head(@NotNull SourceHead head,
+            @NotNull Function<UUID, Optional<String>> players);
 
     /**
      * What {@code block.meta} holds: a banner's patterns, a shulker box's items or a command block's command.

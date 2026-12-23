@@ -199,6 +199,7 @@ public final class ImportScenario {
         SkullMeta owner = (SkullMeta) ItemBytes.deserialize(((Payload.Inventory) head.payload().orElseThrow()).data())
                 .getItemMeta();
         assertEquals(ALEX, owner.getPlayerProfile().getId());
+        assertEquals("Alex", owner.getPlayerProfile().getName());
         assertEquals(List.of(sword()), items(one(events, T + 22)));
         List<StoredEvent> last = events.stream().filter(event -> event.epochMillis() == (T + 23) * 1000L).toList();
         assertEquals(List.of(Action.CONTAINER_DEPOSIT, Action.BLOCK_BREAK), last.stream().map(StoredEvent::action)

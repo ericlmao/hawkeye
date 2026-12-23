@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.StringJoiner;
+import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -26,6 +27,8 @@ public final class SourceNameResolver {
 
     private final @NotNull BlockStates blockStates;
     private final Map<Integer, Actor> actors = new HashMap<>();
+    /** The players' names, filled when one is first asked for. */
+    private final Map<UUID, String> players = new HashMap<>();
     private @NotNull SourceNames names;
 
     /**
@@ -47,6 +50,7 @@ public final class SourceNameResolver {
     public void names(@NotNull SourceNames names) {
         this.names = names;
         actors.clear();
+        players.clear();
     }
 
     /**
@@ -81,6 +85,20 @@ public final class SourceNameResolver {
      */
     public @NotNull Actor actor(int user) {
         return actors.computeIfAbsent(user, this::resolveActor);
+    }
+
+    /**
+     * The name of a player by UUID.
+     *
+     * @param uuid the player's UUID
+     * @return the name, or empty when the source never saw the player
+     */
+    public @NotNull Optional<String> player(@NotNull UUID uuid) {
+        if (players.isEmpty()) {
+            names.users().values().stream().filter(user -> user.uuid() != null && !user.name().isBlank())
+                    .forEach(user -> players.put(user.uuid(), user.name().trim()));
+        }
+        return Optional.ofNullable(players.get(uuid));
     }
 
     /**
