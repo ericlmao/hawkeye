@@ -2,6 +2,7 @@
 title: Performance
 description: What Hawkeye costs your server, how to measure it on your own, and the benchmark figures with their limits.
 ---
+import NewerThan from '@components/NewerThan.astro';
 
 Two things run on the server thread, or on the region threads of Folia: Hawkeye notes each event in a queue in memory, and
 a rollback changes blocks. Its own threads do the rest. They write to the database, pack old events and read them for
@@ -29,15 +30,15 @@ Open the link that spark gives you and search for `gg.moonrise.hawkeye`. In `/he
 |---|---|
 | The server lags during a large rollback | Lower `rollback.blocks-per-tick` (2000) or `rollback.concurrent-chunks` (4). The rollback then takes longer |
 | Many events, a fast growing database | Keep `logging.hoppers` and `logging.crop-growth-stages` off, as they are by default. `logging.fluids` is the busiest category that is on |
-| A lookup takes seconds | Add `t:`, `u:` or `r:`. Searching item names (`name:`) with fewer than three letters is slow, because the index does not help there |
-| Several large lookups at the same time are slow | Set `lookup.background-counts` to `0`. Page numbers of large results then stay estimates such as `12+` |
+| A lookup takes seconds | Add `t:`, `u:` or `r:`. Searching item names (`name:`) <NewerThan release="26.4" /> with fewer than three letters is slow, because the index does not help there |
+| Several large lookups at the same time are slow | Set `lookup.background-counts` <NewerThan release="26.4" /> to `0`. Page numbers of large results then stay estimates such as `12+` |
 | The queue grows | Check the connection to the database and the disk it uses. Turn off categories in `logging` that you never look up |
 
 [config.yml](/reference/configuration/) explains each key.
 
 ## Cost of recording
 
-In every table on this page, "Now" is the current source code and "Before" is an older
+In every table on this page, "Now" is the current source code <NewerThan release="26.4" /> and "Before" is an older
 development build ([which one](#how-this-was-measured)).
 
 Measured on a real Paper 1.21.1 server, in microseconds of server-thread time for each action:

@@ -2,9 +2,10 @@
 title: WorldEdit and FAWE
 description: Hawkeye records every block a WorldEdit or FastAsyncWorldEdit edit changes, so you can look edits up and roll them back.
 ---
+import NewerThan from '@components/NewerThan.astro';
 
 Hawkeye records what WorldEdit and FastAsyncWorldEdit (FAWE) change, block by block, under the name of the player who made
-the edit. Put one of the two into `plugins/` next to Hawkeye. You do not have to set anything,
+the edit <NewerThan release="26.4" />. Put one of the two into `plugins/` next to Hawkeye. You do not have to set anything,
 unless FAWE has [`fast-placement` turned off](#fawe-edits-are-missing).
 
 You need WorldEdit 7.3 or FastAsyncWorldEdit 2.11.2, or a newer version. Hawkeye 26.4 does not record any edits.

@@ -2,6 +2,7 @@
 title: Find and return items
 description: Search the history for a special item by name, lore, enchantment or custom data, and give a lost item back.
 ---
+import NewerThan from '@components/NewerThan.astro';
 import Shot from '@components/Shot.astro';
 
 ```mc
@@ -9,7 +10,7 @@ import Shot from '@components/Shot.astro';
 ```
 
 This finds every event with an item whose name contains "excalibur", and shows who moved, dropped or crafted it, when and
-where. Apart from `i:`, the parameters in the table below and the `[give]` button are new in 26.4.1.
+where. Apart from `i:`, the parameters in the table below and the `[give]` button are new <NewerThan release="26.4" />.
 
 <Shot name="find-item" alt="Chat lists two events: Steve added a diamond sword and Griefer removed it. The tooltip names the sword Excalibur, with Looting 3, Sharpness 5 and Unbreaking 3" caption="Results show the type of an item. Hover it for the name and the enchantments." />
 

@@ -2,6 +2,7 @@
 title: Recipes for common jobs
 description: Ready commands for everyday moderation, from an emptied chest or a griefed house to a lost item or a chat message.
 ---
+import NewerThan from '@components/NewerThan.astro';
 
 Copy a command and change the name, the time and the radius. `Steve`, `Builder` and `Griefer` stand for players.
 
@@ -34,7 +35,7 @@ Left-click it with the [inspector](/guide/inspector/) on. To see who placed all 
 
 ### Who was here first?
 
-`#oldest` starts with the first event, so you see who began to build here.
+`#oldest` <NewerThan release="26.4" /> starts with the first event, so you see who began to build here.
 
 ```mc
 /he lookup r:10 a:+block #oldest
@@ -103,7 +104,7 @@ rollback skips these events.
 
 ### Find a lost named item
 
-`name:` takes a part of the name and ignores colours. The newest line shows who moved it
+`name:` <NewerThan release="26.4" /> takes a part of the name and ignores colours. The newest line shows who moved it
 last.
 
 ```mc
@@ -122,7 +123,7 @@ Hover the line to see the items. Hawkeye saves the inventory at every death.
 
 ### Give the items from a death back
 
-A death snapshot has no button. Search for the dropped stacks and click `[give]` on each
+A death snapshot has no button. Search for the dropped stacks and click `[give]` <NewerThan release="26.4" /> on each
 line. You get a copy to hand over. Check first that nobody picked the originals up.
 
 ```mc
@@ -206,7 +207,7 @@ cannot be undone.
 
 ### Roll back inside a WorldEdit selection
 
-Select the area, then use `#we`. See [WorldEdit and FAWE](/admin/worldedit/).
+Select the area, then use `#we` <NewerThan release="26.4" />. See [WorldEdit and FAWE](/admin/worldedit/).
 
 ```mc
 /he rollback #we t:2h
@@ -229,7 +230,7 @@ rollback, and a longer `t:` if time has passed. Both leave animals and vehicles 
 /he lookup text:"free diamonds" t:7d
 ```
 
-`text:` searches chat messages and commands. Upper and lower case do not matter.
+`text:` <NewerThan release="26.4" /> searches chat messages and commands. Upper and lower case do not matter.
 
 ### What was said near this place?
 
@@ -241,7 +242,7 @@ This finds what players wrote while they stood within 20 blocks of you.
 
 ### Who used a command?
 
-`text:` also takes a regular expression, which stands between two slashes.
+`text:` <NewerThan release="26.4" /> also takes a regular expression, which stands between two slashes.
 
 ```mc
 /he lookup a:command text:/^\/(op|give)\b/ t:30d
@@ -267,12 +268,12 @@ Each line is a join or a leave, with the position. `a:+session` shows only joins
 /he lookup u:Steve t:1d w:world_nether
 ```
 
-`w:` takes world names, and the Tab key lists them. In release 26.4 and older, write
+`w:` <NewerThan release="26.4" /> takes world names, and the Tab key lists them. In release 26.4 and older, write
 `r:#world_nether`.
 
 ### Search several worlds
 
-`w:` takes several names. In release 26.4, search each world with `r:#world`.
+`w:` <NewerThan release="26.4" /> takes several names. In release 26.4, search each world with `r:#world`.
 
 ```mc
 /he lookup u:Steve t:1d w:world,world_the_end
@@ -288,7 +289,7 @@ Two times with a minus between them are a range. This one leaves out the last 24
 
 ### Search everything except chat and commands
 
-`a:!` leaves an action out.
+`a:!` <NewerThan release="26.4" /> leaves an action out.
 
 ```mc
 /he lookup u:Steve t:1h a:!chat,!command

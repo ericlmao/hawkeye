@@ -3,9 +3,10 @@ title: Error and crash files
 description: Where Hawkeye writes its errors, how to review the files in game, and how to get them in Discord.
 ---
 import { Steps } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
 
-When something goes wrong, Hawkeye prints one line in the console and writes the details to a file.
-The end of the line names the file:
+When something goes wrong, Hawkeye prints one line in the console and writes the details to a file
+<NewerThan release="26.4" />. The end of the line names the file:
 
 ```text
 [14:03:05 WARN]: [gg.moonrise.hawkeye.core.queue.event.EventWriter] Could not write 128 event(s), keeping them queued (attempt 1): [SQLITE_BUSY] The database file is locked (database is locked) (details in plugins/Hawkeye/errors/Error-2026-11-25-14-03.txt)

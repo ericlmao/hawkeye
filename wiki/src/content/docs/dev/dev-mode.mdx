@@ -2,6 +2,7 @@
 title: Dev mode and building
 description: Build Hawkeye, run its tests and benchmarks, and fill a test database with made-up events.
 ---
+import NewerThan from '@components/NewerThan.astro';
 
 ## Build the plugin
 
@@ -60,7 +61,7 @@ This one needs a flat world. The console output is saved as `smoke.log` in the s
 
 ## Dev mode
 
-Dev mode writes made-up events, so that you can try lookups, rollbacks and storage with a large
+Dev mode <NewerThan release="26.4" /> writes made-up events, so that you can try lookups, rollbacks and storage with a large
 history. It is off by default.
 
 :::danger[Never use it on a real server]

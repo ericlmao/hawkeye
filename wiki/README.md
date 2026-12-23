@@ -73,7 +73,7 @@ Stills are `src/assets/media/<name>.webp`. Clips are `public/media/<name>.mp4` w
 The wiki describes `main`. Mark what the latest release does not have yet, at its first mention on a page:
 
 ```mdx
-Search chat with `text:` <NewerThan release="26.4.1" />.
+Search chat with `text:` <NewerThan release="26.4" />.
 ```
 
 Readers see the label "not released yet", which leads to an explanation on the Install page. It disappears on its own when

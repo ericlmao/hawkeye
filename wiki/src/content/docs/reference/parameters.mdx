@@ -2,6 +2,7 @@
 title: Parameters
 description: Every search parameter with its aliases, the values it takes, examples and the combinations Hawkeye refuses.
 ---
+import NewerThan from '@components/NewerThan.astro';
 
 ```mc
 /he lookup u:Alex,Steve t:1d r:20 a:-block i:diamond_ore
@@ -21,18 +22,18 @@ values of one parameter, and an event needs to match only one of those.
 | [`i:`](#blocks-items-and-entities-i-and-e) | `include:` `b:` `block:` `blocks:` | Only these blocks, items or entities |
 | [`e:`](#blocks-items-and-entities-i-and-e) | `exclude:` | Everything except these types, players or causes |
 | [`r:`](#radius-r) | `radius:` | The area around you, or a world |
-| [`w:`](#worlds-w) | `world:` `worlds:` | Only these worlds |
-| [`at:`](#one-block-at) | `pos:` `position:` | One block |
-| [`box:`](#a-box-box) | `cuboid:` | A box between two corners |
-| [`cr:`](#chunks-cr) | `chunkradius:` `chunks:` | Whole chunks |
+| [`w:`](#worlds-w) <NewerThan release="26.4" /> | `world:` `worlds:` | Only these worlds |
+| [`at:`](#one-block-at) <NewerThan release="26.4" /> | `pos:` `position:` | One block |
+| [`box:`](#a-box-box) <NewerThan release="26.4" /> | `cuboid:` | A box between two corners |
+| [`cr:`](#chunks-cr) <NewerThan release="26.4" /> | `chunkradius:` `chunks:` | Whole chunks |
 | [`s:`](#servers-s) | `server:` `servers:` | Other servers of your network |
-| [`text:`](#chat-and-commands-text) | `content:` `message:` `msg:` | Chat messages and commands with this text |
-| [`name:`](#item-name-and-lore-name-and-lore) | `n:` `itemname:` | Items with this name |
-| [`lore:`](#item-name-and-lore-name-and-lore) | `l:` | Items with this lore |
-| [`ench:`](#enchantments-ench) | `enchant:` `enchantment:` `enchantments:` | Items with this enchantment |
-| [`data:`](#plugin-data-data) | `customdata:` `itag:` `itags:` | Items with this text in their custom data |
-| [`custom:`](#special-or-plain-items-custom) | `cu:` | Special items, or plain ones |
-| [`ct:`](#kind-of-container-ct) | `container:` `containers:` | The kind of container items went into or came out of |
+| [`text:`](#chat-and-commands-text) <NewerThan release="26.4" /> | `content:` `message:` `msg:` | Chat messages and commands with this text |
+| [`name:`](#item-name-and-lore-name-and-lore) <NewerThan release="26.4" /> | `n:` `itemname:` | Items with this name |
+| [`lore:`](#item-name-and-lore-name-and-lore) <NewerThan release="26.4" /> | `l:` | Items with this lore |
+| [`ench:`](#enchantments-ench) <NewerThan release="26.4" /> | `enchant:` `enchantment:` `enchantments:` | Items with this enchantment |
+| [`data:`](#plugin-data-data) <NewerThan release="26.4" /> | `customdata:` `itag:` `itags:` | Items with this text in their custom data |
+| [`custom:`](#special-or-plain-items-custom) <NewerThan release="26.4" /> | `cu:` | Special items, or plain ones |
+| [`ct:`](#kind-of-container-ct) <NewerThan release="26.4" /> | `container:` `containers:` | The kind of container items went into or came out of |
 
 These words stand alone, without a colon and a value:
 
@@ -40,8 +41,8 @@ These words stand alone, without a colon and a value:
 |---|---|---|
 | `#preview` | | Shows a rollback or restore before it runs. A lookup ignores it |
 | `#count` | `#sum` | Gives the number of events instead of a list. Lookups only: a rollback or restore with it is refused |
-| `#oldest` | `#asc` | Lists the oldest events first. Lookups only |
-| `#worldedit` | `#we` | Searches your [WorldEdit selection](#worldedit-selection-worldedit) |
+| `#oldest` <NewerThan release="26.4" /> | `#asc` | Lists the oldest events first. Lookups only |
+| `#worldedit` <NewerThan release="26.4" /> | `#we` | Searches your [WorldEdit selection](#worldedit-selection-worldedit) |
 
 :::danger
 Release 26.4 ignores `#count` on a rollback or restore and runs it right away. To count first, use `/he lookup`.
@@ -85,8 +86,8 @@ the whole history. A rollback, a restore and a purge need `t:`, and a purge take
 /he lookup u:Alex t:1d a:-container,+container
 ```
 
-A plus means added or placed, a minus means removed or broken, and no sign means both. A `!` leaves an action out:
-`a:!chat` finds everything except chat, and `a:container,!+container` finds only what was taken
+A plus means added or placed, a minus means removed or broken, and no sign means both. A `!` leaves an action out
+<NewerThan release="26.4" />: `a:!chat` finds everything except chat, and `a:container,!+container` finds only what was taken
 out.
 
 [What is recorded](/reference/recorded/#action-names) lists every action name and its aliases.
@@ -113,9 +114,9 @@ In `e:`, a word that is a type counts as a type. The other words count as player
 |---|---|
 | `r:20` | 20 blocks from you to each side, from the bottom of the world to the top |
 | `r:20x5` | The same, but only 5 blocks up and down |
-| `r:10@100,64,-20` | 10 blocks around these coordinates |
+| `r:10@100,64,-20` <NewerThan release="26.4" /> | 10 blocks around these coordinates |
 | `r:#world_nether` | This whole world |
-| `r:all` | Every world of this server. `r:#global` is the older name for it |
+| `r:all` <NewerThan release="26.4" /> | Every world of this server. `r:#global` is the older name for it |
 
 The area is a square, not a circle. Players can go up to 250 blocks: `lookup.max-radius` sets this for lookups,
 `rollback.max-radius` for rollbacks and restores, and 0 removes the limit. It also limits the height in `r:20x5`. The

@@ -12,11 +12,9 @@ what the code does not show.
   container query reads `em` in the font size of its container, which is how one rule in `theme.css` serves every kind of
   table.
 - `src/site.mjs` holds the menu, the previous and next links, the page index of the front page and `latestRelease`.
-  Raise `latestRelease` with every release: the "not released yet" labels of the older release then disappear. Delete them
-  too, because a hidden label leaves a space in front of the full stop. Then look for "next release" and "is new", for the
-  version in the jar names of `dev/api.mdx`, and for the explanation on the Install page. A label ends with the release it
-  names, so a new one names the release that is out now. The wiki is published when `main` moves: publish the release right
-  after merging the pull request that raises the version.
+  Raise `latestRelease` with every release: the "not released yet" labels of the older release then disappear. Look for
+  sentences with "release 26.4" and "next release" at the same time (the front page has two), and rewrite the explanation on
+  the Install page.
 - The wiki describes `main`. A change to a command, permission, parameter, setting or default changes its page too.
 - `npm run check` builds and then checks every link, anchor, picture and heading of `dist/` (`scripts/check-site.mjs`).
   A missing capture fails the build.

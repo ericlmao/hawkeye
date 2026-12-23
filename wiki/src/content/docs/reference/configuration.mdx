@@ -2,6 +2,7 @@
 title: config.yml
 description: Every key of Hawkeye's config.yml with its default, the values it accepts and what it does.
 ---
+import NewerThan from '@components/NewerThan.astro';
 
 Edit `plugins/Hawkeye/config.yml`, then run:
 
@@ -51,7 +52,7 @@ SQLite, so events go to `plugins/Hawkeye/hawkeye.db` instead of your database se
 `${NAME}` in a value is replaced by the environment variable `NAME`. It works in:
 
 - `username`, `password` and the values of `parameters`, in `storage` and in every shard
-- `host` and `port` in the same places
+- `host` and `port` in the same places <NewerThan release="26.4" />
 - `network.redis-uri`
 - `error-reports.webhook-url`
 
@@ -143,7 +144,7 @@ Each switch is `true` or `false`. [What is recorded](/reference/recorded/) expla
 | `teleport-snapshots` | `true` | The same copy when they teleport or change worlds, at most one per second within a world |
 | `death-snapshots` | `true` | The same copy when they die, before the items drop |
 | `virtual-containers` | `true` | Items in ender chests, player vaults, backpacks and other players' inventories. Rollbacks never change them. |
-| `worldedit` | `true` | Every block an edit changes, see [WorldEdit and FAWE](/admin/worldedit/) |
+| `worldedit` <NewerThan release="26.4" /> | `true` | Every block an edit changes, see [WorldEdit and FAWE](/admin/worldedit/) |
 
 Four more keys change how events are recorded:
 
@@ -174,14 +175,14 @@ every other command of your auth plugin that takes a password.
 | `flush-wait-millis` | `2000` | 0 or more | A lookup first writes the events still in the queue, so you see what just happened. This is the longest it waits for that. |
 | `session-minutes` | `15` | 1 or more | Minutes until Hawkeye forgets your last lookup. Each `/he page` starts the time again. |
 | `timeout-seconds` | `30` | 1 or more | A lookup that takes longer is cancelled, and you are told so. |
-| `background-counts` | `2` | 0 to 3 | How many query threads may count large results in the background. Page 1 shows a lower bound such as `160+`, later pages the exact number. `0` turns the count off. |
-| `teleport-command` | empty | One command, with `{x}`, `{y}`, `{z}`, `{world}`, `{server}` | The command a player runs when they click a location in a result. Empty keeps the clicks of `messages.yml`. See [several servers](/admin/network/). |
+| `background-counts` <NewerThan release="26.4" /> | `2` | 0 to 3 | How many query threads may count large results in the background. Page 1 shows a lower bound such as `160+`, later pages the exact number. `0` turns the count off. |
+| `teleport-command` <NewerThan release="26.4" /> | empty | One command, with `{x}`, `{y}`, `{z}`, `{world}`, `{server}` | The command a player runs when they click a location in a result. Empty keeps the clicks of `messages.yml`. See [several servers](/admin/network/). |
 
 ## rollback
 
 | Key | Default | Allowed | Effect |
 |---|---|---|---|
-| `default-radius` | `10` | 0 or more | The radius around a player whose rollback names no place and no player (`r:`, `w:` or `u:`). `0` means every world. In 26.4 every rollback without `r:` uses this radius, also with `u:`. |
+| `default-radius` | `10` | 0 or more | The radius around a player whose rollback names no place and no player (`r:`, `w:` or `u:`). `0` means every world <NewerThan release="26.4" />. In 26.4 every rollback without `r:` uses this radius, also with `u:`. |
 | `max-radius` | `250` | 0 or more | The largest `r:` a player may use in a rollback. `0` means no limit. The console has none. |
 | `blocks-per-tick` | `2000` | 1 or more | Blocks changed per chunk task. A lower number is easier on a busy server, and the rollback takes longer. |
 | `concurrent-chunks` | `4` | 1 to 64 | Chunks worked on at the same time. |
@@ -189,7 +190,7 @@ every other command of your auth plugin that takes a password.
 | `restore-containers` | `true` | `true`, `false` | Rollbacks put items back into containers, item frames and armour stands, and take them out. |
 | `restore-entities` | `true` | `true`, `false` | Rollbacks respawn killed and destroyed entities and remove placed ones. |
 | `preview-minutes` | `5` | 1 or more | A `#preview` nobody applies is cancelled after this time. |
-| `confirm-seconds` | `60` | 1 or more | How long a rollback of every world waits for `/he confirm`. Hawkeye does not ask when you write `r:all` or name a player with `u:`. |
+| `confirm-seconds` <NewerThan release="26.4" /> | `60` | 1 or more | How long a rollback of every world waits for `/he confirm`. Hawkeye does not ask when you write `r:all` or name a player with `u:`. |
 
 While `restore-entities` is off, Hawkeye does not store the data of killed and destroyed entities. Turning it on again
 later does not bring back entities that died in between.
@@ -220,7 +221,7 @@ Leave this section alone on a single server. [Several servers](/admin/network/) 
 | `poll-interval-seconds` | `5` | 1 or more | Seconds between checks of the database for jobs. |
 | `heartbeat-seconds` | `30` | 5 or more | Seconds between signs of life. `/he network` shows a server as offline after three missed ones. |
 | `shards` | empty list | See below | Databases that other servers write to. |
-| `zones` | empty list | See below | Which server owns which part of a world. |
+| `zones` <NewerThan release="26.4" /> | empty list | See below | Which server owns which part of a world. |
 
 A shard has a `name` (1 to 32 of `a-z`, `0-9`, `_`, `-`, used once, and not `home`) and its own `storage` section with
 the keys [listed above](#storage).
@@ -241,11 +242,11 @@ The archive packs older events into compressed segments, so the database stays s
 | `interval-minutes` | `1` | 1 or more | Minutes between two runs. A change needs a restart. |
 | `segment-events` | `262144` | 16384 to 1048576 | Events per segment. Larger segments take less space. |
 | `settle-seconds` | `60` | 5 to 3600 | Newer events are never packed, so late writes still land in order. |
-| `reclaim-space` | `true` | `true`, `false` | SQLite only: gives free space in the database file back to the disk. |
+| `reclaim-space` <NewerThan release="26.4" /> | `true` | `true`, `false` | SQLite only: gives free space in the database file back to the disk. |
 
 ## error-reports
 
-The whole section is new in 26.4.1. [Error and crash files](/admin/errors/) shows how to use it.
+The whole section is new <NewerThan release="26.4" />. [Error and crash files](/admin/errors/) shows how to use it.
 
 | Key | Default | Allowed | Effect |
 |---|---|---|---|
@@ -256,7 +257,7 @@ The whole section is new in 26.4.1. [Error and crash files](/admin/errors/) show
 
 ## experimental
 
-These features are still being tried out. They may change or go away in any release.
+These features <NewerThan release="26.4" /> are still being tried out. They may change or go away in any release.
 
 | Key | Default | Effect |
 |---|---|---|
@@ -266,14 +267,14 @@ These features are still being tried out. They may change or go away in any rele
 
 | Key | Default | Effect |
 |---|---|---|
-| `enabled` | `false` | Turns on the `/he dev` commands, which write fake history into your database. They are made for developing Hawkeye. |
+| `enabled` <NewerThan release="26.4" /> | `false` | Turns on the `/he dev` commands, which write fake history into your database. They are made for developing Hawkeye. |
 
 Leave this off on every real server. Fake events cannot be deleted on their own. [Dev mode](/dev/dev-mode/) has the
 details.
 
 ## global-settings
 
-This section is new in 26.4.1. [Global settings](/admin/global-settings/) shows how to turn it on.
+This section is new <NewerThan release="26.4" />. [Global settings](/admin/global-settings/) shows how to turn it on.
 
 | Key | Default | Allowed | Effect |
 |---|---|---|---|

@@ -3,6 +3,7 @@ title: Several servers
 description: Share one Hawkeye history between the servers of a network, search and roll back other servers, and split worlds.
 ---
 import { Steps } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
 
 Give all your servers the same MySQL, MariaDB or PostgreSQL database, and give each server its own name. Your staff can
 then search and roll back every server from any of them: cross-server lookups need no extra plugin. Hawkeye goes on the
@@ -98,7 +99,7 @@ rollback done on creative: 214 block(s), 3 item stack(s), 0 entit(ies).
 ```
 
 - Without `u:` and without a place, Hawkeye first asks you to
-  [confirm](/guide/rollbacks/#confirm-a-rollback-of-everything).
+  [confirm](/guide/rollbacks/#confirm-a-rollback-of-everything) <NewerThan release="26.4" />.
 - There is no preview and no undo for other servers, and `r:10` does not work with `s:`. [Rollbacks and
   restores](/guide/rollbacks/#roll-back-other-servers) says what to do instead.
 - If a server stops in the middle of a job, it reports "the server stopped while applying it; run it again for the rest"
@@ -129,7 +130,7 @@ on their own.
 ## Teleport to results on other servers
 
 Hawkeye cannot move a player to another server. If your network has a command that can, let Hawkeye use it for clicks on
-a location:
+a location <NewerThan release="26.4" />:
 
 ```yaml title="plugins/Hawkeye/config.yml"
 lookup:
@@ -169,7 +170,7 @@ server:
 Now the inspector, lookups without `s:` and rollbacks on each of these servers use the history of all of them. They have to
 share one database. An empty `world-scope` means the server's own name.
 
-If `s:` names several servers of one scope, only one of them does the rollback, because they
+If `s:` names several servers of one scope, only one of them does the rollback <NewerThan release="26.4" />, because they
 all work on the same files. Hawkeye takes the server you are on if it is one of them, else the one that gave the last sign
 of life.
 
@@ -183,7 +184,7 @@ the old scope.
 
 ## Split one world over several servers
 
-If each server runs a part of the same world, tell Hawkeye who owns which part. This example
+If each server runs a part of the same world, tell Hawkeye who owns which part <NewerThan release="26.4" />. This example
 cuts two worlds at X = 0 and gives the End to a third server:
 
 ```yaml title="plugins/Hawkeye/config.yml"
@@ -249,7 +250,7 @@ databases too.
 
 - Use every server name only once in the whole network, because `s:` finds a server by its name alone.
 - The database user of a shard needs to read all tables and to write to the table `hawkeye_job`.
-- Give each shard its own variables. One without a `host` reads `HAWKEYE_DB_HOST`, so it would
+- Give each shard its own variables. One without a `host` reads `HAWKEYE_DB_HOST` <NewerThan release="26.4" />, so it would
   be your own database again. Hawkeye 26.4 reads no variables in `host`: write the address itself there.
 - Servers of one world scope must share one database.
 - If a shard does not answer, you still get the other results, and a yellow line names the shard that is missing.

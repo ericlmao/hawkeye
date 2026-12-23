@@ -3,7 +3,7 @@ export const site = 'https://ericlmao.github.io';
 export const base = '/hawkeye';
 
 /** The newest release. `<NewerThan release="…" />` labels disappear once this moves past the release they name. */
-export const latestRelease = '26.4.1';
+export const latestRelease = '26.4';
 
 export const links = {
   source: 'https://github.com/ericlmao/hawkeye',

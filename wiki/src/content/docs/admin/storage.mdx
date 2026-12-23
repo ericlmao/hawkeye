@@ -3,6 +3,7 @@ title: Databases and storage
 description: Set up SQLite, MySQL, MariaDB or PostgreSQL for Hawkeye, keep the history small, and back it up.
 ---
 import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
 
 A single server needs no setup. Hawkeye writes to an SQLite file, `plugins/Hawkeye/hawkeye.db`, from the first start.
 
@@ -66,7 +67,7 @@ start with an empty history. The old file or database stays where it is.
    java -jar paper.jar
    ```
 
-   `HAWKEYE_DB_HOST` is new in 26.4.1. In 26.4, write the address in `storage.host`. A `config.yml`
+   `HAWKEYE_DB_HOST` is new <NewerThan release="26.4" />. In 26.4, write the address in `storage.host`. A `config.yml`
    that 26.4 made still says `host: localhost`, also after an update. Change it to `'${HAWKEYE_DB_HOST}'` or to your
    address.
 
@@ -146,9 +147,9 @@ storage:
 
 | What you want | How to write it |
 |---|---|
-| A port that is not the default | `HAWKEYE_DB_HOST=db.example.com:3307`, and leave `port` at `0` |
+| A port that is not the default <NewerThan release="26.4" /> | `HAWKEYE_DB_HOST=db.example.com:3307`, and leave `port` at `0` |
 | An IPv6 address with a port | `HAWKEYE_DB_HOST=[::1]:5432` |
-| The port in its own variable | `port: '${HAWKEYE_DB_PORT}'`. A variable that is set but empty means `0`. |
+| The port in its own variable <NewerThan release="26.4" /> | `port: '${HAWKEYE_DB_PORT}'`. A variable that is set but empty means `0`. |
 | No environment variables | Write the value itself, for example `host: localhost` |
 | A second database under `network.shards` | Its own variables, for example `'${HAWKEYE_SHARD_EU_HOST}'` and `'${HAWKEYE_SHARD_EU_PASSWORD}'`. A shard without a `host` reads `HAWKEYE_DB_HOST` too. |
 
@@ -203,15 +204,15 @@ faster than you like, set a [time limit](#how-long-to-keep-history), or turn off
 /he status
 ```
 
-The `Archive` line shows how many events are packed and how much space they take. On
-SQLite, `Database file` below it shows the size of the file and how much of it is free.
+The `Archive` line shows how many events are packed and how much space they take. The lines below it are newer
+<NewerThan release="26.4" />: on SQLite, `Database file` shows the size of the file and how much of it is free.
 `Archiving` shows the age of the oldest event that waits and the last successful run. A red line after it means that
 packing fails, and names the error. [Install Hawkeye](/start/install/) explains the other lines.
 
 ### The size of the SQLite file
 
-SQLite reuses the space of deleted events but does not make its file smaller. Hawkeye does that after each archiving run.
-It keeps about 64 MiB free inside the file for new events. This needs `archive.enabled`
+SQLite reuses the space of deleted events but does not make its file smaller. Hawkeye does that after each archiving run
+<NewerThan release="26.4" />. It keeps about 64 MiB free inside the file for new events. This needs `archive.enabled`
 and `archive.reclaim-space`, which are both on by default.
 
 A database that was created with Hawkeye 26.4 has to be rewritten once before it can shrink. Hawkeye does this by itself
@@ -253,7 +254,7 @@ To delete by hand, give an age, and one or more worlds if you like:
 /he purge t:30d r:#world_nether
 ```
 
-`w:world_nether,world_the_end` names several worlds. A purge takes no other parameters. In
+`w:world_nether,world_the_end` names several worlds <NewerThan release="26.4" />. A purge takes no other parameters. In
 game it only deletes events older than 30 days (`purge.player-minimum-days`). The console has no limit.
 
 :::danger[A purge cannot be undone]
@@ -270,13 +271,13 @@ The game goes on. Events wait in memory and are written when the database is bac
 - If you stop the server before the events are written, Hawkeye saves them in `plugins/Hawkeye/spool/` and writes them
   on the next start. Do not delete that folder. If the server crashes, the events in memory are lost.
 - Lookups do not work until the database answers.
-- Rollbacks, restores, previews and undos do not run while events wait that cannot be saved. This also holds
-  for a full disk and a locked SQLite file, where lookups still work. See
+- Rollbacks, restores, previews and undos do not run while events wait that cannot be saved
+  <NewerThan release="26.4" />. This also holds for a full disk and a locked SQLite file, where lookups still work. See
   [events are not being saved](#events-are-not-being-saved).
 
 ## Events are not being saved
 
-`/he status` shows the problem:
+`/he status` shows the problem <NewerThan release="26.4" />:
 
 ```text
 Server: survival (node 1) on SQLITE: connected, but events are not being saved ([SQLITE_FULL] Insertion failed because database is full (database or disk is full))

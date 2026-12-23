@@ -583,7 +583,7 @@ counts every skipped row by reason. CoreProtect does not store everything about 
 items have no slots there (they come back from the first slot on), and versions before 23 kept no head skins,
 only owners (a player's head shows today's skin, a decorative head none).
 
-**Imported before 26.4.1?** That history has plain spawners, heads, banners and shulker boxes, and running the
+**Imported with release 26.4?** That history has plain spawners, heads, banners and shulker boxes, and running the
 import again only adds new rows.
 
 **Offline servers:** the DuckDB and ClickHouse drivers are downloaded on first use into

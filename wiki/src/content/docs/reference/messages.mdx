@@ -3,6 +3,7 @@ title: Messages and aliases
 description: Translate or restyle Hawkeye's replies in messages.yml, and give commands other names in commands.yml.
 ---
 import { Steps } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
 
 Every reply of Hawkeye in chat comes from a line in `plugins/Hawkeye/messages.yml`. Extra command names are in
 `plugins/Hawkeye/commands.yml`.
@@ -88,9 +89,9 @@ These keys may be empty (`''`). Hawkeye then leaves out that part:
 
 | Key | Empty removes |
 |---|---|
-| `lookup.item-give` | The `[give]` button after an item |
-| `lookup.footer-more` | `or /hawkeye page 3` at the end of the page line |
-| `lookup.counting-note`, `lookup.at-least-note` | The line that explains the `+` in `160+` |
+| `lookup.item-give` <NewerThan release="26.4" /> | The `[give]` button after an item |
+| `lookup.footer-more` <NewerThan release="26.4" /> | `or /hawkeye page 3` at the end of the page line |
+| `lookup.counting-note`, `lookup.at-least-note` <NewerThan release="26.4" /> | The line that explains the `+` in `160+` |
 
 To hide the `[give]` button from some staff only, take the permission `hawkeye.give` away instead.
 
@@ -107,10 +108,10 @@ To hide the `[give]` button from some staff only, take the permission `hawkeye.g
 | `purge` | `/he purge` |
 | `importing` | `/he import coreprotect` |
 | `status` | `/he status` and `/he network` |
-| `errors` | `/he errors` and the notice on join |
-| `lookup-dialog` | Lookups as a dialog |
-| `dev` | `/he dev` |
-| `settings` | `/he settings` |
+| `errors` <NewerThan release="26.4" /> | `/he errors` and the notice on join |
+| `lookup-dialog` <NewerThan release="26.4" /> | Lookups as a dialog |
+| `dev` <NewerThan release="26.4" /> | `/he dev` |
+| `settings` <NewerThan release="26.4" /> | `/he settings` |
 
 The lines in `actions` take these placeholders:
 
@@ -128,7 +129,7 @@ The lines in `actions` take these placeholders:
 An update adds new keys, but it does not change a text your file already has, even if you never edited it. Your
 `general.help` can therefore miss new commands. Delete the key and reload to get the new text.
 
-Five keys are the exception: `lookup.header`, `lookup.footer`, `lookup.previous`,
+Five keys are the exception <NewerThan release="26.4" />: `lookup.header`, `lookup.footer`, `lookup.previous`,
 `lookup.next` and `inspect.header`. If they still hold the old default, Hawkeye replaces it.
 
 ## Command aliases

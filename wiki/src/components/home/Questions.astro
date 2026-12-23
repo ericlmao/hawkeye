@@ -16,7 +16,7 @@ const questions = [
   {
     ask: 'Who emptied this chest?',
     run: '/he inspect',
-    answer: 'Turn the inspector on and right-click the chest. The list shows what went in and what came out, with the player who moved it. The give button gets you a copy to hand back.',
+    answer: 'Turn the inspector on and right-click the chest. The list shows what went in and what came out, with the player who moved it. The give buttons come with the next release.',
     page: '/guide/inspector/',
     more: 'The inspector',
     shot: 'inspector-chest',
@@ -25,7 +25,8 @@ const questions = [
   {
     ask: 'Where did Excalibur go?',
     run: '/he lookup name:excalibur a:container r:10 t:3d',
-    answer: 'Search items by name, lore, enchantment or custom data, also inside shulker boxes and bundles.',
+    newerThan: '26.4',
+    answer: 'Search items by name, lore, enchantment or custom data, also inside shulker boxes and bundles. These searches come with the next release.',
     page: '/guide/find-items/',
     more: 'Find an item',
     shot: 'find-item',

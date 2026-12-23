@@ -6,26 +6,6 @@ second release in a quarter).
 
 ## [Unreleased]
 
-## [26.4.1] - 2026-12-23
-
-Read this before you update from 26.4:
-
-- Servers that share one MySQL, MariaDB or PostgreSQL database have to be updated together: stop all of them, replace the
-  jar on each, then start them. The schema moves to version 10. A server that starts with 26.4 after that refuses the
-  database and records nothing.
-- Servers with databases of their own that list each other under `network.shards` belong in the same update: 26.4 cannot
-  read the history that 26.4.1 packs, and network lookups there would leave it out.
-- Keep a copy of the database. 26.4 cannot open it again once 26.4.1 has updated it.
-- The first start needs internet access again, for one new library.
-- A SQLite database with up to 4 GiB of data may be rewritten once, two minutes after the first start, so that its file
-  can shrink from then on. Saving, lookups and rollbacks wait for it, a few seconds per 100 MB.
-  `archive.reclaim-space: false` leaves it out.
-- WorldEdit and FastAsyncWorldEdit edits are recorded from the first start. `logging.worldedit: false` turns that off.
-- `/hawkeye rollback u:<player> t:<age>` without `r:` now covers every world of the server, not only the default radius
-  around you.
-- Whoever imported from CoreProtect with 26.4 keeps that history, but its spawners, heads, banners and shulker boxes stay
-  without their contents.
-
 ### Added
 
 - A wiki at <https://ericlmao.github.io/hawkeye/>: installing, a staff guide, the reference of every command,
@@ -642,6 +622,5 @@ Read this before you update from 26.4:
   `scripts/smoke/kill-rollback-basic.txt` and `coreprotect-generate-1.21.txt` run on 1.21.x servers too, and
   `run.py` ignores console colour codes.
 
-[Unreleased]: https://github.com/ericlmao/hawkeye/compare/26.4.1...HEAD
-[26.4.1]: https://github.com/ericlmao/hawkeye/compare/26.4...26.4.1
+[Unreleased]: https://github.com/ericlmao/hawkeye/compare/26.4...HEAD
 [26.4]: https://github.com/ericlmao/hawkeye/releases/tag/26.4
