@@ -20,7 +20,8 @@ import org.jetbrains.annotations.NotNull;
 @Configuration
 public final class WriterSettings {
 
-    @Comment("Longest an event waits in memory before it is written (also how quickly other servers see it).")
+    @Comment({"Longest an event waits in memory before it is written (also how quickly other servers see it).",
+            "What hoppers move waits for logging.hopper-merge-seconds first."})
     private long flushIntervalMillis = 500;
 
     @Comment("Events per transaction; a full batch is written at once without waiting for the interval.")

@@ -253,7 +253,17 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     private int queued() {
-        return queue.size() + assigner.pending() + numberedCount;
+        return queue.size() + merger.held() + assigner.pending() + numberedCount;
+    }
+
+    /**
+     * Whether events wait that are written without anyone asking, so that a database that takes no writes shows
+     * within a flush interval. What hoppers move is not: it may be held for a minute ({@link MoveMerger}).
+     *
+     * @return whether such events wait
+     */
+    public boolean storing() {
+        return queue.size() + assigner.pending() + numberedCount > 0;
     }
 
     /** Events not stored yet: in memory, and in the spool files of an earlier run. */
@@ -374,7 +384,7 @@ public final class EventWriter implements Enableable, Disableable {
                 return Pass.FAILED;
             }
             wrote = true;
-            if (numbered.isEmpty() && assigner.pending() == 0 && merger.isEmpty()) {
+            if (numbered.isEmpty() && assigner.pending() == 0 && merger.held() == 0) {
                 release(stored(), request -> request.events() <= queue.taken());
             }
         }
@@ -441,7 +451,7 @@ public final class EventWriter implements Enableable, Disableable {
         if (room > 0) {
             assigner.add(merger.add(queue.drain(room), seconds));
         }
-        assigner.add(merger.release(all ? Long.MAX_VALUE : now - TimeUnit.SECONDS.toMillis(seconds)));
+        assigner.add(all ? merger.all() : merger.due(now, seconds));
         return assigner.pending() >= limit;
     }
 
@@ -658,7 +668,7 @@ public final class EventWriter implements Enableable, Disableable {
                     rest.editedLeft());
         }
         assigner.add(merger.add(rest.events(), configProvider.get().logging().hopperMergeSeconds()));
-        assigner.add(merger.release(Long.MAX_VALUE));
+        assigner.add(merger.all());
         number(assigner.take(clock.millis(), true));
         List<PendingEvent> left = new ArrayList<>(numbered);
         numbered.clear();

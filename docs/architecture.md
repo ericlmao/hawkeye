@@ -49,11 +49,16 @@ Every event has a 64-bit id, issued on the server that captured it, without a da
 - Late events of a slot continue its numbering (the counters of the last 120 slots are kept); the
   writer starts after the newest stored slot on restart, so no id is ever issued twice.
 - **Hopper moves.** Before numbering, the writer adds up what hoppers and droppers move
-  (`core.queue.event.MoveMerger`): for up to `logging.hopper-merge-seconds` (60) after the first move at a block,
-  equal moves (mover, direction, item with its data) are one event with their amounts added and the stamp of the
-  last one, so it is often a late event of its second. The moves held for a block are released before any other
-  event there, so a break or a player's transaction keeps its place among them and a rollback comes to the same
-  result; a flush (every lookup and rollback) and shutdown release all of them. A crash loses what is held.
+  (`core.queue.event.MoveMerger`). A transfer is a withdrawal at the source followed by an equal deposit at the
+  destination; the two are held as one, so both ends always stand for the same moves. For up to
+  `logging.hopper-merge-seconds` (60) after the first one, equal transfers (mover, both blocks, item with its data)
+  are one withdrawal and one deposit with their amounts added, a stack at most (`MAX_AMOUNT`: a rollback makes an
+  event whole or not at all), and the stamps of the last transfer, so they are often late events of their second.
+  What is held for a block is released before any other event there, and before an event that is no container
+  transaction at a block beside it (the other half of a double chest), so a break or a player's transaction keeps
+  its place among the moves. A flush (every lookup and rollback on this server) and shutdown release everything;
+  another server sees a held move only once it is released. A time limit takes a sum whole, by its last move. Held
+  moves count as queued. A crash loses what is held.
 
 ### Packed position (`util.position.BlockPositions`)
 
@@ -905,7 +910,8 @@ written. A spool file still being written back from an earlier run stops there t
 
 - **One database, many servers.** Point every server at the same MySQL/MariaDB/PostgreSQL. Each
   registers its `server.name` and gets a node id; ids, dictionaries and worlds never collide. Every
-  server sees every other server's events within one flush interval. Concurrent starts serialize schema
+  server sees every other server's events within one flush interval (what hoppers move: up to
+  `logging.hopper-merge-seconds` later). Concurrent starts serialize schema
   migrations with a MySQL/MariaDB session lock or a PostgreSQL transaction advisory lock before reading
   the version. This prevents a late starter replaying early DDL. Dictionary resolution can retry a
   deadlock up to twice before handing the failure back to the writer. The same limit applies to the

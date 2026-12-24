@@ -428,6 +428,18 @@
   per side at load 6-11, medians: not ready 909 -> 0.5 ms writer CPU per second; inserts failing 927 -> 0.8 ms
   CPU per second and 14,233 -> 0.5 attempts per second; `offer` while not ready 258 -> 62 ns (contended lock).
   `EventWriterOutageTest` guards both.
+- Adding up what hoppers move (`MoveMerger`, 2026-12-24) has four rules that a simpler version broke. (1) The two
+  ends of a transfer are held as one. Held per block, another event at one end closed that end's sum only, and a
+  `t:` limit between the two closings took 250 items at one end and 175 at the other. (2) A
+  sum stops at a stack, because `ItemSelection` makes an event whole or not at all: a minute of a fast hopper in
+  one event could not be rolled back at all once a part of it had moved on. (3) An event beside a held block
+  releases it unless it is a container transaction: the break of the other half of a double chest is stored at its
+  own block. (4) Held moves are in `WriterStats.queued` and in what a shutdown spools, but not in
+  `EventWriter.storing()`, which `StatusService` asks before it tries a write of its own. A test that records
+  hopper moves reads them after `flush()` or with `logging.hopper-merge-seconds: 0`; nothing else releases them
+  before the minute is over. A late sum can land behind ids that are already packed when
+  `archive.settle-seconds` is not above the window: segments then overlap in their id ranges, which the format
+  allows.
 - Lettuce 7.9: every `RedisClient.create` owns its Netty threads (`lettuce-nioEventLoop-*`, `lettuce-timer-*`);
   a client whose `connectPubSub` threw keeps them until `shutdown()`. `shutdown()` is already `shutdown(0, 2,
   SECONDS)` (no quiet period, at most 2 s), so the bus's close needs no shorter bound. `SyncBusReconnectTest`
@@ -458,7 +470,7 @@
   (package-private, tests only) pauses a lookup just before it is installed; `LookupPagerTest` uses it with
   latches.
 - To see a lower bound end to end without billions of events: `archive.segment-events: 16384`,
-  `settle-seconds: 5`, `logging.hoppers: true` and `scripts/bench/hopper-bench` (`hopperbench plain 5000` and
+  `settle-seconds: 5`, `logging.hoppers: true`, `logging.hopper-merge-seconds: 0` (or the moves are added up) and `scripts/bench/hopper-bench` (`hopperbench plain 5000` and
   `sword 5000` write 320,000 hopper events in seconds; the next archive run packs 19 segments). Then
   `/hawkeye lookup u:#hopper` shows `page 1 of 33857+` and, with background counts, `page 2 of 40000`. A
   `PlayerMock` joining records events too, so a test that adds a player after counting sees a larger total.

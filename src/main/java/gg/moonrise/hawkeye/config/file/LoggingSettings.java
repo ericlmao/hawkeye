@@ -58,8 +58,10 @@ public final class LoggingSettings {
     @Comment("Hoppers, droppers and hopper minecarts moving items (high volume).")
     private boolean hoppers = false;
 
-    @Comment({"Add up what hoppers and droppers move: one entry per item and container for up to this many seconds",
-            "(0 to 60), with the time of the last move, instead of two entries for every item moved. 0 turns it off."})
+    @Comment({"Add up what hoppers and droppers move between the same two containers for up to this many seconds",
+            "(0 to 60): one withdrawal and one deposit per item with the total amount, a stack at most, and the time",
+            "of the last move, instead of two entries for every item moved. Other servers see these moves that much",
+            "later, and a crash loses the ones still being added up. 0 turns it off."})
     private int hopperMergeSeconds = 60;
 
     private boolean itemDrops = true;

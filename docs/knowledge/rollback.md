@@ -118,6 +118,11 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   happened in the same second as the break of the other half stays open, and a second run takes it from there.
 - What a player moves in an open container in the tick a FastAsyncWorldEdit edit replaces its contents can be recorded
   for both.
+- What hoppers and droppers move is stored as sums (`logging.hopper-merge-seconds`, `MoveMerger`): one withdrawal and
+  one deposit for up to a stack moved within a minute, with the stamps of the last transfer. `t:` is an id range, so
+  it takes a sum whole or not at all and can reach up to a minute further back at a hopper than asked for. Both ends
+  of a transfer are in the same sum, so the source gets back what the destination loses. A sum that cannot be made
+  whole stays as it is, all of it.
 - An entity that was placed and later destroyed comes back when both are rolled back.
 - Contents that drop because a rollback leaves no container for them lie at the block until someone takes them or they
   despawn. An undo takes away only what still lies there and has not merged into another stack.

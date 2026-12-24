@@ -97,29 +97,27 @@ public class HopperListenerTest {
         pickup(full, 8);
         assertEquals(3, Recorded.onlyAt(30, Action.CONTAINER_DEPOSIT).amount(), "only what fits");
         assertTrue(Recorded.at(31, Action.CONTAINER_DEPOSIT).isEmpty(), "nothing when nothing fits");
-    }
 
-    @Test
-    public void whatAHopperMovesIsOneEventPerContainerUntilSomethingElseHappensThere() {
-        enable();
-        Inventory hopper = HeldInventories.hopper(holder(1, Material.HOPPER));
+        // Equal transfers are added up, both ends alike, until something else happens at one of them.
+        Inventory feeding = HeldInventories.hopper(holder(51, Material.HOPPER));
+        Inventory fed = HeldInventories.chest(holder(50, Material.CHEST));
         for (int i = 0; i < 5; i++) {
-            move(hopper, chest);
+            move(feeding, fed);
         }
         PlayerMock player = server.addPlayer("Alex");
         TestPlugins.bean(EventRecorder.class).container(Action.CONTAINER_WITHDRAW, Actors.of(player),
-                new Location(world, 0, 64, 0), new ItemStack(Material.IRON_INGOT), 2);
+                new Location(world, 50, 64, 0), new ItemStack(Material.IRON_INGOT), 2);
         for (int i = 0; i < 3; i++) {
-            move(hopper, chest);
+            move(feeding, fed);
         }
-        assertEquals(List.of("#hopper +5", "Alex -2", "#hopper +3"), amounts(0));
-        assertEquals(List.of("#hopper -8"), amounts(1));
+        assertEquals(List.of("#hopper +5", "Alex -2", "#hopper +3"), amounts(50));
+        assertEquals(List.of("#hopper -5", "#hopper -3"), amounts(51));
 
         TestPlugins.writeConfig(plugin, "logging:\n  hoppers: true\n  hopper-merge-seconds: 0\n");
         TestPlugins.reload();
-        move(hopper, chest);
-        move(hopper, chest);
-        assertEquals(List.of("#hopper -8", "#hopper -1", "#hopper -1"), amounts(1), "switched off");
+        move(feeding, fed);
+        move(feeding, fed);
+        assertEquals(List.of("#hopper -5", "#hopper -3", "#hopper -1", "#hopper -1"), amounts(51), "switched off");
     }
 
     /** What went into and out of the container at a position, oldest first. */

@@ -239,6 +239,9 @@ things are different:
 - If one half of a double chest was added or rebuilt between two item changes, the first run can report items as missing
   that a second run finds.
 - A boat or armour stand that Griefer placed and later destroyed is there again after a rollback of both events.
+- What hoppers and droppers move is recorded as sums of up to a stack with the time of the last move
+  <NewerThan release="26.4" />. A time limit takes a sum whole or leaves it, so `t:` can reach up to a minute further
+  back at a hopper than you asked for. The source and the destination are always treated alike.
 - Dye, wax and glow come back with a broken sign, but you cannot roll back the dye alone.
 - If the server crashes or is killed during a rollback or shortly after it, some places can be marked as rolled
   back although the world lost the change, or the other way round. Check containers by hand before you run the command

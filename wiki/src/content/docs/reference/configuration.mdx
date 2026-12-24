@@ -97,7 +97,7 @@ The queue between the game and the database. The defaults fit most servers.
 
 | Key | Default | Allowed | Effect |
 |---|---|---|---|
-| `flush-interval-millis` | `500` | 50 to 60000 | The longest time an event waits in memory before it is written. Other servers see it after that time. |
+| `flush-interval-millis` | `500` | 50 to 60000 | The longest time an event waits in memory before it is written. Other servers see it after that time. What hoppers and droppers move waits for `logging.hopper-merge-seconds` first <NewerThan release="26.4" /> |
 | `batch-size` | `2000` | 1 to 50000 | Events per write. A full batch is written at once, without waiting for the interval. |
 | `queue-capacity` | `1000000` | At least `batch-size` | Events kept in memory while the database is slow or down. When it is full, new events are dropped and counted in `/he status`. The game never waits for it. |
 | `shutdown-timeout-seconds` | `15` | 1 or more | How long Hawkeye writes the queue when the server stops. The rest is saved in `plugins/Hawkeye/spool/` and written on the next start. |
@@ -150,7 +150,7 @@ Five more keys change how events are recorded:
 
 | Key | Default | Effect |
 |---|---|---|
-| `hopper-merge-seconds` <NewerThan release="26.4" /> | `60` | 0 to 60. What hoppers and droppers move is added up for this long: one event per item and container, with the time of the last move. `0` records two events for every item moved. A lookup always shows everything that moved before it. A crash loses the moves that were still being added up. |
+| `hopper-merge-seconds` <NewerThan release="26.4" /> | `60` | 0 to 60. What hoppers and droppers move between the same two containers is added up for this long: one withdrawal and one deposit per item, with the total amount (a stack at most) and the time of the last move. `0` records two events for every item moved. A lookup or rollback on the same server includes everything that moved before it. Other servers see a move up to this many seconds later. A time limit (`t:`) takes a sum whole, by the time of its last move. A crash loses the moves that were still being added up. |
 | `liquid-tracking` | `true` | Flowing water and lava count for the player who poured them, so `/he rollback u:<player>` removes the flow too. Off, they count as `#water` and `#lava`. |
 | `attached-blocks` | `true` | Torches, signs, rails and flowers that fall because their support is gone are recorded, under whoever removed the support. |
 | `disabled-worlds` | empty list | Names of worlds where nothing is recorded. |

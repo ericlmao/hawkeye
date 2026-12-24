@@ -516,7 +516,7 @@ once.
 
 1. **One shared database.** Point every server's `storage` at the same MySQL, MariaDB or PostgreSQL
    database with the same `table-prefix`, and give each a unique `server.name`. Each server sees the
-   others' events within one flush. `/he lookup s:#network u:Alex` searches everywhere;
+   others' events within one flush (what hoppers move: up to `logging.hopper-merge-seconds` later). `/he lookup s:#network u:Alex` searches everywhere;
    `/he rollback s:#network u:Alex t:1h` rolls Alex back everywhere.
 2. **Shards (optional).** Split a large network over several databases: each server writes to its own
    `storage` and lists the others under `network.shards`. Network lookups read every shard in parallel.
