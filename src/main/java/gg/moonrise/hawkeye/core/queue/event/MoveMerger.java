@@ -235,7 +235,8 @@ final class MoveMerger {
 
     /**
      * Releases a sum's line: the sum, every sum that shares a block with it, and so on. Their events are returned
-     * in the order of the sums' first moves, all with the newest stamp among them.
+     * in the order of the sums' first moves, all with one stamp: the newest among them, or the one just before
+     * {@code before} when that event was stamped before their last move and after the first move of every sum.
      *
      * @param before the stamp of the event they are released in front of, {@link Long#MAX_VALUE} without one
      */

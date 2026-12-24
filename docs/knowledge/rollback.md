@@ -127,9 +127,10 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   were parted in the queue (the writer emptied it between the two offers, or another thread's event came between them on
   Folia) is two sums, in step only while another sum joins their blocks. An edit is stamped before it is queued
   (FastAsyncWorldEdit copies the chunk in between), and a line with a move during that copy is written just in front of
-  the edit's break. Rolled back together with the edit, up to a slot of a sum can still stay in the container the break
-  recorded: when a move went into that container after its contents were read, or when a sum of the line began during
-  the copy.
+  the edit's break when that break is what releases it. Rolled back together with the edit, up to a slot of a sum can
+  still stay in the container the break recorded: when a move went into that container after its contents were read,
+  when a sum of the line began during the copy, or when the line left before the break was queued (by age, a full slot
+  or the held limit, or by the break of another chunk of the same edit that was queued first).
 - An entity that was placed and later destroyed comes back when both are rolled back.
 - Contents that drop because a rollback leaves no container for them lie at the block until someone takes them or they
   despawn. An undo takes away only what still lies there and has not merged into another stack.

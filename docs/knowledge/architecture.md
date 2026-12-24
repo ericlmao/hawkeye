@@ -448,15 +448,20 @@
   and restored the chest with recorded contents that already held them, and the first chest got them back as well (ten
   diamonds doubled in a model with the real planner). A cap for every line at the stamp before the releasing event's is
   wrong the other way: a line released by age during the copy has a newer stamp, and the capped one would go back behind
-  it. So the cap applies only when every sum of the line began before the event's stamp (`Sum.began`). Left over: a line
-  with a sum that began during the copy sorts behind the break, and a move into the edited container after its contents
-  were read is part of a sum the restored container is short of, so up to a slot stays there. (8) A release visits each
-  block once: a sorting chest that a thousand kinds of item pass has a thousand sums, and joining its set once per sum
-  was quadratic. Still open: a transfer whose two ends were parted in the queue (the writer emptied it between the two
-  offers, or another thread's event came between them on Folia) is two sums, in step only while another sum joins their
-  blocks. A test that records hopper moves reads them after `flush()` or with `logging.hopper-merge-seconds: 0`; nothing
-  else releases them before the minute is over. A late sum can land behind ids that are already packed when
-  `archive.settle-seconds` is not above the window: segments then overlap in their id ranges, which the format allows.
+  it. So the cap applies only when every sum of the line began before the event's stamp (`Sum.began`). Left over, each
+  up to a slot per sum where it is one item without adding up: a line with a sum that began during the copy sorts behind
+  the break; a move into the edited container after its contents were read is part of a sum the restored container is
+  short of; and a line that leaves before the break is queued keeps its own stamp and sorts behind it (by age, a full
+  slot or the held limit during the copy, or by the break of another chunk of the same edit that was stamped later and
+  queued first: FastAsyncWorldEdit copies chunks in parallel). Taking the stamp when the copy is done (`ChunkCopy.of`)
+  would close all but the second; it moves every edit against the events of its copy and was only modelled, not run. (8)
+  A release visits each block once: a sorting chest that a thousand kinds of item pass has a thousand sums, and joining
+  its set once per sum was quadratic. Still open: a transfer whose two ends were parted in the queue (the writer emptied
+  it between the two offers, or another thread's event came between them on Folia) is two sums, in step only while
+  another sum joins their blocks. A test that records hopper moves reads them after `flush()` or with
+  `logging.hopper-merge-seconds: 0`; nothing else releases them before the minute is over. A late sum can land behind
+  ids that are already packed when `archive.settle-seconds` is not above the window: segments then overlap in their id
+  ranges, which the format allows.
 - Lettuce 7.9: every `RedisClient.create` owns its Netty threads (`lettuce-nioEventLoop-*`, `lettuce-timer-*`);
   a client whose `connectPubSub` threw keeps them until `shutdown()`. `shutdown()` is already `shutdown(0, 2,
   SECONDS)` (no quiet period, at most 2 s), so the bus's close needs no shorter bound. `SyncBusReconnectTest`
@@ -486,11 +491,12 @@
   two cancelled the count of a lookup opened meanwhile, which then kept its `+`. `LookupPager.beforeInstall`
   (package-private, tests only) pauses a lookup just before it is installed; `LookupPagerTest` uses it with
   latches.
-- To see a lower bound end to end without billions of events: `archive.segment-events: 16384`,
-  `settle-seconds: 5`, `logging.hoppers: true`, `logging.hopper-merge-seconds: 0` (or the moves are added up) and `scripts/bench/hopper-bench` (`hopperbench plain 5000` and
-  `sword 5000` write 320,000 hopper events in seconds; the next archive run packs 19 segments). Then
-  `/hawkeye lookup u:#hopper` shows `page 1 of 33857+` and, with background counts, `page 2 of 40000`. A
-  `PlayerMock` joining records events too, so a test that adds a player after counting sees a larger total.
+- To see a lower bound end to end without billions of events: `archive.segment-events: 16384`, `settle-seconds: 5`,
+  `logging.hoppers: true`, `logging.hopper-merge-seconds: 0` (or the moves are added up) and
+  `scripts/bench/hopper-bench` (`hopperbench plain 5000` and `sword 5000` write 320,000 hopper events in seconds; the
+  next archive run packs 19 segments). Then `/hawkeye lookup u:#hopper` shows `page 1 of 33857+` and, with background
+  counts, `page 2 of 40000`. A `PlayerMock` joining records events too, so a test that adds a player after counting sees
+  a larger total.
 
 ## Item searches (verified 2026-12-08)
 

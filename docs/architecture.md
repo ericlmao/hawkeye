@@ -55,13 +55,13 @@ Every event has a 64-bit id, issued on the server that captured it, without a da
   with their amounts added, at most what one slot holds of the item (`util.serialize.StackSizes`, never more than 64),
   because a rollback makes an event whole or not at all. Sums that share a block form a line (a chest, the hopper below
   it, the chest that one fills). A line is released as one and all its events get the stamp of its last move, so they
-  are often late events of their second, and a time limit takes the line or leaves it. In front of an event that was
-  stamped before that move and queued after it (an edit), a line whose sums all began earlier gets the stamp just before
-  the event's, so the break of a container stays behind what was moved into it. That happens when one of its sums is old
-  enough or full, before any other event at one of its blocks, and before an event that is no container transaction at a
-  block beside one (the other half of a double chest), so a break or a player's transaction keeps its place among the
-  moves. A flush (every lookup and rollback on this server) and shutdown release everything; another server sees a held
-  move only once it is released. Held moves count as queued. A crash loses what is held.
+  are often late events of their second, and a time limit takes the line or leaves it. A line is released when one of
+  its sums is old enough or full, before any other event at one of its blocks, and before an event that is no container
+  transaction at a block beside one (the other half of a double chest), so a break or a player's transaction keeps its
+  place among the moves. In front of an event that was stamped before the line's last move and queued after it (an
+  edit), a line whose sums all began earlier gets the stamp just before the event's, so the break of a container stays
+  behind what was moved into it. A flush (every lookup and rollback on this server) and shutdown release everything;
+  another server sees a held move only once it is released. Held moves count as queued. A crash loses what is held.
 
 ### Packed position (`util.position.BlockPositions`)
 
