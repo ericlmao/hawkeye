@@ -450,10 +450,27 @@ public final class EventWriter implements Enableable, Disableable {
         int room = limit - assigner.pending();
         int seconds = configProvider.get().logging().hopperMergeSeconds();
         if (room > 0) {
-            assigner.add(merger.add(queue.drain(room), seconds));
+            assigner.add(merger.add(take(queue, room), seconds));
         }
         assigner.add(all ? merger.all() : merger.due(now, seconds));
         return assigner.pending() >= limit;
+    }
+
+    /**
+     * Takes events from the queue: as many as there is room for, and one more when the last one is a mover's
+     * withdrawal, which its deposit follows. The two ends of a transfer are added up as one only when they are
+     * taken together, and a queue longer than the room would cut every other batch between them.
+     *
+     * @param queue the queue
+     * @param room  how many are enough
+     * @return the events
+     */
+    static @NotNull List<PendingEvent> take(@NotNull EventQueue queue, int room) {
+        List<PendingEvent> taken = queue.drain(room);
+        if (!taken.isEmpty() && MoveMerger.leaves(taken.getLast())) {
+            taken.addAll(queue.drain(1));
+        }
+        return taken;
     }
 
     private void number(@NotNull List<PendingEvent> events) {

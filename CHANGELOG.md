@@ -151,15 +151,16 @@ second release in a quarter).
 
 ### Changed
 
-- **Behaviour change:** what hoppers and droppers move is added up. With `logging.hoppers` on, equal transfers
-  between the same two containers within a minute are one withdrawal and one deposit with the total amount, at most
-  what one slot holds of the item, instead of two events for every item. A hopper that never stops made 300 events
-  a minute and now makes about 5. The containers of one hopper line are written together, with the time of the
-  last move among them, and the moves before and after a break or a player's transaction stay apart. A rollback
-  limited to a time therefore takes a whole line back to one moment, up to a minute earlier than asked for. A
-  lookup or rollback on the same server sees every move made before it; another server sees a move up to a minute
-  later. A crash loses the moves still being added up. The new `config.yml` key `logging.hopper-merge-seconds`
-  (60, 0 to 60) applies to existing servers too; 0 records every move as before.
+- **Behaviour change:** what hoppers and droppers move is added up. With `logging.hoppers` on, equal transfers between
+  the same two containers within a minute are one withdrawal and one deposit with the total amount, at most what one
+  slot holds of the item, instead of two events for every item. A hopper that never stops made 300 events a minute and
+  now makes about 5. The containers of one hopper line are written together, with the time of the last move among them,
+  and the moves before and after a break or a player's transaction stay apart. A rollback limited to a time therefore
+  takes a whole line back to one moment, up to a minute off at either end of the time range. A container that lacks one
+  item of a sum, or the room for one, keeps the whole sum, which the reply counts, while the other containers of the
+  line are set back. A lookup or rollback on the same server sees every move made before it; another server sees a move
+  up to a minute later. A crash loses the moves still being added up. The new `config.yml` key
+  `logging.hopper-merge-seconds` (60, 0 to 60) applies to existing servers too; 0 records every move as before.
 - The database host and port can come from environment variables: `storage.host` (and each shard's) is
   `'${HAWKEYE_DB_HOST}'` by default, and `host` and `port` accept `${NAME}` like the credentials
   (`port: '${HAWKEYE_DB_PORT}'`). The host may carry the port (`db.myserver.com:3306`, `[::1]:5432`); a port in the

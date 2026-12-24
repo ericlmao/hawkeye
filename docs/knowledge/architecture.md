@@ -439,9 +439,16 @@
   or not at all: 64 totems in one event fit no chest. (4) An event beside a held block releases it unless it is a
   container transaction: the break of the other half of a double chest is stored at its own block. (5) Held moves
   are in `WriterStats.queued` and in what a shutdown spools, but `EventWriter.storing()` is false for them, so
-  `StatusService` tries a write of its own, which writes them too. Still open: a transfer whose two ends the
-  writer takes in two batches, or with another thread's event between them (Folia), is two sums, in step only
-  while another sum joins their blocks. A test that records hopper moves reads them after `flush()` or with
+  `StatusService` tries a write of its own, which writes them too. (6) The writer takes a withdrawal's deposit
+  along when its room ends between the two (`EventWriter.take`): a queue longer than the room, as after an outage,
+  was cut there in every other batch, and each cut made two sums of one transfer. (7) The stamps a block's sums
+  are written with never go back, which is what lets a time limit cut a block's history at one moment. Do not cap
+  a line's stamp below the event that releases it: an edit (`EditLog`) is stamped before it is queued, a capped
+  line would be older than one released by age during that gap, and a limit between the two would take the
+  earlier moves without the later ones. Uncapped, the sum sorts behind the edit, as its last moves do without
+  adding up. (8) A release visits each block once: a sorting chest that a thousand kinds of item pass has a
+  thousand sums, and joining its set once per sum was quadratic. Still open: a transfer with another thread's
+  event between its two ends (Folia) is two sums, in step only while another sum joins their blocks. A test that records hopper moves reads them after `flush()` or with
   `logging.hopper-merge-seconds: 0`; nothing else releases them before the minute is over. A late sum can land
   behind ids that are already packed when `archive.settle-seconds` is not above the window: segments then overlap
   in their id ranges, which the format allows.

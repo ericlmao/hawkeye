@@ -251,6 +251,20 @@ public class EventWriterTest {
                 TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
                 TestPlugins.bean(SpoolReplay.class), stamps, config);
         Database database = ready.home().database();
+        // A queue longer than the writer has room for is not cut between the two ends of a transfer.
+        EventQueue longer = new EventQueue(config);
+        longer.offer(placed(1));
+        for (int i = 0; i < 2; i++) {
+            longer.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
+            longer.offer(moved(stamps, Action.CONTAINER_DEPOSIT, 6));
+        }
+        longer.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
+        assertEquals(List.of(Action.BLOCK_PLACE, Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT),
+                EventWriter.take(longer, 2).stream().map(PendingEvent::action).toList());
+        assertEquals(List.of(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT),
+                EventWriter.take(longer, 2).stream().map(PendingEvent::action).toList());
+        assertEquals(List.of(Action.CONTAINER_WITHDRAW),
+                EventWriter.take(longer, 2).stream().map(PendingEvent::action).toList(), "the last one queued");
         // Queued before the writer starts, so that it takes both ends of every transfer in one go.
         for (int i = 0; i < 40; i++) {
             queue.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
@@ -273,7 +287,13 @@ public class EventWriterTest {
             } finally {
                 execute(database, "DROP TRIGGER " + TRIGGER);
             }
-            writer.flush().get(20, TimeUnit.SECONDS);
+            // Asked while the writer waits after the failure, it answers at once that not all is stored; ask again.
+            SaveResult saved = writer.save().get(20, TimeUnit.SECONDS);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (!(saved instanceof SaveResult.Saved) && System.nanoTime() < deadline) {
+                saved = writer.save().get(20, TimeUnit.SECONDS);
+            }
+            assertInstanceOf(SaveResult.Saved.class, saved);
             assertEquals(List.of(5, 6, 9, 10), rows(ready).stream().map(Row::x).sorted().toList());
 
             // Old enough: written without anyone asking.
@@ -582,7 +602,7 @@ public class EventWriterTest {
         return (System.currentTimeMillis() - EventIds.EPOCH_MILLIS) / EventIds.SLOT_MILLIS;
     }
 
-    /** The system clock, set ahead by {@link #advance}, except that the first reading after {@link #failNext} throws. */
+    /** The system clock, set ahead by {@link #advance}; the first reading after {@link #failNext} throws. */
     private static final class FailingClock extends Clock {
 
         private final AtomicReference<RuntimeException> next = new AtomicReference<>();

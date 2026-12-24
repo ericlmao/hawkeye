@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,11 +33,13 @@ import org.jetbrains.annotations.Nullable;
  * <ul>
  * <li>The two ends of a transfer are queued one after the other and are held as one sum: both ends stand for the
  * same moves. A move with one end (an item taken from the ground, an end that is not recorded, a transfer another
- * thread's event or the end of a batch came between) is held on its own.</li>
+ * thread's event came between) is held on its own. The writer never ends a batch between the two
+ * ({@link #leaves}).</li>
  * <li>Sums that share a block are released together, and so are those that share a block with one of them: the
  * containers of one line. All their events get one stamp, that of the last move among them. A time limit then
  * takes every sum of a line or none, so no container is asked for items that have moved on in an event the limit
- * leaves out.</li>
+ * leaves out. The stamps a block's sums are written with never go back, whatever releases them: an edit that is
+ * stamped before it is queued gets the moves made meanwhile behind it, as it does without adding up.</li>
  * <li>A sum stands for what one slot holds at most ({@link #MAX_AMOUNT}, or less for an item that stacks lower),
  * so a container with one free slot can take it back.</li>
  * </ul>
@@ -66,7 +69,7 @@ final class MoveMerger {
     /** The most one event stands for, whatever a slot holds: a stack. */
     static final int MAX_AMOUNT = 64;
 
-    /** How far ahead of the clock a held move may lie before the clock counts as set back, as for {@link IdAssigner}. */
+    /** How far ahead of the clock a held move may lie before the clock counts as set back, as {@link IdAssigner}. */
     private static final long AHEAD_MILLIS = 2_000;
 
     /**
@@ -234,6 +237,7 @@ final class MoveMerger {
      */
     private void release(@NotNull Sum first, @NotNull List<PendingEvent> out) {
         List<Sum> line = new ArrayList<>();
+        Set<Place> joined = new HashSet<>();
         first.leaving = true;
         line.add(first);
         long stamp = 0;
@@ -241,8 +245,11 @@ final class MoveMerger {
             Sum sum = line.get(next);
             stamp = Math.max(stamp, sum.arrival == null ? sum.last.stamp()
                     : Math.max(sum.last.stamp(), sum.arrival.stamp()));
-            join(sum.link.place(), line);
-            if (sum.link.arrival() != null) {
+            // Each block once: a chest that a thousand different items pass has a thousand sums.
+            if (joined.add(sum.link.place())) {
+                join(sum.link.place(), line);
+            }
+            if (sum.link.arrival() != null && joined.add(sum.link.arrival())) {
                 join(sum.link.arrival(), line);
             }
         }
@@ -277,6 +284,17 @@ final class MoveMerger {
         if (there != null && there.remove(sum) && there.isEmpty()) {
             ends.remove(place);
         }
+    }
+
+    /**
+     * Whether an event is the withdrawal of a mover, which the deposit of the same transfer may follow: whoever
+     * hands events over in parts takes that one too.
+     *
+     * @param event an event
+     * @return whether the next event may belong to it
+     */
+    static boolean leaves(@NotNull PendingEvent event) {
+        return event.action() == Action.CONTAINER_WITHDRAW && isMove(event);
     }
 
     private static boolean isMove(@NotNull PendingEvent event) {

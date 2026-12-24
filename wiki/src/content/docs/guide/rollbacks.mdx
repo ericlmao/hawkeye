@@ -241,7 +241,9 @@ things are different:
 - A boat or armour stand that Griefer placed and later destroyed is there again after a rollback of both events.
 - What hoppers and droppers move is recorded as sums of up to a stack <NewerThan release="26.4" />. The containers
   of one hopper line share the time of the line's last move, and a time limit takes their sums whole or leaves
-  them. So `t:` can take a hopper line up to a minute further back than you asked for.
+  them. So `t:` can take a hopper line up to a minute further back than you asked for, and the end of a time range
+  can lie as far off. A container that lacks one item of a sum, or the room for one, keeps the whole sum: the
+  reply counts all of it, and the other containers of the line are still set back.
 - Dye, wax and glow come back with a broken sign, but you cannot roll back the dye alone.
 - If the server crashes or is killed during a rollback or shortly after it, some places can be marked as rolled
   back although the world lost the change, or the other way round. Check containers by hand before you run the command
