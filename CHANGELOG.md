@@ -357,11 +357,13 @@ second release in a quarter).
   memory-limited container) falls back to a lower level, deflate or stored bytes; a pass packs at most 48 MiB of
   payloads (inventories full of shulker boxes used to exceed the 64 MiB frame limit on every pass); and a row that
   cannot be encoded at all stays in the hot table with one warning while everything after it is archived.
-- Archiving no longer takes more memory the larger the archive is. Every pass decoded the item name index of all
-  names in the new segment at once: with 5,500 segments and 10,000 three-letter pieces that filled 3 GB of heap
-  within seconds, once a minute, while new events waited 4 to 6 seconds to be saved. A pass now adds to the stored
-  rows without decoding them, 1,000 at a time, in a twelfth of the allocations and under a second. The stored data
-  is the same.
+- Archiving takes a tenth of the memory for the item name index. Every pass decoded the index rows of all names in
+  the new segment at once: with 5,500 segments, 1,000 three-letter pieces allocated 0.38 GiB and 1,500 no longer fit
+  a heap of 512 MiB, on every pass, while new events waited to be saved. A pass now adds to the stored rows without
+  decoding them, 1,000 at a time, also after old segments were removed: 10,000 pieces allocate 0.38 GiB in about 2
+  seconds. The stored data is the same. A pass still reads and rewrites those rows, so its cost grows with the
+  archive as before, at a tenth of the rate. Index rows are also written in statements of about 1 MiB at most; 200
+  large rows in one could pass MySQL's `max_allowed_packet`.
 
 ### Tests
 

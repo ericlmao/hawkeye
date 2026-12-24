@@ -247,31 +247,36 @@ public class TextIndexTest {
         assertEquals(2, new HashSet<>(segments.takeBodyReads()).size());
     }
 
-    /** More rows than are merged together, by a pack, a catch-up batch, a pack after a purge and an emptying one. */
+    /**
+     * More rows than are merged together, by a pack, a catch-up batch, a pack after a purge and an emptying one. A
+     * pack adds to the stored bytes: decoding its rows is what took gigabytes a minute on a large archive.
+     */
     @Test
-    public void everyBatchOfRowsGetsTheSegmentsHoldingItsTrigrams() throws SQLException {
+    public void everyBatchOfRowsGetsTheSegmentsHoldingItsTrigramsAndAPackDecodesNone() throws SQLException {
         TextIndex texts = new TextIndex(new TextIndexRepository(), new SegmentIndexRepository(), segments,
                 new SegmentCache());
         Map<Long, TextRow> expected = new TreeMap<>();
         Random random = new Random(13);
         try (SqliteHarness many = SqliteHarness.open(folder.resolve("many"))) {
-            assertMerged(many, texts, expected, List.of(trigrams(random, 20)), 20);
-            assertMerged(many, texts, expected, List.of(trigrams(random, 21)), 20);
-            assertMerged(many, texts, expected, List.of(trigrams(random, 19), trigrams(random, 18),
-                    trigrams(random, 17)), 17);
-            assertMerged(many, texts, expected, List.of(trigrams(random, 22)), 19);
+            assertEquals(0, merged(many, texts, expected, List.of(trigrams(random, 20)), 20));
+            assertEquals(0, merged(many, texts, expected, List.of(trigrams(random, 21)), 20), "a pack");
+            assertTrue(merged(many, texts, expected, List.of(trigrams(random, 19), trigrams(random, 18),
+                    trigrams(random, 17)), 17) > TextIndex.MERGE_BATCH, "older segments");
+            assertEquals(0, merged(many, texts, expected, List.of(trigrams(random, 22)), 19), "a pack after a purge");
             assertTrue(expected.size() > 2 * TextIndex.MERGE_BATCH, expected.size() + " trigrams");
-            assertMerged(many, texts, expected, List.of(trigrams(random, 23)), 24);
+            assertTrue(merged(many, texts, expected, List.of(trigrams(random, 23)), 24) > TextIndex.MERGE_BATCH);
         }
     }
 
-    /** Applies segments to the stored rows and, decoded and one by one, to the expected ones, and compares all. */
-    private static void assertMerged(SqliteHarness on, TextIndex texts, Map<Long, TextRow> expected,
+    /**
+     * Applies segments to the stored rows and, decoded and one by one, to the expected ones, and compares all.
+     *
+     * @return how many stored rows the index decoded
+     */
+    private static int merged(SqliteHarness on, TextIndex texts, Map<Long, TextRow> expected,
             List<SegmentContent> added, long oldest) throws SQLException {
-        on.database().transaction(connection -> {
-            texts.apply(connection, on.database().sql(), added, oldest);
-            return null;
-        });
+        int decoded = on.database().transaction(connection -> texts.apply(connection, on.database().sql(), added,
+                oldest));
         Set<Long> touched = new HashSet<>();
         for (SegmentContent content : added) {
             SegmentTexts held = content.texts();
@@ -290,6 +295,7 @@ public class TextIndexTest {
             return rows;
         });
         assertEquals(expected, stored);
+        return decoded;
     }
 
     /** A segment of 16 units holding about 70% of the trigrams, each in one unit. */

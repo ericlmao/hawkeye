@@ -16,7 +16,7 @@ public record SegmentTexts(long @NotNull [] grams, long @NotNull [] units, int u
     public static final SegmentTexts NONE = new SegmentTexts(new long[0], new long[0], 0);
 
     /**
-     * Checks the arrays.
+     * Checks the arrays: as many unit masks as trigrams, and the trigrams distinct and ascending.
      *
      * @param grams     the trigrams
      * @param units     their units
@@ -25,6 +25,12 @@ public record SegmentTexts(long @NotNull [] grams, long @NotNull [] units, int u
     public SegmentTexts {
         if (grams.length != units.length) {
             throw new IllegalArgumentException(grams.length + " trigrams but " + units.length + " unit masks");
+        }
+        // TextIndex walks the trigrams of its segments side by side: out of order, a row would get another's units.
+        for (int i = 1; i < grams.length; i++) {
+            if (grams[i] <= grams[i - 1]) {
+                throw new IllegalArgumentException("trigrams not ascending at " + i);
+            }
         }
     }
 }

@@ -117,22 +117,28 @@ public final class TextIndex {
      * Records segments just written: their ids join the rows of their trigrams, ids below the oldest stored
      * segment are dropped from every row rewritten, and a row left empty is deleted. The rows are read, changed and
      * written {@link #MERGE_BATCH} at a time: together they are most of the text index, which grows with the archive.
+     * One segment newer than all others (a pack) is added to the stored bytes ({@link TextRow#append}); a row is
+     * decoded only when that cannot be done, which costs about thirty times its size in memory.
      *
      * @param connection a connection inside the writing transaction
      * @param sql        the shard's SQL context
      * @param added      the new segments
      * @param oldest     the oldest stored segment id (0 when none is stored)
+     * @return how many stored rows had to be decoded: none for a pack
      * @throws SQLException when reading or writing fails
      */
-    public void apply(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<SegmentContent> added,
+    public int apply(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<SegmentContent> added,
             long oldest) throws SQLException {
         long[] touched = added.stream().flatMapToLong(content -> Arrays.stream(content.texts().grams())).sorted()
                 .distinct().toArray();
         int[] merged = new int[added.size()];
+        int decoded = 0;
         for (int from = 0; from < touched.length; from += MERGE_BATCH) {
-            merge(connection, sql, Arrays.copyOfRange(touched, from, Math.min(touched.length, from + MERGE_BATCH)),
-                    added, merged, oldest);
+            decoded += merge(connection, sql,
+                    Arrays.copyOfRange(touched, from, Math.min(touched.length, from + MERGE_BATCH)), added, merged,
+                    oldest);
         }
+        return decoded;
     }
 
     /**
@@ -140,12 +146,14 @@ public final class TextIndex {
      *
      * @param grams  the batch, ascending, after every trigram of earlier batches
      * @param merged per segment, how many of its trigrams earlier batches held; advanced past this batch
+     * @return how many stored rows were decoded
      */
-    private void merge(@NotNull Connection connection, @NotNull Sql sql, long @NotNull [] grams,
+    private int merge(@NotNull Connection connection, @NotNull Sql sql, long @NotNull [] grams,
             @NotNull List<SegmentContent> added, int @NotNull [] merged, long oldest) throws SQLException {
         Map<Long, byte[]> bodies = texts.read(connection, sql, Arrays.stream(grams).boxed().toList());
         List<TextIndexRepository.Row> written = new ArrayList<>(grams.length);
         List<Long> empty = new ArrayList<>();
+        int decoded = 0;
         for (long gram : grams) {
             byte[] body = bodies.get(gram);
             if (body != null && added.size() == 1) {
@@ -160,6 +168,7 @@ public final class TextIndex {
                 }
             }
             TextRow row = body == null ? TextRow.empty() : TextRow.fromBytes(body);
+            decoded += body == null ? 0 : 1;
             for (int i = 0; i < merged.length; i++) {
                 SegmentTexts segment = added.get(i).texts();
                 if (merged[i] < segment.grams().length && segment.grams()[merged[i]] == gram) {
@@ -176,6 +185,7 @@ public final class TextIndex {
         }
         texts.delete(connection, sql, empty);
         texts.write(connection, sql, written);
+        return decoded;
     }
 
     /**

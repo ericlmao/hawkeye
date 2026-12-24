@@ -407,7 +407,7 @@ rows).
   (`TextGrams.unitBit`: bit `min(unit, 62)`), so a rare name is read from the one or two units that hold it
   and not from all 16 of a full segment. A trigram in more units keeps no masks and stays a run or two; one in a
   few units of most segments (items a few players move all day) keeps a mask in each, and its row grows by about
-  two bytes with every segment. The texts are
+  three bytes with every segment. The texts are
   read from every item a payload holds (`PayloadCodec.forEachItem`: an item, an inventory's or a snapshot's
   slots, a virtual container item; `ItemTexts`: the custom name, the item name component and the lore lines,
   and the items inside `minecraft:container`, `minecraft:bundle_contents` and `minecraft:charged_projectiles`)
@@ -428,8 +428,12 @@ rows).
   positions decoded) plus the new rows; an existing row gets the new segment at its positions (the
   smallest exact id of a position that already has 64 moves into its bucket).
   Rows are read and written in batches (one `IN` list or multi-row upsert for many keys; busy rows 500
-  at a time and text rows `TextIndex.MERGE_BATCH`, so memory stays bounded). A new segment is added to a text row's
-  stored bytes without decoding them (`TextRow.append`) unless ids have to be dropped. While rewriting a row, ids
+  at a time; text rows `TextIndex.MERGE_BATCH` (1,000) read and `TextIndexRepository.WRITE_BATCH` (200) or
+  `WRITE_BYTES` (1 MiB) in a statement, so a pass holds one batch of rows and not all of them). A pack adds its
+  segment to a text row's stored bytes without decoding them (`TextRow.append`), and drops the ids below the oldest
+  stored segment in the same pass over the bytes; rows are decoded only for several segments at once (catching up)
+  or when a row does not end below the new segment. A row is still read and written whole, so a pass costs as much
+  as the rows of the new segment's trigrams are large. While rewriting a row, ids
   below the oldest stored segment,
   buckets below its bucket and chunks or positions left with nothing are dropped.
 - **Deleting.** A purge that deletes whole segments leaves the rows alone (readers ignore ids that no

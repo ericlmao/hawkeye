@@ -150,6 +150,7 @@ HAWKEYE_BENCH_CAPTURE=build/capture.txt ./gradlew test --tests '*CaptureBenchmar
 | `WriterOutageBenchmark` | `HAWKEYE_BENCH_WRITER=<report file>` | the writer while the database is down or failing |
 | `ArchiveLockBenchmark` | `HAWKEYE_BENCH_LOCKS=<folder>` | event writes during a purge, an index catch-up and lookups |
 | `ItemTextBenchmark`, `ItemSearchBenchmark` | `HAWKEYE_BENCH_DIR`, `HAWKEYE_BENCH_ITEM_DB` | item name and lore searches |
+| `TextIndexPackBenchmark` | `HAWKEYE_BENCH_TEXT_PACK=<folder>` | the memory and time of adding a packed segment to a large item name index |
 | `ImportBenchmark` | `HAWKEYE_BENCH_COREPROTECT=<database.db>` | a CoreProtect import |
 
 Each benchmark's setup, and every result with the conditions it was measured under, is in

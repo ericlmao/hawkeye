@@ -486,11 +486,21 @@
   - the text index of that synthetic history: 1,215 rows, 5 KB of bodies, 56 KB of pages (its vocabulary is a few
     thousand names and lore lines; real servers have more). Rebuilding it for all 38 segments (`TextIndex.catchUp`,
     every payload decoded): 32 s, 0.85 s a segment.
-  - that vocabulary hides what packing costs on a real one (verified 2026-12-24): a trigram in a few units of most
-    segments keeps a mask in each, about 2 bytes stored and 90 decoded. With 10,000 such trigrams in 77% of 5,500
-    segments (111 MiB of rows), decoding the rows of a pack allocated 3.1 GiB, did not fit a heap of 3,000 MiB and
-    held the write lock for 4.4 to 6.5 s. Appending to the stored bytes, 1,000 rows at a time (`TextRow.append`):
-    0.26 GiB, a heap of 40 MiB, 0.5 to 0.8 s.
+  - that vocabulary hides what packing costs on a real one (`TextIndexPackBenchmark`, opt-in,
+    `HAWKEYE_BENCH_TEXT_PACK=<folder>`; verified 2026-12-24, SQLite, 6 shared cores, test heap 512 MiB): a trigram
+    in one unit of most segments keeps a mask in each, about 3 bytes stored and 90 decoded. With such trigrams in
+    77% of 5,500 segments (12.7 MiB of rows per 1,000 trigrams), decoding the rows of a pack allocated 0.376 GiB
+    per 1,000 trigrams, nearly all of it live at once, and ended in `OutOfMemoryError` from 1,500.
+    Appending to the stored bytes, 1,000 rows at a time (`TextRow.append`): 0.038 GiB per 1,000, and with 10,000
+    trigrams (127 MiB of rows) 0.378 GiB, 1.6 to 2.3 s in `apply`, 1.8 to 2.6 s holding the write lock, at most
+    117 MiB of heap left after a collection, no row decoded. Both write the same bytes (SHA-256 over all rows).
+    The first version of `append` gave up when ids had to be dropped, so the first pack after a purge took the
+    oldest segment decoded every row again (2.98 GiB, 8.7 s); it now drops them in the bytes (0.378 GiB). Not
+    measured: MySQL, a heap below 512 MiB. A row is still read and written whole, so the cost of a pass grows
+    with the archive; what would end that is a row split by segment range, a format change.
+  - what else a pack allocates is not measured. Read from the code, the largest part left is `PlaceIndex`:
+    every `block_segment` row of a busy chunk the segment touches is decoded whole (`PlaceChunk.fromBody`) and
+    encoded again, and those rows grow with the archive too. Measure a pass before changing it.
   - writing (`writeArchived`, 3 pack threads) ran at about 5,000 events a second: zstd level 19 over about 50 MB
     of raw item NBT per segment, not the trigrams (the catch-up above decodes and indexes a segment in 0.85 s).
 

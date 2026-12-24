@@ -40,13 +40,17 @@ public class TextRowTest {
     }
 
     /**
-     * Appending gives the bytes of the row decoded, changed and encoded, and leaves every row that is not only longer
-     * afterwards to that: an empty one, a repeated or older segment, ids to drop. Rows grow past 127 runs and masks.
+     * Appending gives the bytes of the row decoded, changed and encoded, also when ids below the oldest segment go
+     * with it (whole runs, part of the first run kept, masks, everything stored), and leaves to decoding only an empty
+     * row and a repeated or older segment. Rows grow past 127 runs and masks.
      */
     @Test
     public void appendsANewerSegmentToTheStoredBodyAsDecodingWould() {
         Random random = new Random(41);
         int appends = 0;
+        int dropping = 0;
+        int atOldest = 0;
+        int emptied = 0;
         for (int round = 0; round < 20; round++) {
             TextRow row = TextRow.empty();
             long oldest = 1;
@@ -55,19 +59,28 @@ public class TextRowTest {
                 int unitCount = random.nextInt(8) == 0 ? TextRow.MASKED_UNITS : 63;
                 long units = random.nextInt(8) == 0 ? 0b1_1111L
                         : TextGrams.unitBit(random.nextInt(70)) | TextGrams.unitBit(random.nextInt(70));
-                boolean onlyLonger = !row.isEmpty() && segment > row.segments().max() && row.segments().min() >= oldest;
+                boolean newer = !row.isEmpty() && segment > row.segments().max() && segment >= oldest;
+                long min = row.isEmpty() ? oldest : row.segments().min();
                 Optional<byte[]> appended = TextRow.append(row.toBytes(), segment, units, unitCount, oldest);
                 row.add(segment, units, unitCount);
                 row.dropBelow(oldest);
-                assertEquals(onlyLonger, appended.isPresent());
-                if (onlyLonger) {
+                assertEquals(newer, appended.isPresent());
+                if (newer) {
                     assertArrayEquals(row.toBytes(), appended.get());
                     appends++;
+                    dropping += min < oldest ? 1 : 0;
+                    atOldest += min == oldest ? 1 : 0;
+                    emptied += row.segments().min() == segment ? 1 : 0;
                 }
                 int step = random.nextInt(100);
                 segment = Math.max(1, segment + (step < 4 ? -step : step < 40 ? 2 + random.nextInt(300) : 1));
-                if (step == 99 && i < 300) {
-                    oldest = Math.max(oldest, segment - 1_000);
+                if (step >= 90 && i < 300) {
+                    // A purge: to the row's first id, into or between its runs, or past everything stored.
+                    oldest = Math.max(oldest, switch (step % 3) {
+                        case 0 -> row.segments().min();
+                        case 1 -> row.segments().max() - random.nextInt(600);
+                        default -> segment;
+                    });
                 }
             }
             assertTrue(row.segments().runCount() > 127 && row.masks().size() > 127);
@@ -78,6 +91,8 @@ public class TextRowTest {
                         () -> TextRow.append(Arrays.copyOf(body, length), next, 1, 63, 1));
             }
         }
-        assertTrue(appends > 10_000, appends + " appends");
+        assertTrue(appends > 10_000 && dropping > 100 && atOldest > 100 && emptied > 20,
+                appends + " appends, " + dropping + " dropping ids, " + atOldest + " at the oldest, " + emptied
+                        + " left with the new segment only");
     }
 }
