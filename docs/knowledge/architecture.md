@@ -486,6 +486,11 @@
   - the text index of that synthetic history: 1,215 rows, 5 KB of bodies, 56 KB of pages (its vocabulary is a few
     thousand names and lore lines; real servers have more). Rebuilding it for all 38 segments (`TextIndex.catchUp`,
     every payload decoded): 32 s, 0.85 s a segment.
+  - that vocabulary hides what packing costs on a real one (verified 2026-12-24): a trigram in a few units of most
+    segments keeps a mask in each, about 2 bytes stored and 90 decoded. With 10,000 such trigrams in 77% of 5,500
+    segments (111 MiB of rows), decoding the rows of a pack allocated 3.1 GiB, did not fit a heap of 3,000 MiB and
+    held the write lock for 4.4 to 6.5 s. Appending to the stored bytes, 1,000 rows at a time (`TextRow.append`):
+    0.26 GiB, a heap of 40 MiB, 0.5 to 0.8 s.
   - writing (`writeArchived`, 3 pack threads) ran at about 5,000 events a second: zstd level 19 over about 50 MB
     of raw item NBT per segment, not the trigrams (the catch-up above decodes and indexes a segment in 0.85 s).
 

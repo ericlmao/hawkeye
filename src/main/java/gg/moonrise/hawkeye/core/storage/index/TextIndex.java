@@ -19,6 +19,7 @@ import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -49,6 +50,9 @@ public final class TextIndex {
 
     /** Segments indexed per catch-up transaction. */
     public static final int CATCH_UP_BATCH = 8;
+
+    /** Rows read, changed and written together. */
+    static final int MERGE_BATCH = 1_000;
 
     private final @NotNull TextIndexRepository texts;
     private final @NotNull SegmentIndexRepository state;
@@ -111,7 +115,8 @@ public final class TextIndex {
 
     /**
      * Records segments just written: their ids join the rows of their trigrams, ids below the oldest stored
-     * segment are dropped from every row rewritten, and a row left empty is deleted.
+     * segment are dropped from every row rewritten, and a row left empty is deleted. The rows are read, changed and
+     * written {@link #MERGE_BATCH} at a time: together they are most of the text index, which grows with the archive.
      *
      * @param connection a connection inside the writing transaction
      * @param sql        the shard's SQL context
@@ -121,35 +126,54 @@ public final class TextIndex {
      */
     public void apply(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<SegmentContent> added,
             long oldest) throws SQLException {
-        TreeSet<Long> touched = new TreeSet<>();
-        for (SegmentContent content : added) {
-            for (long gram : content.texts().grams()) {
-                touched.add(gram);
-            }
+        long[] touched = added.stream().flatMapToLong(content -> Arrays.stream(content.texts().grams())).sorted()
+                .distinct().toArray();
+        int[] merged = new int[added.size()];
+        for (int from = 0; from < touched.length; from += MERGE_BATCH) {
+            merge(connection, sql, Arrays.copyOfRange(touched, from, Math.min(touched.length, from + MERGE_BATCH)),
+                    added, merged, oldest);
         }
-        if (touched.isEmpty()) {
-            return;
-        }
-        Map<Long, TextRow> rows = new TreeMap<>();
-        texts.read(connection, sql, touched).forEach((gram, body) -> rows.put(gram, TextRow.fromBytes(body)));
-        touched.forEach(gram -> rows.computeIfAbsent(gram, ignored -> TextRow.empty()));
-        for (SegmentContent content : added) {
-            SegmentTexts segmentTexts = content.texts();
-            for (int i = 0; i < segmentTexts.grams().length; i++) {
-                rows.get(segmentTexts.grams()[i]).add(content.segment(), segmentTexts.units()[i],
-                        segmentTexts.unitCount());
-            }
-        }
-        List<TextIndexRepository.Row> written = new ArrayList<>(rows.size());
+    }
+
+    /**
+     * Adds segments to one batch of rows.
+     *
+     * @param grams  the batch, ascending, after every trigram of earlier batches
+     * @param merged per segment, how many of its trigrams earlier batches held; advanced past this batch
+     */
+    private void merge(@NotNull Connection connection, @NotNull Sql sql, long @NotNull [] grams,
+            @NotNull List<SegmentContent> added, int @NotNull [] merged, long oldest) throws SQLException {
+        Map<Long, byte[]> bodies = texts.read(connection, sql, Arrays.stream(grams).boxed().toList());
+        List<TextIndexRepository.Row> written = new ArrayList<>(grams.length);
         List<Long> empty = new ArrayList<>();
-        rows.forEach((gram, row) -> {
+        for (long gram : grams) {
+            byte[] body = bodies.get(gram);
+            if (body != null && added.size() == 1) {
+                // A pack: its one segment holds every trigram of the batch.
+                SegmentContent content = added.getFirst();
+                Optional<byte[]> longer = TextRow.append(body, content.segment(), content.texts().units()[merged[0]],
+                        content.texts().unitCount(), oldest);
+                if (longer.isPresent()) {
+                    written.add(new TextIndexRepository.Row(gram, content.segment(), longer.get()));
+                    merged[0]++;
+                    continue;
+                }
+            }
+            TextRow row = body == null ? TextRow.empty() : TextRow.fromBytes(body);
+            for (int i = 0; i < merged.length; i++) {
+                SegmentTexts segment = added.get(i).texts();
+                if (merged[i] < segment.grams().length && segment.grams()[merged[i]] == gram) {
+                    row.add(added.get(i).segment(), segment.units()[merged[i]], segment.unitCount());
+                    merged[i]++;
+                }
+            }
             row.dropBelow(oldest);
             if (row.isEmpty()) {
                 empty.add(gram);
             } else {
                 written.add(new TextIndexRepository.Row(gram, row.segments().max(), row.toBytes()));
             }
-        });
+        }
         texts.delete(connection, sql, empty);
         texts.write(connection, sql, written);
     }

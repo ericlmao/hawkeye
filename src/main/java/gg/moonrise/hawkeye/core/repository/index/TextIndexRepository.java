@@ -18,8 +18,8 @@ import org.jetbrains.annotations.NotNull;
 /**
  * The item text table of the segment index: {@code text_segment}, keyed by a trigram of item names or
  * lore ({@code util.text.SearchText#gram}), with the largest segment id the row mentions ({@code newest},
- * indexed for trimming) and the ids of the segments whose items hold the trigram as raw {@code IdRuns}
- * bytes (a trigram in every segment is one run, so rows stay a few bytes to a few hundred). Rows are read
+ * indexed for trimming) and the segments whose items hold the trigram ({@code TextRow}: a trigram in every
+ * segment is one run, but one that keeps unit masks takes about two bytes per segment). Rows are read
  * and written in batches: one statement for many keys.
  */
 @SpringComponent

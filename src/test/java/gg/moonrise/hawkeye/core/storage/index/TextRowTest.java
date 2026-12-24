@@ -1,10 +1,16 @@
 package gg.moonrise.hawkeye.core.storage.index;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
+import gg.moonrise.hawkeye.util.codec.binary.CodecException;
+import java.util.Arrays;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 public class TextRowTest {
@@ -31,5 +37,47 @@ public class TextRowTest {
         assertEquals(IdRuns.of(5, 6), row.segments());
         assertEquals(Map.of(), row.masks());
         assertEquals(row, TextRow.fromBytes(row.toBytes()));
+    }
+
+    /**
+     * Appending gives the bytes of the row decoded, changed and encoded, and leaves every row that is not only longer
+     * afterwards to that: an empty one, a repeated or older segment, ids to drop. Rows grow past 127 runs and masks.
+     */
+    @Test
+    public void appendsANewerSegmentToTheStoredBodyAsDecodingWould() {
+        Random random = new Random(41);
+        int appends = 0;
+        for (int round = 0; round < 20; round++) {
+            TextRow row = TextRow.empty();
+            long oldest = 1;
+            long segment = 1 + random.nextInt(300);
+            for (int i = 0; i < 900; i++) {
+                int unitCount = random.nextInt(8) == 0 ? TextRow.MASKED_UNITS : 63;
+                long units = random.nextInt(8) == 0 ? 0b1_1111L
+                        : TextGrams.unitBit(random.nextInt(70)) | TextGrams.unitBit(random.nextInt(70));
+                boolean onlyLonger = !row.isEmpty() && segment > row.segments().max() && row.segments().min() >= oldest;
+                Optional<byte[]> appended = TextRow.append(row.toBytes(), segment, units, unitCount, oldest);
+                row.add(segment, units, unitCount);
+                row.dropBelow(oldest);
+                assertEquals(onlyLonger, appended.isPresent());
+                if (onlyLonger) {
+                    assertArrayEquals(row.toBytes(), appended.get());
+                    appends++;
+                }
+                int step = random.nextInt(100);
+                segment = Math.max(1, segment + (step < 4 ? -step : step < 40 ? 2 + random.nextInt(300) : 1));
+                if (step == 99 && i < 300) {
+                    oldest = Math.max(oldest, segment - 1_000);
+                }
+            }
+            assertTrue(row.segments().runCount() > 127 && row.masks().size() > 127);
+            byte[] body = row.toBytes();
+            long next = row.segments().max() + 1;
+            for (int length : new int[] {body.length - 1, body.length + 1}) {
+                assertThrows(CodecException.class,
+                        () -> TextRow.append(Arrays.copyOf(body, length), next, 1, 63, 1));
+            }
+        }
+        assertTrue(appends > 10_000, appends + " appends");
     }
 }
