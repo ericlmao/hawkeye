@@ -71,7 +71,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  * {@code HAWKEYE_BENCH_TEXT_PACK_PASSES} sets the passes (default 4), {@code HAWKEYE_BENCH_TEXT_PACK_LABEL} names
  * the run, and {@code HAWKEYE_BENCH_TEXT_PACK_OLDEST} is the oldest stored segment id the passes are given (default
  * 1, the first id of the template; 2 is a pack after a purge took the first segment, whose id most rows still
- * hold; a list runs each on a fresh copy).
+ * hold; a list runs each on a fresh copy; at most one more than the segments, so that a pass's segment is kept).
  */
 @EnabledIfEnvironmentVariable(named = "HAWKEYE_BENCH_TEXT_PACK", matches = ".+")
 public class TextIndexPackBenchmark {
@@ -95,6 +95,10 @@ public class TextIndexPackBenchmark {
             int trigrams = Integer.parseInt(scale.trim());
             for (String id : System.getenv().getOrDefault("HAWKEYE_BENCH_TEXT_PACK_OLDEST", "1").split(",")) {
                 long oldest = Long.parseLong(id.trim());
+                if (oldest > segments + 1L) {
+                    throw new IllegalArgumentException("HAWKEYE_BENCH_TEXT_PACK_OLDEST " + oldest
+                            + " would remove the segment of the first pass, " + (segments + 1L));
+                }
                 Report report = new Report(folder.resolve("report.txt"), "textPack label=" + label + " segments="
                         + segments + " trigrams=" + trigrams + " oldest=" + oldest + " heapMiB="
                         + (Runtime.getRuntime().maxMemory() >> 20));
@@ -211,9 +215,11 @@ public class TextIndexPackBenchmark {
                             row.add(segment, TextGrams.unitBit(random.nextInt(UNITS)), UNITS);
                         }
                     }
-                    if (!row.isEmpty()) {
-                        rows.add(new TextIndexRepository.Row(gram(i), row.segments().max(), row.toBytes()));
+                    if (row.isEmpty()) {
+                        // With a handful of segments chance leaves a trigram out; the digests compare stored rows.
+                        row.add(1, TextGrams.unitBit(0), UNITS);
                     }
+                    rows.add(new TextIndexRepository.Row(gram(i), row.segments().max(), row.toBytes()));
                 }
                 database.transaction(connection -> {
                     repository.write(connection, database.sql(), rows);

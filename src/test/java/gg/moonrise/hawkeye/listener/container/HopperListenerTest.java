@@ -16,6 +16,8 @@ import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
+import gg.moonrise.hawkeye.util.serialize.StackSizes;
+import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.List;
 import net.kyori.adventure.text.Component;
@@ -122,6 +124,16 @@ public class HopperListenerTest {
             move(sorting, sorted, i < 2 ? Material.TOTEM_OF_UNDYING : Material.EGG);
         }
         assertEquals(List.of("#hopper +1", "#hopper +1", "#hopper +16", "#hopper +1"), amounts(60));
+        // An item whose components may give it a size of its own counts as one, wherever its data names that
+        // component; so does a type this server does not know.
+        String ownSize = "minecraft:max_stack_size";
+        assertEquals(16, StackSizes.of("minecraft:egg", null));
+        assertEquals(16, StackSizes.of("minecraft:egg", bytes("{" + ownSize.substring(1) + ":99,"
+                + ownSize.substring(0, ownSize.length() - 1) + "}")));
+        assertEquals(1, StackSizes.of("minecraft:egg", bytes("{" + ownSize + ":99}")));
+        assertEquals(1, StackSizes.of("minecraft:egg", bytes(ownSize)));
+        assertEquals(1, StackSizes.of("minecraft:egg", bytes("{damage:1," + ownSize)));
+        assertEquals(1, StackSizes.of("another:egg", null));
 
         // Nothing is on its way into the database while moves are held, so a status tries a write and they go along.
         move(feeding, fed);
@@ -134,6 +146,10 @@ public class HopperListenerTest {
         move(feeding, fed);
         assertEquals(List.of("#hopper -5", "#hopper -3", "#hopper -1", "#hopper -1", "#hopper -1"), amounts(51),
                 "switched off");
+    }
+
+    private static byte[] bytes(@NotNull String text) {
+        return text.getBytes(StandardCharsets.UTF_8);
     }
 
     /** What went into and out of the container at a position, oldest first. */

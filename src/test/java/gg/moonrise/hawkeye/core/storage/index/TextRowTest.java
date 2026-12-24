@@ -43,7 +43,7 @@ public class TextRowTest {
      * Appending gives the bytes of the row decoded, changed and encoded, also when ids below the oldest segment go
      * with it (whole runs, a run cut in two, masks, everything stored) and whether the segment joins the last run
      * or starts one, and leaves to decoding only an empty row and a repeated or older segment. Rows grow past 127
-     * runs and masks.
+     * runs and masks, and runs past 127 ids.
      */
     @Test
     public void appendsANewerSegmentToTheStoredBodyAsDecodingWould() {
@@ -104,5 +104,21 @@ public class TextRowTest {
                 appends + " appends, " + dropping + " dropping ids, " + atOldest + " at the oldest, " + emptied
                         + " left with the new segment only, " + apart + " dropping ids and starting a run, " + cut
                         + " cutting a run");
+
+        // Runs of 200 ids, whose lengths take two bytes each: kept, cut in two and dropped, one after the other.
+        for (long oldest : new long[] {1, 100, 250, 400, 550, 700}) {
+            for (long segment : new long[] {801, 803}) {
+                TextRow row = TextRow.empty();
+                for (long id = 1; id <= 800; id++) {
+                    if (id <= 200 || id >= 300 && id <= 500 || id >= 600) {
+                        row.add(id, TextGrams.unitBit((int) (id % 70)), id % 7 == 0 ? TextRow.MASKED_UNITS : 63);
+                    }
+                }
+                byte[] appended = TextRow.append(row.toBytes(), segment, 1, 63, oldest).orElseThrow();
+                row.add(segment, 1, 63);
+                row.dropBelow(oldest);
+                assertArrayEquals(row.toBytes(), appended, "oldest " + oldest + ", segment " + segment);
+            }
+        }
     }
 }
