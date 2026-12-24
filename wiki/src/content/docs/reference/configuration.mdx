@@ -150,7 +150,7 @@ Five more keys change how events are recorded:
 
 | Key | Default | Effect |
 |---|---|---|
-| `hopper-merge-seconds` <NewerThan release="26.4" /> | `60` | 0 to 60. What hoppers and droppers move between the same two containers is added up for this long: one withdrawal and one deposit per item, with the total amount (a stack at most) and the time of the last move. `0` records two events for every item moved. A lookup or rollback on the same server includes everything that moved before it. Other servers see a move up to this many seconds later. A time limit (`t:`) takes a sum whole, by the time of its last move. A crash loses the moves that were still being added up. |
+| `hopper-merge-seconds` <NewerThan release="26.4" /> | `60` | 0 to 60. What hoppers and droppers move between the same two containers is added up for this long: one withdrawal and one deposit per item, with the total amount (at most what one slot holds) and the time of the last move in that hopper line. `0` records two events for every item moved. A lookup or rollback on the same server includes everything that moved before it. Other servers see a move up to this many seconds later. A time limit (`t:`) takes a hopper line's sums whole, so it can reach up to this many seconds further back there. A crash loses the moves that were still being added up. |
 | `liquid-tracking` | `true` | Flowing water and lava count for the player who poured them, so `/he rollback u:<player>` removes the flow too. Off, they count as `#water` and `#lava`. |
 | `attached-blocks` | `true` | Torches, signs, rails and flowers that fall because their support is gone are recorded, under whoever removed the support. |
 | `disabled-worlds` | empty list | Names of worlds where nothing is recorded. |

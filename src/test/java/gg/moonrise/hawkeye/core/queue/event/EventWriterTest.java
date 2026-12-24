@@ -250,30 +250,43 @@ public class EventWriterTest {
         EventWriter writer = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
                 TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
                 TestPlugins.bean(SpoolReplay.class), stamps, config);
+        Database database = ready.home().database();
+        // Queued before the writer starts, so that it takes both ends of every transfer in one go.
+        for (int i = 0; i < 40; i++) {
+            queue.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
+            queue.offer(moved(stamps, Action.CONTAINER_DEPOSIT, 6));
+        }
+        queue.offer(placed(9));
         writer.onEnable();
         try {
-            writer.flush().get(20, TimeUnit.SECONDS);
-            long written = writer.stats().written();
-            for (int i = 0; i < 40; i++) {
-                queue.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
-                queue.offer(moved(stamps, Action.CONTAINER_DEPOSIT, 6));
-            }
-            queue.offer(placed(9));
             // The two ends wait, added up and counted as queued, while the other event is written.
-            await(() -> writer.stats().written() > written && writer.stats().queued() == 2);
-            assertEquals(written + 1, writer.stats().written());
-            assertFalse(writer.storing(), "nothing is written unasked, so a status has to try the database");
+            await(() -> writer.stats().written() == 1 && writer.stats().queued() == 2);
+            assertFalse(writer.storing(), "nothing is on its way into the database, so a status has to try it");
+
+            // A batch that failed is written again when someone asks for everything: the answer waits for what
+            // is held, too.
+            long failures = writer.stats().failures();
+            execute(database, failInserts(ready));
+            try {
+                queue.offer(placed(10));
+                await(() -> writer.stats().failures() > failures);
+            } finally {
+                execute(database, "DROP TRIGGER " + TRIGGER);
+            }
+            writer.flush().get(20, TimeUnit.SECONDS);
+            assertEquals(List.of(5, 6, 9, 10), rows(ready).stream().map(Row::x).sorted().toList());
 
             // Old enough: written without anyone asking.
+            queue.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
+            queue.offer(moved(stamps, Action.CONTAINER_DEPOSIT, 6));
             clock.advance(TimeUnit.SECONDS.toMillis(61));
-            await(() -> writer.stats().written() == written + 3 && writer.stats().queued() == 0);
+            await(() -> writer.stats().written() == 6 && writer.stats().queued() == 0);
         } finally {
             writer.onDisable();
         }
-        assertEquals(List.of(5, 6, 9), rows(ready).stream().map(Row::x).sorted().toList());
+        assertEquals(List.of(5, 5, 6, 6, 9, 10), rows(ready).stream().map(Row::x).sorted().toList());
 
         // A stop while the database cannot be read: what the queue still holds is added up on its way to the spool.
-        Database database = ready.home().database();
         String table = database.sql().tables().event();
         EventQueue late = new EventQueue(config);
         EventWriter stopping = new EventWriter(late, TestPlugins.bean(StorageManager.class),

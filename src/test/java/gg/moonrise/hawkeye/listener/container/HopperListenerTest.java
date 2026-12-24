@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
+import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
@@ -113,11 +115,25 @@ public class HopperListenerTest {
         assertEquals(List.of("#hopper +5", "Alex -2", "#hopper +3"), amounts(50));
         assertEquals(List.of("#hopper -5", "#hopper -3"), amounts(51));
 
+        // Only as much as one slot holds: a rollback has to fit a sum into a container in one piece.
+        Inventory sorting = HeldInventories.hopper(holder(61, Material.HOPPER));
+        Inventory sorted = HeldInventories.chest(holder(60, Material.CHEST));
+        for (int i = 0; i < 19; i++) {
+            move(sorting, sorted, i < 2 ? Material.TOTEM_OF_UNDYING : Material.EGG);
+        }
+        assertEquals(List.of("#hopper +1", "#hopper +1", "#hopper +16", "#hopper +1"), amounts(60));
+
+        // Nothing is on its way into the database while moves are held, so a status tries a write and they go along.
+        move(feeding, fed);
+        TestPlugins.bean(StatusService.class).full().join();
+        assertEquals(0, TestPlugins.bean(EventWriter.class).stats().queued());
+
         TestPlugins.writeConfig(plugin, "logging:\n  hoppers: true\n  hopper-merge-seconds: 0\n");
         TestPlugins.reload();
         move(feeding, fed);
         move(feeding, fed);
-        assertEquals(List.of("#hopper -5", "#hopper -3", "#hopper -1", "#hopper -1"), amounts(51), "switched off");
+        assertEquals(List.of("#hopper -5", "#hopper -3", "#hopper -1", "#hopper -1", "#hopper -1"), amounts(51),
+                "switched off");
     }
 
     /** What went into and out of the container at a position, oldest first. */
@@ -175,8 +191,12 @@ public class HopperListenerTest {
     }
 
     private void move(Inventory source, Inventory destination) {
-        server.getPluginManager().callEvent(new InventoryMoveItemEvent(source, new ItemStack(Material.IRON_INGOT),
-                destination, true));
+        move(source, destination, Material.IRON_INGOT);
+    }
+
+    private void move(Inventory source, Inventory destination, Material item) {
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(source, new ItemStack(item), destination,
+                true));
     }
 
     private void pickup(Inventory hopper, int amount) {

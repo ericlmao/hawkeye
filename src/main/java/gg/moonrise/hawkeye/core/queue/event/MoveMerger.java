@@ -9,6 +9,7 @@ import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -17,24 +18,34 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.ToIntFunction;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
  * Adds up what hoppers and droppers move ({@code logging.hopper-merge-seconds}): equal transfers become one withdrawal
- * at the source and one deposit at the destination, with their amounts added and the stamps of the last transfer. A
- * hopper that never stops makes 300 events a minute otherwise, two for every item.
+ * at the source and one deposit at the destination, with their amounts added. A hopper that never stops makes 300
+ * events a minute otherwise, two for every item.
  *
- * <p>The two ends of a transfer are queued one after the other and are held as one, so they always stand for the same
- * moves and lie in the same second: a time limit takes both or neither, and a rollback returns to the source what it
- * takes out of the destination. A move with one end (an item taken from the ground, an end that is not recorded, a
- * transfer another thread's event came between) is held on its own.
- *
- * <p>What is held is released, both ends together:
+ * <p>A rollback takes the events of a time and makes each of them whole or not at all, container by container. So
+ * that it neither loses nor doubles items, what is held is kept in step:
  * <ul>
- * <li>once its first move is as old as the setting;</li>
- * <li>before its amount would pass {@link #MAX_AMOUNT}, because a rollback makes an event whole or not at all;</li>
- * <li>before any other event that is ordered by place at one of its two blocks, so a container that breaks or a player
+ * <li>The two ends of a transfer are queued one after the other and are held as one sum: both ends stand for the
+ * same moves. A move with one end (an item taken from the ground, an end that is not recorded, a transfer another
+ * thread's event or the end of a batch came between) is held on its own.</li>
+ * <li>Sums that share a block are released together, and so are those that share a block with one of them: the
+ * containers of one line. All their events get one stamp, that of the last move among them. A time limit then
+ * takes every sum of a line or none, so no container is asked for items that have moved on in an event the limit
+ * leaves out.</li>
+ * <li>A sum stands for what one slot holds at most ({@link #MAX_AMOUNT}, or less for an item that stacks lower),
+ * so a container with one free slot can take it back.</li>
+ * </ul>
+ *
+ * <p>A line is released:
+ * <ul>
+ * <li>once the first move of one of its sums is as old as the setting;</li>
+ * <li>before one of its sums would pass a slot;</li>
+ * <li>before any other event that is ordered by place at one of its blocks, so a container that breaks or a player
  * who takes something keeps its position among the moves; and before such an event that is no container transaction
  * at a block beside one of them, because the other half of a double chest keeps its events there.</li>
  * </ul>
@@ -52,7 +63,7 @@ final class MoveMerger {
     /** Payload bytes held before all are released (16 MiB). */
     static final int MAX_HELD_BYTES = 16 * 1024 * 1024;
 
-    /** The most one event stands for: a stack. What a rollback cannot make whole stays as it is, all of it. */
+    /** The most one event stands for, whatever a slot holds: a stack. */
     static final int MAX_AMOUNT = 64;
 
     /** How far ahead of the clock a held move may lie before the clock counts as set back, as for {@link IdAssigner}. */
@@ -66,12 +77,26 @@ final class MoveMerger {
 
     private static final byte[] NO_DATA = new byte[0];
 
+    private static final Comparator<Sum> FIRST_MOVES = Comparator.comparingLong(sum -> sum.order);
+
+    /** How many of a moved item one slot holds. */
+    private final ToIntFunction<PendingEvent> slot;
     /** What is held, in the order of the first moves. */
     private final LinkedHashMap<Link, Sum> held = new LinkedHashMap<>();
     /** What is held with an end at a block. */
-    private final Map<Place, Set<Link>> ends = new HashMap<>();
+    private final Map<Place, Set<Sum>> ends = new HashMap<>();
     private volatile int count;
     private long bytes;
+    private long started;
+
+    /**
+     * A merger.
+     *
+     * @param slot how many of a moved item one slot holds, asked once for every sum; a sum never passes it
+     */
+    MoveMerger(@NotNull ToIntFunction<PendingEvent> slot) {
+        this.slot = slot;
+    }
 
     /**
      * Holds the moves among captured events back and returns the rest, with the held moves that are due in front of
@@ -85,12 +110,17 @@ final class MoveMerger {
         if (held.isEmpty() && (seconds <= 0 || events.stream().noneMatch(MoveMerger::isMove))) {
             return events;
         }
+        if (seconds <= 0) {
+            List<PendingEvent> out = all();
+            out.addAll(events);
+            return out;
+        }
         long window = TimeUnit.SECONDS.toMillis(seconds);
         List<PendingEvent> out = new ArrayList<>(events.size());
         for (int i = 0; i < events.size(); i++) {
             PendingEvent event = events.get(i);
             releaseUntil(event.epochMillis() - window, out);
-            if (seconds > 0 && isMove(event)) {
+            if (isMove(event)) {
                 boolean transfer = i + 1 < events.size() && arrives(event, events.get(i + 1));
                 hold(event, transfer ? events.get(++i) : null, out);
             } else {
@@ -104,8 +134,9 @@ final class MoveMerger {
     }
 
     /**
-     * Releases what is due by the clock: every transfer whose first move is as old as the setting. When the clock was
-     * set back, so that held moves lie ahead of it, everything is released: they would wait until it caught up.
+     * Releases what is due by the clock: every line with a sum whose first move is as old as the setting. When the
+     * clock was set back, so that held moves lie ahead of it, everything is released: they would wait until it caught
+     * up.
      *
      * @param nowMillis the time in Unix milliseconds
      * @param seconds   how long moves are added up
@@ -142,16 +173,17 @@ final class MoveMerger {
     private void hold(@NotNull PendingEvent event, @Nullable PendingEvent arrival, @NotNull List<PendingEvent> out) {
         Link link = Link.of(event, arrival);
         Sum sum = held.get(link);
-        if (sum != null && (long) sum.amount + event.amount() > MAX_AMOUNT) {
-            release(link, out);
+        if (sum != null && (long) sum.amount + event.amount() > sum.most) {
+            release(sum, out);
             sum = null;
         }
         if (sum == null) {
-            sum = new Sum(event.epochMillis());
+            int most = Math.max(1, Math.min(MAX_AMOUNT, slot.applyAsInt(event)));
+            sum = new Sum(link, started++, event.epochMillis(), most);
             held.put(link, sum);
-            ends.computeIfAbsent(link.place(), ignored -> new LinkedHashSet<>()).add(link);
+            ends.computeIfAbsent(link.place(), ignored -> new LinkedHashSet<>()).add(sum);
             if (link.arrival() != null) {
-                ends.computeIfAbsent(link.arrival(), ignored -> new LinkedHashSet<>()).add(link);
+                ends.computeIfAbsent(link.arrival(), ignored -> new LinkedHashSet<>()).add(sum);
             }
             count += link.events();
             bytes += link.data().capacity();
@@ -166,7 +198,7 @@ final class MoveMerger {
 
     private void releaseUntil(long untilMillis, @NotNull List<PendingEvent> out) {
         while (!held.isEmpty() && held.firstEntry().getValue().since <= untilMillis) {
-            release(held.firstEntry().getKey(), out);
+            release(held.firstEntry().getValue(), out);
         }
     }
 
@@ -189,29 +221,60 @@ final class MoveMerger {
     }
 
     private void releaseAt(@NotNull Place place, @NotNull List<PendingEvent> out) {
-        Set<Link> links = ends.get(place);
-        if (links != null) {
-            List.copyOf(links).forEach(link -> release(link, out));
+        Set<Sum> there = ends.get(place);
+        if (there != null) {
+            // Its line holds every sum of this block.
+            release(there.iterator().next(), out);
         }
     }
 
-    private void release(@NotNull Link link, @NotNull List<PendingEvent> out) {
-        Sum sum = held.remove(link);
-        out.add(sum.last.withAmount(sum.amount));
-        if (sum.arrival != null) {
-            out.add(sum.arrival.withAmount(sum.amount));
+    /**
+     * Releases a sum's line: the sum, every sum that shares a block with it, and so on. Their events are returned
+     * in the order of the sums' first moves, all with the newest stamp among them.
+     */
+    private void release(@NotNull Sum first, @NotNull List<PendingEvent> out) {
+        List<Sum> line = new ArrayList<>();
+        first.leaving = true;
+        line.add(first);
+        long stamp = 0;
+        for (int next = 0; next < line.size(); next++) {
+            Sum sum = line.get(next);
+            stamp = Math.max(stamp, sum.arrival == null ? sum.last.stamp()
+                    : Math.max(sum.last.stamp(), sum.arrival.stamp()));
+            join(sum.link.place(), line);
+            if (sum.link.arrival() != null) {
+                join(sum.link.arrival(), line);
+            }
         }
-        forget(link.place(), link);
-        if (link.arrival() != null) {
-            forget(link.arrival(), link);
+        line.sort(FIRST_MOVES);
+        for (Sum sum : line) {
+            Link link = sum.link;
+            held.remove(link);
+            forget(link.place(), sum);
+            if (link.arrival() != null) {
+                forget(link.arrival(), sum);
+            }
+            count -= link.events();
+            bytes -= link.data().capacity();
+            out.add(sum.last.withStamp(stamp).withAmount(sum.amount));
+            if (sum.arrival != null) {
+                out.add(sum.arrival.withStamp(stamp).withAmount(sum.amount));
+            }
         }
-        count -= link.events();
-        bytes -= link.data().capacity();
     }
 
-    private void forget(@NotNull Place place, @NotNull Link link) {
-        Set<Link> links = ends.get(place);
-        if (links != null && links.remove(link) && links.isEmpty()) {
+    private void join(@NotNull Place place, @NotNull List<Sum> line) {
+        for (Sum sum : ends.getOrDefault(place, Set.of())) {
+            if (!sum.leaving) {
+                sum.leaving = true;
+                line.add(sum);
+            }
+        }
+    }
+
+    private void forget(@NotNull Place place, @NotNull Sum sum) {
+        Set<Sum> there = ends.get(place);
+        if (there != null && there.remove(sum) && there.isEmpty()) {
             ends.remove(place);
         }
     }
@@ -261,16 +324,23 @@ final class MoveMerger {
         }
     }
 
-    /** Equal moves added up. */
+    /** Equal moves added up. It is its own key where sums are collected: two are never equal. */
     private static final class Sum {
 
+        private final Link link;
+        private final long order;
         private final long since;
+        private final int most;
         private PendingEvent last;
         private @Nullable PendingEvent arrival;
         private int amount;
+        private boolean leaving;
 
-        private Sum(long since) {
+        private Sum(@NotNull Link link, long order, long since, int most) {
+            this.link = link;
+            this.order = order;
             this.since = since;
+            this.most = most;
         }
     }
 }

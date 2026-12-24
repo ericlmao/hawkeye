@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.core.queue.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.service.capture.Actors;
@@ -10,6 +9,7 @@ import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -26,54 +26,85 @@ public class MoveMergerTest {
     private static final Actor ALEX = Actor.player(new UUID(0, 1), "Alex");
 
     @Test
-    public void addsEqualMovesUpUntilTheFirstIsOldEnoughAndKeepsTheLastStamps() {
-        MoveMerger merger = new MoveMerger();
+    public void addsEqualMovesUpUntilTheFirstIsOldEnoughAndReleasesALineAsOne() {
+        MoveMerger merger = merger();
         byte[] sword = {1, 2};
         List<PendingEvent> moves = new ArrayList<>();
-        // Taken from the ground, twice; then transfers from 7 to 8 that differ in one thing each.
+        // Taken from the ground, twice; then transfers out of 20 that differ in one thing each.
         moves.add(move(0, 7, Action.CONTAINER_DEPOSIT, "coal", 1, null));
         moves.add(move(400, 7, Action.CONTAINER_DEPOSIT, "coal", 1, null));
-        moves.addAll(transfer(800, Actors.HOPPER, 7, 8, "iron", 1, null));
-        moves.addAll(transfer(900, Actors.HOPPER, 7, 8, "iron", 1, null));
-        moves.addAll(transfer(1_000, Actors.HOPPER, 7, 8, "gold", 2, null));
-        moves.addAll(transfer(1_100, Actors.HOPPER, 7, 8, "sword", 1, sword));
-        moves.addAll(transfer(1_200, Actors.HOPPER, 7, 8, "sword", 1, sword.clone()));
-        moves.addAll(transfer(1_300, Actors.HOPPER, 7, 8, "sword", 1, new byte[] {1, 3}));
-        moves.addAll(transfer(1_400, Actors.DISPENSER, 7, 8, "iron", 1, null));
-        moves.addAll(transfer(5_000, Actors.HOPPER, 7, 20, "iron", 1, null));
+        moves.addAll(transfer(800, Actors.HOPPER, 20, 21, "iron", 1, null));
+        moves.addAll(transfer(900, Actors.HOPPER, 20, 21, "iron", 1, null));
+        moves.addAll(transfer(1_000, Actors.HOPPER, 20, 21, "gold", 2, null));
+        moves.addAll(transfer(1_100, Actors.HOPPER, 20, 21, "sword", 1, sword));
+        moves.addAll(transfer(1_200, Actors.HOPPER, 20, 21, "sword", 1, sword.clone()));
+        moves.addAll(transfer(1_300, Actors.HOPPER, 20, 21, "sword", 1, new byte[] {1, 3}));
+        moves.addAll(transfer(1_400, Actors.DISPENSER, 20, 21, "iron", 1, null));
+        moves.addAll(transfer(5_000, Actors.HOPPER, 20, 40, "iron", 1, null));
         moves.add(move(59_999, 7, Action.CONTAINER_DEPOSIT, "coal", 3, null));
         assertEquals(List.of(), merger.add(moves, 60));
         assertEquals(13, merger.held());
         assertEquals(List.of(), merger.due(T0 + 59_999, 60));
         assertEquals(List.of("#hopper +coal 5 null at 7 +59999"), shown(merger.due(T0 + 60_000, 60)));
-        // A late event is due by its own time too, as when a long queue is taken at once after an outage.
-        assertEquals(List.of("#hopper -iron 2 null at 7 +900", "#hopper +iron 2 null at 8 +900",
-                "#hopper -gold 2 null at 7 +1000", "#hopper +gold 2 null at 8 +1000",
-                "#hopper -sword 2 [1, 2] at 7 +1200", "#hopper +sword 2 [1, 2] at 8 +1200",
-                "#hopper -sword 1 [1, 3] at 7 +1300", "#hopper +sword 1 [1, 3] at 8 +1300"),
-                shown(merger.add(transfer(61_350, Actors.HOPPER, 7, 30, "iron", 1, null), 60)));
+        // A late event is due by its own time too, as when a long queue is taken at once after an outage. Every sum
+        // with an end at 20 goes with the oldest, in the order of their first moves, at the time of the last move.
+        assertEquals(List.of("#hopper -iron 2 null at 20 +5000", "#hopper +iron 2 null at 21 +5000",
+                "#hopper -gold 2 null at 20 +5000", "#hopper +gold 2 null at 21 +5000",
+                "#hopper -sword 2 [1, 2] at 20 +5000", "#hopper +sword 2 [1, 2] at 21 +5000",
+                "#hopper -sword 1 [1, 3] at 20 +5000", "#hopper +sword 1 [1, 3] at 21 +5000",
+                "#dispenser -iron 1 null at 20 +5000", "#dispenser +iron 1 null at 21 +5000",
+                "#hopper -iron 1 null at 20 +5000", "#hopper +iron 1 null at 40 +5000"),
+                shown(merger.add(transfer(60_800, Actors.HOPPER, 50, 51, "iron", 1, null), 60)));
+        assertEquals(2, merger.held());
 
-        // Someone at a block beside the source, before anything else is old enough: a transaction there is another
-        // container's, a break may be the other half of a double chest.
-        PendingEvent taken = event(61_360, 6, Action.CONTAINER_WITHDRAW, ALEX, "iron", 1, null);
+        // Someone at a block beside a held one: a transaction there is another container's, a break may be the
+        // other half of a double chest, to either side.
+        PendingEvent taken = event(60_900, 49, Action.CONTAINER_WITHDRAW, ALEX, "iron", 1, null);
         assertEquals(List.of(taken), merger.add(List.of(taken), 60));
-        assertEquals(List.of("#dispenser -iron 1 null at 7 +1400", "#dispenser +iron 1 null at 8 +1400",
-                "#hopper -iron 1 null at 7 +5000", "#hopper +iron 1 null at 20 +5000",
-                "#hopper -iron 1 null at 7 +61350", "#hopper +iron 1 null at 30 +61350",
-                "Alex BLOCK_BREAK chest 0 null at 6 +61370"),
-                shown(merger.add(List.of(event(61_370, 6, Action.BLOCK_BREAK, ALEX, "chest", 0, null)), 60)));
+        PendingEvent broken = new PendingEvent(EventIds.stamp(T0 + 61_000, 0), "world",
+                BlockPositions.pack(51, 64, -1), ALEX, Action.BLOCK_BREAK, "chest", null, 0, null);
+        assertEquals(List.of("#hopper -iron 1 null at 50 +60800", "#hopper +iron 1 null at 51 +60800",
+                "Alex BLOCK_BREAK chest 0 null at 51 +61000"), shown(merger.add(List.of(broken), 60)));
         assertEquals(0, merger.held());
 
         // A clock set back an hour: nothing waits for it to catch up.
         merger.add(List.of(move(62_000, 7, Action.CONTAINER_DEPOSIT, "coal", 1, null)), 60);
         assertEquals(List.of(), merger.due(T0 + 62_000, 60));
         assertEquals(1, merger.due(T0 - 3_600_000, 60).size());
-        assertSame(moves, merger.add(moves, 0), "switched off");
+        // Switched off: what is held goes first, and nothing is held any more.
+        merger.add(List.of(move(63_000, 7, Action.CONTAINER_DEPOSIT, "coal", 1, null)), 60);
+        assertEquals(List.of("#hopper +coal 1 null at 7 +63000", "#hopper +coal 1 null at 7 +63500"),
+                shown(merger.add(List.of(move(63_500, 7, Action.CONTAINER_DEPOSIT, "coal", 1, null)), 0)));
+        assertEquals(0, merger.held());
+        assertEquals(moves, merger.add(moves, 0));
+    }
+
+    /**
+     * A chest feeds a hopper that feeds a chest. Released one by one, the two sums would end at different moments, and
+     * a rollback limited to a time between them would return to the first chest what the hopper has long passed on.
+     */
+    @Test
+    public void releasesEverySumOfALineTogetherWithTheTimeOfItsLastMove() {
+        MoveMerger merger = merger();
+        List<PendingEvent> moves = new ArrayList<>(transfer(0, Actors.HOPPER, 10, 11, "iron", 1, null));
+        for (int i = 0; i < 31; i++) {
+            if (i > 0) {
+                moves.addAll(transfer(i * 400L - 200, Actors.HOPPER, 2, 3, "iron", 1, null));
+            }
+            moves.addAll(transfer(i * 400L, Actors.HOPPER, 1, 2, "iron", 1, null));
+        }
+        moves.add(event(12_250, 3, Action.CONTAINER_WITHDRAW, ALEX, "iron", 10, null));
+        moves.addAll(transfer(12_400, Actors.HOPPER, 1, 2, "iron", 1, null));
+        assertEquals(List.of("#hopper -iron 31 null at 1 +12000", "#hopper +iron 31 null at 2 +12000",
+                "#hopper -iron 30 null at 2 +12000", "#hopper +iron 30 null at 3 +12000",
+                "Alex -iron 10 null at 3 +12250"), shown(merger.add(moves, 60)));
+        assertEquals(List.of("#hopper -iron 1 null at 10 +0", "#hopper +iron 1 null at 11 +0",
+                "#hopper -iron 1 null at 1 +12400", "#hopper +iron 1 null at 2 +12400"), shown(merger.all()));
     }
 
     @Test
-    public void holdsOnlySoManyEventsSoMuchItemDataAndAStackInOneEvent() {
-        MoveMerger merger = new MoveMerger();
+    public void holdsOnlySoManyEventsSoMuchItemDataAndASlotOfTheItemInOneEvent() {
+        MoveMerger merger = merger();
         for (int i = 0; i < 15; i++) {
             byte[] box = new byte[1024 * 1024];
             box[0] = (byte) i;
@@ -95,20 +126,30 @@ public class MoveMergerTest {
         }
         written.addAll(merger.add(transfer(60_000, Actors.HOPPER, 1, 2, "iron", 100, null), 60));
         written.addAll(merger.all());
-        assertEquals(List.of("-64", "+64", "-64", "+64", "-22", "+22", "-100", "+100"), written.stream()
-                .map(event -> (event.action() == Action.CONTAINER_DEPOSIT ? "+" : "-") + event.amount()).toList());
+        assertEquals(List.of("-64", "+64", "-64", "+64", "-22", "+22", "-100", "+100"), amounts(written));
+
+        // Eggs fill a slot at 16, and what does not stack is never added up: 64 totems fit no chest in one piece.
+        written.clear();
+        for (int i = 0; i < 20; i++) {
+            written.addAll(merger.add(transfer(70_000 + i, Actors.HOPPER, 5, 6, "egg", 1, null), 60));
+        }
+        for (int i = 0; i < 3; i++) {
+            written.addAll(merger.add(transfer(71_000 + i, Actors.HOPPER, 8, 9, "totem", 1, null), 60));
+        }
+        written.addAll(merger.all());
+        assertEquals(List.of("-16", "+16", "-1", "+1", "-1", "+1", "-4", "+4", "-1", "+1"), amounts(written));
     }
 
     /**
      * Whatever happens around containers: their moves stay between the other events of their block and the breaks
-     * beside it, none is lost, and whichever time a rollback or a lookup is limited to, what left the sources since
-     * then is what arrived at the destinations.
+     * beside it, none is lost, and whichever time a rollback is limited to, it takes the moves of every block from
+     * one moment on and both ends of a transfer alike.
      */
     @Test
-    public void movesNothingPastAnotherEventThereAndCutsBothEndsOfATransferAlike() {
+    public void movesNothingPastAnotherEventThereAndKeepsEveryBlockInStep() {
         Random random = new Random(3);
         for (int round = 0; round < 200; round++) {
-            MoveMerger merger = new MoveMerger();
+            MoveMerger merger = merger();
             List<PendingEvent> captured = new ArrayList<>();
             List<PendingEvent> written = new ArrayList<>();
             long at = 0;
@@ -124,9 +165,7 @@ public class MoveMergerTest {
             written.addAll(merger.all());
             assertEquals(0, merger.held());
             assertEquals(between(captured), between(written));
-            for (long limit = 0; limit <= at; limit += 500) {
-                assertEquals(0, leftMinusArrived(written, T0 + limit), "since +" + limit + " ms");
-            }
+            assertInStep(captured, written);
             assertTrue(captured.size() < 200 || written.size() < captured.size(), "nothing added up");
         }
     }
@@ -153,18 +192,62 @@ public class MoveMergerTest {
             }
             @SuppressWarnings("unchecked")
             Map<String, Integer> moved = (Map<String, Integer>) history.getLast();
-            moved.merge(event.actor().name() + event.action() + event.subject() + Arrays.toString(event.data()),
-                    event.amount(), Integer::sum);
+            moved.merge(end(event), event.amount(), Integer::sum);
         });
         return places;
     }
 
-    /** What transfers took out of their sources from a time on, less what they put into their destinations. */
-    private static int leftMinusArrived(@NotNull List<PendingEvent> events, long sinceMillis) {
-        return events.stream().filter(event -> event.actor().equals(Actors.HOPPER)
-                && !event.subject().equals("coal") && event.epochMillis() >= sinceMillis)
-                .mapToInt(event -> event.action() == Action.CONTAINER_WITHDRAW ? event.amount() : -event.amount())
-                .sum();
+    /**
+     * Gives every captured event the time it is written with: a move that of the sum it went into (what is written
+     * for one end of one block holds its moves in their order). At each block these times never go back, so the
+     * events from any time on are the block's events from one moment on; and a transfer's two ends have the same one.
+     */
+    private static void assertInStep(@NotNull List<PendingEvent> captured, @NotNull List<PendingEvent> written) {
+        Map<String, ArrayDeque<long[]>> sums = new HashMap<>();
+        for (PendingEvent event : written) {
+            sums.computeIfAbsent(event.position() + end(event), ignored -> new ArrayDeque<>())
+                    .add(new long[] {event.stamp(), event.amount()});
+        }
+        Map<Long, Long> newest = new HashMap<>();
+        PendingEvent before = null;
+        long beforeStamp = 0;
+        for (PendingEvent event : captured) {
+            long stamp = event.stamp();
+            if (!event.actor().equals(ALEX)) {
+                ArrayDeque<long[]> ends = sums.getOrDefault(event.position() + end(event), new ArrayDeque<>());
+                long[] first = ends.peekFirst();
+                assertTrue(first != null, "a move that is written nowhere");
+                stamp = first[0];
+                // Two sums of one line may share a move between them, as they are told apart by their other end.
+                for (int left = event.amount(); left > 0;) {
+                    long[] sum = ends.peekFirst();
+                    assertTrue(sum != null && sum[0] == stamp, "a move in sums of two times");
+                    long taken = Math.min(left, sum[1]);
+                    left -= (int) taken;
+                    sum[1] -= taken;
+                    if (sum[1] == 0) {
+                        ends.removeFirst();
+                    }
+                }
+            }
+            Long earlier = newest.put(event.position(), stamp);
+            assertTrue(earlier == null || earlier <= stamp, () -> "at " + BlockPositions.x(event.position())
+                    + " a move is written with an earlier time than one before it");
+            if (before != null && before.stamp() == event.stamp() && before.action() == Action.CONTAINER_WITHDRAW
+                    && event.action() == Action.CONTAINER_DEPOSIT && before.actor().equals(Actors.HOPPER)
+                    && event.actor().equals(Actors.HOPPER) && end(before).substring(1).equals(end(event).substring(1))
+                    && before.amount() == event.amount()) {
+                assertEquals(beforeStamp, stamp, "the two ends of a transfer");
+            }
+            before = event;
+            beforeStamp = stamp;
+        }
+    }
+
+    /** What makes two moves at a block equal, with the direction in front. */
+    private static @NotNull String end(@NotNull PendingEvent event) {
+        return (event.action() == Action.CONTAINER_DEPOSIT ? "+" : "-") + event.actor().name() + event.subject()
+                + Arrays.toString(event.data());
     }
 
     /** Something at one of four blocks, three of them in a row: mostly a hopper's transfer to another of them. */
@@ -182,6 +265,20 @@ public class MoveMergerTest {
             default -> transfer(at, Actors.HOPPER, block, blocks[random.nextInt(4)], item, 1 + random.nextInt(2),
                     data);
         };
+    }
+
+    /** A merger for which eggs stack to 16 and totems not at all. */
+    private static @NotNull MoveMerger merger() {
+        return new MoveMerger(event -> switch (event.subject()) {
+            case "egg" -> 16;
+            case "totem" -> 1;
+            default -> 64;
+        });
+    }
+
+    private static @NotNull List<String> amounts(@NotNull List<PendingEvent> events) {
+        return events.stream()
+                .map(event -> (event.action() == Action.CONTAINER_DEPOSIT ? "+" : "-") + event.amount()).toList();
     }
 
     private static @NotNull List<String> shown(@NotNull List<PendingEvent> events) {

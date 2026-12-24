@@ -16,6 +16,7 @@ import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.log.LogMarkers;
+import gg.moonrise.hawkeye.util.serialize.StackSizes;
 import gg.moonrise.moss.spring.Disableable;
 import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
@@ -127,7 +128,7 @@ public final class EventWriter implements Enableable, Disableable {
     private volatile long askedSinceMillis;
     private final CompletableFuture<Void> stopped = new CompletableFuture<>();
     /** What hoppers moved lately, waiting to be added up. */
-    private final MoveMerger merger = new MoveMerger();
+    private final MoveMerger merger = new MoveMerger(event -> StackSizes.of(event.subject(), event.data()));
     private final IdAssigner assigner = new IdAssigner();
     /** Events with final stamps, waiting to be written; the head is the batch being retried. */
     private final ArrayDeque<PendingEvent> numbered = new ArrayDeque<>();
@@ -257,13 +258,13 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     /**
-     * Whether events wait that are written without anyone asking, so that a database that takes no writes shows
-     * within a flush interval. What hoppers move is not: it may be held for a minute ({@link MoveMerger}).
+     * Whether events are on their way into the database, so that one which takes no writes shows by itself. Events
+     * still in the queue are not: what hoppers moved may be held back for a minute ({@link MoveMerger}).
      *
      * @return whether such events wait
      */
     public boolean storing() {
-        return queue.size() + assigner.pending() + numberedCount > 0;
+        return assigner.pending() + numberedCount > 0;
     }
 
     /** Events not stored yet: in memory, and in the spool files of an earlier run. */

@@ -50,15 +50,17 @@ Every event has a 64-bit id, issued on the server that captured it, without a da
   writer starts after the newest stored slot on restart, so no id is ever issued twice.
 - **Hopper moves.** Before numbering, the writer adds up what hoppers and droppers move
   (`core.queue.event.MoveMerger`). A transfer is a withdrawal at the source followed by an equal deposit at the
-  destination; the two are held as one, so both ends always stand for the same moves. For up to
-  `logging.hopper-merge-seconds` (60) after the first one, equal transfers (mover, both blocks, item with its data)
-  are one withdrawal and one deposit with their amounts added, a stack at most (`MAX_AMOUNT`: a rollback makes an
-  event whole or not at all), and the stamps of the last transfer, so they are often late events of their second.
-  What is held for a block is released before any other event there, and before an event that is no container
-  transaction at a block beside it (the other half of a double chest), so a break or a player's transaction keeps
-  its place among the moves. A flush (every lookup and rollback on this server) and shutdown release everything;
-  another server sees a held move only once it is released. A time limit takes a sum whole, by its last move. Held
-  moves count as queued. A crash loses what is held.
+  destination; queued one after the other, the two are held as one sum. For up to `logging.hopper-merge-seconds`
+  (60) after the first one, equal transfers (mover, both blocks, item with its data) are one withdrawal and one
+  deposit with their amounts added, at most what one slot holds of the item (`util.serialize.StackSizes`, never
+  more than 64), because a rollback makes an event whole or not at all. Sums that share a block form a line (a
+  chest, the hopper below it, the chest that one fills). A line is released as one and all its events get the
+  stamp of its last move, so they are often late events of their second, and a time limit takes the line or leaves
+  it. That happens when one of its sums is old enough or full, before any other event at one of its blocks, and
+  before an event that is no container transaction at a block beside one (the other half of a double chest), so a
+  break or a player's transaction keeps its place among the moves. A flush (every lookup and rollback on this
+  server) and shutdown release everything; another server sees a held move only once it is released. Held moves
+  count as queued. A crash loses what is held.
 
 ### Packed position (`util.position.BlockPositions`)
 
