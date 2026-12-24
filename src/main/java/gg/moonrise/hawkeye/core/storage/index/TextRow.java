@@ -80,8 +80,8 @@ public final class TextRow {
      * @param unitCount how many units the segment has
      * @param oldest    the smallest id kept
      * @return the new body; empty when the row has to be decoded, because it names no segment, the segment does not
-     *         come after every segment of the row or lies below {@code oldest}, or the body is not one
-     *         {@link #toBytes} wrote
+     *         come after every segment of the row or lies below {@code oldest}, or the body holds values
+     *         {@link #toBytes} never writes
      * @throws CodecException when the body is cut short or has bytes left over
      */
     public static @NotNull Optional<byte[]> append(byte @NotNull [] body, long segment, long units, int unitCount,

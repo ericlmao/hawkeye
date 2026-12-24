@@ -506,8 +506,9 @@
     Appending to the stored bytes, 1,000 rows at a time (`TextRow.append`): 0.038 GiB per 1,000, and with 10,000
     trigrams (127 MiB of rows) 0.378 GiB, 1.6 to 2.3 s in `apply`, 1.8 to 2.6 s holding the write lock, at most
     117 MiB of heap left after a collection, no row decoded. Both write the same bytes (SHA-256 over all rows).
-    The first version of `append` gave up when ids had to be dropped, so the first pack after a purge took the
-    oldest segment decoded every row again (2.98 GiB, 8.7 s); it now drops them in the bytes (0.378 GiB). Not
+    The first version of `append` gave up when ids had to be dropped, so the first pack after a purge had taken
+    the oldest segment decoded every row that still named it again (77% of them here: 2.98 GiB, 8.7 s); it now
+    drops them in the bytes (0.378 GiB). Not
     measured: MySQL, a heap below 512 MiB. A row is still read and written whole, so the cost of a pass grows
     with the archive; what would end that is a row split by segment range, a format change.
   - what else a pack allocates is not measured. Read from the code, the largest part left is `PlaceIndex`:

@@ -120,7 +120,8 @@ public class TextIndexPackBenchmark {
             for (int pass = 0; pass < passes; pass++) {
                 contents.add(everyTrigram(segments + 1L + pass, trigrams));
             }
-            report.line("before " + stored(database, contents, oldest));
+            String before = stored(database, contents, oldest);
+            report.line("before " + before);
             TextIndex index = new TextIndex(new TextIndexRepository(), new SegmentIndexRepository(),
                     new SegmentRepository(), new SegmentCache());
             for (SegmentContent added : contents) {
@@ -138,7 +139,10 @@ public class TextIndexPackBenchmark {
                 }
                 report.line(pass + outcome);
             }
-            report.line("after " + stored(database, List.of(), oldest));
+            String after = stored(database, List.of(), oldest);
+            report.line("after " + after);
+            assertEquals(before.substring(before.lastIndexOf('=') + 1), after.substring(after.lastIndexOf('=') + 1),
+                    "the rows are not the stored ones decoded, given the segments and encoded");
             return true;
         } finally {
             delete(run);

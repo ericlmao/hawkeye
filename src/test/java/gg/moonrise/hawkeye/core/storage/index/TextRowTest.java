@@ -41,8 +41,9 @@ public class TextRowTest {
 
     /**
      * Appending gives the bytes of the row decoded, changed and encoded, also when ids below the oldest segment go
-     * with it (whole runs, part of the first run kept, masks, everything stored), and leaves to decoding only an empty
-     * row and a repeated or older segment. Rows grow past 127 runs and masks.
+     * with it (whole runs, a run cut in two, masks, everything stored) and whether the segment joins the last run
+     * or starts one, and leaves to decoding only an empty row and a repeated or older segment. Rows grow past 127
+     * runs and masks.
      */
     @Test
     public void appendsANewerSegmentToTheStoredBodyAsDecodingWould() {
@@ -51,6 +52,8 @@ public class TextRowTest {
         int dropping = 0;
         int atOldest = 0;
         int emptied = 0;
+        int apart = 0;
+        int cut = 0;
         for (int round = 0; round < 20; round++) {
             TextRow row = TextRow.empty();
             long oldest = 1;
@@ -61,6 +64,8 @@ public class TextRowTest {
                         : TextGrams.unitBit(random.nextInt(70)) | TextGrams.unitBit(random.nextInt(70));
                 boolean newer = !row.isEmpty() && segment > row.segments().max() && segment >= oldest;
                 long min = row.isEmpty() ? oldest : row.segments().min();
+                long max = row.isEmpty() ? oldest : row.segments().max();
+                boolean inARun = row.segments().contains(oldest) && row.segments().contains(oldest - 1);
                 Optional<byte[]> appended = TextRow.append(row.toBytes(), segment, units, unitCount, oldest);
                 row.add(segment, units, unitCount);
                 row.dropBelow(oldest);
@@ -71,14 +76,18 @@ public class TextRowTest {
                     dropping += min < oldest ? 1 : 0;
                     atOldest += min == oldest ? 1 : 0;
                     emptied += row.segments().min() == segment ? 1 : 0;
+                    apart += min < oldest && max >= oldest && segment > max + 1 ? 1 : 0;
+                    cut += inARun ? 1 : 0;
                 }
                 int step = random.nextInt(100);
                 segment = Math.max(1, segment + (step < 4 ? -step : step < 40 ? 2 + random.nextInt(300) : 1));
-                if (step >= 90 && i < 300) {
-                    // A purge: to the row's first id, into or between its runs, or past everything stored.
-                    oldest = Math.max(oldest, switch (step % 3) {
+                if (random.nextInt(10) == 0 && i < 300 && !row.isEmpty()) {
+                    // A purge, whatever the next segment is: to the row's first id, into or between its runs, to the
+                    // last id of a run, or past everything stored.
+                    oldest = Math.max(oldest, switch (random.nextInt(4)) {
                         case 0 -> row.segments().min();
                         case 1 -> row.segments().max() - random.nextInt(600);
+                        case 2 -> row.segments().end(random.nextInt(row.segments().runCount()));
                         default -> segment;
                     });
                 }
@@ -91,8 +100,9 @@ public class TextRowTest {
                         () -> TextRow.append(Arrays.copyOf(body, length), next, 1, 63, 1));
             }
         }
-        assertTrue(appends > 10_000 && dropping > 100 && atOldest > 100 && emptied > 20,
+        assertTrue(appends > 10_000 && dropping > 100 && atOldest > 100 && emptied > 20 && apart > 40 && cut > 20,
                 appends + " appends, " + dropping + " dropping ids, " + atOldest + " at the oldest, " + emptied
-                        + " left with the new segment only");
+                        + " left with the new segment only, " + apart + " dropping ids and starting a run, " + cut
+                        + " cutting a run");
     }
 }
