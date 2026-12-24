@@ -119,15 +119,17 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - What a player moves in an open container in the tick a FastAsyncWorldEdit edit replaces its contents can be recorded
   for both.
 - What hoppers and droppers move is stored as sums (`logging.hopper-merge-seconds`, `MoveMerger`): one withdrawal and
-  one deposit for up to a slot's worth moved within a minute. The sums of the containers of one hopper line carry
-  one stamp, that of the line's last move, and `t:` is an id range: it takes a line's sums whole or not at all, so
-  a line goes back to one moment, up to a minute before the limit, at either end of a time range. A sum that
-  cannot be made whole stays as it is, all of it (a container short of one item or of the room for one; the reply
-  counts the sum), while the line's other containers are set back: up to a slot where it was one item before. A
-  transfer whose two ends were queued apart (another thread's event between them on Folia) is two sums, in step
-  only while another sum joins their blocks. An edit is stamped before it is queued, so the moves made meanwhile,
-  and with them the sums they are in, come after it at their block; a limit inside those milliseconds takes the
-  sums without the edit.
+  one deposit for up to a slot's worth moved within a minute. The sums of the containers of one hopper line carry one
+  stamp, that of the line's last move, and `t:` is an id range: it takes a line's sums whole or not at all, so a line
+  goes back to one moment, up to a minute before the limit, at either end of a time range. A sum that cannot be made
+  whole stays as it is, all of it (a container short of one item or of the room for one; the reply counts the sum),
+  while the line's other containers are set back: up to a slot where it was one item before. A transfer whose two ends
+  were parted in the queue (the writer emptied it between the two offers, or another thread's event came between them on
+  Folia) is two sums, in step only while another sum joins their blocks. An edit is stamped before it is queued
+  (FastAsyncWorldEdit copies the chunk in between), and a line with a move during that copy is written just in front of
+  the edit's break. Rolled back together with the edit, up to a slot of a sum can still stay in the container the break
+  recorded: when a move went into that container after its contents were read, or when a sum of the line began during
+  the copy.
 - An entity that was placed and later destroyed comes back when both are rolled back.
 - Contents that drop because a rollback leaves no container for them lie at the block until someone takes them or they
   despawn. An undo takes away only what still lies there and has not merged into another stack.

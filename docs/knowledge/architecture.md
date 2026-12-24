@@ -428,30 +428,35 @@
   per side at load 6-11, medians: not ready 909 -> 0.5 ms writer CPU per second; inserts failing 927 -> 0.8 ms
   CPU per second and 14,233 -> 0.5 attempts per second; `offer` while not ready 258 -> 62 ns (contended lock).
   `EventWriterOutageTest` guards both.
-- Adding up what hoppers move (`MoveMerger`, 2026-12-24) has rules that simpler versions broke. (1) The two ends
-  of a transfer are one sum. Held per block, another event at one end closed that end's sum only, and a `t:` limit
-  between the two closings took 250 items at one end and 175 at the other. (2) Sums that share a block are
-  released together with one stamp, and so on along the line. Released one by one, the sums into and out of a
-  hopper end at different moments: a limit between them returned a whole sum to the first chest while the hopper,
-  asked for items it had long passed on, kept its event, and 31 items were created (chest, hopper, chest, a player
-  taking from the last one; a model of `ItemSelection`). `MoveMergerTest.assertInStep` holds every block to it.
-  (3) A sum stops at what one slot holds of the item (`StackSizes`), because `ItemSelection` makes an event whole
-  or not at all: 64 totems in one event fit no chest. (4) An event beside a held block releases it unless it is a
-  container transaction: the break of the other half of a double chest is stored at its own block. (5) Held moves
-  are in `WriterStats.queued` and in what a shutdown spools, but `EventWriter.storing()` is false for them, so
-  `StatusService` tries a write of its own, which writes them too. (6) The writer takes a withdrawal's deposit
-  along when its room ends between the two (`EventWriter.take`): a queue longer than the room, as after an outage,
-  was cut there in every other batch, and each cut made two sums of one transfer. (7) The stamps a block's sums
-  are written with never go back, which is what lets a time limit cut a block's history at one moment. Do not cap
-  a line's stamp below the event that releases it: an edit (`EditLog`) is stamped before it is queued, a capped
-  line would be older than one released by age during that gap, and a limit between the two would take the
-  earlier moves without the later ones. Uncapped, the sum sorts behind the edit, as its last moves do without
-  adding up. (8) A release visits each block once: a sorting chest that a thousand kinds of item pass has a
-  thousand sums, and joining its set once per sum was quadratic. Still open: a transfer with another thread's
-  event between its two ends (Folia) is two sums, in step only while another sum joins their blocks. A test that records hopper moves reads them after `flush()` or with
-  `logging.hopper-merge-seconds: 0`; nothing else releases them before the minute is over. A late sum can land
-  behind ids that are already packed when `archive.settle-seconds` is not above the window: segments then overlap
-  in their id ranges, which the format allows.
+- Adding up what hoppers move (`MoveMerger`, 2026-12-24) has rules that simpler versions broke. (1) The two ends of a
+  transfer are one sum. Held per block, another event at one end closed that end's sum only, and a `t:` limit between
+  the two closings took 250 items at one end and 175 at the other. (2) Sums that share a block are released together
+  with one stamp, and so on along the line. Released one by one, the sums into and out of a hopper end at different
+  moments: a limit between them returned a whole sum to the first chest while the hopper, asked for items it had long
+  passed on, kept its event, and 31 items were created (chest, hopper, chest, a player taking from the last one; a model
+  of `ItemSelection`). `MoveMergerTest.assertInStep` holds every block to it. (3) A sum stops at what one slot holds of
+  the item (`StackSizes`), because `ItemSelection` makes an event whole or not at all: 64 totems in one event fit no
+  chest. (4) An event beside a held block releases it unless it is a container transaction: the break of the other half
+  of a double chest is stored at its own block. (5) Held moves are in `WriterStats.queued` and in what a shutdown
+  spools, but `EventWriter.storing()` is false for them, so `StatusService` tries a write of its own, which writes them
+  too. (6) The writer takes a withdrawal's deposit along when its room ends between the two (`EventWriter.take`): a
+  queue longer than the room, as after an outage, was cut there in every other batch, and each cut made two sums of one
+  transfer. (7) The stamps a block's sums are written with never go back, which is what lets a time limit cut a block's
+  history at one moment. An edit (`EditLog`, `ChunkCopy`) is stamped before it is queued, so a move made during the copy
+  is queued in front of the edit's break with a newer stamp. With the line's own stamp the whole line, a minute of
+  moves, sorted behind the break: `ContainerHistory` gave the deposits to a new container, the rollback wrote them off
+  and restored the chest with recorded contents that already held them, and the first chest got them back as well (ten
+  diamonds doubled in a model with the real planner). A cap for every line at the stamp before the releasing event's is
+  wrong the other way: a line released by age during the copy has a newer stamp, and the capped one would go back behind
+  it. So the cap applies only when every sum of the line began before the event's stamp (`Sum.began`). Left over: a line
+  with a sum that began during the copy sorts behind the break, and a move into the edited container after its contents
+  were read is part of a sum the restored container is short of, so up to a slot stays there. (8) A release visits each
+  block once: a sorting chest that a thousand kinds of item pass has a thousand sums, and joining its set once per sum
+  was quadratic. Still open: a transfer whose two ends were parted in the queue (the writer emptied it between the two
+  offers, or another thread's event came between them on Folia) is two sums, in step only while another sum joins their
+  blocks. A test that records hopper moves reads them after `flush()` or with `logging.hopper-merge-seconds: 0`; nothing
+  else releases them before the minute is over. A late sum can land behind ids that are already packed when
+  `archive.settle-seconds` is not above the window: segments then overlap in their id ranges, which the format allows.
 - Lettuce 7.9: every `RedisClient.create` owns its Netty threads (`lettuce-nioEventLoop-*`, `lettuce-timer-*`);
   a client whose `connectPubSub` threw keeps them until `shutdown()`. `shutdown()` is already `shutdown(0, 2,
   SECONDS)` (no quiet period, at most 2 s), so the bus's close needs no shorter bound. `SyncBusReconnectTest`

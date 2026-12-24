@@ -130,6 +130,7 @@ public class HopperListenerTest {
         assertEquals(16, StackSizes.of("minecraft:egg", null));
         assertEquals(16, StackSizes.of("minecraft:egg", bytes("{" + ownSize.substring(1) + ":99,"
                 + ownSize.substring(0, ownSize.length() - 1) + "}")));
+        assertEquals(16, StackSizes.of("minecraft:egg", bytes(ownSize.substring(0, ownSize.length() - 1))));
         assertEquals(1, StackSizes.of("minecraft:egg", bytes("{" + ownSize + ":99}")));
         assertEquals(1, StackSizes.of("minecraft:egg", bytes(ownSize)));
         assertEquals(1, StackSizes.of("minecraft:egg", bytes("{damage:1," + ownSize)));

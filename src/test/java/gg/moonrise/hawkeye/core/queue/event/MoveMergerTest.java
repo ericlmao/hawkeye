@@ -82,6 +82,7 @@ public class MoveMergerTest {
     /**
      * A chest feeds a hopper that feeds a chest. Released one by one, the two sums would end at different moments, and
      * a rollback limited to a time between them would return to the first chest what the hopper has long passed on.
+     * Nor does the line go behind a break that was stamped before its last move.
      */
     @Test
     public void releasesEverySumOfALineTogetherWithTheTimeOfItsLastMove() {
@@ -100,6 +101,27 @@ public class MoveMergerTest {
                 "Alex -iron 10 null at 3 +12250"), shown(merger.add(moves, 60)));
         assertEquals(List.of("#hopper -iron 1 null at 10 +0", "#hopper +iron 1 null at 11 +0",
                 "#hopper -iron 1 null at 1 +12400", "#hopper +iron 1 null at 2 +12400"), shown(merger.all()));
+
+        // An edit is stamped before it is queued, so a move made meanwhile is queued in front of it with a later
+        // stamp. The line stays in front of the break: the contents the break recorded hold what it moved, and a
+        // rollback of both would leave them there and return them to the first chest as well.
+        MoveMerger edited = merger();
+        List<PendingEvent> queued = new ArrayList<>(transfer(0, Actors.HOPPER, 1, 2, "iron", 1, null));
+        queued.addAll(transfer(400, Actors.HOPPER, 2, 3, "iron", 1, null));
+        queued.addAll(transfer(1_000, Actors.HOPPER, 1, 2, "iron", 1, null));
+        queued.add(event(900, 3, Action.BLOCK_BREAK, ALEX, "chest", 0, null));
+        assertEquals(List.of("#hopper -iron 2 null at 1 +899", "#hopper +iron 2 null at 2 +899",
+                "#hopper -iron 1 null at 2 +899", "#hopper +iron 1 null at 3 +899",
+                "Alex BLOCK_BREAK chest 0 null at 3 +900"), shown(edited.add(queued, 60)));
+        // A line with a sum that began after the break's stamp keeps its time: its blocks may have been written
+        // with a later one meanwhile, and the times at a block never go back.
+        queued = new ArrayList<>(transfer(3_000, Actors.HOPPER, 1, 2, "iron", 1, null));
+        queued.addAll(transfer(3_600, Actors.HOPPER, 2, 3, "iron", 1, null));
+        queued.add(event(3_500, 3, Action.BLOCK_BREAK, ALEX, "chest", 0, null));
+        assertEquals(List.of("#hopper -iron 1 null at 1 +3600", "#hopper +iron 1 null at 2 +3600",
+                "#hopper -iron 1 null at 2 +3600", "#hopper +iron 1 null at 3 +3600",
+                "Alex BLOCK_BREAK chest 0 null at 3 +3500"), shown(edited.add(queued, 60)));
+        assertEquals(0, edited.held());
     }
 
     @Test

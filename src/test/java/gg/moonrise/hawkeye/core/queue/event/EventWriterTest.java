@@ -288,12 +288,12 @@ public class EventWriterTest {
                 execute(database, "DROP TRIGGER " + TRIGGER);
             }
             // Asked while the writer waits after the failure, it answers at once that not all is stored; ask again.
-            SaveResult saved = writer.save().get(20, TimeUnit.SECONDS);
+            SaveResult answer = writer.save().get(20, TimeUnit.SECONDS);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-            while (!(saved instanceof SaveResult.Saved) && System.nanoTime() < deadline) {
-                saved = writer.save().get(20, TimeUnit.SECONDS);
+            while (!(answer instanceof SaveResult.Saved) && System.nanoTime() < deadline) {
+                answer = writer.save().get(20, TimeUnit.SECONDS);
             }
-            assertInstanceOf(SaveResult.Saved.class, saved);
+            assertInstanceOf(SaveResult.Saved.class, answer);
             assertEquals(List.of(5, 6, 9, 10), rows(ready).stream().map(Row::x).sorted().toList());
 
             // Old enough: written without anyone asking.

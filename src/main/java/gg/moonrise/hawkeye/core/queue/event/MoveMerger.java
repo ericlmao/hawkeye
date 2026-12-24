@@ -33,13 +33,15 @@ import org.jetbrains.annotations.Nullable;
  * <ul>
  * <li>The two ends of a transfer are queued one after the other and are held as one sum: both ends stand for the
  * same moves. A move with one end (an item taken from the ground, an end that is not recorded, a transfer another
- * thread's event came between) is held on its own. The writer never ends a batch between the two
- * ({@link #leaves}).</li>
+ * thread's event came between) is held on its own. The writer does not end a batch between two that are queued
+ * together ({@link #leaves}).</li>
  * <li>Sums that share a block are released together, and so are those that share a block with one of them: the
  * containers of one line. All their events get one stamp, that of the last move among them. A time limit then
  * takes every sum of a line or none, so no container is asked for items that have moved on in an event the limit
- * leaves out. The stamps a block's sums are written with never go back, whatever releases them: an edit that is
- * stamped before it is queued gets the moves made meanwhile behind it, as it does without adding up.</li>
+ * leaves out. An edit is stamped before it is queued, so a move made meanwhile is newer than the break that
+ * releases its line; the line then gets the stamp just before that event's, or a rollback would find what it moved
+ * both in the contents the break recorded and behind the break. Only a line with a sum that began after the
+ * event's stamp keeps its own: the stamps a block's sums are written with never go back.</li>
  * <li>A sum stands for what one slot holds at most ({@link #MAX_AMOUNT}, or less for an item that stacks lower),
  * so a container with one free slot can take it back.</li>
  * </ul>
@@ -177,12 +179,12 @@ final class MoveMerger {
         Link link = Link.of(event, arrival);
         Sum sum = held.get(link);
         if (sum != null && (long) sum.amount + event.amount() > sum.most) {
-            release(sum, out);
+            release(sum, Long.MAX_VALUE, out);
             sum = null;
         }
         if (sum == null) {
             int most = Math.max(1, Math.min(MAX_AMOUNT, slot.applyAsInt(event)));
-            sum = new Sum(link, started++, event.epochMillis(), most);
+            sum = new Sum(link, started++, event.epochMillis(), event.stamp(), most);
             held.put(link, sum);
             ends.computeIfAbsent(link.place(), ignored -> new LinkedHashSet<>()).add(sum);
             if (link.arrival() != null) {
@@ -201,13 +203,13 @@ final class MoveMerger {
 
     private void releaseUntil(long untilMillis, @NotNull List<PendingEvent> out) {
         while (!held.isEmpty() && held.firstEntry().getValue().since <= untilMillis) {
-            release(held.firstEntry().getValue(), out);
+            release(held.firstEntry().getValue(), Long.MAX_VALUE, out);
         }
     }
 
     /** Releases what is held at an event's block and, unless it is a container transaction, at the blocks beside it. */
     private void releaseAround(@NotNull PendingEvent event, @NotNull List<PendingEvent> out) {
-        releaseAt(new Place(event.world(), event.position()), out);
+        releaseAt(new Place(event.world(), event.position()), event.stamp(), out);
         if (isTransaction(event)) {
             return;
         }
@@ -218,31 +220,35 @@ final class MoveMerger {
             int besideX = x + (side == 0 ? -1 : side == 1 ? 1 : 0);
             int besideZ = z + (side == 2 ? -1 : side == 3 ? 1 : 0);
             if (BlockPositions.contains(besideX, y, besideZ)) {
-                releaseAt(new Place(event.world(), BlockPositions.pack(besideX, y, besideZ)), out);
+                releaseAt(new Place(event.world(), BlockPositions.pack(besideX, y, besideZ)), event.stamp(), out);
             }
         }
     }
 
-    private void releaseAt(@NotNull Place place, @NotNull List<PendingEvent> out) {
+    private void releaseAt(@NotNull Place place, long before, @NotNull List<PendingEvent> out) {
         Set<Sum> there = ends.get(place);
         if (there != null) {
             // Its line holds every sum of this block.
-            release(there.iterator().next(), out);
+            release(there.iterator().next(), before, out);
         }
     }
 
     /**
      * Releases a sum's line: the sum, every sum that shares a block with it, and so on. Their events are returned
      * in the order of the sums' first moves, all with the newest stamp among them.
+     *
+     * @param before the stamp of the event they are released in front of, {@link Long#MAX_VALUE} without one
      */
-    private void release(@NotNull Sum first, @NotNull List<PendingEvent> out) {
+    private void release(@NotNull Sum first, long before, @NotNull List<PendingEvent> out) {
         List<Sum> line = new ArrayList<>();
         Set<Place> joined = new HashSet<>();
         first.leaving = true;
         line.add(first);
         long stamp = 0;
+        long began = 0;
         for (int next = 0; next < line.size(); next++) {
             Sum sum = line.get(next);
+            began = Math.max(began, sum.began);
             stamp = Math.max(stamp, sum.arrival == null ? sum.last.stamp()
                     : Math.max(sum.last.stamp(), sum.arrival.stamp()));
             // Each block once: a chest that a thousand different items pass has a thousand sums.
@@ -252,6 +258,11 @@ final class MoveMerger {
             if (sum.link.arrival() != null && joined.add(sum.link.arrival())) {
                 join(sum.link.arrival(), line);
             }
+        }
+        if (before <= stamp && began < before) {
+            // The event was stamped before the last of these moves and queued after it (an edit). Every sum began
+            // before it, so the stamp just in front of it is no older than what their blocks were written with.
+            stamp = before - 1;
         }
         line.sort(FIRST_MOVES);
         for (Sum sum : line) {
@@ -348,16 +359,19 @@ final class MoveMerger {
         private final Link link;
         private final long order;
         private final long since;
+        /** The stamp of the first move. */
+        private final long began;
         private final int most;
         private PendingEvent last;
         private @Nullable PendingEvent arrival;
         private int amount;
         private boolean leaving;
 
-        private Sum(@NotNull Link link, long order, long since, int most) {
+        private Sum(@NotNull Link link, long order, long since, long began, int most) {
             this.link = link;
             this.order = order;
             this.since = since;
+            this.began = began;
             this.most = most;
         }
     }
