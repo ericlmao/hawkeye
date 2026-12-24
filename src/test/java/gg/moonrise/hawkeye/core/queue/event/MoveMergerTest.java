@@ -115,14 +115,16 @@ public class MoveMergerTest {
                 "Alex BLOCK_BREAK chest 0 null at 3 +900"), shown(edited.add(queued, 60)));
         // A line with a sum that began after the break's stamp keeps its time, wherever in the line that sum is:
         // its blocks may have been written with a later one meanwhile, and the times at a block never go back.
-        queued = new ArrayList<>(transfer(3_000, Actors.HOPPER, 2, 3, "iron", 1, null));
+        queued = new ArrayList<>(transfer(3_000, Actors.HOPPER, 0, 1, "iron", 1, null));
+        queued.addAll(transfer(3_050, Actors.HOPPER, 2, 3, "iron", 1, null));
         queued.addAll(transfer(3_600, Actors.HOPPER, 1, 2, "iron", 1, null));
         queued.add(event(3_500, 3, Action.BLOCK_BREAK, ALEX, "chest", 0, null));
-        assertEquals(List.of("#hopper -iron 1 null at 2 +3600", "#hopper +iron 1 null at 3 +3600",
+        assertEquals(List.of("#hopper -iron 1 null at 0 +3600", "#hopper +iron 1 null at 1 +3600",
+                "#hopper -iron 1 null at 2 +3600", "#hopper +iron 1 null at 3 +3600",
                 "#hopper -iron 1 null at 1 +3600", "#hopper +iron 1 null at 2 +3600",
                 "Alex BLOCK_BREAK chest 0 null at 3 +3500"), shown(edited.add(queued, 60)));
-        // A break beside the line (the other half of a double chest) does the same, with the stamp just before
-        // its own.
+        // A break beside the line (the other half of a double chest) also takes a line that began before it in
+        // front, with the stamp just before its own.
         queued = new ArrayList<>(transfer(5_000, Actors.HOPPER, 1, 2, "iron", 1, null));
         queued.addAll(transfer(5_400, Actors.HOPPER, 1, 2, "iron", 1, null));
         queued.add(event(5_200, 3, Action.BLOCK_BREAK, ALEX, "chest", 0, null));

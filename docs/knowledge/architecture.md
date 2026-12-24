@@ -451,17 +451,18 @@
   it. So the cap applies only when every sum of the line began before the event's stamp (`Sum.began`). Left over, each
   up to a slot per sum where it is one item without adding up: a line with a sum that began during the copy sorts behind
   the break; a move into the edited container after its contents were read is part of a sum the restored container is
-  short of; and a line that leaves before the break is queued keeps its own stamp and sorts behind it (by age, a full
-  slot or the held limit during the copy, or by the break of another chunk of the same edit that was stamped later and
-  queued first: FastAsyncWorldEdit copies chunks in parallel). Taking the stamp when the copy is done (`ChunkCopy.of`)
-  would close all but the second; it moves every edit against the events of its copy and was only modelled, not run. (8)
-  A release visits each block once: a sorting chest that a thousand kinds of item pass has a thousand sums, and joining
-  its set once per sum was quadratic. Still open: a transfer whose two ends were parted in the queue (the writer emptied
-  it between the two offers, or another thread's event came between them on Folia) is two sums, in step only while
-  another sum joins their blocks. A test that records hopper moves reads them after `flush()` or with
-  `logging.hopper-merge-seconds: 0`; nothing else releases them before the minute is over. A late sum can land behind
-  ids that are already packed when `archive.settle-seconds` is not above the window: segments then overlap in their id
-  ranges, which the format allows.
+  short of; and a line that leaves before the writer takes the break keeps its own stamp and sorts behind it (by age, a
+  full slot or `MoveMerger.MAX_HELD`; by another event at or beside one of its blocks that was stamped after the edit
+  and queued in front of its break, such as a player's transaction or the break of another chunk of the same edit, which
+  FastAsyncWorldEdit copies in parallel; or by a flush when the move falls into a later second than the edit's stamp).
+  Taking the stamp when the copy is done (`ChunkCopy.of`) would close all but the second; it moves every edit against
+  the events of its copy and was only modelled, not run. (8) A release visits each block once: a sorting chest that a
+  thousand kinds of item pass has a thousand sums, and joining its set once per sum was quadratic. Still open: a
+  transfer whose two ends were parted in the queue (the writer emptied it between the two offers, or another thread's
+  event came between them on Folia) is two sums, in step only while another sum joins their blocks. A test that records
+  hopper moves reads them after `flush()` or with `logging.hopper-merge-seconds: 0`; nothing else releases them before
+  the minute is over. A late sum can land behind ids that are already packed when `archive.settle-seconds` is not above
+  the window: segments then overlap in their id ranges, which the format allows.
 - Lettuce 7.9: every `RedisClient.create` owns its Netty threads (`lettuce-nioEventLoop-*`, `lettuce-timer-*`);
   a client whose `connectPubSub` threw keeps them until `shutdown()`. `shutdown()` is already `shutdown(0, 2,
   SECONDS)` (no quiet period, at most 2 s), so the bus's close needs no shorter bound. `SyncBusReconnectTest`
