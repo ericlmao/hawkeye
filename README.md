@@ -385,7 +385,7 @@ fixed: check the log after editing `storage`. `/he reload` applies everything ex
 | `server` | `name` (unique across the network), `world-scope` (one logical world namespace) |
 | `storage` | `type` (`SQLITE`, `MYSQL`, `MARIADB`, `POSTGRESQL`), connection, `parameters`, `table-prefix`, `pool-size` |
 | `writer` | `flush-interval-millis` (500), `batch-size`, `queue-capacity`, `shutdown-timeout-seconds` |
-| `logging` | One switch per category, `crop-growth-stages`, `liquid-tracking`, `attached-blocks`, `disabled-worlds`, `redacted-commands` |
+| `logging` | One switch per category, `hopper-merge-seconds` (60), `crop-growth-stages`, `liquid-tracking`, `attached-blocks`, `disabled-worlds`, `redacted-commands` |
 | `lookup` | `page-size`, `near-radius`, `max-radius`, session and timeout limits, `background-counts` (2), `teleport-command` (blank) |
 | `rollback` | `default-radius`, `max-radius`, `blocks-per-tick`, `concurrent-chunks`, `max-events`, preview expiry, `confirm-seconds` |
 | `purge` | `retention-days` (0 keeps everything), `player-minimum-days` |

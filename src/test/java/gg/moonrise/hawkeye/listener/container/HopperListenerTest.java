@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
@@ -12,6 +14,7 @@ import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
+import java.util.Comparator;
 import java.util.List;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
@@ -30,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 public class HopperListenerTest {
 
@@ -93,6 +97,37 @@ public class HopperListenerTest {
         pickup(full, 8);
         assertEquals(3, Recorded.onlyAt(30, Action.CONTAINER_DEPOSIT).amount(), "only what fits");
         assertTrue(Recorded.at(31, Action.CONTAINER_DEPOSIT).isEmpty(), "nothing when nothing fits");
+    }
+
+    @Test
+    public void whatAHopperMovesIsOneEventPerContainerUntilSomethingElseHappensThere() {
+        enable();
+        Inventory hopper = HeldInventories.hopper(holder(1, Material.HOPPER));
+        for (int i = 0; i < 5; i++) {
+            move(hopper, chest);
+        }
+        PlayerMock player = server.addPlayer("Alex");
+        TestPlugins.bean(EventRecorder.class).container(Action.CONTAINER_WITHDRAW, Actors.of(player),
+                new Location(world, 0, 64, 0), new ItemStack(Material.IRON_INGOT), 2);
+        for (int i = 0; i < 3; i++) {
+            move(hopper, chest);
+        }
+        assertEquals(List.of("#hopper +5", "Alex -2", "#hopper +3"), amounts(0));
+        assertEquals(List.of("#hopper -8"), amounts(1));
+
+        TestPlugins.writeConfig(plugin, "logging:\n  hoppers: true\n  hopper-merge-seconds: 0\n");
+        TestPlugins.reload();
+        move(hopper, chest);
+        move(hopper, chest);
+        assertEquals(List.of("#hopper -8", "#hopper -1", "#hopper -1"), amounts(1), "switched off");
+    }
+
+    /** What went into and out of the container at a position, oldest first. */
+    private static List<String> amounts(int x) {
+        return Recorded.at(x, Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).stream()
+                .sorted(Comparator.comparingLong(StoredEvent::id))
+                .map(event -> event.actor().name() + (event.action() == Action.CONTAINER_DEPOSIT ? " +" : " -")
+                        + event.amount()).toList();
     }
 
     @Test

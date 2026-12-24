@@ -20,6 +20,9 @@ import org.jetbrains.annotations.NotNull;
 @Configuration
 public final class LoggingSettings {
 
+    /** The longest time hopper moves are added up: the writer can still number an event that is this late. */
+    public static final int MAX_HOPPER_MERGE_SECONDS = 60;
+
     private boolean blockBreak = true;
 
     private boolean blockPlace = true;
@@ -54,6 +57,10 @@ public final class LoggingSettings {
 
     @Comment("Hoppers, droppers and hopper minecarts moving items (high volume).")
     private boolean hoppers = false;
+
+    @Comment({"Add up what hoppers and droppers move: one entry per item and container for up to this many seconds",
+            "(0 to 60), with the time of the last move, instead of two entries for every item moved. 0 turns it off."})
+    private int hopperMergeSeconds = 60;
 
     private boolean itemDrops = true;
 
@@ -136,6 +143,16 @@ public final class LoggingSettings {
     @Comment("Commands recorded without their arguments, so passwords never reach the database.")
     private List<String> redactedCommands = List.of("login", "l", "register", "reg", "changepassword", "changepass",
             "unregister", "2fa", "totp");
+
+    /**
+     * Validation problems.
+     *
+     * @return one message per problem
+     */
+    public @NotNull List<String> problems() {
+        return hopperMergeSeconds < 0 || hopperMergeSeconds > MAX_HOPPER_MERGE_SECONDS
+                ? List.of("logging.hopper-merge-seconds must be between 0 and " + MAX_HOPPER_MERGE_SECONDS) : List.of();
+    }
 
     /**
      * Whether a category is recorded.

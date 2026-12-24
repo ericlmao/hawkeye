@@ -146,10 +146,11 @@ Each switch is `true` or `false`. [What is recorded](/reference/recorded/) expla
 | `virtual-containers` | `true` | Items in ender chests, player vaults, backpacks and other players' inventories. Rollbacks never change them. |
 | `worldedit` <NewerThan release="26.4" /> | `true` | Every block an edit changes, see [WorldEdit and FAWE](/admin/worldedit/) |
 
-Four more keys change how events are recorded:
+Five more keys change how events are recorded:
 
 | Key | Default | Effect |
 |---|---|---|
+| `hopper-merge-seconds` <NewerThan release="26.4" /> | `60` | 0 to 60. What hoppers and droppers move is added up for this long: one event per item and container, with the time of the last move. `0` records two events for every item moved. A lookup always shows everything that moved before it. A crash loses the moves that were still being added up. |
 | `liquid-tracking` | `true` | Flowing water and lava count for the player who poured them, so `/he rollback u:<player>` removes the flow too. Off, they count as `#water` and `#lava`. |
 | `attached-blocks` | `true` | Torches, signs, rails and flowers that fall because their support is gone are recorded, under whoever removed the support. |
 | `disabled-worlds` | empty list | Names of worlds where nothing is recorded. |

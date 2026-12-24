@@ -74,6 +74,16 @@ public record PendingEvent(
     }
 
     /**
+     * This event with another amount (what several moves added up to), everything else kept.
+     *
+     * @param amount the new amount
+     * @return the copy
+     */
+    public @NotNull PendingEvent withAmount(int amount) {
+        return new PendingEvent(stamp, world, position, actor, action, subject, secondary, amount, data, rolledBack);
+    }
+
+    /**
      * When the event was captured.
      *
      * @return Unix milliseconds

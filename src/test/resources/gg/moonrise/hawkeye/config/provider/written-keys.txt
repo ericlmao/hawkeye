@@ -33,6 +33,7 @@ logging.interactions
 logging.entity-changes
 logging.containers
 logging.hoppers
+logging.hopper-merge-seconds
 logging.item-drops
 logging.item-pickups
 logging.kills

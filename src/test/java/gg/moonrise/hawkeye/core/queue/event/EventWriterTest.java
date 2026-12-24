@@ -57,7 +57,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -233,6 +236,31 @@ public class EventWriterTest {
         Row fresh = rows(restarted).stream().filter(row -> row.x() == 777).findFirst().orElseThrow();
         assertTrue(EventIds.slot(fresh.id()) > future, "after a restart numbering starts past the newest stored "
                 + "slot: " + EventIds.slot(fresh.id()) + " <= " + future);
+    }
+
+    @Test
+    public void whatHoppersMovedWaitsToBeAddedUpAndIsSpooledWhenTheServerStops() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        World world = server.addSimpleWorld("world");
+        TestPlugins.flush();
+        int stored = rows(ready).size();
+        EventRecorder recorder = TestPlugins.bean(EventRecorder.class);
+        for (int i = 0; i < 40; i++) {
+            recorder.transfer(Actors.HOPPER, new Location(world, 1, 64, 0), new Location(world, 2, 64, 0),
+                    new ItemStack(Material.IRON_INGOT), 1);
+        }
+        EventQueue queue = TestPlugins.bean(EventQueue.class);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (queue.size() > 0 && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        assertEquals(0, queue.size(), "taken by the writer");
+        assertEquals(stored, rows(ready).size(), "but not written yet");
+
+        execute(ready.home().database(), failInserts(ready));
+        stop();
+        assertEquals(List.of("CONTAINER_WITHDRAW 40", "CONTAINER_DEPOSIT 40"),
+                spooled().stream().map(event -> event.action() + " " + event.amount()).toList());
     }
 
     @Test

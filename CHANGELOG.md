@@ -151,6 +151,11 @@ second release in a quarter).
 
 ### Changed
 
+- What hoppers and droppers move is added up: with `logging.hoppers` on, equal moves into or out of a container within
+  a minute are one event with the total amount and the time of the last move, instead of two events for every item. A
+  hopper that never stops made 300 events a minute. Lookups and rollbacks still see every move made before them, a
+  rollback gives the same result, and moves before and after a break or a player's transaction stay apart. A crash
+  loses the moves of the last minute. New `config.yml` key `logging.hopper-merge-seconds` (60), 0 to record every move.
 - The database host and port can come from environment variables: `storage.host` (and each shard's) is
   `'${HAWKEYE_DB_HOST}'` by default, and `host` and `port` accept `${NAME}` like the credentials
   (`port: '${HAWKEYE_DB_PORT}'`). The host may carry the port (`db.myserver.com:3306`, `[::1]:5432`); a port in the

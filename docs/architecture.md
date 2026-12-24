@@ -48,6 +48,12 @@ Every event has a 64-bit id, issued on the server that captured it, without a da
   one block keep their order, and a conversation reads in order.
 - Late events of a slot continue its numbering (the counters of the last 120 slots are kept); the
   writer starts after the newest stored slot on restart, so no id is ever issued twice.
+- **Hopper moves.** Before numbering, the writer adds up what hoppers and droppers move
+  (`core.queue.event.MoveMerger`): for up to `logging.hopper-merge-seconds` (60) after the first move at a block,
+  equal moves (mover, direction, item with its data) are one event with their amounts added and the stamp of the
+  last one, so it is often a late event of its second. The moves held for a block are released before any other
+  event there, so a break or a player's transaction keeps its place among them and a rollback comes to the same
+  result; a flush (every lookup and rollback) and shutdown release all of them. A crash loses what is held.
 
 ### Packed position (`util.position.BlockPositions`)
 
