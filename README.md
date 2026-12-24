@@ -150,6 +150,7 @@ HAWKEYE_BENCH_CAPTURE=build/capture.txt ./gradlew test --tests '*CaptureBenchmar
 | `WriterOutageBenchmark` | `HAWKEYE_BENCH_WRITER=<report file>` | the writer while the database is down or failing |
 | `ArchiveLockBenchmark` | `HAWKEYE_BENCH_LOCKS=<folder>` | event writes during a purge, an index catch-up and lookups |
 | `ItemTextBenchmark`, `ItemSearchBenchmark` | `HAWKEYE_BENCH_DIR`, `HAWKEYE_BENCH_ITEM_DB` | item name and lore searches |
+| `TextIndexPackBenchmark` | `HAWKEYE_BENCH_TEXT_PACK=<folder>` | the memory and time of adding a packed segment to a large item name index |
 | `ImportBenchmark` | `HAWKEYE_BENCH_COREPROTECT=<database.db>` | a CoreProtect import |
 
 Each benchmark's setup, and every result with the conditions it was measured under, is in
@@ -385,7 +386,7 @@ fixed: check the log after editing `storage`. `/he reload` applies everything ex
 | `server` | `name` (unique across the network), `world-scope` (one logical world namespace) |
 | `storage` | `type` (`SQLITE`, `MYSQL`, `MARIADB`, `POSTGRESQL`), connection, `parameters`, `table-prefix`, `pool-size` |
 | `writer` | `flush-interval-millis` (500), `batch-size`, `queue-capacity`, `shutdown-timeout-seconds` |
-| `logging` | One switch per category, `crop-growth-stages`, `liquid-tracking`, `attached-blocks`, `disabled-worlds`, `redacted-commands` |
+| `logging` | One switch per category, `hopper-merge-seconds` (60), `crop-growth-stages`, `liquid-tracking`, `attached-blocks`, `disabled-worlds`, `redacted-commands` |
 | `lookup` | `page-size`, `near-radius`, `max-radius`, session and timeout limits, `background-counts` (2), `teleport-command` (blank) |
 | `rollback` | `default-radius`, `max-radius`, `blocks-per-tick`, `concurrent-chunks`, `max-events`, preview expiry, `confirm-seconds` |
 | `purge` | `retention-days` (0 keeps everything), `player-minimum-days` |
@@ -515,7 +516,7 @@ once.
 
 1. **One shared database.** Point every server's `storage` at the same MySQL, MariaDB or PostgreSQL
    database with the same `table-prefix`, and give each a unique `server.name`. Each server sees the
-   others' events within one flush. `/he lookup s:#network u:Alex` searches everywhere;
+   others' events within one flush (what hoppers move: up to `logging.hopper-merge-seconds` later). `/he lookup s:#network u:Alex` searches everywhere;
    `/he rollback s:#network u:Alex t:1h` rolls Alex back everywhere.
 2. **Shards (optional).** Split a large network over several databases: each server writes to its own
    `storage` and lists the others under `network.shards`. Network lookups read every shard in parallel.

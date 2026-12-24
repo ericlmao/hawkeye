@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.ui.settings;
 
 import gg.moonrise.engine.message.Message;
+import gg.moonrise.hawkeye.config.file.LoggingSettings;
 import gg.moonrise.hawkeye.config.file.LookupSettings;
 import gg.moonrise.hawkeye.config.file.RollbackSettings;
 import gg.moonrise.hawkeye.config.message.SettingsMessages;
@@ -53,6 +54,7 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages, @NotNull 
 
     /** The keys edited with a slider, and its range: exactly the values the file accepts. */
     static final Map<String, Bounds> SLIDERS = Map.of(
+            "logging.hopper-merge-seconds", new Bounds(0, LoggingSettings.MAX_HOPPER_MERGE_SECONDS),
             "lookup.page-size", new Bounds(LookupSettings.MIN_PAGE_SIZE, LookupSettings.MAX_PAGE_SIZE),
             "lookup.background-counts", new Bounds(0, LookupSettings.MAX_BACKGROUND_COUNTS),
             "rollback.concurrent-chunks", new Bounds(1, RollbackSettings.MAX_CONCURRENT_CHUNKS));

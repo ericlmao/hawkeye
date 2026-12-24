@@ -5,6 +5,7 @@ import gg.moonrise.hawkeye.util.codec.binary.ByteReader;
 import gg.moonrise.hawkeye.util.codec.binary.ByteWriter;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import org.jetbrains.annotations.NotNull;
 
@@ -23,6 +24,9 @@ public final class TextRow {
 
     /** The mask of a segment without one: every unit. */
     public static final long EVERY_UNIT = -1L;
+
+    /** Room for what {@link #append} adds: a run, a mask, longer counts and a first run and mask coded anew. */
+    private static final int APPENDED_BYTES = 64;
 
     private final IdRuns segments;
     private final TreeMap<Long, Long> masks;
@@ -65,6 +69,112 @@ public final class TextRow {
     }
 
     /**
+     * Adds a segment to a stored body without decoding it: the bytes {@link #fromBytes}, {@link #add},
+     * {@link #dropBelow} and {@link #toBytes} give. Packing adds one segment, newer than all others, to the row of
+     * every trigram it holds, so a row only grows at its end and, after a purge, loses ids at its start; decoded,
+     * each mask of about three bytes takes up to a hundred bytes of heap.
+     *
+     * @param body      the stored body
+     * @param segment   the segment id
+     * @param units     the units of the segment holding the trigram
+     * @param unitCount how many units the segment has
+     * @param oldest    the smallest id kept
+     * @return the new body; empty when the row has to be decoded, because it names no segment, the segment does not
+     *         come after every segment of the row or lies below {@code oldest}, or the body holds values
+     *         {@link #toBytes} never writes
+     * @throws CodecException when the body is cut short or has bytes left over
+     */
+    public static @NotNull Optional<byte[]> append(byte @NotNull [] body, long segment, long units, int unitCount,
+            long oldest) {
+        ByteReader in = new ByteReader(body);
+        int runs = in.readVarInt();
+        if (runs <= 0 || segment < oldest) {
+            return Optional.empty();
+        }
+        // The runs: how many lie below oldest, the first one kept and the last one.
+        long start = 0;
+        long end = 0;
+        int lengthAt = 0;
+        int dropped = 0;
+        boolean kept = false;
+        long keptStart = 0;
+        long keptEnd = 0;
+        int keptAfter = 0;
+        for (int i = 0; i < runs; i++) {
+            start = i == 0 ? in.readZigZag() : end + 2 + in.readVarLong();
+            lengthAt = in.position();
+            end = start + in.readVarLong();
+            if (start < 0 || end < start) {
+                return Optional.empty();
+            }
+            if (!kept && end < oldest) {
+                dropped++;
+            } else if (!kept) {
+                kept = true;
+                keptStart = start;
+                keptEnd = end;
+                keptAfter = in.position();
+            }
+        }
+        if (segment <= end) {
+            return Optional.empty();
+        }
+        int runsEnd = in.position();
+        // The masks: how many lie below oldest, and the first one kept.
+        int count = in.readVarInt();
+        long last = 0;
+        int droppedMasks = 0;
+        long keptMask = -1;
+        int keptMaskAfter = 0;
+        for (int i = 0; i < count; i++) {
+            last += in.readVarLong();
+            if (keptMask < 0 && last < oldest) {
+                droppedMasks++;
+            } else if (keptMask < 0) {
+                keptMask = last;
+                keptMaskAfter = in.position();
+            }
+            in.readVarLong();
+        }
+        if (in.hasRemaining()) {
+            throw new CodecException("unread bytes after a text row");
+        }
+        int keptMasks = count - droppedMasks;
+        if (count < 0 || last < 0 || keptMasks > 0 && last >= segment) {
+            return Optional.empty();
+        }
+        boolean joins = segment == end + 1;
+        ByteWriter out = new ByteWriter(body.length + APPENDED_BYTES);
+        if (!kept) {
+            // Every stored id lies below oldest: only the new segment is left.
+            out.writeVarLong(1).writeZigZag(segment).writeVarLong(0);
+        } else {
+            long first = Math.max(keptStart, oldest);
+            out.writeVarLong(runs - dropped + (joins ? 0L : 1L)).writeZigZag(first);
+            if (dropped == runs - 1) {
+                out.writeVarLong((joins ? segment : end) - first);
+            } else {
+                out.writeVarLong(keptEnd - first).writeRaw(body, keptAfter, (joins ? lengthAt : runsEnd) - keptAfter);
+                if (joins) {
+                    out.writeVarLong(segment - start);
+                }
+            }
+            if (!joins) {
+                out.writeVarLong(segment - end - 2).writeVarLong(0);
+            }
+        }
+        boolean masked = masked(units, unitCount);
+        out.writeVarLong(keptMasks + (masked ? 1L : 0L));
+        if (keptMasks > 0) {
+            out.writeVarLong(keptMask).writeRaw(body, keptMaskAfter, body.length - keptMaskAfter);
+        }
+        if (masked) {
+            out.writeVarLong(segment - (keptMasks > 0 ? last : 0)).writeVarLong(units);
+        }
+        return Optional.of(out.toByteArray());
+    }
+
+    /**
      * The stored body.
      *
      * @return the bytes
@@ -90,7 +200,7 @@ public final class TextRow {
      */
     public void add(long segment, long units, int unitCount) {
         segments.add(segment);
-        if (unitCount > MASKED_UNITS && Long.bitCount(units) <= MASKED_UNITS) {
+        if (masked(units, unitCount)) {
             masks.put(segment, units);
         } else {
             masks.remove(segment);
@@ -142,6 +252,10 @@ public final class TextRow {
      */
     public boolean isEmpty() {
         return segments.isEmpty();
+    }
+
+    private static boolean masked(long units, int unitCount) {
+        return unitCount > MASKED_UNITS && Long.bitCount(units) <= MASKED_UNITS;
     }
 
     @Override

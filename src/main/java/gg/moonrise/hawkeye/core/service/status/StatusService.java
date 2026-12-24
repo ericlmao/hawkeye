@@ -52,16 +52,17 @@ public final class StatusService {
     private long readingSinceNanos;
 
     /**
-     * The status with the archive's size, read from the database on a query thread. When no event is waiting, so
-     * that nothing would show whether the database takes writes, the writer tries one meanwhile. A database that does
-     * not answer holds the status up for a few seconds only.
+     * The status with the archive's size, read from the database on a query thread. When no event is about to be
+     * written, so that nothing would show whether the database takes writes, the writer tries one meanwhile (and
+     * writes what hoppers moved, which it may hold for a minute). A database that does not answer holds the status
+     * up for a few seconds only.
      *
      * @return the full status; the figures from the database are -1 when they could not be read
      */
     public @NotNull CompletableFuture<Full> full() {
         CompletableFuture<Figures> read = figures().copy()
                 .completeOnTimeout(Figures.UNKNOWN, WAIT_MILLIS, TimeUnit.MILLISECONDS);
-        CompletableFuture<SaveResult> tested = storage.readyNow().isEmpty() || writer.stats().queued() > 0
+        CompletableFuture<SaveResult> tested = storage.readyNow().isEmpty() || writer.storing()
                 ? CompletableFuture.completedFuture(null)
                 : writer.save().copy().completeOnTimeout(null, WAIT_MILLIS, TimeUnit.MILLISECONDS);
         // The status itself comes last, so it tells of a database that has just not answered.

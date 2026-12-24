@@ -118,6 +118,21 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   happened in the same second as the break of the other half stays open, and a second run takes it from there.
 - What a player moves in an open container in the tick a FastAsyncWorldEdit edit replaces its contents can be recorded
   for both.
+- What hoppers and droppers move is stored as sums (`logging.hopper-merge-seconds`, `MoveMerger`): one withdrawal and
+  one deposit for up to a slot's worth moved within a minute. The sums of the containers of one hopper line carry one
+  stamp, that of the line's last move, and `t:` is an id range: it takes a line's sums whole or not at all, so a line
+  goes back to one moment, up to a minute before the limit, at either end of a time range. A sum that cannot be made
+  whole stays as it is, all of it (a container short of one item or of the room for one; the reply counts the sum),
+  while the line's other containers are set back: up to a slot where it was one item before. A transfer whose two ends
+  were parted in the queue (the writer emptied it between the two offers, or another thread's event came between them on
+  Folia) is two sums, in step only while another sum joins their blocks. An edit is stamped before it is queued
+  (FastAsyncWorldEdit copies the chunk in between), and a line with a move during that copy is written just in front of
+  the edit's break when that break is what releases it. Rolled back together with the edit, up to a slot of a sum can
+  still stay in the container the break recorded: when a move went into that container after its contents were read,
+  when a sum of the line began during the copy, or when the line left before the writer took the break (by age, a full
+  slot or `MoveMerger.MAX_HELD`; by another event at or beside one of its blocks that was stamped after the edit and
+  queued in front of its break, such as a player's transaction or the break of another chunk of the same edit, which
+  FastAsyncWorldEdit copies in parallel; or by a flush when the move falls into a later second than the edit's stamp).
 - An entity that was placed and later destroyed comes back when both are rolled back.
 - Contents that drop because a rollback leaves no container for them lie at the block until someone takes them or they
   despawn. An undo takes away only what still lies there and has not merged into another stack.

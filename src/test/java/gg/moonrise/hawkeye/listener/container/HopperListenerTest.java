@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.queue.event.EventWriter;
+import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
+import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
@@ -12,6 +16,9 @@ import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
+import gg.moonrise.hawkeye.util.serialize.StackSizes;
+import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
 import java.util.List;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
@@ -30,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 public class HopperListenerTest {
 
@@ -93,6 +101,64 @@ public class HopperListenerTest {
         pickup(full, 8);
         assertEquals(3, Recorded.onlyAt(30, Action.CONTAINER_DEPOSIT).amount(), "only what fits");
         assertTrue(Recorded.at(31, Action.CONTAINER_DEPOSIT).isEmpty(), "nothing when nothing fits");
+
+        // Equal transfers are added up, both ends alike, until something else happens at one of them.
+        Inventory feeding = HeldInventories.hopper(holder(51, Material.HOPPER));
+        Inventory fed = HeldInventories.chest(holder(50, Material.CHEST));
+        for (int i = 0; i < 5; i++) {
+            move(feeding, fed);
+        }
+        PlayerMock player = server.addPlayer("Alex");
+        TestPlugins.bean(EventRecorder.class).container(Action.CONTAINER_WITHDRAW, Actors.of(player),
+                new Location(world, 50, 64, 0), new ItemStack(Material.IRON_INGOT), 2);
+        for (int i = 0; i < 3; i++) {
+            move(feeding, fed);
+        }
+        assertEquals(List.of("#hopper +5", "Alex -2", "#hopper +3"), amounts(50));
+        assertEquals(List.of("#hopper -5", "#hopper -3"), amounts(51));
+
+        // Only as much as one slot holds: a rollback has to fit a sum into a container in one piece.
+        Inventory sorting = HeldInventories.hopper(holder(61, Material.HOPPER));
+        Inventory sorted = HeldInventories.chest(holder(60, Material.CHEST));
+        for (int i = 0; i < 19; i++) {
+            move(sorting, sorted, i < 2 ? Material.TOTEM_OF_UNDYING : Material.EGG);
+        }
+        assertEquals(List.of("#hopper +1", "#hopper +1", "#hopper +16", "#hopper +1"), amounts(60));
+        // An item whose components may give it a size of its own counts as one, wherever its data names that
+        // component; so does a type this server does not know.
+        String ownSize = "minecraft:max_stack_size";
+        assertEquals(16, StackSizes.of("minecraft:egg", null));
+        assertEquals(16, StackSizes.of("minecraft:egg", bytes("{" + ownSize.substring(1) + ":99,"
+                + ownSize.substring(0, ownSize.length() - 1) + "}")));
+        assertEquals(16, StackSizes.of("minecraft:egg", bytes(ownSize.substring(0, ownSize.length() - 1))));
+        assertEquals(1, StackSizes.of("minecraft:egg", bytes("{" + ownSize + ":99}")));
+        assertEquals(1, StackSizes.of("minecraft:egg", bytes(ownSize)));
+        assertEquals(1, StackSizes.of("minecraft:egg", bytes("{damage:1," + ownSize)));
+        assertEquals(1, StackSizes.of("another:egg", null));
+
+        // Nothing is on its way into the database while moves are held, so a status tries a write and they go along.
+        move(feeding, fed);
+        TestPlugins.bean(StatusService.class).full().join();
+        assertEquals(0, TestPlugins.bean(EventWriter.class).stats().queued());
+
+        TestPlugins.writeConfig(plugin, "logging:\n  hoppers: true\n  hopper-merge-seconds: 0\n");
+        TestPlugins.reload();
+        move(feeding, fed);
+        move(feeding, fed);
+        assertEquals(List.of("#hopper -5", "#hopper -3", "#hopper -1", "#hopper -1", "#hopper -1"), amounts(51),
+                "switched off");
+    }
+
+    private static byte[] bytes(@NotNull String text) {
+        return text.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** What went into and out of the container at a position, oldest first. */
+    private static List<String> amounts(int x) {
+        return Recorded.at(x, Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).stream()
+                .sorted(Comparator.comparingLong(StoredEvent::id))
+                .map(event -> event.actor().name() + (event.action() == Action.CONTAINER_DEPOSIT ? " +" : " -")
+                        + event.amount()).toList();
     }
 
     @Test
@@ -142,8 +208,12 @@ public class HopperListenerTest {
     }
 
     private void move(Inventory source, Inventory destination) {
-        server.getPluginManager().callEvent(new InventoryMoveItemEvent(source, new ItemStack(Material.IRON_INGOT),
-                destination, true));
+        move(source, destination, Material.IRON_INGOT);
+    }
+
+    private void move(Inventory source, Inventory destination, Material item) {
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(source, new ItemStack(item), destination,
+                true));
     }
 
     private void pickup(Inventory hopper, int amount) {

@@ -428,6 +428,41 @@
   per side at load 6-11, medians: not ready 909 -> 0.5 ms writer CPU per second; inserts failing 927 -> 0.8 ms
   CPU per second and 14,233 -> 0.5 attempts per second; `offer` while not ready 258 -> 62 ns (contended lock).
   `EventWriterOutageTest` guards both.
+- Adding up what hoppers move (`MoveMerger`, 2026-12-24) has rules that simpler versions broke. (1) The two ends of a
+  transfer are one sum. Held per block, another event at one end closed that end's sum only, and a `t:` limit between
+  the two closings took 250 items at one end and 175 at the other. (2) Sums that share a block are released together
+  with one stamp, and so on along the line. Released one by one, the sums into and out of a hopper end at different
+  moments: a limit between them returned a whole sum to the first chest while the hopper, asked for items it had long
+  passed on, kept its event, and 31 items were created (chest, hopper, chest, a player taking from the last one; a model
+  of `ItemSelection`). `MoveMergerTest.assertInStep` holds every block to it. (3) A sum stops at what one slot holds of
+  the item (`StackSizes`), because `ItemSelection` makes an event whole or not at all: 64 totems in one event fit no
+  chest. (4) An event beside a held block releases it unless it is a container transaction: the break of the other half
+  of a double chest is stored at its own block. (5) Held moves are in `WriterStats.queued` and in what a shutdown
+  spools, but `EventWriter.storing()` is false for them, so `StatusService` tries a write of its own, which writes them
+  too. (6) The writer takes a withdrawal's deposit along when its room ends between the two (`EventWriter.take`): a
+  queue longer than the room, as after an outage, was cut there in every other batch, and each cut made two sums of one
+  transfer. (7) The stamps a block's sums are written with never go back, which is what lets a time limit cut a block's
+  history at one moment. An edit (`EditLog`, `ChunkCopy`) is stamped before it is queued, so a move made during the copy
+  is queued in front of the edit's break with a newer stamp. With the line's own stamp the whole line, a minute of
+  moves, sorted behind the break: `ContainerHistory` gave the deposits to a new container, the rollback wrote them off
+  and restored the chest with recorded contents that already held them, and the first chest got them back as well (ten
+  diamonds doubled in a model with the real planner). A cap for every line at the stamp before the releasing event's is
+  wrong the other way: a line released by age during the copy has a newer stamp, and the capped one would go back behind
+  it. So the cap applies only when every sum of the line began before the event's stamp (`Sum.began`). Left over, each
+  up to a slot per sum where it is one item without adding up: a line with a sum that began during the copy sorts behind
+  the break; a move into the edited container after its contents were read is part of a sum the restored container is
+  short of; and a line that leaves before the writer takes the break keeps its own stamp and sorts behind it (by age, a
+  full slot or `MoveMerger.MAX_HELD`; by another event at or beside one of its blocks that was stamped after the edit
+  and queued in front of its break, such as a player's transaction or the break of another chunk of the same edit, which
+  FastAsyncWorldEdit copies in parallel; or by a flush when the move falls into a later second than the edit's stamp).
+  Taking the stamp when the copy is done (`ChunkCopy.of`) would close all but the second; it moves every edit against
+  the events of its copy and was only modelled, not run. (8) A release visits each block once: a sorting chest that a
+  thousand kinds of item pass has a thousand sums, and joining its set once per sum was quadratic. Still open: a
+  transfer whose two ends were parted in the queue (the writer emptied it between the two offers, or another thread's
+  event came between them on Folia) is two sums, in step only while another sum joins their blocks. A test that records
+  hopper moves reads them after `flush()` or with `logging.hopper-merge-seconds: 0`; nothing else releases them before
+  the minute is over. A late sum can land behind ids that are already packed when `archive.settle-seconds` is not above
+  the window: segments then overlap in their id ranges, which the format allows.
 - Lettuce 7.9: every `RedisClient.create` owns its Netty threads (`lettuce-nioEventLoop-*`, `lettuce-timer-*`);
   a client whose `connectPubSub` threw keeps them until `shutdown()`. `shutdown()` is already `shutdown(0, 2,
   SECONDS)` (no quiet period, at most 2 s), so the bus's close needs no shorter bound. `SyncBusReconnectTest`
@@ -457,11 +492,12 @@
   two cancelled the count of a lookup opened meanwhile, which then kept its `+`. `LookupPager.beforeInstall`
   (package-private, tests only) pauses a lookup just before it is installed; `LookupPagerTest` uses it with
   latches.
-- To see a lower bound end to end without billions of events: `archive.segment-events: 16384`,
-  `settle-seconds: 5`, `logging.hoppers: true` and `scripts/bench/hopper-bench` (`hopperbench plain 5000` and
-  `sword 5000` write 320,000 hopper events in seconds; the next archive run packs 19 segments). Then
-  `/hawkeye lookup u:#hopper` shows `page 1 of 33857+` and, with background counts, `page 2 of 40000`. A
-  `PlayerMock` joining records events too, so a test that adds a player after counting sees a larger total.
+- To see a lower bound end to end without billions of events: `archive.segment-events: 16384`, `settle-seconds: 5`,
+  `logging.hoppers: true`, `logging.hopper-merge-seconds: 0` (or the moves are added up) and
+  `scripts/bench/hopper-bench` (`hopperbench plain 5000` and `sword 5000` write 320,000 hopper events in seconds; the
+  next archive run packs 19 segments). Then `/hawkeye lookup u:#hopper` shows `page 1 of 33857+` and, with background
+  counts, `page 2 of 40000`. A `PlayerMock` joining records events too, so a test that adds a player after counting sees
+  a larger total.
 
 ## Item searches (verified 2026-12-08)
 
@@ -486,6 +522,22 @@
   - the text index of that synthetic history: 1,215 rows, 5 KB of bodies, 56 KB of pages (its vocabulary is a few
     thousand names and lore lines; real servers have more). Rebuilding it for all 38 segments (`TextIndex.catchUp`,
     every payload decoded): 32 s, 0.85 s a segment.
+  - that vocabulary hides what packing costs on a real one (`TextIndexPackBenchmark`, opt-in,
+    `HAWKEYE_BENCH_TEXT_PACK=<folder>`; verified 2026-12-24, SQLite, 6 shared cores, test heap 512 MiB): a trigram
+    in one unit of most segments keeps a mask in each, about 3 bytes stored and 90 decoded. With such trigrams in
+    77% of 5,500 segments (12.7 MiB of rows per 1,000 trigrams), decoding the rows of a pack allocated 0.376 GiB
+    per 1,000 trigrams, nearly all of it live at once, and ended in `OutOfMemoryError` from 1,500.
+    Appending to the stored bytes, 1,000 rows at a time (`TextRow.append`): 0.038 GiB per 1,000, and with 10,000
+    trigrams (127 MiB of rows) 0.378 GiB, 1.6 to 2.3 s in `apply`, 1.8 to 2.6 s holding the write lock, at most
+    117 MiB of heap left after a collection, no row decoded. Both write the same bytes (SHA-256 over all rows).
+    The first version of `append` gave up when ids had to be dropped, so the first pack after a purge had taken
+    the oldest segment decoded every row that still named it again (77% of them here: 2.98 GiB, 8.7 s); it now
+    drops them in the bytes (0.378 GiB). Not
+    measured: MySQL, a heap below 512 MiB. A row is still read and written whole, so the cost of a pass grows
+    with the archive; what would end that is a row split by segment range, a format change.
+  - what else a pack allocates is not measured. Read from the code, the largest part left is `PlaceIndex`:
+    every `block_segment` row of a busy chunk the segment touches is decoded whole (`PlaceChunk.fromBody`) and
+    encoded again, and those rows grow with the archive too. Measure a pass before changing it.
   - writing (`writeArchived`, 3 pack threads) ran at about 5,000 events a second: zstd level 19 over about 50 MB
     of raw item NBT per segment, not the trigrams (the catch-up above decodes and indexes a segment in 0.85 s).
 

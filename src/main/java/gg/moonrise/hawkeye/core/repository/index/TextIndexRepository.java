@@ -18,9 +18,9 @@ import org.jetbrains.annotations.NotNull;
 /**
  * The item text table of the segment index: {@code text_segment}, keyed by a trigram of item names or
  * lore ({@code util.text.SearchText#gram}), with the largest segment id the row mentions ({@code newest},
- * indexed for trimming) and the ids of the segments whose items hold the trigram as raw {@code IdRuns}
- * bytes (a trigram in every segment is one run, so rows stay a few bytes to a few hundred). Rows are read
- * and written in batches: one statement for many keys.
+ * indexed for trimming) and the segments whose items hold the trigram ({@code TextRow}: a trigram in every
+ * segment is one run, but one that keeps unit masks takes about three bytes per segment). Rows are read
+ * and written in batches: one statement for many keys, as far as their bytes allow.
  */
 @SpringComponent
 public final class TextIndexRepository {
@@ -30,6 +30,12 @@ public final class TextIndexRepository {
 
     /** Rows per multi-row upsert. */
     public static final int WRITE_BATCH = 200;
+
+    /**
+     * Body bytes per multi-row upsert, unless one row alone has more: a statement is one packet for MySQL and MariaDB
+     * (whose {@code max_allowed_packet} is 4 MiB at the least common default), with every byte written as up to two.
+     */
+    public static final int WRITE_BYTES = 1024 * 1024;
 
     /**
      * One row to write.
@@ -81,7 +87,7 @@ public final class TextIndexRepository {
     }
 
     /**
-     * Inserts or replaces rows.
+     * Inserts or replaces rows, {@link #WRITE_BATCH} rows or {@link #WRITE_BYTES} of bodies in a statement.
      *
      * @param connection a connection inside the transaction that holds the index lock
      * @param sql        the shard's SQL context
@@ -89,8 +95,10 @@ public final class TextIndexRepository {
      * @throws SQLException when a statement fails
      */
     public void write(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<Row> rows) throws SQLException {
-        for (int from = 0; from < rows.size(); from += WRITE_BATCH) {
-            List<Row> batch = rows.subList(from, Math.min(rows.size(), from + WRITE_BATCH));
+        int to;
+        for (int from = 0; from < rows.size(); from = to) {
+            to = batchEnd(rows, from);
+            List<Row> batch = rows.subList(from, to);
             String upsert = sql.dialect().upsert(sql.tables().textSegment(), List.of("gram", "newest", "body"),
                     "gram", List.of("newest", "body"), batch.size());
             try (PreparedStatement statement = connection.prepareStatement(upsert)) {
@@ -103,6 +111,23 @@ public final class TextIndexRepository {
                 statement.executeUpdate();
             }
         }
+    }
+
+    /**
+     * Where the upsert that starts at a row ends: after {@link #WRITE_BATCH} rows or {@link #WRITE_BYTES} of bodies,
+     * and never before one row.
+     *
+     * @param rows the rows to write
+     * @param from the first row of the upsert
+     * @return the index after its last row
+     */
+    static int batchEnd(@NotNull List<Row> rows, int from) {
+        int to = from + 1;
+        long bytes = rows.get(from).body().length;
+        while (to < rows.size() && to - from < WRITE_BATCH && bytes + rows.get(to).body().length <= WRITE_BYTES) {
+            bytes += rows.get(to++).body().length;
+        }
+        return to;
     }
 
     /**

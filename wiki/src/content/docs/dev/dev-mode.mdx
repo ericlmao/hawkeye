@@ -130,6 +130,7 @@ HAWKEYE_BENCH_CAPTURE=build/capture.txt ./gradlew test --tests '*CaptureBenchmar
 | `StorageBenchmark` | `HAWKEYE_BENCH_EVENTS=<count>` and `HAWKEYE_BENCH_DIR=<folder>` | Writing a month of made-up events and the size they take |
 | `ItemTextBenchmark` | `HAWKEYE_BENCH_ITEM_EVENTS=<count>` and `HAWKEYE_BENCH_DIR=<folder>` | Searches for item names and lore in made-up events |
 | `ItemSearchBenchmark` | `HAWKEYE_BENCH_ITEM_DB=<folder>` | The same searches in a copy of the database that `ItemTextBenchmark` left |
+| `TextIndexPackBenchmark` | `HAWKEYE_BENCH_TEXT_PACK=<folder>` | The memory and time of adding a packed segment to a large item name index |
 | `ImportBenchmark` | `HAWKEYE_BENCH_COREPROTECT=<database.db>` and `HAWKEYE_BENCH_DIR=<folder>` | An import from CoreProtect |
 | `ReplayBenchmark` | `HAWKEYE_REPLAY_DUMP=<folder>` and `HAWKEYE_BENCH_DIR=<folder>` | The size and lookups of a real CoreProtect history, [exported](https://github.com/ericlmao/hawkeye/tree/main/scripts/bench/reference-export) first |
 

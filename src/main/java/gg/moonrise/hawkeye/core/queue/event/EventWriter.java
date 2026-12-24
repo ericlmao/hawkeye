@@ -16,6 +16,7 @@ import gg.moonrise.hawkeye.entity.storage.SaveResult;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.log.LogMarkers;
+import gg.moonrise.hawkeye.util.serialize.StackSizes;
 import gg.moonrise.moss.spring.Disableable;
 import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
@@ -54,6 +55,9 @@ import org.jetbrains.annotations.Nullable;
  * database restart loses nothing and a retry writes the same ids. On disable it drains the queue for
  * up to {@code writer.shutdown-timeout-seconds} and spools the rest, numbered, to disk; the next start
  * writes the spool as it is ({@link SpoolReplay}).
+ *
+ * <p>What hoppers and droppers move is held back for up to {@code logging.hopper-merge-seconds} and added up
+ * ({@link MoveMerger}); a flush request and shutdown end that too.
  *
  * <p>Before the first event is numbered, the assigner's floor is set past the newest slot already in
  * the home database or the spool, so a restart or a clock that stepped back never reuses a rank, and
@@ -123,6 +127,8 @@ public final class EventWriter implements Enableable, Disableable {
     /** When the statement the writer waits for now began, Unix milliseconds; 0 between them. */
     private volatile long askedSinceMillis;
     private final CompletableFuture<Void> stopped = new CompletableFuture<>();
+    /** What hoppers moved lately, waiting to be added up. */
+    private final MoveMerger merger = new MoveMerger(event -> StackSizes.of(event.subject(), event.data()));
     private final IdAssigner assigner = new IdAssigner();
     /** Events with final stamps, waiting to be written; the head is the batch being retried. */
     private final ArrayDeque<PendingEvent> numbered = new ArrayDeque<>();
@@ -248,7 +254,17 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     private int queued() {
-        return queue.size() + assigner.pending() + numberedCount;
+        return queue.size() + merger.held() + assigner.pending() + numberedCount;
+    }
+
+    /**
+     * Whether events are on their way into the database, so that one which takes no writes shows by itself. Events
+     * still in the queue are not: what hoppers moved may be held back for a minute ({@link MoveMerger}).
+     *
+     * @return whether such events wait
+     */
+    public boolean storing() {
+        return assigner.pending() + numberedCount > 0;
     }
 
     /** Events not stored yet: in memory, and in the spool files of an earlier run. */
@@ -369,7 +385,7 @@ public final class EventWriter implements Enableable, Disableable {
                 return Pass.FAILED;
             }
             wrote = true;
-            if (numbered.isEmpty() && assigner.pending() == 0) {
+            if (numbered.isEmpty() && assigner.pending() == 0 && merger.held() == 0) {
                 release(stored(), request -> request.events() <= queue.taken());
             }
         }
@@ -409,11 +425,11 @@ public final class EventWriter implements Enableable, Disableable {
      * tell which of the events on their way are gone.
      *
      * @param now the time
-     * @param all whether open seconds are numbered too
+     * @param all whether open seconds are numbered too, and nothing waits in the {@link MoveMerger}
      */
     private void takeEvents(long now, boolean all) {
         try {
-            boolean full = fill();
+            boolean full = fill(now, all);
             number(assigner.take(now, full || all));
         } catch (RuntimeException | Error e) {
             damage = new SaveFailure("some events may be lost (" + reason(e) + "), restart the server", now);
@@ -422,17 +438,39 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     /**
-     * Drains the queue into the assigner while it holds fewer than its limit.
+     * Drains the queue into the assigner while it holds fewer than its limit. What hoppers move waits in the
+     * {@link MoveMerger} on the way.
      *
+     * @param now the time
+     * @param all {@code true} to let nothing wait there (a flush request, shutdown)
      * @return {@code true} when the assigner is full, so open seconds must be taken to make room
      */
-    private boolean fill() {
+    private boolean fill(long now, boolean all) {
         int limit = Math.max(16 * settings().batchSize(), MIN_HELD);
         int room = limit - assigner.pending();
+        int seconds = configProvider.get().logging().hopperMergeSeconds();
         if (room > 0) {
-            assigner.add(queue.drain(room));
+            assigner.add(merger.add(take(queue, room), seconds));
         }
+        assigner.add(all ? merger.all() : merger.due(now, seconds));
         return assigner.pending() >= limit;
+    }
+
+    /**
+     * Takes events from the queue: as many as there is room for, and one more when the last one is a mover's
+     * withdrawal, which its deposit follows. The two ends of a transfer are added up as one only when they are
+     * taken together, and a queue longer than the room would cut every other batch between them.
+     *
+     * @param queue the queue
+     * @param room  how many are enough
+     * @return the events
+     */
+    static @NotNull List<PendingEvent> take(@NotNull EventQueue queue, int room) {
+        List<PendingEvent> taken = queue.drain(room);
+        if (!taken.isEmpty() && MoveMerger.leaves(taken.getLast())) {
+            taken.addAll(queue.drain(1));
+        }
+        return taken;
     }
 
     private void number(@NotNull List<PendingEvent> events) {
@@ -647,7 +685,8 @@ public final class EventWriter implements Enableable, Disableable {
             log.error("Shutdown ran out of time to record a large edit; {} changed block(s) are not logged",
                     rest.editedLeft());
         }
-        assigner.add(rest.events());
+        assigner.add(merger.add(rest.events(), configProvider.get().logging().hopperMergeSeconds()));
+        assigner.add(merger.all());
         number(assigner.take(clock.millis(), true));
         List<PendingEvent> left = new ArrayList<>(numbered);
         numbered.clear();

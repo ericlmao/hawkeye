@@ -48,6 +48,20 @@ Every event has a 64-bit id, issued on the server that captured it, without a da
   one block keep their order, and a conversation reads in order.
 - Late events of a slot continue its numbering (the counters of the last 120 slots are kept); the
   writer starts after the newest stored slot on restart, so no id is ever issued twice.
+- **Hopper moves.** Before numbering, the writer adds up what hoppers and droppers move (`core.queue.event.MoveMerger`).
+  A transfer is a withdrawal at the source followed by an equal deposit at the destination; queued one after the other,
+  the two are held as one sum (the writer does not cut a backlog between them). For up to `logging.hopper-merge-seconds`
+  (60) after the first one, equal transfers (mover, both blocks, item with its data) are one withdrawal and one deposit
+  with their amounts added, at most what one slot holds of the item (`util.serialize.StackSizes`, never more than 64),
+  because a rollback makes an event whole or not at all. Sums that share a block form a line (a chest, the hopper below
+  it, the chest that one fills). A line is released as one and all its events get the stamp of its last move, so they
+  are often late events of their second, and a time limit takes the line or leaves it. A line is released when one of
+  its sums is old enough or full, before any other event at one of its blocks, and before an event that is no container
+  transaction at a block beside one (the other half of a double chest), so a break or a player's transaction keeps its
+  place among the moves. In front of an event that was stamped before the line's last move and queued after it (an
+  edit), a line whose sums all began earlier gets the stamp just before the event's, so the break of a container stays
+  behind what was moved into it. A flush (every lookup and rollback on this server) and shutdown release everything;
+  another server sees a held move only once it is released. Held moves count as queued. A crash loses what is held.
 
 ### Packed position (`util.position.BlockPositions`)
 
@@ -399,7 +413,9 @@ rows).
   (`TextRow`) holds the ids of the segments whose items hold the trigram as `IdRuns` and, for each segment of
   more than `TextRow.MASKED_UNITS` (4) units where the trigram is in at most 4 units, a 63-bit unit mask
   (`TextGrams.unitBit`: bit `min(unit, 62)`), so a rare name is read from the one or two units that hold it
-  and not from all 16 of a full segment; a common trigram keeps no masks and stays a run or two. The texts are
+  and not from all 16 of a full segment. A trigram in more units keeps no masks and stays a run or two; one in a
+  few units of most segments (items a few players move all day) keeps a mask in each, and its row grows by about
+  three bytes with every segment. The texts are
   read from every item a payload holds (`PayloadCodec.forEachItem`: an item, an inventory's or a snapshot's
   slots, a virtual container item; `ItemTexts`: the custom name, the item name component and the lore lines,
   and the items inside `minecraft:container`, `minecraft:bundle_contents` and `minecraft:charged_projectiles`)
@@ -420,7 +436,13 @@ rows).
   positions decoded) plus the new rows; an existing row gets the new segment at its positions (the
   smallest exact id of a position that already has 64 moves into its bucket).
   Rows are read and written in batches (one `IN` list or multi-row upsert for many keys; busy rows 500
-  at a time, so memory stays bounded). While rewriting a row, ids below the oldest stored segment,
+  at a time; text rows `TextIndex.MERGE_BATCH` (1,000) read and `TextIndexRepository.WRITE_BATCH` (200) or
+  `WRITE_BYTES` (1 MiB) in a statement, so a pass holds one batch of rows and not all of them). A pack adds its
+  segment to a text row's stored bytes without decoding them (`TextRow.append`), and drops the ids below the oldest
+  stored segment in the same pass over the bytes; rows are decoded only for several segments at once (catching up)
+  or when a row does not end below the new segment. A row is still read and written whole, so a pass costs as much
+  as the rows of the new segment's trigrams are large. While rewriting a row, ids
+  below the oldest stored segment,
   buckets below its bucket and chunks or positions left with nothing are dropped.
 - **Deleting.** A purge that deletes whole segments leaves the rows alone (readers ignore ids that no
   longer exist) and then deletes the rows whose `newest` is below the oldest stored segment, so the
@@ -891,7 +913,8 @@ written. A spool file still being written back from an earlier run stops there t
 
 - **One database, many servers.** Point every server at the same MySQL/MariaDB/PostgreSQL. Each
   registers its `server.name` and gets a node id; ids, dictionaries and worlds never collide. Every
-  server sees every other server's events within one flush interval. Concurrent starts serialize schema
+  server sees every other server's events within one flush interval (what hoppers move: up to
+  `logging.hopper-merge-seconds` later). Concurrent starts serialize schema
   migrations with a MySQL/MariaDB session lock or a PostgreSQL transaction advisory lock before reading
   the version. This prevents a late starter replaying early DDL. Dictionary resolution can retry a
   deadlock up to twice before handing the failure back to the writer. The same limit applies to the

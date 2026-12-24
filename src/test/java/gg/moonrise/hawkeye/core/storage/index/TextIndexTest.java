@@ -24,6 +24,7 @@ import gg.moonrise.hawkeye.core.storage.archive.SegmentCache;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
 import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
+import gg.moonrise.hawkeye.core.storage.index.place.SegmentPlaces;
 import gg.moonrise.hawkeye.core.storage.segment.Segments;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
@@ -49,6 +50,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +61,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -80,6 +83,7 @@ public class TextIndexTest {
     private static final long END = T0 + EVENTS * STEP;
     private static final ShardScope ALL = new ShardScope.All();
     private static final ArchiveSettings SEGMENTS_OF_50 = new ArchiveSettings().withPacking(50, 60, 1);
+    private static final int TRIGRAMS = 2 * TextIndex.MERGE_BATCH + 100;
     private static final List<String> NAMES = List.of("Iron Sword", "Golden Apple", "Builder's Pick", "Ender Bag",
             "Lucky Rod", "Old Map");
 
@@ -241,6 +245,65 @@ public class TextIndexTest {
         segments.takeBodyReads();
         store.count(harness.shard(), search(Set.of("excalibur"), Set.of()), ALL);
         assertEquals(2, new HashSet<>(segments.takeBodyReads()).size());
+    }
+
+    /**
+     * More rows than are merged together, by a pack, a catch-up batch, a pack after a purge and an emptying one. A
+     * pack adds to the stored bytes: decoding its rows is what took gigabytes a minute on a large archive.
+     */
+    @Test
+    public void everyBatchOfRowsGetsTheSegmentsHoldingItsTrigramsAndAPackDecodesNone() throws SQLException {
+        TextIndex texts = new TextIndex(new TextIndexRepository(), new SegmentIndexRepository(), segments,
+                new SegmentCache());
+        Map<Long, TextRow> expected = new TreeMap<>();
+        Random random = new Random(13);
+        try (SqliteHarness many = SqliteHarness.open(folder.resolve("many"))) {
+            assertEquals(0, merged(many, texts, expected, List.of(trigrams(random, 20)), 20));
+            assertEquals(0, merged(many, texts, expected, List.of(trigrams(random, 21)), 20), "a pack");
+            assertTrue(merged(many, texts, expected, List.of(trigrams(random, 19), trigrams(random, 18),
+                    trigrams(random, 17)), 17) > TextIndex.MERGE_BATCH, "older segments");
+            assertEquals(0, merged(many, texts, expected, List.of(trigrams(random, 22)), 19), "a pack after a purge");
+            assertTrue(expected.size() > 2 * TextIndex.MERGE_BATCH, expected.size() + " trigrams");
+            assertTrue(merged(many, texts, expected, List.of(trigrams(random, 23)), 24) > TextIndex.MERGE_BATCH);
+        }
+    }
+
+    /**
+     * Applies segments to the stored rows and, decoded and one by one, to the expected ones, and compares all.
+     *
+     * @return how many stored rows the index decoded
+     */
+    private static int merged(SqliteHarness on, TextIndex texts, Map<Long, TextRow> expected,
+            List<SegmentContent> added, long oldest) throws SQLException {
+        int decoded = on.database().transaction(connection -> texts.apply(connection, on.database().sql(), added,
+                oldest));
+        Set<Long> touched = new HashSet<>();
+        for (SegmentContent content : added) {
+            SegmentTexts held = content.texts();
+            for (int i = 0; i < held.grams().length; i++) {
+                expected.computeIfAbsent(held.grams()[i], ignored -> TextRow.empty())
+                        .add(content.segment(), held.units()[i], held.unitCount());
+                touched.add(held.grams()[i]);
+            }
+        }
+        touched.forEach(gram -> expected.get(gram).dropBelow(oldest));
+        expected.values().removeIf(TextRow::isEmpty);
+        Map<Long, TextRow> stored = on.database().read(connection -> {
+            Map<Long, TextRow> rows = new TreeMap<>();
+            new TextIndexRepository().read(connection, on.database().sql(), LongStream.range(0, TRIGRAMS).boxed()
+                    .toList()).forEach((gram, body) -> rows.put(gram, TextRow.fromBytes(body)));
+            return rows;
+        });
+        assertEquals(expected, stored);
+        return decoded;
+    }
+
+    /** A segment of 16 units holding about 70% of the trigrams, each in one unit. */
+    private static SegmentContent trigrams(Random random, long segment) {
+        long[] grams = LongStream.range(0, TRIGRAMS).filter(ignored -> random.nextInt(10) < 7).toArray();
+        long[] units = Arrays.stream(grams).map(ignored -> TextGrams.unitBit(random.nextInt(16))).toArray();
+        return new SegmentContent(SegmentPlaces.builder(segment).build(), new int[0],
+                new SegmentTexts(grams, units, 16));
     }
 
     @Test

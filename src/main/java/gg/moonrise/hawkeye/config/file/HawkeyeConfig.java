@@ -86,6 +86,7 @@ public final class HawkeyeConfig {
         problems.addAll(server.problems());
         problems.addAll(storage.problems("storage", environment));
         problems.addAll(writer.problems());
+        problems.addAll(logging.problems());
         problems.addAll(lookup.problems());
         problems.addAll(rollback.problems());
         problems.addAll(purge.problems());

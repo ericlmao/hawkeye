@@ -54,7 +54,9 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.bukkit.World;
@@ -233,6 +235,96 @@ public class EventWriterTest {
         Row fresh = rows(restarted).stream().filter(row -> row.x() == 777).findFirst().orElseThrow();
         assertTrue(EventIds.slot(fresh.id()) > future, "after a restart numbering starts past the newest stored "
                 + "slot: " + EventIds.slot(fresh.id()) + " <= " + future);
+    }
+
+    @Test
+    public void whatHoppersMoveWaitsToBeAddedUpUntilItIsOldEnoughOrTheServerStops() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        server.addSimpleWorld("world");
+        TestPlugins.flush();
+        // A writer of its own, on its own queue and clock: the plugin's writer stays idle.
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        EventQueue queue = new EventQueue(config);
+        FailingClock clock = new FailingClock();
+        EventClock stamps = new EventClock(clock);
+        EventWriter writer = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
+                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
+                TestPlugins.bean(SpoolReplay.class), stamps, config);
+        Database database = ready.home().database();
+        // A queue longer than the writer has room for is not cut between the two ends of a transfer.
+        EventQueue longer = new EventQueue(config);
+        longer.offer(placed(1));
+        for (int i = 0; i < 2; i++) {
+            longer.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
+            longer.offer(moved(stamps, Action.CONTAINER_DEPOSIT, 6));
+        }
+        longer.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
+        assertEquals(List.of(Action.BLOCK_PLACE, Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT),
+                EventWriter.take(longer, 2).stream().map(PendingEvent::action).toList());
+        assertEquals(List.of(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT),
+                EventWriter.take(longer, 2).stream().map(PendingEvent::action).toList());
+        assertEquals(List.of(Action.CONTAINER_WITHDRAW),
+                EventWriter.take(longer, 2).stream().map(PendingEvent::action).toList(), "the last one queued");
+        // Queued before the writer starts, so that it takes both ends of every transfer in one go.
+        for (int i = 0; i < 40; i++) {
+            queue.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
+            queue.offer(moved(stamps, Action.CONTAINER_DEPOSIT, 6));
+        }
+        queue.offer(placed(9));
+        writer.onEnable();
+        try {
+            // The two ends wait, added up and counted as queued, while the other event is written.
+            await(() -> writer.stats().written() == 1 && writer.stats().queued() == 2);
+            assertFalse(writer.storing(), "nothing is on its way into the database, so a status has to try it");
+
+            // A batch that failed is written again when someone asks for everything: the answer waits for what
+            // is held, too.
+            long failures = writer.stats().failures();
+            execute(database, failInserts(ready));
+            try {
+                queue.offer(placed(10));
+                await(() -> writer.stats().failures() > failures);
+            } finally {
+                execute(database, "DROP TRIGGER " + TRIGGER);
+            }
+            // Asked while the writer waits after the failure, it answers at once that not all is stored; ask again.
+            SaveResult answer = writer.save().get(20, TimeUnit.SECONDS);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (!(answer instanceof SaveResult.Saved) && System.nanoTime() < deadline) {
+                answer = writer.save().get(20, TimeUnit.SECONDS);
+            }
+            assertInstanceOf(SaveResult.Saved.class, answer);
+            assertEquals(List.of(5, 6, 9, 10), rows(ready).stream().map(Row::x).sorted().toList());
+
+            // Old enough: written without anyone asking.
+            queue.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
+            queue.offer(moved(stamps, Action.CONTAINER_DEPOSIT, 6));
+            clock.advance(TimeUnit.SECONDS.toMillis(61));
+            await(() -> writer.stats().written() == 6 && writer.stats().queued() == 0);
+        } finally {
+            writer.onDisable();
+        }
+        assertEquals(List.of(5, 5, 6, 6, 9, 10), rows(ready).stream().map(Row::x).sorted().toList());
+
+        // A stop while the database cannot be read: what the queue still holds is added up on its way to the spool.
+        String table = database.sql().tables().event();
+        EventQueue late = new EventQueue(config);
+        EventWriter stopping = new EventWriter(late, TestPlugins.bean(StorageManager.class),
+                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
+                TestPlugins.bean(SpoolReplay.class), stamps, config);
+        execute(database, "ALTER TABLE " + table + " RENAME TO " + table + "_hidden");
+        try {
+            stopping.onEnable();
+            for (int i = 0; i < 3; i++) {
+                late.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
+                late.offer(moved(stamps, Action.CONTAINER_DEPOSIT, 6));
+            }
+            stopping.onDisable();
+        } finally {
+            execute(database, "ALTER TABLE " + table + "_hidden RENAME TO " + table);
+        }
+        assertEquals(List.of("CONTAINER_WITHDRAW 3", "CONTAINER_DEPOSIT 3"),
+                spooled().stream().map(event -> event.action() + " " + event.amount()).toList());
     }
 
     @Test
@@ -492,14 +584,33 @@ public class EventWriterTest {
                 Actors.NATURE, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0, null);
     }
 
+    /** One end of a hopper's transfer of an iron ingot. */
+    private static @NotNull PendingEvent moved(@NotNull EventClock stamps, @NotNull Action action, int x) {
+        return new PendingEvent(stamps.next(), "world", BlockPositions.pack(x, 64, 0), Actors.HOPPER, action,
+                "minecraft:iron_ingot", "minecraft:chest", 1, null);
+    }
+
+    private static void await(@NotNull BooleanSupplier reached) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!reached.getAsBoolean() && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        assertTrue(reached.getAsBoolean(), "not reached within 20 s");
+    }
+
     private static long slotNow() {
         return (System.currentTimeMillis() - EventIds.EPOCH_MILLIS) / EventIds.SLOT_MILLIS;
     }
 
-    /** The system clock, except that the first reading after {@link #failNext} throws. */
+    /** The system clock, set ahead by {@link #advance}; the first reading after {@link #failNext} throws. */
     private static final class FailingClock extends Clock {
 
         private final AtomicReference<RuntimeException> next = new AtomicReference<>();
+        private final AtomicLong ahead = new AtomicLong();
+
+        private void advance(long millis) {
+            ahead.addAndGet(millis);
+        }
 
         private void failNext(@NotNull RuntimeException failure) {
             next.set(failure);
@@ -511,7 +622,7 @@ public class EventWriterTest {
             if (failure != null) {
                 throw failure;
             }
-            return System.currentTimeMillis();
+            return System.currentTimeMillis() + ahead.get();
         }
 
         @Override

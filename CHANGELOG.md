@@ -151,6 +151,16 @@ second release in a quarter).
 
 ### Changed
 
+- **Behaviour change:** what hoppers and droppers move is added up. With `logging.hoppers` on, equal transfers between
+  the same two containers within a minute are one withdrawal and one deposit with the total amount, at most what one
+  slot holds of the item, instead of two events for every item. A hopper that never stops made 300 events a minute and
+  now makes about 5. The containers of one hopper line are written together, with the time of the last move among them,
+  and the moves before and after a break or a player's transaction stay apart. A rollback limited to a time therefore
+  takes a whole line back to one moment, up to a minute off at either end of the time range. A container that lacks one
+  item of a sum, or the room for one, keeps the whole sum, which the reply counts, while the other containers of the
+  line are set back. A lookup or rollback on the same server sees every move made before it; another server sees a move
+  up to a minute later. A crash loses the moves still being added up. The new `config.yml` key
+  `logging.hopper-merge-seconds` (60, 0 to 60) applies to existing servers too; 0 records every move as before.
 - The database host and port can come from environment variables: `storage.host` (and each shard's) is
   `'${HAWKEYE_DB_HOST}'` by default, and `host` and `port` accept `${NAME}` like the credentials
   (`port: '${HAWKEYE_DB_PORT}'`). The host may carry the port (`db.myserver.com:3306`, `[::1]:5432`); a port in the
@@ -352,6 +362,13 @@ second release in a quarter).
   memory-limited container) falls back to a lower level, deflate or stored bytes; a pass packs at most 48 MiB of
   payloads (inventories full of shulker boxes used to exceed the 64 MiB frame limit on every pass); and a row that
   cannot be encoded at all stays in the hot table with one warning while everything after it is archived.
+- Archiving takes a tenth of the memory for the item name index. Every pass decoded the index rows of all names in
+  the new segment at once: with 5,500 segments, 1,000 three-letter pieces that are in a few items of most segments
+  allocated 0.38 GiB and 1,500 no longer fit a heap of 512 MiB, on every pass, while new events waited to be
+  saved. A pass now adds to the stored rows without decoding them, 1,000 at a time, also after old segments were
+  removed: 10,000 pieces allocate 0.38 GiB in about 2 seconds. The stored data is the same. A pass still reads and
+  rewrites those rows, so its cost grows with the archive as before, at a tenth of the rate. Index rows are also
+  written in statements of about 1 MiB at most; 200 large rows in one could pass MySQL's `max_allowed_packet`.
 
 ### Tests
 
