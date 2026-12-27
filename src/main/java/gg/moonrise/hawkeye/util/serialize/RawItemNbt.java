@@ -44,13 +44,12 @@ public final class RawItemNbt {
             return raw;
         }
         byte[] bytes = ItemBytes.serialize(item);
-        if (raw != null) {
+        if (raw != null && Arrays.equals(raw, bytes)) {
             compared.incrementAndGet();
-            if (!Arrays.equals(raw, bytes)) {
-                server = null;
-                log.warn("This server writes items in another way than its API; they are serialized through the API, "
-                        + "which is slower");
-            }
+        } else if (raw != null) {
+            server = null;
+            log.warn("This server writes items in another way than its API; they are serialized through the API, "
+                    + "which is slower");
         }
         return bytes;
     }

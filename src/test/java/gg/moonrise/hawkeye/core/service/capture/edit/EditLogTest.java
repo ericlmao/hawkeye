@@ -17,6 +17,7 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.bukkit.Bukkit;
 import org.bukkit.block.data.BlockData;
 import org.jetbrains.annotations.NotNull;
@@ -88,12 +89,21 @@ public class EditLogTest {
     }
 
     @Test
-    public void onlyAnEditThatQueuedBlocksItselfWaitsForRoom() {
+    public void onlyAnEditThatQueuedBlocksItselfWaitsForRoom() throws InterruptedException {
         queue.offer(new Blocks(600_000), true);
         assertFalse(waits(false), "a copy to the clipboard only reads: another edit's blocks do not hold it up");
         assertTrue(waits(true), "unless nothing would make an edit wait at its end");
+        Thread unchanged = Thread.ofPlatform().daemon().start(edit::awaitRoom);
+        while (unchanged.isAlive() && unchanged.getState() != Thread.State.TIMED_WAITING) {
+            Thread.onSpinWait();
+        }
+        assertTrue(unchanged.isAlive(), "then it is held up");
         edit.record(new Blocks(1));
         assertTrue(waits(false));
+
+        queue.drain(10);
+        unchanged.join(TimeUnit.SECONDS.toMillis(3));
+        assertFalse(unchanged.isAlive());
     }
 
     /** Asked on another thread than the one that runs the game, which never waits. */

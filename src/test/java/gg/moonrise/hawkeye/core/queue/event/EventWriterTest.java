@@ -266,6 +266,19 @@ public class EventWriterTest {
             writer.onDisable();
         }
         assertEquals(0, ahead.getCount(), "encoded by another thread than the writer's");
+
+        // The work ahead cannot even begin: the first of these fails when it is asked whether it is encoded.
+        EventQueue next = new EventQueue(config);
+        EventWriter alone = new EventWriter(next, TestPlugins.bean(StorageManager.class),
+                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
+                TestPlugins.bean(SpoolReplay.class), TestPlugins.bean(EventClock.class), config);
+        IntStream.range(2_300, 3_300).mapToObj(Encoded::new).forEach(next::offer);
+        alone.onEnable();
+        try {
+            assertInstanceOf(SaveResult.Saved.class, alone.save().get(20, TimeUnit.SECONDS), "nothing is lost by it");
+        } finally {
+            alone.onDisable();
+        }
         List<Integer> stored = ready.home().database().read(connection -> {
             try (Statement statement = connection.createStatement();
                     ResultSet rows = statement.executeQuery("SELECT pos, data FROM "
@@ -279,7 +292,7 @@ public class EventWriterTest {
                 return found;
             }
         });
-        assertEquals(IntStream.range(0, 2_300).boxed().toList(), stored);
+        assertEquals(IntStream.range(0, 3_300).boxed().toList(), stored);
     }
 
     @Test
@@ -624,7 +637,7 @@ public class EventWriterTest {
                 Actors.NATURE, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0, null);
     }
 
-    /** An event whose payload, its x, is encoded once by whoever comes first. Encoding fails once at 500. */
+    /** An event whose payload is its x. Encoding ahead fails once at 500, and asking whether it is encoded at 2,300. */
     private static final class Encoded implements QueuedEvent {
 
         private final int x;
@@ -666,6 +679,9 @@ public class EventWriterTest {
 
         @Override
         public boolean encoded() {
+            if (x == 2_300 && failed.compareAndSet(false, true)) {
+                throw new IllegalStateException("encoding ahead cannot begin once");
+            }
             return data != null;
         }
 

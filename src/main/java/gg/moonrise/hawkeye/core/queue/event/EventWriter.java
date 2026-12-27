@@ -195,6 +195,7 @@ public final class EventWriter implements Enableable, Disableable {
             stopped.get(timeout + 5L, TimeUnit.SECONDS);
         } catch (Exception e) {
             log.error("The writer did not stop in time; queued events may be lost", e);
+            ahead.stop();
         }
         thread.shutdownNow();
     }
@@ -697,6 +698,7 @@ public final class EventWriter implements Enableable, Disableable {
             healthy = writeNumbered(ready.get(), () -> System.nanoTime() - deadline < 0);
         }
         // Encoding the rest gets a short grace past the deadline; onDisable waits five seconds more, for the spool.
+        ahead.stop();
         queue.close();
         EventQueue.Remaining rest = queue.drainAll(deadline + ENCODE_GRACE_NANOS);
         if (rest.withoutItems() > 0) {

@@ -602,7 +602,8 @@ anything else: `/he rollback u:Alex t:10m r:#world`. Good to know:
 
 - When edited blocks fill more than half of the write queue (`writer.queue-capacity`), a FastAsyncWorldEdit edit
   continues at the speed the database writes, instead of losing events. Only edits that change blocks wait, not
-  `//copy` and not the server, and a queue full of what hoppers move doesn't start a wait. If the database stops
+  `//copy` and not the server, and a queue full of what hoppers move doesn't start a wait. (Before FastAsyncWorldEdit
+  2.12.3, or with its `queue.parallel-threads` at 1, `//copy` waits for edited blocks too.) If the database stops
   answering, the edit goes on after five seconds and events that no longer fit are dropped and counted in `/he status`.
 - What a mask, a region or a limit refuses isn't recorded, except the contents of a container a FastAsyncWorldEdit
   mask keeps: the edit still puts the pasted contents into it, so that is an event like any other.

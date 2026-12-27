@@ -30,7 +30,8 @@ second release in a quarter).
   `logging.worldedit` (on). Needs WorldEdit 7.3 or FastAsyncWorldEdit 2.11.2 or newer. A large FastAsyncWorldEdit edit
   slows down to the speed of the database instead of overflowing the write queue, and takes no room in it from what
   players do. Only edits that change blocks wait, and only for edited blocks: not `//copy`, and not because hoppers fill
-  the queue. What a mask, region or limit refuses is not recorded. Entities and biomes are not recorded.
+  the queue. Before FastAsyncWorldEdit 2.12.3, or with its `queue.parallel-threads` at 1, a `//copy` waits for edited
+  blocks too. What a mask, region or limit refuses is not recorded. Entities and biomes are not recorded.
 - `/hawkeye import coreprotect` brings over what CoreProtect kept of the blocks that hold more than a state: the mob
   of a spawner, the owner and skin of a head, the patterns and name of a banner, what was in a shulker box that was
   broken or placed, and the command of a command block. Lookups show it and rollbacks put it back. CoreProtect
