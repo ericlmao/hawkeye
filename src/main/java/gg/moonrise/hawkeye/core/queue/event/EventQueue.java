@@ -31,8 +31,9 @@ import org.jetbrains.annotations.Nullable;
  * to be encoded ({@link QueuedEvent}) is resolved by {@link #drain}, on the writer's thread.
  *
  * <p>An edit that changes whole chunks queues each as one entry ({@link QueuedEdit}), in order with the single
- * events but counted apart, so a large edit takes no place from what players do. It produces them faster than they
- * are written: on a thread that may be held up it calls {@link #awaitRoom} before it begins the next chunk.
+ * events but counted apart, so a large edit takes no place from what players do, nor do they hold an edit up. An edit
+ * produces them faster than they are written: on a thread that may be held up it calls {@link #awaitRoom} before it
+ * begins the next chunk.
  */
 @Slf4j
 @SpringComponent
@@ -205,9 +206,10 @@ public final class EventQueue {
     }
 
     /**
-     * Waits while the queue is more than half full, so whoever fills it goes no faster than the writer. Gives up
-     * when the writer neither takes nor stores anything for five seconds (the database is down), and then no longer
-     * waits until it does again: from then on a full queue drops what is offered. An interrupt ends
+     * Waits while the blocks of edits take more than half of their room, so whoever fills it goes no faster than the
+     * writer. Single events do not count: a server whose hoppers keep the writer busy would hold every edit up for
+     * good. Gives up when the writer neither takes nor stores anything for five seconds (the database is down), and
+     * then no longer waits until it does again: from then on a full queue drops what is offered. An interrupt ends
      * the wait and stays set.
      *
      * <p>Only for threads that may be held up: never one that runs the game, nor one that holds a lock such a
@@ -226,15 +228,14 @@ public final class EventQueue {
         if (!crowded()) {
             return;
         }
-        int enough = configProvider.get().writer().queueCapacity() / 2;
         lock.lock();
         waitingForRoom.incrementAndGet();
         // The writer may be waiting for a full batch, which is not going to come while this waits for the writer.
         work.signalAll();
         try {
-            while (!stalled && crowded(enough)) {
+            while (crowded()) {
                 if (!room.await(stalledNanos, TimeUnit.NANOSECONDS)
-                        && crowded(enough) && System.nanoTime() - progressNanos >= stalledNanos) {
+                        && crowded() && System.nanoTime() - progressNanos >= stalledNanos) {
                     stalled = true;
                 }
             }
@@ -249,14 +250,10 @@ public final class EventQueue {
     /**
      * Whether {@link #awaitRoom()} would wait.
      *
-     * @return {@code true} while the queue is more than half full and the writer works
+     * @return {@code true} while edits take more than half of their room and the writer works
      */
     public boolean crowded() {
-        return !stalled && crowded(configProvider.get().writer().queueCapacity() / 2);
-    }
-
-    private boolean crowded(int enough) {
-        return size.get() > enough || editedBlocks.get() > enough;
+        return !stalled && editedBlocks.get() > configProvider.get().writer().queueCapacity() / 2;
     }
 
     private boolean refuse(int blocks) {

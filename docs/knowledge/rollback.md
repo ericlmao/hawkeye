@@ -73,6 +73,13 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   lock to send the chunk. Waiting for the database there can hang the server. `processGet(chunkX, chunkZ)` runs before
   the lock is taken, and is the one place to wait; but a mask that looks at neighbouring blocks gets there from inside
   `ChunkHolder.call`, with the lock of the chunk being set held.
+- `processGet(chunkX, chunkZ)` also runs for chunks an edit only reads: `//copy` opens an `EditSession` and gets there on
+  the player's command thread. `IBatchProcessor.flush()` runs once an edit's last chunk is set, on the thread that
+  closes it (`ParallelQueueExtent.commitBefore`; an edit begun on the server thread has no such extent, and never
+  waits). A chunk is set only after `queue.target-size` of them were gathered, or at the end.
+- A client's profile (2026-12-26, 26.3, 67 players) showed `//copy` parked in `EventQueue.awaitRoom` for 40 s of 120
+  while the writer never slept and took no edit at all: hopper moves alone kept the queue over half full. Single events
+  must never count for `EventQueue.crowded`.
 - FastAsyncWorldEdit's masks clear the block number of what they refuse and leave its block entity data in the set.
   The server adapter loads that data into whatever block entity stands there, so `//gmask air` and a paste of a barrel
   over a barrel swap the contents (`scripts/smoke/worldedit.txt`, section 7).

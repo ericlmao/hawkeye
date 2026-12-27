@@ -1,7 +1,9 @@
 package gg.moonrise.hawkeye.core.service.capture.edit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.queue.event.EventQueue;
@@ -9,10 +11,12 @@ import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedEdit;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import org.bukkit.Bukkit;
 import org.bukkit.block.data.BlockData;
 import org.jetbrains.annotations.NotNull;
@@ -31,6 +35,7 @@ public class EditLogTest {
     private static final String WET_CHEST = "minecraft:chest[facing=north,type=single,waterlogged=true]";
     private static final String WATER = "minecraft:water[level=0]";
 
+    private EventQueue queue;
     private EditLog edit;
 
     @BeforeEach
@@ -38,7 +43,9 @@ public class EditLogTest {
         ServerMock server = MockBukkit.mock();
         HawkeyeConfigProvider config = new HawkeyeConfigProvider(MockBukkit.createMockPlugin("Hawkeye"),
                 name -> Optional.empty());
-        edit = new EditLog(new EventClock(Clock.systemUTC()), new EventQueue(config), OpenContainers.NONE,
+        config.load();
+        queue = new EventQueue(config);
+        edit = new EditLog(new EventClock(Clock.systemUTC()), queue, OpenContainers.NONE,
                 server.addSimpleWorld("world"), Actors.WORLDEDIT, true);
     }
 
@@ -80,6 +87,19 @@ public class EditLogTest {
                 "minecraft:air", null), "an edit that sets air leaves no water");
     }
 
+    @Test
+    public void onlyAnEditThatQueuedBlocksItselfWaitsForRoom() {
+        queue.offer(new Blocks(600_000), true);
+        assertFalse(waits(), "a copy to the clipboard only reads: another edit's blocks do not hold it up");
+        edit.record(new Blocks(1));
+        assertTrue(waits());
+    }
+
+    /** Asked on another thread than the one that runs the game, which never waits. */
+    private boolean waits() {
+        return CompletableFuture.supplyAsync(edit::waits).join();
+    }
+
     /** The events as {@code <action> <subject> <- <secondary>}, with a {@code +} for a payload. */
     private @NotNull List<String> change(@NotNull String before, @Nullable Payload held, @NotNull String after,
             @Nullable Payload holds) {
@@ -95,5 +115,23 @@ public class EditLogTest {
     private static @NotNull EditedBlock block(@NotNull String state, @Nullable Payload contents) {
         BlockData data = Bukkit.createBlockData(state);
         return new EditedBlock(state, data, contents != null, contents);
+    }
+
+    /**
+     * An edit's part of so many blocks, which nobody takes.
+     *
+     * @param blocks how many
+     */
+    private record Blocks(int blocks) implements QueuedEdit {
+
+        @Override
+        public int left() {
+            return blocks;
+        }
+
+        @Override
+        public boolean take(@NotNull List<PendingEvent> events) {
+            return false;
+        }
     }
 }

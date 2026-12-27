@@ -782,7 +782,12 @@ edit loads into the block that stays. `ChunkCopy` therefore also records the unt
 before and after.
 
 An edit can produce events faster than any database takes them. `EventQueue.awaitRoom` holds FastAsyncWorldEdit's
-threads while more than half of `writer.queue-capacity` waits, asked before each chunk (`processGet`). A thread that is
+threads while edited blocks fill more than half of `writer.queue-capacity`, asked before each chunk (`processGet`) and
+at the end of the edit (`flush`). Two things never hold an edit up. Single events do not count: with a writer that
+hoppers keep busy, every edit on the server would wait for good, and with it FastAsyncWorldEdit's shared threads. And an
+edit that has queued no block itself does not wait: FastAsyncWorldEdit asks for a chunk it only reads in the same way,
+so `//copy` would wait for blocks others changed. A small edit sets its chunks only as it ends, so it waits there, or
+many in a row would outrun the writer. A thread that is
 setting a chunk holds its lock and can still get there, when a mask looks at a block of the next chunk; `ChunkEdits`
 sees that on the stack and does not wait. It never waits on a thread that runs the game, for an edit started on one
 (that thread may be waiting for the edit), or for a writer that neither took nor stored anything for five seconds. A
@@ -869,7 +874,7 @@ step, in `core.service.rollback`:
 | Work | Thread |
 |---|---|
 | Capturing an event (block state strings, sign text, block data, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
-| Capturing a FastAsyncWorldEdit edit | FastAsyncWorldEdit's threads, which wait while the queue is more than half full ([WorldEdit edits](#worldedit-edits)) |
+| Capturing a FastAsyncWorldEdit edit | FastAsyncWorldEdit's threads, which wait while edited blocks fill more than half of the queue's capacity ([WorldEdit edits](#worldedit-edits)) |
 | Queueing | Lock-free `EventQueue` of single events and whole edited chunks (bounded; overflow is counted and reported, never blocks the game) |
 | Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`), makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |

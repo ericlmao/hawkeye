@@ -19,7 +19,7 @@ import org.jetbrains.annotations.NotNull;
  *
  * <p>FastAsyncWorldEdit holds the chunk's lock during {@link #processSet}, and the server thread may be waiting for
  * it, so that only copies ({@link ChunkCopy}). An edit faster than the writer waits in {@link #processGet}, before
- * it begins another chunk.
+ * it begins another chunk, or in {@link #flush}, at its end.
  */
 @Slf4j
 final class ChunkEdits implements IBatchProcessor {
@@ -65,12 +65,27 @@ final class ChunkEdits implements IBatchProcessor {
         return LAST;
     }
 
+    /** Called for every chunk the edit gets, also one it only reads. */
     @Override
     public boolean processGet(int chunkX, int chunkZ) {
+        awaitRoom();
+        return true;
+    }
+
+    /**
+     * Called when the edit ends, after its last chunk is set. FastAsyncWorldEdit sets no chunk before it has gathered
+     * a number of them, so a small edit never waited in {@link #processGet}, and many in a row would outrun the
+     * writer.
+     */
+    @Override
+    public void flush() {
+        awaitRoom();
+    }
+
+    private void awaitRoom() {
         if (edit.waits() && !holdsChunk()) {
             edit.awaitRoom();
         }
-        return true;
     }
 
     /**

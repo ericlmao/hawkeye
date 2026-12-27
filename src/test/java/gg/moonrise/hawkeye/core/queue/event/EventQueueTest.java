@@ -108,21 +108,25 @@ public class EventQueueTest {
     }
 
     @Test
-    public void aSourceWaitsWhileTheQueueIsHalfFullButNotForAWriterThatStopped() throws InterruptedException {
+    public void aSourceWaitsWhileEditsFillHalfTheirRoomButNotForAWriterThatStopped() throws InterruptedException {
         int half = config.get().writer().queueCapacity() / 2;
         for (int i = 0; i <= half; i++) {
             queue.offer(new Deferred(i));
         }
+        assertFalse(queue.crowded(), "what hoppers move holds no edit up, however far behind the writer is");
+        queue.drain(half + 1);
+
+        queue.offer(new Edit(1, half + 1), true);
         Thread writer = waiting(this::awaitWork);
         Thread source = waiting(queue::awaitRoom);
-        assertTrue(source.isAlive(), "more than half full: the source is held up");
+        assertTrue(source.isAlive(), "more than half of it taken: the source is held up");
         writer.join(TimeUnit.SECONDS.toMillis(3));
         assertFalse(writer.isAlive(), "the writer does not wait for a full batch the source will not deliver");
         queue.drain(1);
         source.join(TimeUnit.SECONDS.toMillis(3));
         assertFalse(source.isAlive(), "goes on as soon as the writer took events, not when its patience ends");
 
-        queue.offer(new Deferred(0));
+        queue.offer(new Edit(1, half + 1), true);
         Thread patient = Thread.ofPlatform().daemon().start(() -> queue.awaitRoom(TimeUnit.MILLISECONDS.toNanos(500)));
         for (long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1200); System.nanoTime() < until;) {
             queue.progressed();
