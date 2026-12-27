@@ -16,6 +16,7 @@ import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Map;
 import java.util.Optional;
@@ -140,15 +141,22 @@ public class DatabaseFactoryTest {
                 new StorageSettings().withSqliteFile("data/hawkeye.db"), folder)) {
             assertTrue(Files.isDirectory(folder.resolve("data")), "the missing folder is created");
             for (int i = 0; i < 3; i++) {
-                assertEquals(DatabaseFactory.JOURNAL_SIZE_LIMIT, (long) database.<Long>read(connection -> {
-                    try (Statement statement = connection.createStatement();
-                            ResultSet rows = statement.executeQuery("PRAGMA journal_size_limit")) {
-                        rows.next();
-                        return rows.getLong(1);
-                    }
-                }));
+                assertEquals(DatabaseFactory.JOURNAL_SIZE_LIMIT, pragma(database, "journal_size_limit"));
+                // sqlite-jdbc ignores a property it does not know.
+                assertTrue(pragma(database, "cache_size") < -2_000, "larger than SQLite's own");
+                assertTrue(pragma(database, "wal_autocheckpoint") > 1_000, "later than SQLite's own");
             }
         }
+    }
+
+    private static long pragma(Database database, String name) throws SQLException {
+        return database.<Long>read(connection -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet rows = statement.executeQuery("PRAGMA " + name)) {
+                rows.next();
+                return rows.getLong(1);
+            }
+        });
     }
 
     private static StorageSettings settings(StorageType type, Map<String, String> parameters)

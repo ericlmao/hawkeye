@@ -74,6 +74,10 @@ public class SqliteSpaceTest {
             TempFiles temp = TempFiles.watch();
             try {
                 harness.database().read(connection -> {
+                    // SQLite's own size: with Hawkeye's the copy of so small a database never leaves the memory.
+                    try (Statement statement = connection.createStatement()) {
+                        statement.execute("PRAGMA cache_size = -2000");
+                    }
                     SqliteSpace.compact(connection, new StatementCancel());
                     return null;
                 });

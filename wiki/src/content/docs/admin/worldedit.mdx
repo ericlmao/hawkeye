@@ -64,7 +64,7 @@ Hawkeye keeps changed blocks in memory until the database has them. There is roo
 
 | Edit with | When it is larger than that |
 |---|---|
-| FAWE | As soon as more than half of the room is taken, the edit goes on at the speed of the database. Only the edit waits, not the server. If the database stops answering, the edit goes on after five seconds, and blocks that no longer fit are lost to the history. Its blocks have their own room, so nothing that players do is lost |
+| FAWE | As soon as edits take more than half of the room, the edit goes on at the speed of the database. Only edits that change blocks wait, not `//copy` and not the server (before FAWE 2.12.3, or with its `queue.parallel-threads` at 1, `//copy` waits for edited blocks too). If the database stops answering, the edit goes on after five seconds, and blocks that no longer fit are lost to the history. Its blocks have their own room, so nothing that players do is lost |
 | WorldEdit | It works on the server thread, where Hawkeye never waits. The blocks that no longer fit are lost to the history. They share the room with all other events, so what players do is lost too until there is room again |
 
 The edit itself is always complete. Only events are missing, so a later rollback leaves these blocks as they are. The

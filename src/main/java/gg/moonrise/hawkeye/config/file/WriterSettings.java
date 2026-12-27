@@ -24,7 +24,8 @@ public final class WriterSettings {
             "What hoppers move waits for logging.hopper-merge-seconds first."})
     private long flushIntervalMillis = 500;
 
-    @Comment("Events per transaction; a full batch is written at once without waiting for the interval.")
+    @Comment({"Events per transaction; a full batch is written at once without waiting for the interval.",
+            "SQLite takes up to 10000 at a time while more are waiting."})
     private int batchSize = 2_000;
 
     @Comment({"Events held in memory while the database is slow or down. Beyond this, new events are dropped",

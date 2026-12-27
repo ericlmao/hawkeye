@@ -6,7 +6,6 @@ import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.util.event.EventOrder;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -191,7 +190,7 @@ final class MoveMerger {
                 ends.computeIfAbsent(link.arrival(), ignored -> new LinkedHashSet<>()).add(sum);
             }
             count += link.events();
-            bytes += link.data().capacity();
+            bytes += link.data().bytes().length;
         }
         sum.last = event;
         sum.arrival = arrival;
@@ -274,7 +273,7 @@ final class MoveMerger {
                 forget(link.arrival(), sum);
             }
             count -= link.events();
-            bytes -= link.data().capacity();
+            bytes -= link.data().bytes().length;
             out.add(sum.last.withStamp(stamp).withAmount(sum.amount));
             if (sum.arrival != null) {
                 out.add(sum.arrival.withStamp(stamp).withAmount(sum.amount));
@@ -337,13 +336,13 @@ final class MoveMerger {
      * @param arrival          a transfer's destination, else {@code null}
      * @param arrivalContainer the container's type there
      */
-    private record Link(@NotNull Actor actor, @NotNull Action action, @NotNull String subject, @NotNull ByteBuffer data,
+    private record Link(@NotNull Actor actor, @NotNull Action action, @NotNull String subject, @NotNull Data data,
             @NotNull Place place, @Nullable String container, @Nullable Place arrival,
             @Nullable String arrivalContainer) {
 
         private static @NotNull Link of(@NotNull PendingEvent event, @Nullable PendingEvent arrival) {
             return new Link(event.actor(), event.action(), event.subject(),
-                    ByteBuffer.wrap(Objects.requireNonNullElse(event.data(), NO_DATA)),
+                    Data.of(Objects.requireNonNullElse(event.data(), NO_DATA)),
                     new Place(event.world(), event.position()), event.secondary(),
                     arrival == null ? null : new Place(arrival.world(), arrival.position()),
                     arrival == null ? null : arrival.secondary());
@@ -351,6 +350,29 @@ final class MoveMerger {
 
         private int events() {
             return arrival == null ? 1 : 2;
+        }
+    }
+
+    /**
+     * A payload as a part of a key, hashed once: every sum is looked up, held and let go by it.
+     *
+     * @param bytes the payload
+     * @param hash  its hash
+     */
+    private record Data(byte @NotNull [] bytes, int hash) {
+
+        private static @NotNull Data of(byte @NotNull [] bytes) {
+            return new Data(bytes, Arrays.hashCode(bytes));
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Data data && hash == data.hash && Arrays.equals(bytes, data.bytes);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
         }
     }
 

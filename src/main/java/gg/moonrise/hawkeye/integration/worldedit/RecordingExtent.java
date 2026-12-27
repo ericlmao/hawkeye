@@ -57,7 +57,6 @@ final class RecordingExtent extends AbstractDelegateExtent {
 
     private @NotNull Change change(@NotNull BlockVector3 position, @NotNull BlockStateHolder<?> block) {
         try {
-            edit.awaitRoom();
             EditedBlock before = blocks.of(getBlock(position).toImmutableState());
             EditedBlock after = blocks.of(block.toImmutableState());
             boolean sameState = before.state().equals(after.state());

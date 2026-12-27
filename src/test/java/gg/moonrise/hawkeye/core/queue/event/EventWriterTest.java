@@ -18,6 +18,7 @@ import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedEvent;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
@@ -32,6 +33,7 @@ import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.event.EventOrder;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -53,14 +55,19 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.bukkit.World;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -179,7 +186,8 @@ public class EventWriterTest {
             recorder.record(Action.BLOCK_PLACE, Actors.NATURE, world, x, 64, 0, "minecraft:stone", "minecraft:air",
                     0, null);
         }
-        TestPlugins.flush();
+        // The writer may still be ending the failed attempt, which answers that not all is stored.
+        awaitSaved(writer);
 
         List<Row> rows = rows(ready);
         assertEquals(20, rows.size());
@@ -238,6 +246,95 @@ public class EventWriterTest {
     }
 
     @Test
+    public void aLongQueueIsEncodedAheadOfTheWriterAndStoredInOrderWithEachEventsOwnPayload() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
+                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
+                TestPlugins.bean(SpoolReplay.class), TestPlugins.bean(EventClock.class), config);
+        // More than a batch, and more than a whole number of insert statements.
+        List<Encoded> events = IntStream.range(0, 2_300).mapToObj(Encoded::new).toList();
+        events.forEach(queue::offer);
+        CountDownLatch ahead = new CountDownLatch(1);
+        // The writer takes nothing until another thread has encoded the last event, one failure on the way.
+        events.getFirst().before = ahead;
+        events.getLast().after = ahead;
+        writer.onEnable();
+        try {
+            assertInstanceOf(SaveResult.Saved.class, writer.save().get(20, TimeUnit.SECONDS));
+        } finally {
+            writer.onDisable();
+        }
+        assertEquals(0, ahead.getCount(), "encoded by another thread than the writer's");
+
+        // The work ahead cannot even begin: the first of these fails when it is asked whether it is encoded.
+        EventQueue next = new EventQueue(config);
+        EventWriter alone = new EventWriter(next, TestPlugins.bean(StorageManager.class),
+                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
+                TestPlugins.bean(SpoolReplay.class), TestPlugins.bean(EventClock.class), config);
+        IntStream.range(2_300, 3_300).mapToObj(Encoded::new).forEach(next::offer);
+        alone.onEnable();
+        try {
+            assertInstanceOf(SaveResult.Saved.class, alone.save().get(20, TimeUnit.SECONDS), "nothing is lost by it");
+        } finally {
+            alone.onDisable();
+        }
+        List<Integer> stored = ready.home().database().read(connection -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet rows = statement.executeQuery("SELECT pos, data FROM "
+                            + ready.home().database().sql().tables().event() + " ORDER BY id")) {
+                List<Integer> found = new ArrayList<>();
+                while (rows.next()) {
+                    int x = ByteBuffer.wrap(rows.getBytes(2)).getInt();
+                    assertEquals(BlockPositions.x(rows.getLong(1)), x, "its own payload");
+                    found.add(x);
+                }
+                return found;
+            }
+        });
+        assertEquals(IntStream.range(0, 3_300).boxed().toList(), stored);
+    }
+
+    @Test
+    public void noItemIsEncodedAheadAnyMoreOnceThatHasStoppedAlsoOnAnInterruptedThread() {
+        EventQueue queue = new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class));
+        AtomicInteger begun = new AtomicInteger();
+        AtomicInteger ended = new AtomicInteger();
+        AtomicBoolean over = new AtomicBoolean();
+        Thread stopping = Thread.currentThread();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        IntStream.range(0, 1_000).forEach(i -> queue.offer(new Encoded(i) {
+            @Override
+            public int prepare() {
+                begun.incrementAndGet();
+                // Under way until the thread that stops the work waits for it.
+                while (stopping.getState() != Thread.State.TIMED_WAITING && !over.get()
+                        && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                return ended.incrementAndGet();
+            }
+        }));
+        AheadEncoder ahead = new AheadEncoder();
+        ahead.start(queue, 1_000);
+        while (begun.get() == 0 && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+
+        stopping.interrupt();
+        ahead.stop();
+        int done = ended.get();
+        over.set(true);
+        assertTrue(Thread.interrupted(), "the interruption is passed on");
+        assertTrue(done > 0);
+        assertEquals(begun.get(), done, "an item is still being encoded");
+        ahead.start(queue, 1_000);
+        ahead.stop();
+        assertEquals(done, begun.get(), "nothing begins again");
+    }
+
+    @Test
     public void whatHoppersMoveWaitsToBeAddedUpUntilItIsOldEnoughOrTheServerStops() throws Exception {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         server.addSimpleWorld("world");
@@ -288,12 +385,7 @@ public class EventWriterTest {
                 execute(database, "DROP TRIGGER " + TRIGGER);
             }
             // Asked while the writer waits after the failure, it answers at once that not all is stored; ask again.
-            SaveResult answer = writer.save().get(20, TimeUnit.SECONDS);
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-            while (!(answer instanceof SaveResult.Saved) && System.nanoTime() < deadline) {
-                answer = writer.save().get(20, TimeUnit.SECONDS);
-            }
-            assertInstanceOf(SaveResult.Saved.class, answer);
+            awaitSaved(writer);
             assertEquals(List.of(5, 6, 9, 10), rows(ready).stream().map(Row::x).sorted().toList());
 
             // Old enough: written without anyone asking.
@@ -584,10 +676,73 @@ public class EventWriterTest {
                 Actors.NATURE, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0, null);
     }
 
+    /** An event whose payload is its x. Encoding ahead fails once at 500, and asking whether it is encoded at 2,300. */
+    private static class Encoded implements QueuedEvent {
+
+        private final int x;
+        private final long stamp = TestPlugins.bean(EventClock.class).next();
+        private final AtomicBoolean failed = new AtomicBoolean();
+        private volatile byte @Nullable [] data;
+        private @Nullable CountDownLatch before;
+        private @Nullable CountDownLatch after;
+
+        private Encoded(int x) {
+            this.x = x;
+        }
+
+        @Override
+        public @NotNull PendingEvent resolve() {
+            if (before != null) {
+                try {
+                    before.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            encode();
+            return new PendingEvent(stamp, "world", BlockPositions.pack(x, 64, 0), Actors.NATURE, Action.BLOCK_PLACE,
+                    "minecraft:stone", "minecraft:air", 0, data);
+        }
+
+        @Override
+        public int prepare() {
+            if (x == 500 && failed.compareAndSet(false, true)) {
+                throw new IllegalStateException("encoding ahead fails once");
+            }
+            encode();
+            if (after != null) {
+                after.countDown();
+            }
+            return Integer.BYTES;
+        }
+
+        @Override
+        public boolean encoded() {
+            if (x == 2_300 && failed.compareAndSet(false, true)) {
+                throw new IllegalStateException("encoding ahead cannot begin once");
+            }
+            return data != null;
+        }
+
+        private void encode() {
+            data = ByteBuffer.allocate(Integer.BYTES).putInt(x).array();
+        }
+    }
+
     /** One end of a hopper's transfer of an iron ingot. */
     private static @NotNull PendingEvent moved(@NotNull EventClock stamps, @NotNull Action action, int x) {
         return new PendingEvent(stamps.next(), "world", BlockPositions.pack(x, 64, 0), Actors.HOPPER, action,
                 "minecraft:iron_ingot", "minecraft:chest", 1, null);
+    }
+
+    /** Asks until everything is stored: a request that meets the end of a failed attempt is answered at once. */
+    private static void awaitSaved(@NotNull EventWriter writer) throws Exception {
+        SaveResult answer = writer.save().get(20, TimeUnit.SECONDS);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!(answer instanceof SaveResult.Saved) && System.nanoTime() < deadline) {
+            answer = writer.save().get(20, TimeUnit.SECONDS);
+        }
+        assertInstanceOf(SaveResult.Saved.class, answer);
     }
 
     private static void await(@NotNull BooleanSupplier reached) throws InterruptedException {

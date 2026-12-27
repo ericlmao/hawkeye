@@ -27,10 +27,9 @@ public final class StackSizes {
      */
     public static int of(@NotNull String type, byte @Nullable [] data) {
         Material material = Material.matchMaterial(type);
-        if (material == null || data != null && holds(data, OWN_SIZE)) {
-            return 1;
-        }
-        return Math.max(1, material.getMaxStackSize());
+        int size = material == null ? 1 : material.getMaxStackSize();
+        // Searched last: most items with much data (bundles, shulker boxes, tools) do not stack anyway.
+        return size <= 1 || data != null && holds(data, OWN_SIZE) ? 1 : size;
     }
 
     private static boolean holds(byte @NotNull [] bytes, byte @NotNull [] text) {

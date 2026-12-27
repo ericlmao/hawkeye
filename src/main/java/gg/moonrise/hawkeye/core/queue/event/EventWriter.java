@@ -6,6 +6,7 @@ import gg.moonrise.hawkeye.core.queue.id.IdAssigner;
 import gg.moonrise.hawkeye.core.queue.spool.EventSpool;
 import gg.moonrise.hawkeye.core.queue.spool.SpoolReplay;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.sql.Dialect;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
@@ -83,6 +84,15 @@ public final class EventWriter implements Enableable, Disableable {
 
     /** The fewest events the assigner may hold before the writer stops draining the queue into it. */
     private static final int MIN_HELD = 32_768;
+
+    /**
+     * The most events in one transaction on SQLite while more than a batch waits. Every commit writes the index pages
+     * it touched again, so a writer that is behind catches up faster with fewer of them.
+     */
+    private static final int SQLITE_BACKLOG_BATCH = 10_000;
+
+    /** How long such a transaction may take, by the speed of the last one: others wait for the lock, and a shutdown. */
+    private static final long SQLITE_BACKLOG_MILLIS = 300;
     private static final long SPOOL_RETRY_MILLIS = 30_000;
 
     /** A database that has not answered the writer for this long counts as not saving: a locked one fails only later. */
@@ -129,6 +139,8 @@ public final class EventWriter implements Enableable, Disableable {
     private final CompletableFuture<Void> stopped = new CompletableFuture<>();
     /** What hoppers moved lately, waiting to be added up. */
     private final MoveMerger merger = new MoveMerger(event -> StackSizes.of(event.subject(), event.data()));
+    /** Encodes what the writer takes next while it writes. */
+    private final AheadEncoder ahead = new AheadEncoder();
     private final IdAssigner assigner = new IdAssigner();
     /** Events with final stamps, waiting to be written; the head is the batch being retried. */
     private final ArrayDeque<PendingEvent> numbered = new ArrayDeque<>();
@@ -136,6 +148,8 @@ public final class EventWriter implements Enableable, Disableable {
     /** When {@link #onDisable} wants the writing to end, in {@link System#nanoTime()}; set before it stops the loop. */
     private volatile long stopAtNanos;
     private volatile int numberedCount;
+    /** How many events SQLite would write in {@link #SQLITE_BACKLOG_MILLIS}; 0 before the first batch. */
+    private int backlogBatch;
     private int consecutiveFailures;
     private @Nullable Failure lastFailure;
     private boolean spoolReplayed;
@@ -181,6 +195,7 @@ public final class EventWriter implements Enableable, Disableable {
             stopped.get(timeout + 5L, TimeUnit.SECONDS);
         } catch (Exception e) {
             log.error("The writer did not stop in time; queued events may be lost", e);
+            ahead.stop();
         }
         thread.shutdownNow();
     }
@@ -304,6 +319,7 @@ public final class EventWriter implements Enableable, Disableable {
             try {
                 shutdownDrain(deadline);
             } finally {
+                ahead.stop();
                 takeRequests();
                 release(unsaved());
                 stopped.complete(null);
@@ -450,6 +466,8 @@ public final class EventWriter implements Enableable, Disableable {
         int room = limit - assigner.pending();
         int seconds = configProvider.get().logging().hopperMergeSeconds();
         if (room > 0) {
+            // What this takes now and what it will take next, which is encoded while this is written.
+            ahead.start(queue, room + limit);
             assigner.add(merger.add(take(queue, room), seconds));
         }
         assigner.add(all ? merger.all() : merger.due(now, seconds));
@@ -551,15 +569,20 @@ public final class EventWriter implements Enableable, Disableable {
      */
     private boolean writeNumbered(@NotNull StorageState.Ready ready, @NotNull BooleanSupplier goOn) {
         while (!numbered.isEmpty() && goOn.getAsBoolean()) {
-            int size = Math.min(settings().batchSize(), numbered.size());
+            int batchSize = settings().batchSize();
+            boolean sqlite = ready.home().database().dialect() == Dialect.SQLITE;
+            int size = Math.min(sqlite ? Math.max(batchSize, backlogBatch) : batchSize, numbered.size());
             List<PendingEvent> batch = new ArrayList<>(size);
             Iterator<PendingEvent> events = numbered.iterator();
             while (batch.size() < size) {
                 batch.add(events.next());
             }
+            long start = System.nanoTime();
             if (!write(ready, batch)) {
                 return false;
             }
+            long millis = Math.max(1, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+            backlogBatch = (int) Math.min(SQLITE_BACKLOG_BATCH, size * SQLITE_BACKLOG_MILLIS / millis);
             for (int i = 0; i < size; i++) {
                 numbered.removeFirst();
             }
@@ -675,6 +698,7 @@ public final class EventWriter implements Enableable, Disableable {
             healthy = writeNumbered(ready.get(), () -> System.nanoTime() - deadline < 0);
         }
         // Encoding the rest gets a short grace past the deadline; onDisable waits five seconds more, for the spool.
+        ahead.stop();
         queue.close();
         EventQueue.Remaining rest = queue.drainAll(deadline + ENCODE_GRACE_NANOS);
         if (rest.withoutItems() > 0) {

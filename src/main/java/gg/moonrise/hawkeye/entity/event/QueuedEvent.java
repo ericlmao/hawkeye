@@ -17,10 +17,14 @@ public non-sealed interface QueuedEvent extends Queued {
     @NotNull PendingEvent resolve();
 
     /**
-     * Does the payload work {@link #resolve} would do, ahead of it: the writer calls it on events it cannot write
-     * yet (the database is down), so they wait as bytes, not as item copies. Never throws.
+     * Does the payload work {@link #resolve} would do, ahead of it, on any thread: on events the writer cannot write
+     * yet (the database is down), so they wait as bytes, not as item copies, and on those it takes next while it is
+     * behind.
+     *
+     * @return how many bytes it encoded, 0 when nothing was left to do
      */
-    default void prepare() {
+    default int prepare() {
+        return 0;
     }
 
     /**

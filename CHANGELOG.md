@@ -29,7 +29,9 @@ second release in a quarter).
   brushes, `//undo` and `//redo`, with the items, block data and sign text of what they replace and place. New switch
   `logging.worldedit` (on). Needs WorldEdit 7.3 or FastAsyncWorldEdit 2.11.2 or newer. A large FastAsyncWorldEdit edit
   slows down to the speed of the database instead of overflowing the write queue, and takes no room in it from what
-  players do. What a mask, region or limit refuses is not recorded. Entities and biomes are not recorded.
+  players do. Only edits that change blocks wait, and only for edited blocks: not `//copy`, and not because hoppers fill
+  the queue. Before FastAsyncWorldEdit 2.12.3, or with its `queue.parallel-threads` at 1, a `//copy` waits for edited
+  blocks too. What a mask, region or limit refuses is not recorded. Entities and biomes are not recorded.
 - `/hawkeye import coreprotect` brings over what CoreProtect kept of the blocks that hold more than a state: the mob
   of a spawner, the owner and skin of a head, the patterns and name of a banner, what was in a shulker box that was
   broken or placed, and the command of a command block. Lookups show it and rollbacks put it back. CoreProtect
@@ -151,6 +153,12 @@ second release in a quarter).
 
 ### Changed
 
+- Writing keeps up with far busier hoppers. While the writer is behind, one or two more threads serialize items ahead
+  of it, an item is no longer compressed and unpacked again on its way, up to 4,096 items are remembered instead of 16,
+  and SQLite gets a larger page cache (16 MiB per connection), fewer checkpoints and transactions of up to 10,000
+  events (`writer.batch-size` still says when a batch is due). Stored data is unchanged. Events written per second on a
+  six-core test server with more hopper moves than it could write: about 13,000 before and 58,000 now with 200
+  different bundles, 12,000 and 64,000 with 3,000, and 12,500 and 25,000 when every bundle is a new one.
 - **Behaviour change:** what hoppers and droppers move is added up. With `logging.hoppers` on, equal transfers between
   the same two containers within a minute are one withdrawal and one deposit with the total amount, at most what one
   slot holds of the item, instead of two events for every item. A hopper that never stops made 300 events a minute and
@@ -183,8 +191,8 @@ second release in a quarter).
   one when it is read; an edited value is kept.
 - Items cost the server thread far less: a hopper, hopper minecart or dropper transfer, a container click, a drop
   or pickup, a virtual container move, a broken container's contents and an inventory snapshot now copy their items
-  and serialize the NBT on the writer thread (once for both ends of a transfer, and once for a run of the same
-  item), instead of in the event handler. A recorded hopper move of a named, enchanted sword on Paper 1.21.1 went
+  and serialize the NBT on the writer thread (once for both ends of a transfer, and once for the same item
+  again while it is remembered), instead of in the event handler. A recorded hopper move of a named, enchanted sword on Paper 1.21.1 went
   from about 36 to about 0.8 microseconds of server-thread time, a full shulker box from about 129 to about 0.7,
   and a burned chest of 27 such swords from about 960 to about 19. Hopper
   transfers also no longer make Paper build a block state for each end. A container slot that cannot be

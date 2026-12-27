@@ -32,8 +32,13 @@ record DeferredEvent(long stamp, @NotNull String world, long position, @NotNull 
     }
 
     @Override
-    public void prepare() {
-        payload.encoded(items);
+    public int prepare() {
+        if (payload.isEncoded()) {
+            // By the other end of the transfer, which counted it.
+            return 0;
+        }
+        byte[] data = payload.encoded(items);
+        return data == null ? 0 : data.length;
     }
 
     @Override
