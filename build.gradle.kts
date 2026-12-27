@@ -40,7 +40,7 @@ require(versionPattern.matches(version.toString())) {
 val pluginName = "Hawkeye"
 val basePackage = "gg.moonrise.hawkeye"
 
-// One jar for Paper 1.21.1 to 26.3 (docs/knowledge/README.md "Version support"). Paper 1.21.x runs on Java 21, so
+// One jar for Paper 1.21.1 to 26.4 (docs/knowledge/README.md "Version support"). Paper 1.21.x runs on Java 21, so
 // every class in the jar is Java 21 bytecode; Gradle, javac and the tests run on the Java 25 toolchain.
 val pluginRelease = 21
 // paper-plugin.yml's api-version: the Minecraft version of the oldest API main compiles against.

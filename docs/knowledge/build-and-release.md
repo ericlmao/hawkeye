@@ -104,7 +104,7 @@
   URI) is the banner's source and `assets/banner.png` its 1600x480 export, which `MODRINTH.md` (absolute URL) and the top of `README.md` (relative `assets/banner.png`) show: a PNG
   looks the same everywhere, where an SVG's text depends on the viewer's fonts. `assets/builtbybit-cover.svg` is the same
   artwork laid out for BuiltByBit's cover image (exactly 1024x512, square corners), exported to
-  `assets/builtbybit-cover.png`. Export either PNG with Playwright's headless shell, which keeps the viewport
+  `assets/builtbybit-cover.png`; `wiki/public/social.png` is a copy of it. All three name the supported versions. Export either PNG with Playwright's headless shell, which keeps the viewport
   at the window size (full Chromium's `--headless` shrinks it): `headless_shell --no-sandbox --hide-scrollbars
   --force-device-scale-factor=1 --window-size=1024,512 --screenshot=<out.png> file://<in.svg>`. `update-modrinth-description.yml` PATCHes it into the project on a published
   release when it changed since the previous tag (or on the first release), and on every manual run. It needs
@@ -117,7 +117,7 @@
   configured through `MODRINTH_*` environment variables; `MODRINTH_DEBUG=true` prints the upload instead of
   sending it (verified 2026-11-26 for both workflows' steps). Its task reads `Task.project` at execution time, so
   it is marked `notCompatibleWithConfigurationCache`. A version lists the loaders paper, folia and purpur and the
-  Minecraft versions in `gradle.properties` (`modrinth.gameVersions`, 1.21.1 to 26.3), which move with
-  `paperOldest` and `paper`. Dev builds (`modrinth-dev-build.yml`) are alphas numbered `26.4-SNAPSHOT+<sha7>`
+  Minecraft versions in `gradle.properties` (`modrinth.gameVersions`, 1.21.1 to 26.4.1), which move with
+  `paperOldest` and the newest server the jar was checked on. Dev builds (`modrinth-dev-build.yml`) are alphas numbered `26.4-SNAPSHOT+<sha7>`
   (the jar says `26.4-SNAPSHOT`); the repository variable `MODRINTH_DEV_BUILDS=false` turns them off.
 - `.github/release.yml` groups GitHub's generated release notes by pull request label (copied from QuestsPlus).

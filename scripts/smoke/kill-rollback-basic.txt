@@ -1,5 +1,5 @@
 # Kills are recorded with their entities and rolled back, in commands every supported version understands
-# (Paper 1.21.1 to 26.3; kill-rollback.txt needs 26.x). The mobs die by /kill, inside their death event,
+# (Paper 1.21.1 to 26.4; kill-rollback.txt needs 26.x). The mobs die by /kill, inside their death event,
 # so this checks the dead-mob serialization each version uses. Uses `say` to report a condition because
 # `/execute if entity` prints differently across versions. Expects a flat overworld; stays clear of
 # tnt-rollback.txt's blocks, so both can run on the same world.

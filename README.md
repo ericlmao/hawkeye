@@ -51,7 +51,7 @@ history, and logs that take megabytes instead of gigabytes.
 - **Built for networks.** Any number of servers on one database, shards, and network-wide lookups and rollbacks.
 - **Keeps every event.** Lookups see events up to the moment you run them, and queued events survive a
   database outage or restart.
-- **One jar** for Paper and Folia, 1.21.1 to 26.3.
+- **One jar** for Paper and Folia, 1.21.1 to 26.4.
 
 ### ➥ Compared with CoreProtect
 
@@ -160,8 +160,9 @@ Each benchmark's setup, and every result with the conditions it was measured und
 
 **Requirements**
 
-- Paper or Folia 1.21.1 to 1.21.11, 26.1.2 or 26.3, on the Java your server needs (21 for 1.21.x, 25 for
-  26.x).
+- Paper 1.21.1 to 1.21.11, 26.1.2, 26.3, 26.4 or 26.4.1, or Folia up to 26.3 (Folia has no 26.4 build yet), on
+  the Java your server needs (21 for 1.21.x, 25 for 26.x).
+- On Minecraft 26.4, a Hawkeye build newer than release 26.4, which has no commands there.
 - Nothing else for a single server: the default database is an SQLite file in the plugin folder.
 - MySQL 8+, MariaDB 10.6+ or PostgreSQL 13+ to share a database between servers. Redis is optional.
 
@@ -615,7 +616,7 @@ anything else: `/he rollback u:Alex t:10m r:#world`. Good to know:
 
 ## ► Server versions
 
-One jar runs on every supported version. Everything is recorded in full on 26.3; older servers record the
+One jar runs on every supported version. Everything is recorded in full from 26.3 on; older servers record the
 same actions with these differences:
 
 | What | Full from | On older servers |

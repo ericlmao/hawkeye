@@ -40,6 +40,6 @@
     <text x="350" y="156" dy="0.35em" font-size="96" font-weight="700" fill="#faf7f2">Hawkeye</text>
     <text x="96" y="320" font-size="38" font-weight="500" fill="#e9e1d6">Block logging, rollbacks and network sync</text>
     <text x="96" y="370" font-size="38" font-weight="500" fill="#e9e1d6">for Paper and Folia</text>
-    <text x="96" y="428" font-size="26" fill="#a89a8a">1.21.1 to 26.3 · SQLite · MySQL · MariaDB · PostgreSQL</text>
+    <text x="96" y="428" font-size="26" fill="#a89a8a">1.21.1 to 26.4 · SQLite · MySQL · MariaDB · PostgreSQL</text>
   </g>
 </svg>

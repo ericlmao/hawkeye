@@ -28,7 +28,7 @@ gigabytes.
 - Old history is packed into compressed column segments: about 1.2 bytes per event on real server history
 - Any number of servers on one database, plus shards, network-wide lookups and network-wide rollbacks
 - Every lookup sees events up to the moment you run it, and queued events survive a database outage
-- One jar for Paper and Folia, 1.21.1 to 26.3
+- One jar for Paper and Folia, 1.21.1 to 26.4
 - Works out of the box on a single server (SQLite); use MySQL, MariaDB or PostgreSQL when you need them
 - Every message is a MiniMessage template you can change
 - Free and open source under GPL-3.0
@@ -280,8 +280,9 @@ and run lookups and counts without blocking the caller.
 
 ## ► Requirements
 
-- Paper or Folia 1.21.1 to 1.21.11, 26.1.2 or 26.3, all from the same jar, on the Java version your server
-  needs (21 for 1.21.x, 25 for 26.x)
+- Paper 1.21.1 to 1.21.11, 26.1.2, 26.3, 26.4 or 26.4.1, or Folia up to 26.3 (Folia has no 26.4 build yet), all
+  from the same jar, on the Java version your server needs (21 for 1.21.x, 25 for 26.x)
+- On Minecraft 26.4, a Hawkeye version newer than 26.4, which has no commands there
 - Nothing else for a single server
 - MySQL 8+, MariaDB 10.6+ or PostgreSQL 13+ to share a database between servers, and Redis (optional) for
   instant network jobs
