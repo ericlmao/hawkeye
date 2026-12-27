@@ -61,9 +61,10 @@ public class ItemEncoderTest {
         }
         assertTrue(remembered > 0 && remembered <= 8 * 1024 * 1024, remembered + " bytes");
 
-        byte[] huge = encoder.serialize(filled(66_000, 0));
-        assertTrue(huge.length > 64 * 1024);
-        assertNotSame(huge, encoder.serialize(filled(66_000, 0)), "one item never takes the room of many");
+        ItemStack huge = filled(66_000, 0);
+        byte[] bytes = encoder.serialize(huge);
+        assertTrue(bytes.length > 64 * 1024);
+        assertNotSame(bytes, encoder.serialize(huge), "one item never takes the room of many");
     }
 
     /** An item that holds so many bytes, which differ by the number. */

@@ -301,6 +301,7 @@ public class EventWriterTest {
         EventQueue queue = new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class));
         AtomicInteger begun = new AtomicInteger();
         AtomicInteger ended = new AtomicInteger();
+        AtomicBoolean over = new AtomicBoolean();
         Thread stopping = Thread.currentThread();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         IntStream.range(0, 1_000).forEach(i -> queue.offer(new Encoded(i) {
@@ -308,7 +309,8 @@ public class EventWriterTest {
             public int prepare() {
                 begun.incrementAndGet();
                 // Under way until the thread that stops the work waits for it.
-                while (stopping.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+                while (stopping.getState() != Thread.State.TIMED_WAITING && !over.get()
+                        && System.nanoTime() < deadline) {
                     Thread.onSpinWait();
                 }
                 return ended.incrementAndGet();
@@ -322,8 +324,9 @@ public class EventWriterTest {
 
         stopping.interrupt();
         ahead.stop();
-        assertTrue(Thread.interrupted(), "the interruption is passed on");
         int done = ended.get();
+        over.set(true);
+        assertTrue(Thread.interrupted(), "the interruption is passed on");
         assertTrue(done > 0);
         assertEquals(begun.get(), done, "an item is still being encoded");
         ahead.start(queue, 1_000);

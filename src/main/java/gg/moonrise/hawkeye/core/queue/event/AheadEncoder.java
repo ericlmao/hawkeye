@@ -52,6 +52,9 @@ final class AheadEncoder {
      * @param events how many of its entries to look at
      */
     void start(@NotNull EventQueue queue, int events) {
+        if (threads.isShutdown()) {
+            return;
+        }
         try {
             List<QueuedEvent> waiting = queue.size() < MIN_EVENTS ? List.of() : queue.unencoded(events);
             begin(new Round(waiting.size() < MIN_EVENTS ? List.of() : waiting));
@@ -87,22 +90,26 @@ final class AheadEncoder {
             if (!threads.isShutdown()) {
                 waitUntilNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
                 current = new Round(List.of());
-                threads.shutdown();
+                // In this order: a pool that still has tasks but no thread for them would never count as ended.
                 threads.getQueue().clear();
+                threads.shutdown();
             }
             until = waitUntilNanos;
         }
         boolean interrupted = false;
-        for (long left = until - System.nanoTime(); left > 0 && !threads.isTerminated();
-                left = until - System.nanoTime()) {
-            try {
-                threads.awaitTermination(left, TimeUnit.NANOSECONDS);
-            } catch (InterruptedException e) {
-                interrupted = true;
+        try {
+            for (long left = until - System.nanoTime(); left > 0 && !threads.isTerminated();
+                    left = until - System.nanoTime()) {
+                try {
+                    threads.awaitTermination(left, TimeUnit.NANOSECONDS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
             }
-        }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
