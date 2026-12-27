@@ -249,6 +249,9 @@ second release in a quarter).
   than half of the queue was taken, by any event, and `//copy`, which changes nothing, waited as well. When the writer
   could not catch up with the hoppers the wait had no end, and FastAsyncWorldEdit's threads waited with it. Now only an
   edit that changes blocks waits, and only for the blocks of edits.
+- Items that hoppers move are written faster when many different ones move at once: the writer remembers the last 1,024
+  items it serialized instead of 16. With more than 16 on the move it serialized every one again (a bundle takes about
+  0.1 ms), fell behind and dropped events.
 - `/hawkeye rollback` and `/hawkeye restore` with `#count` (or `#sum`) no longer change the world. The flag was ignored
   and the rollback ran, also on other servers with `s:`. It is now refused with a message that names
   `/hawkeye lookup` (new `messages.yml` key `rollback.count-refused`).

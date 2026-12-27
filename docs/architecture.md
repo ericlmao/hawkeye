@@ -890,8 +890,9 @@ Capture inflates Paper's gzip item and entity NBT on the event's thread with one
 transfer, a container click, a drop or pickup, a virtual container move), a broken container's contents and a
 player's inventory snapshot are copied on the event's thread (`core.service.capture.DeferredPayload`; Paper copies
 a stack's components on write, so a copy is cheap) and serialized by the writer when it drains the event
-(`DeferredEvent`), once for both ends of a transfer. `ItemEncoder` remembers the last 16 items it serialized and
-reuses their bytes for a similar stack of the same amount (a hopper chain moves the same item again and again).
+(`DeferredEvent`), once for both ends of a transfer. `ItemEncoder` remembers the 1,024 items used last (8 MiB of
+bytes at most) and reuses their bytes for a similar stack of the same amount (hopper chains move the same items again
+and again, many of them at the same time).
 A stack that cannot be serialized there is left out (a container slot, a snapshot slot and its items) or the event
 is written without the item's data; the writer goes on. While the writer cannot write (the database is not ready,
 a back-off) it serializes queued copies ahead (`EventQueue.prepare`), so an outage holds bytes, not copies, and

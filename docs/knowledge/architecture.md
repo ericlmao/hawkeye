@@ -393,6 +393,11 @@
   `ItemStack#serializeAsBytes` alone costs 11-23 us for a sword and 100-125 us for the shulker box.
   `CaptureBenchmark` (MockBukkit) recorded hopper move 11,962 / 11,345 -> 4,471 / 4,438 ns over two pairs. One
   run of the jar after review fixes (`b8de498`): 684, 878, 652 and 16,511 ns, the same digests, 0 dropped.
+- `ItemEncoder`'s cache, measured 2026-12-26 on Paper 26.3 (one run per side, old and new at the same time on one host;
+  20,000 hopper moves a second of bundles that hold eight named papers, `hopper-merge-seconds: 0`, SQLite). Events
+  written per second with 16 items remembered against 1,024: 200 different bundles 10,500 -> 20,100; 3,000 different
+  ones, which never hit, 10,600 -> 12,900. Such a bundle takes 94-100 us to serialize and 10-15 us to hash. In a
+  client's profile the writer spent 68% of its time serializing single items, mostly bundles, and never slept.
 - MockBukkit 4.120's decorated pot state extends `ContainerStateMock`; on Paper `DecoratedPot`, `ChiseledBookshelf`
   and `Jukebox` are `TileStateInventoryHolder`s, not `Container`s. Test a non-container holder with a `Proxy` of
   Paper's interface (`ContainerLocationsTest`).
