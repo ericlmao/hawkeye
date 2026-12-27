@@ -2,7 +2,7 @@
 
 ## Version support (verified 2026-11-25)
 
-- One jar for Paper 1.21.1 to 26.3. `src/main` compiles against `paper-api:1.21.1-R0.1-SNAPSHOT`
+- One jar for Paper 1.21.1 to 26.4 (26.4.1 included; Folia has no 26.4 build yet). `src/main` compiles against `paper-api:1.21.1-R0.1-SNAPSHOT`
   (`paperOldest`) with `--release 21`; `src/newerApi` against the newest paper-api, also `--release 21`. Its
   compile classpath asks Gradle for Java 25 variants (`TargetJvmVersion` 25), because paper-api 26.x's module
   metadata declares Java 25; javac 25 reads those class files under `--release 21` without a warning. The
@@ -31,6 +31,9 @@
   loads a class, so a gated class is never loaded on a server without its API (otherwise Spring's and
   Bukkit's reflection over a listener's methods fails on a missing event type). A name can be
   `Class#method` for a method added to an older class.
+- `api_links.py` on 2026-12-27, main and newerApi against paper-api 26.4 (build 71, alpha): no problems, the same
+  gated classes active as on 26.3. The real-server runs on 26.4 and 26.4.1 are under "Commands use no Minecraft
+  class" below.
 - `api_links.py` on 2026-11-25, main and newerApi against paper-api 1.21.1, 1.21.3, 1.21.4, 1.21.5, 1.21.6,
   1.21.8, 1.21.9, 1.21.10, 1.21.11, 26.1.2, 26.2 and 26.3 (build 249): no problems, and the gated classes
   active per version are the ones the version table expects. Moss 1.2.3, checked the same way (`main` set to

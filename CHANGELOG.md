@@ -153,6 +153,8 @@ second release in a quarter).
 
 ### Changed
 
+- Minecraft 26.4 and 26.4.1 are supported on Paper, from the same jar, and Modrinth uploads list them. Folia has no
+  26.4 build yet.
 - Writing keeps up with far busier hoppers. While the writer is behind, one or two more threads serialize items ahead
   of it, an item is no longer compressed and unpacked again on its way, up to 4,096 items are remembered instead of 16,
   and SQLite gets a larger page cache (16 MiB per connection), fewer checkpoints and transactions of up to 10,000
