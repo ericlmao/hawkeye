@@ -14,9 +14,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * An event's payload as copies taken on the event's thread, encoded later, on the writer's thread, by the first
- * event that needs it (a transfer's withdrawal and deposit share one). Copying a stack is cheap (Paper copies a
- * stack's components on write); serializing it (Paper's NBT codec and a gzip round trip) is the costly part and no
+ * An event's payload as copies taken on the event's thread, encoded later, on the writer's thread or one that works
+ * ahead of it, by the first event that needs it (a transfer's withdrawal and deposit share one). Copying a stack is cheap (Paper copies a
+ * stack's components on write); serializing it (the server's NBT codec) is the costly part and no
  * longer runs on the game thread. The copies are released once encoded.
  *
  * <p>A copy is as deep as the server makes it: components are immutable values except a plugin that changes a
@@ -27,7 +27,7 @@ public abstract sealed class DeferredPayload {
 
     private static final byte[] NOTHING = {};
 
-    private boolean done;
+    private volatile boolean done;
     private byte @Nullable [] encoded;
     private int leftOut;
 
@@ -130,7 +130,7 @@ public abstract sealed class DeferredPayload {
      * @return {@code true} for a payload built without items, or after the first {@link #encoded} or
      *         {@link #encodedWithoutItems}
      */
-    public final synchronized boolean isEncoded() {
+    public final boolean isEncoded() {
         return done || this instanceof Ready;
     }
 

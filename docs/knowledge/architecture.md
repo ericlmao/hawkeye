@@ -393,11 +393,23 @@
   `ItemStack#serializeAsBytes` alone costs 11-23 us for a sword and 100-125 us for the shulker box.
   `CaptureBenchmark` (MockBukkit) recorded hopper move 11,962 / 11,345 -> 4,471 / 4,438 ns over two pairs. One
   run of the jar after review fixes (`b8de498`): 684, 878, 652 and 16,511 ns, the same digests, 0 dropped.
-- `ItemEncoder`'s cache, measured 2026-12-26 on Paper 26.3 (one run per side, old and new at the same time on one host;
-  20,000 hopper moves a second of bundles that hold eight named papers, `hopper-merge-seconds: 0`, SQLite). Events
-  written per second with 16 items remembered against 1,024: 200 different bundles 10,500 -> 20,100; 3,000 different
-  ones, which never hit, 10,600 -> 12,900. Such a bundle takes 94-100 us to serialize and 10-15 us to hash. In a
-  client's profile the writer spent 68% of its time serializing single items, mostly bundles, and never slept.
+- The writer under more hopper moves than it can store, measured 2026-12-27 on Paper 26.3 (60,000 moves a second of
+  bundles that hold eight named papers, `hopper-merge-seconds: 0`, a new SQLite database, six cores, a 1.8 GB heap;
+  the median of three alternating rounds of 14 s). Events written per second, `faaa296` -> the writer with
+  `AheadEncoder`, `RawItemNbt`, 4,096 remembered items, a 16 MiB page cache, checkpoints at 32 MiB and transactions of
+  up to 10,000 events: 200 different bundles 13,300 -> 58,100; 3,000 9,900 -> 64,700 (13,400 before in three earlier
+  rounds); 20,000, which never hit the cache, 12,500 -> 25,500, of which 21,700 without `RawItemNbt`. The same rounds
+  are the evidence that the transfers stay whole: as many withdrawals as deposits and one payload for each bundle, the
+  same bytes from both builds. In a client's profile the writer spent 68% of its time serializing single items, mostly
+  bundles, and never slept. Runs differ by up to a third with what else the host does.
+- Serializing such a bundle, on the same server, each one new, in items per second: `serializeAsBytes` plus unpacking
+  its gzip 4,700-6,400 on one thread, 10,000-10,500 on two, 9,700-15,000 on three, 7,700-10,200 on four; the server's
+  codec without gzip (`RawItemNbt`) 13,000-16,100 on one, 12,800-18,500 on two, less on three and four. The server's
+  item codecs share one `EncoderCache` (a Guava cache of 512 entries with `concurrencyLevel(1)`) for names, lore and
+  contents, so threads that encode new items mostly wait for its lock. Unwrapping those codecs was left alone: Paper
+  26.3 keys the cache by the item obfuscation level as well. `RawItemNbt`'s bytes equalled the API's for every item
+  type, plain and named, and for 13 items with much data (a filled shulker box, a bundle, a head, a book, potions,
+  removed components) on Paper 1.21.1, 1.21.11, 26.2, 26.3 and 26.4: 2,677 to 3,383 items each.
 - MockBukkit 4.120's decorated pot state extends `ContainerStateMock`; on Paper `DecoratedPot`, `ChiseledBookshelf`
   and `Jukebox` are `TileStateInventoryHolder`s, not `Container`s. Test a non-container holder with a `Proxy` of
   Paper's interface (`ContainerLocationsTest`).

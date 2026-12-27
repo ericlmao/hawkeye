@@ -41,14 +41,23 @@ public final class EventRepository {
      */
     public int insert(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<EventRow> rows)
             throws SQLException {
+        int full = rows.size() - rows.size() % ROWS_PER_STATEMENT;
+        return insert(connection, sql, rows.subList(0, full), ROWS_PER_STATEMENT)
+                + insert(connection, sql, rows.subList(full, rows.size()), rows.size() - full);
+    }
+
+    /** Inserts rows with one statement, {@code size} at a time; their count is a multiple of it. */
+    private static int insert(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<EventRow> rows, int size)
+            throws SQLException {
+        if (rows.isEmpty()) {
+            return 0;
+        }
         int inserted = 0;
-        for (int from = 0; from < rows.size(); from += ROWS_PER_STATEMENT) {
-            List<EventRow> chunk = rows.subList(from, Math.min(rows.size(), from + ROWS_PER_STATEMENT));
-            String statementSql = sql.dialect().insertIgnoringDuplicates(sql.tables().event(), EventSql.COLUMNS,
-                    chunk.size());
-            try (PreparedStatement statement = connection.prepareStatement(statementSql)) {
+        String statementSql = sql.dialect().insertIgnoringDuplicates(sql.tables().event(), EventSql.COLUMNS, size);
+        try (PreparedStatement statement = connection.prepareStatement(statementSql)) {
+            for (int from = 0; from < rows.size(); from += size) {
                 int index = 1;
-                for (EventRow row : chunk) {
+                for (EventRow row : rows.subList(from, from + size)) {
                     index = bind(statement, index, row);
                 }
                 inserted += statement.executeUpdate();

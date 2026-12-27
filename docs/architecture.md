@@ -306,7 +306,8 @@ rewrite of one writes format 3.
   segments of the batch are deleted and the index trimmed in one short transaction at its end.
 - **Space on SQLite.** SQLite keeps the pages that deletes free (packed hot rows, purges) inside the file. A
   new database starts with `auto_vacuum=INCREMENTAL` (`core.sql.SqliteSpace.initialize`, before the first
-  migration), and the write-ahead log is cut back to 64 MiB at checkpoints (`journal_size_limit`). At the end of
+  migration), and the write-ahead log is cut back to 64 MiB at checkpoints (`journal_size_limit`), which begin at 32 MiB
+  (`wal_autocheckpoint`). At the end of
   every archiver run, under the lease and with `archive.reclaim-space` on, `core.storage.archive.SpaceReclaimer`
   looks at `page_count`, `freelist_count` and `auto_vacuum`. Incremental: the free pages above a reserve of
   `max(64 MiB, segment-events x 256 bytes)` (what the hot table's churn reuses within a few runs) are released by
@@ -879,7 +880,8 @@ step, in `core.service.rollback`:
 | Capturing an event (block state strings, sign text, block data, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
 | Capturing a FastAsyncWorldEdit edit | FastAsyncWorldEdit's threads, which wait while edited blocks fill more than half of the queue's capacity ([WorldEdit edits](#worldedit-edits)) |
 | Queueing | Lock-free `EventQueue` of single events and whole edited chunks (bounded; overflow is counted and reported, never blocks the game) |
-| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`), makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch, retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
+| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`) that no `Hawkeye-Encoder` thread has yet, makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch (on SQLite up to 10,000 events while more wait), retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
+| Serializing items ahead of the writer (`core.queue.event.AheadEncoder`) | `Hawkeye-Encoder` threads (one or two), only while at least 1,000 events with items wait; they end after 30 s without work. The events stay in the queue: the writer takes them in order and waits for one that is being serialized |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
@@ -893,9 +895,12 @@ Capture inflates Paper's gzip item and entity NBT on the event's thread with one
 transfer, a container click, a drop or pickup, a virtual container move), a broken container's contents and a
 player's inventory snapshot are copied on the event's thread (`core.service.capture.DeferredPayload`; Paper copies
 a stack's components on write, so a copy is cheap) and serialized by the writer when it drains the event
-(`DeferredEvent`), once for both ends of a transfer. `ItemEncoder` remembers the 1,024 items used last (8 MiB of
-bytes at most) and reuses their bytes for a similar stack of the same amount (hopper chains move the same items again
-and again, many of them at the same time).
+(`DeferredEvent`) or by a thread ahead of it, once for both ends of a transfer. `ItemEncoder` remembers up to 4,096
+items (8 MiB of bytes at most) and reuses their bytes for a similar stack of the same amount (hopper chains move the
+same items again and again, many of them at the same time). A new item goes through `util.serialize.RawItemNbt`: the
+server's own item codec, found by name, without the gzip that `ItemStack#serializeAsBytes` adds and Hawkeye would undo
+(it took more than half of the time). The bytes are the same. The API serializes instead when a name is missing, when
+the codec refuses an item, and for good once one of the first 64 items differs between the two.
 A stack that cannot be serialized there is left out (a container slot, a snapshot slot and its items) or the event
 is written without the item's data; the writer goes on. While the writer cannot write (the database is not ready,
 a back-off) it serializes queued copies ahead (`EventQueue.prepare`), so an outage holds bytes, not copies, and

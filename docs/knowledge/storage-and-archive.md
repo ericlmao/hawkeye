@@ -119,6 +119,10 @@
   `auto_vacuum` stays 0 (`SqliteSpaceTest`).
 - `journal_size_limit` is a sqlite-jdbc connection property (`SQLiteConfig`); a Hikari data source property sets
   it on every pooled connection (`DatabaseFactoryTest`).
+- `cache_size` and `wal_autocheckpoint` are such properties too; sqlite-jdbc ignores a name it does not know. With
+  SQLite's defaults (2 MiB, 1,000 pages) a batch of 2,000 events with 1 KB of item data spilled its pages in the middle
+  of the transaction, and nearly every commit checkpointed. `temp_store=MEMORY` must stay unset: `VACUUM` would
+  build its copy of the database in memory instead of in `temp_store_directory`.
 - Timing on this host: `VACUUM` of a 60 MB file with 6 MB live took 0.6 s; the tests' 25-40 MB files take
   0.1-0.3 s. `@TempDir` is under the RAM-backed `/tmp` here, so the space tests stay at tens of MB.
 

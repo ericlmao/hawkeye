@@ -157,6 +157,26 @@ public final class EventQueue {
     }
 
     /**
+     * The oldest events whose payloads are still to be encoded, for {@link AheadEncoder}. They stay queued.
+     *
+     * @param entries how many entries of the queue to look at
+     * @return the events, oldest first
+     */
+    @NotNull List<QueuedEvent> unencoded(int entries) {
+        List<QueuedEvent> found = new ArrayList<>();
+        int left = entries;
+        for (Queued queued : events) {
+            if (left-- <= 0) {
+                break;
+            }
+            if (queued instanceof QueuedEvent event && !event.encoded()) {
+                found.add(event);
+            }
+        }
+        return found;
+    }
+
+    /**
      * Takes events, oldest first, encoding the payloads capture left for later.
      *
      * @param max how many are enough; the last part of an edit may go over it

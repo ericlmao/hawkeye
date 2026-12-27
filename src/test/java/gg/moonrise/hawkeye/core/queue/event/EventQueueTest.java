@@ -254,8 +254,9 @@ public class EventQueueTest {
         }
 
         @Override
-        public void prepare() {
+        public int prepare() {
             encoded = true;
+            return 1;
         }
 
         @Override

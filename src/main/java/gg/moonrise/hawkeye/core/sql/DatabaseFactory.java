@@ -20,8 +20,9 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Opens a HikariCP pool for a shard. SQLite runs in WAL mode (readers never block the writer) with
- * {@code synchronous=NORMAL}, a {@code journal_size_limit} of 64 MiB and a busy timeout of 15 s, which is how long a write waits for the write
- * lock (a {@link Database#transaction} takes it when it begins); the server engines use the MariaDB and PostgreSQL
+ * {@code synchronous=NORMAL}, a page cache and checkpoints sized for the writer's transactions, a
+ * {@code journal_size_limit} of 64 MiB and a busy timeout of 15 s, which is how long a write waits for the write lock
+ * (a {@link Database#transaction} takes it when it begins); the server engines use the MariaDB and PostgreSQL
  * drivers resolved by the plugin loader, through a {@link RedactingDataSource}: the user, the password
  * and the parameters (with their {@code ${NAME}} references resolved) are driver properties of that data
  * source only, so neither Hikari's configuration nor any URL holds them, and the drivers' messages reach
@@ -46,6 +47,19 @@ public final class DatabaseFactory {
 
     /** SQLite's {@code journal_size_limit}: the bytes a checkpointed write-ahead log keeps on disk (64 MiB). */
     public static final long JOURNAL_SIZE_LIMIT = 64L * 1024 * 1024;
+
+    /**
+     * SQLite's {@code cache_size} of each connection, in KiB (16 MiB, allocated as pages are read). A batch of events
+     * with item data and the index pages it touches do not fit the default of 2 MiB, so SQLite wrote and read them
+     * back in the middle of the transaction.
+     */
+    private static final int SQLITE_CACHE_KIB = 16 * 1024;
+
+    /**
+     * SQLite's {@code wal_autocheckpoint}, in pages (32 MiB, below {@link #JOURNAL_SIZE_LIMIT}). With the default of
+     * 1,000 pages (4 MiB) nearly every batch of events with item data ended in a checkpoint, which syncs the disk.
+     */
+    private static final int SQLITE_CHECKPOINT_PAGES = 8192;
 
     private final @NotNull Environment environment;
 
@@ -111,6 +125,9 @@ public final class DatabaseFactory {
         // A write-ahead log that once grew large (a VACUUM, a backlog drained) is cut back to this at checkpoints;
         // SQLite's default (-1) keeps it at its largest size on disk.
         config.addDataSourceProperty("journal_size_limit", Long.toString(JOURNAL_SIZE_LIMIT));
+        // A negative size is in KiB, a positive one in pages.
+        config.addDataSourceProperty("cache_size", Integer.toString(-SQLITE_CACHE_KIB));
+        config.addDataSourceProperty("wal_autocheckpoint", Integer.toString(SQLITE_CHECKPOINT_PAGES));
         config.addDataSourceProperty("foreign_keys", "false");
     }
 
