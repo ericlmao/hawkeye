@@ -5,11 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.stream.IntStream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,10 +47,10 @@ public class ItemEncoderTest {
     @Test
     public void itRemembersNoMoreThanItsShareOfMemoryAndForgottenItemsKeepTheirOwnBytes() {
         ItemEncoder encoder = new ItemEncoder();
-        // 200 times 60 kB: past the 8 MiB it remembers, each below the 64 KiB up to which it remembers an item.
-        List<ItemStack> items = IntStream.range(0, 200).mapToObj(i -> named("x".repeat(60_000) + i, 1)).toList();
+        // 150 times 60 kB: past the 8 MiB it remembers, each below the 64 KiB up to which it remembers an item.
+        List<ItemStack> items = IntStream.range(0, 150).mapToObj(i -> filled(60_000, i)).toList();
         List<byte[]> first = items.stream().map(encoder::serialize).toList();
-        assertTrue(first.stream().allMatch(bytes -> bytes.length <= 64 * 1024));
+        assertTrue(first.stream().allMatch(bytes -> bytes.length <= 64 * 1024), first.getFirst().length + " bytes");
         assertTrue(first.stream().mapToInt(bytes -> bytes.length).sum() > 8 * 1024 * 1024);
 
         int remembered = 0;
@@ -58,8 +61,19 @@ public class ItemEncoderTest {
         }
         assertTrue(remembered > 0 && remembered <= 8 * 1024 * 1024, remembered + " bytes");
 
-        ItemStack huge = named("x".repeat(65_000) + "y".repeat(1_000), 1);
-        assertNotSame(encoder.serialize(huge), encoder.serialize(huge), "one item never takes the room of many");
+        byte[] huge = encoder.serialize(filled(66_000, 0));
+        assertTrue(huge.length > 64 * 1024);
+        assertNotSame(huge, encoder.serialize(filled(66_000, 0)), "one item never takes the room of many");
+    }
+
+    /** An item that holds so many bytes, which differ by the number. */
+    private static ItemStack filled(int bytes, int number) {
+        byte[] data = new byte[bytes];
+        ByteBuffer.wrap(data).putInt(number);
+        ItemStack item = new ItemStack(Material.DIAMOND_SWORD);
+        item.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("test", "data"), PersistentDataType.BYTE_ARRAY, data));
+        return item;
     }
 
     private static ItemStack named(String name, int amount) {

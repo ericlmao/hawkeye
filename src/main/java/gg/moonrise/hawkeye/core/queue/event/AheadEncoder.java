@@ -37,6 +37,8 @@ final class AheadEncoder {
     private volatile Round current = new Round(List.of());
     /** Whether a round could not be begun, so that this is logged once. Only the writer reads and sets it. */
     private boolean refused;
+    /** Until when {@link #stop} waits, set by its first call. */
+    private long waitUntilNanos;
 
     AheadEncoder() {
         threads.allowCoreThreadTimeOut(true);
@@ -50,20 +52,9 @@ final class AheadEncoder {
      * @param events how many of its entries to look at
      */
     void start(@NotNull EventQueue queue, int events) {
-        if (threads.isShutdown()) {
-            return;
-        }
         try {
             List<QueuedEvent> waiting = queue.size() < MIN_EVENTS ? List.of() : queue.unencoded(events);
-            Round round = new Round(waiting.size() < MIN_EVENTS ? List.of() : waiting);
-            current = round;
-            // A thread still busy with the last round has not come to its next task: that one's events are out of date.
-            threads.getQueue().clear();
-            if (!round.events.isEmpty()) {
-                for (int i = 0; i < THREADS; i++) {
-                    threads.execute(() -> encode(round));
-                }
-            }
+            begin(new Round(waiting.size() < MIN_EVENTS ? List.of() : waiting));
         } catch (RuntimeException | Error e) {
             if (!refused) {
                 refused = true;
@@ -72,16 +63,45 @@ final class AheadEncoder {
         }
     }
 
-    /** Ends the threads and waits for the item each is encoding, a second at most. */
-    void stop() {
-        current = new Round(List.of());
+    private synchronized void begin(@NotNull Round round) {
+        if (threads.isShutdown()) {
+            return;
+        }
+        current = round;
+        // A thread still busy with the last round has not come to its next task: that one's events are out of date.
         threads.getQueue().clear();
-        threads.shutdown();
-        try {
-            if (!threads.awaitTermination(1, TimeUnit.SECONDS)) {
-                log.debug("An item takes long to serialize; its thread ends after it");
+        if (!round.events.isEmpty()) {
+            for (int i = 0; i < THREADS; i++) {
+                threads.execute(() -> encode(round));
             }
-        } catch (InterruptedException e) {
+        }
+    }
+
+    /**
+     * Ends the threads and waits for the item each is encoding, up to a second after the first call. Nothing begins
+     * after it. An interrupted thread waits too, or the items would outlive the plugin.
+     */
+    void stop() {
+        long until;
+        synchronized (this) {
+            if (!threads.isShutdown()) {
+                waitUntilNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                current = new Round(List.of());
+                threads.shutdown();
+                threads.getQueue().clear();
+            }
+            until = waitUntilNanos;
+        }
+        boolean interrupted = false;
+        for (long left = until - System.nanoTime(); left > 0 && !threads.isTerminated();
+                left = until - System.nanoTime()) {
+            try {
+                threads.awaitTermination(left, TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
             Thread.currentThread().interrupt();
         }
     }

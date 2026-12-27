@@ -58,6 +58,7 @@ import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -293,6 +294,41 @@ public class EventWriterTest {
             }
         });
         assertEquals(IntStream.range(0, 3_300).boxed().toList(), stored);
+    }
+
+    @Test
+    public void noItemIsEncodedAheadAnyMoreOnceThatHasStoppedAlsoOnAnInterruptedThread() {
+        EventQueue queue = new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class));
+        AtomicInteger begun = new AtomicInteger();
+        AtomicInteger ended = new AtomicInteger();
+        Thread stopping = Thread.currentThread();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        IntStream.range(0, 1_000).forEach(i -> queue.offer(new Encoded(i) {
+            @Override
+            public int prepare() {
+                begun.incrementAndGet();
+                // Under way until the thread that stops the work waits for it.
+                while (stopping.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                return ended.incrementAndGet();
+            }
+        }));
+        AheadEncoder ahead = new AheadEncoder();
+        ahead.start(queue, 1_000);
+        while (begun.get() == 0 && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+
+        stopping.interrupt();
+        ahead.stop();
+        assertTrue(Thread.interrupted(), "the interruption is passed on");
+        int done = ended.get();
+        assertTrue(done > 0);
+        assertEquals(begun.get(), done, "an item is still being encoded");
+        ahead.start(queue, 1_000);
+        ahead.stop();
+        assertEquals(done, begun.get(), "nothing begins again");
     }
 
     @Test
@@ -638,7 +674,7 @@ public class EventWriterTest {
     }
 
     /** An event whose payload is its x. Encoding ahead fails once at 500, and asking whether it is encoded at 2,300. */
-    private static final class Encoded implements QueuedEvent {
+    private static class Encoded implements QueuedEvent {
 
         private final int x;
         private final long stamp = TestPlugins.bean(EventClock.class).next();

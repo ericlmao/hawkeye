@@ -94,7 +94,9 @@ public class EditLogTest {
         assertFalse(waits(false), "a copy to the clipboard only reads: another edit's blocks do not hold it up");
         assertTrue(waits(true), "unless nothing would make an edit wait at its end");
         Thread unchanged = Thread.ofPlatform().daemon().start(edit::awaitRoom);
-        while (unchanged.isAlive() && unchanged.getState() != Thread.State.TIMED_WAITING) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (unchanged.isAlive() && unchanged.getState() != Thread.State.TIMED_WAITING
+                && System.nanoTime() < deadline) {
             Thread.onSpinWait();
         }
         assertTrue(unchanged.isAlive(), "then it is held up");
