@@ -90,14 +90,15 @@ public class EditLogTest {
     @Test
     public void onlyAnEditThatQueuedBlocksItselfWaitsForRoom() {
         queue.offer(new Blocks(600_000), true);
-        assertFalse(waits(), "a copy to the clipboard only reads: another edit's blocks do not hold it up");
+        assertFalse(waits(false), "a copy to the clipboard only reads: another edit's blocks do not hold it up");
+        assertTrue(waits(true), "unless nothing would make an edit wait at its end");
         edit.record(new Blocks(1));
-        assertTrue(waits());
+        assertTrue(waits(false));
     }
 
     /** Asked on another thread than the one that runs the game, which never waits. */
-    private boolean waits() {
-        return CompletableFuture.supplyAsync(edit::waits).join();
+    private boolean waits(boolean unchanged) {
+        return CompletableFuture.supplyAsync(() -> edit.waits(unchanged)).join();
     }
 
     /** The events as {@code <action> <subject> <- <secondary>}, with a {@code +} for a payload. */

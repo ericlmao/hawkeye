@@ -29,7 +29,8 @@ second release in a quarter).
   brushes, `//undo` and `//redo`, with the items, block data and sign text of what they replace and place. New switch
   `logging.worldedit` (on). Needs WorldEdit 7.3 or FastAsyncWorldEdit 2.11.2 or newer. A large FastAsyncWorldEdit edit
   slows down to the speed of the database instead of overflowing the write queue, and takes no room in it from what
-  players do. What a mask, region or limit refuses is not recorded. Entities and biomes are not recorded.
+  players do. Only edits that change blocks wait, and only for edited blocks: not `//copy`, and not because hoppers fill
+  the queue. What a mask, region or limit refuses is not recorded. Entities and biomes are not recorded.
 - `/hawkeye import coreprotect` brings over what CoreProtect kept of the blocks that hold more than a state: the mob
   of a spawner, the owner and skin of a head, the patterns and name of a banner, what was in a shulker box that was
   broken or placed, and the command of a command block. Lookups show it and rollbacks put it back. CoreProtect
@@ -183,8 +184,8 @@ second release in a quarter).
   one when it is read; an edited value is kept.
 - Items cost the server thread far less: a hopper, hopper minecart or dropper transfer, a container click, a drop
   or pickup, a virtual container move, a broken container's contents and an inventory snapshot now copy their items
-  and serialize the NBT on the writer thread (once for both ends of a transfer, and once for a run of the same
-  item), instead of in the event handler. A recorded hopper move of a named, enchanted sword on Paper 1.21.1 went
+  and serialize the NBT on the writer thread (once for both ends of a transfer, and once for the same item
+  again while it is among the last 1,024), instead of in the event handler. A recorded hopper move of a named, enchanted sword on Paper 1.21.1 went
   from about 36 to about 0.8 microseconds of server-thread time, a full shulker box from about 129 to about 0.7,
   and a burned chest of 27 such swords from about 960 to about 19. Hopper
   transfers also no longer make Paper build a block state for each end. A container slot that cannot be
@@ -245,13 +246,6 @@ second release in a quarter).
 
 ### Fixed
 
-- FastAsyncWorldEdit no longer hangs on a server whose hoppers keep the event queue full. Every edit waited until less
-  than half of the queue was taken, by any event, and `//copy`, which changes nothing, waited as well. When the writer
-  could not catch up with the hoppers the wait had no end, and FastAsyncWorldEdit's threads waited with it. Now only an
-  edit that changes blocks waits, and only for the blocks of edits.
-- Items that hoppers move are written faster when many different ones move at once: the writer remembers the last 1,024
-  items it serialized instead of 16. With more than 16 on the move it serialized every one again (a bundle takes about
-  0.1 ms), fell behind and dropped events.
 - `/hawkeye rollback` and `/hawkeye restore` with `#count` (or `#sum`) no longer change the world. The flag was ignored
   and the rollback ran, also on other servers with `s:`. It is now refused with a message that names
   `/hawkeye lookup` (new `messages.yml` key `rollback.count-refused`).

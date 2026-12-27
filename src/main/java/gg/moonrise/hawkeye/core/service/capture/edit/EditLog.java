@@ -59,23 +59,25 @@ public final class EditLog {
     /**
      * Holds an edit up while edits take more than half of their room in the write queue, so a large one is recorded
      * whole instead of overflowing it. Call it before each piece of the edit and at its end, never while holding a
-     * lock the game may want. Does nothing before the edit has queued a block, for an edit started on a thread that
-     * runs the game, nor on one.
+     * lock the game may want. Does nothing for an edit started on a thread that runs the game, nor on one.
      */
     public void awaitRoom() {
-        if (waits()) {
+        if (waits(true)) {
             queue.awaitRoom();
         }
     }
 
     /**
-     * Whether {@link #awaitRoom} would wait now. An edit that has queued nothing yet does not: tools also open one
-     * only to read the world (a copy to the clipboard, a count), which must not wait for what others changed.
+     * Whether this edit is to wait for room now. Tools also open one only to read the world (a copy to the clipboard,
+     * a count), which should not wait for what others changed; whether an edit is one of them shows only once it has
+     * queued a block.
      *
+     * @param unchanged whether it waits before it has queued a block too: needed where nothing makes it wait at its
+     *                  end, or many small edits in a row would fill the memory
      * @return {@code true} when the queue is too full for this edit to go on
      */
-    public boolean waits() {
-        return mayWait && queued && queue.crowded() && !Bukkit.isPrimaryThread();
+    public boolean waits(boolean unchanged) {
+        return mayWait && (unchanged || queued) && queue.crowded() && !Bukkit.isPrimaryThread();
     }
 
     /**
@@ -147,7 +149,7 @@ public final class EditLog {
     }
 
     /**
-     * Records events of {@link #change}.
+     * Records events of {@link #change}. They take the room of single events, for which no edit waits.
      *
      * @param events the events
      */

@@ -5,6 +5,8 @@ import com.fastasyncworldedit.core.queue.IBatchProcessor;
 import com.fastasyncworldedit.core.queue.IChunk;
 import com.fastasyncworldedit.core.queue.IChunkGet;
 import com.fastasyncworldedit.core.queue.IChunkSet;
+import com.fastasyncworldedit.core.queue.implementation.ParallelQueueExtent;
+import com.fastasyncworldedit.core.util.ExtentTraverser;
 import com.sk89q.worldedit.extent.Extent;
 import gg.moonrise.hawkeye.core.service.capture.edit.EditLog;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -19,24 +21,29 @@ import org.jetbrains.annotations.NotNull;
  *
  * <p>FastAsyncWorldEdit holds the chunk's lock during {@link #processSet}, and the server thread may be waiting for
  * it, so that only copies ({@link ChunkCopy}). An edit faster than the writer waits in {@link #processGet}, before
- * it begins another chunk, or in {@link #flush}, at its end.
+ * it begins another chunk, or in {@link #flush}, at its end. Where FastAsyncWorldEdit does not tell the end
+ * ({@link #tellsEnd}), it waits before its first chunk instead, and an edit that only reads waits like the others.
  */
 @Slf4j
 final class ChunkEdits implements IBatchProcessor {
 
     private static final ProcessorScope LAST = last();
+    /** Whether this version of FastAsyncWorldEdit calls {@link #flush} on parallel edits. */
+    private static final boolean END_TOLD = endTold();
     /** Its {@code call} sets a chunk, from taking the lock to releasing it. */
     private static final String CHUNK_HOLDER =
             "com.fastasyncworldedit.core.queue.implementation.chunk.ChunkHolder";
 
     private final @NotNull EditLog edit;
     private final @NotNull EditedBlocks blocks;
+    private final boolean endTold;
     private final AtomicBoolean failed = new AtomicBoolean();
     private boolean refused;
 
-    private ChunkEdits(@NotNull EditLog edit, @NotNull EditedBlocks blocks) {
+    private ChunkEdits(@NotNull EditLog edit, @NotNull EditedBlocks blocks, boolean endTold) {
         this.edit = edit;
         this.blocks = blocks;
+        this.endTold = endTold;
     }
 
     /**
@@ -48,7 +55,7 @@ final class ChunkEdits implements IBatchProcessor {
      * @return {@code false} when the extent does not work on chunks, so nothing is recorded
      */
     static boolean join(@NotNull Extent extent, @NotNull EditLog edit, @NotNull EditedBlocks blocks) {
-        ChunkEdits processor = new ChunkEdits(edit, blocks);
+        ChunkEdits processor = new ChunkEdits(edit, blocks, tellsEnd(extent));
         extent.addProcessor(processor);
         return !processor.refused;
     }
@@ -73,9 +80,9 @@ final class ChunkEdits implements IBatchProcessor {
     }
 
     /**
-     * Called when the edit ends, after its last chunk is set. FastAsyncWorldEdit sets no chunk before it has gathered
-     * a number of them, so a small edit never waited in {@link #processGet}, and many in a row would outrun the
-     * writer.
+     * Called when the edit ends, once the chunks it gathered are set (FastAsyncWorldEdit may still connect fences and
+     * walls at their edges). It sets no chunk before it has gathered a number of them, so a small edit never waited
+     * in {@link #processGet}, and many in a row would outrun the writer.
      */
     @Override
     public void flush() {
@@ -83,7 +90,7 @@ final class ChunkEdits implements IBatchProcessor {
     }
 
     private void awaitRoom() {
-        if (edit.waits() && !holdsChunk()) {
+        if (edit.waits(!endTold) && !holdsChunk()) {
             edit.awaitRoom();
         }
     }
@@ -115,6 +122,23 @@ final class ChunkEdits implements IBatchProcessor {
     private void warn(int minX, int minZ, @NotNull Throwable e) {
         if (!failed.getAndSet(true)) {
             log.warn("Could not record all of a FastAsyncWorldEdit edit, first in the chunk at {}, {}", minX, minZ, e);
+        }
+    }
+
+    /**
+     * Whether {@link #flush} is called at the end of an edit: only by the extent for parallel edits, which an edit
+     * lacks with {@code queue.parallel-threads: 1}, and since FastAsyncWorldEdit 2.12.3.
+     */
+    private static boolean tellsEnd(@NotNull Extent extent) {
+        return END_TOLD && new ExtentTraverser<>(extent).findAndGet(ParallelQueueExtent.class) != null;
+    }
+
+    private static boolean endTold() {
+        try {
+            ParallelQueueExtent.class.getDeclaredMethod("commitBefore");
+            return true;
+        } catch (NoSuchMethodException e) {
+            return false;
         }
     }
 

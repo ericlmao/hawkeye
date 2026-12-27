@@ -71,12 +71,13 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   then refuses.
 - FastAsyncWorldEdit holds the chunk's lock in `processSet` and `postProcess`, and the server thread takes the same
   lock to send the chunk. Waiting for the database there can hang the server. `processGet(chunkX, chunkZ)` runs before
-  the lock is taken, and is the one place to wait; but a mask that looks at neighbouring blocks gets there from inside
+  the lock is taken, and is the place to wait; but a mask that looks at neighbouring blocks gets there from inside
   `ChunkHolder.call`, with the lock of the chunk being set held.
 - `processGet(chunkX, chunkZ)` also runs for chunks an edit only reads: `//copy` opens an `EditSession` and gets there on
-  the player's command thread. `IBatchProcessor.flush()` runs once an edit's last chunk is set, on the thread that
-  closes it (`ParallelQueueExtent.commitBefore`; an edit begun on the server thread has no such extent, and never
-  waits). A chunk is set only after `queue.target-size` of them were gathered, or at the end.
+  the player's command thread. `IBatchProcessor.flush()` runs on the thread that closes an edit, once the chunks it
+  gathered are set and before the last fixes at chunk edges (`ParallelQueueExtent.commitBefore`, since 2.12.3; checked
+  in the 2.11.2, 2.12.2 and 2.12.3 jars). An edit begun on the server thread, or with `queue.parallel-threads: 1`, has no
+  such extent. A chunk is set only after `queue.target-size` of them were gathered, or at the end.
 - A client's profile (2026-12-26, 26.3, 67 players) showed `//copy` parked in `EventQueue.awaitRoom` for 40 s of 120
   while the writer never slept and took no edit at all: hopper moves alone kept the queue over half full. Single events
   must never count for `EventQueue.crowded`.

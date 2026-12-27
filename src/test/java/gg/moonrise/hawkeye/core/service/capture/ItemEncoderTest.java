@@ -1,8 +1,11 @@
 package gg.moonrise.hawkeye.core.service.capture;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
+import java.util.List;
+import java.util.stream.IntStream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
@@ -35,6 +38,20 @@ public class ItemEncoderTest {
         ItemStack three = named("Alpha", 3);
         assertArrayEquals(ItemBytes.serialize(three), encoder.serialize(three), "another amount");
         assertArrayEquals(first, encoder.serialize(named("Alpha", 1)), "a similar stack");
+    }
+
+    @Test
+    public void moreItemsThanItRemembersKeepTheirOwnBytes() {
+        ItemEncoder encoder = new ItemEncoder();
+        // 200 times 60 kB: past the 8 MiB it remembers, each below the 64 KiB up to which it remembers an item.
+        List<ItemStack> items = IntStream.range(0, 200).mapToObj(i -> named("x".repeat(60_000) + i, 1)).toList();
+        int bytes = items.stream().mapToInt(item -> encoder.serialize(item).length).peek(length ->
+                assertTrue(length <= 64 * 1024)).sum();
+        assertTrue(bytes > 8 * 1024 * 1024);
+
+        for (ItemStack item : List.of(items.getFirst(), items.getLast(), items.getFirst())) {
+            assertArrayEquals(ItemBytes.serialize(item), encoder.serialize(item));
+        }
     }
 
     private static ItemStack named(String name, int amount) {

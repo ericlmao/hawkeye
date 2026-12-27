@@ -787,13 +787,16 @@ at the end of the edit (`flush`). Two things never hold an edit up. Single event
 hoppers keep busy, every edit on the server would wait for good, and with it FastAsyncWorldEdit's shared threads. And an
 edit that has queued no block itself does not wait: FastAsyncWorldEdit asks for a chunk it only reads in the same way,
 so `//copy` would wait for blocks others changed. A small edit sets its chunks only as it ends, so it waits there, or
-many in a row would outrun the writer. A thread that is
+many in a row would outrun the writer. FastAsyncWorldEdit tells the end only for parallel edits and only since 2.12.3;
+elsewhere (`ChunkEdits.tellsEnd`) every edit waits before its first chunk, `//copy` too, but still only for edited
+blocks. A thread that is
 setting a chunk holds its lock and can still get there, when a mask looks at a block of the next chunk; `ChunkEdits`
 sees that on the stack and does not wait. It never waits on a thread that runs the game, for an edit started on one
 (that thread may be waiting for the edit), or for a writer that neither took nor stored anything for five seconds. A
 source that waits for room wakes a writer that waits for a full batch. Edited blocks are counted apart from single
 events, so an edit never takes the queue's room from what players do. An edit that may wait goes over the capacity by
-the chunks its threads are working on instead of losing them; one that may not is dropped, chunk by chunk, once as
+the chunks it gathers before its first wait (`queue.target-size`) and those its threads are working on, instead of
+losing them; one that may not is dropped, chunk by chunk, once as
 many blocks wait as the queue holds events. What an edit still sets after the last write of a shutdown is not
 recorded; the log says so once.
 
