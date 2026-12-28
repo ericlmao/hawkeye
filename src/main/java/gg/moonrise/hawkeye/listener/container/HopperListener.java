@@ -26,9 +26,9 @@ import org.jetbrains.annotations.NotNull;
  * Automatic transfers ({@link LogCategory#HOPPERS}, off by default): an item a hopper, hopper minecart
  * or dropper moves is a withdrawal at the source container and a deposit at the destination container
  * ({@link ContainerLocations}: a minecart's end is its block), by {@link Actors#HOPPER} or
- * {@link Actors#DISPENSER}. A ground item a hopper or hopper minecart picks up is a
- * deposit at the hopper (the minecart's block) by {@link Actors#HOPPER}, counting only what fits. These
- * events are among the busiest on a server, so the global switch is read before anything else.
+ * {@link Actors#DISPENSER}, counting only what fits in the destination. A ground item a hopper or hopper
+ * minecart picks up is a deposit at the hopper (the minecart's block) by {@link Actors#HOPPER}, counting only
+ * what fits. These events are among the busiest on a server, so the global switch is read before anything else.
  */
 @SpringComponent
 @RequiredArgsConstructor
@@ -38,7 +38,10 @@ public final class HopperListener implements Listener {
     private final @NotNull HawkeyeConfigProvider configProvider;
 
     /**
-     * Records both ends of a transfer.
+     * Records both ends of a transfer, counting only what fits in the destination. The event fires before the item
+     * moves, also for a try that moves nothing: a hopper minecart pulls every tick without checking that it is full,
+     * and the server fires the event for every slot of the container above it, so a full minecart under a chest of
+     * unstackable items made two events per slot per tick for items that never moved.
      *
      * @param event the event
      */
@@ -54,9 +57,13 @@ public final class HopperListener implements Listener {
                 || !recorder.enabled(LogCategory.HOPPERS, any.get().getWorld())) {
             return;
         }
-        Actor actor = event.getInitiator().getType() == InventoryType.DROPPER ? Actors.DISPENSER : Actors.HOPPER;
         ItemStack item = event.getItem();
-        recorder.transfer(actor, source.orElse(null), destination.orElse(null), item, item.getAmount());
+        int moved = InventorySpace.room(event.getDestination(), item);
+        if (moved <= 0) {
+            return;
+        }
+        Actor actor = event.getInitiator().getType() == InventoryType.DROPPER ? Actors.DISPENSER : Actors.HOPPER;
+        recorder.transfer(actor, source.orElse(null), destination.orElse(null), item, moved);
     }
 
     /**
