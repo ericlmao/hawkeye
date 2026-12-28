@@ -80,7 +80,9 @@
 - Versions follow MyCore's scheme and are year.quarter, computed in `build.gradle.kts` (there is no
   `version` in `gradle.properties`): a stable release is `26.4` (a second one in the same quarter
   `26.4.1`), a Jenkins build `26.4.B<BUILD_NUMBER>`, anything else `26.4-SNAPSHOT`. The quarter comes from
-  the HEAD commit's date in UTC, so a rebuild of an old commit keeps its version. The build fails on any
+  the HEAD commit's date in UTC, so a rebuild of an old commit keeps its version. A pre-release is tagged
+  `27.1.0-rc.1` and marked as a pre-release on GitHub, never with the plain version: that tag is for the release
+  itself (owner's call, 2026-12-28). Its changes stay under `Unreleased` in `CHANGELOG.md`. The build fails on any
   other version. The jar is `build/libs/Hawkeye-<version>.jar`.
 - Jenkins (`ci.moonrise.gg`, `Jenkinsfile`) builds and tests pushes, with gaps (verified 2026-12-21): the GitHub
   webhook sends only `push` events, and the multibranch job skips a branch once it has an open pull request. Its

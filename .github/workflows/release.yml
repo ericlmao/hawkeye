@@ -21,7 +21,8 @@ jobs:
       contents: write
     steps:
       # The tag is the version without a leading v: year.quarter (26.4), or year.quarter.patch (26.4.1) for a
-      # second release in the same quarter.
+      # second release in the same quarter. A pre-release adds -rc.<number> (27.1.0-rc.1), so the plain version stays
+      # free for the release itself.
       - name: Check the tag
         id: version
         shell: bash
@@ -29,8 +30,8 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          if ! [[ "${RELEASE_TAG}" =~ ^v?[0-9]{2}\.[1-4](\.[0-9]+)?$ ]]; then
-            echo "::error title=Invalid release tag::'${RELEASE_TAG}' is not year.quarter (26.4) or year.quarter.patch (26.4.1)"
+          if ! [[ "${RELEASE_TAG}" =~ ^v?[0-9]{2}\.[1-4](\.[0-9]+)?(-rc\.[0-9]+)?$ ]]; then
+            echo "::error title=Invalid release tag::'${RELEASE_TAG}' is not year.quarter (26.4), year.quarter.patch (26.4.1) or a release candidate of one (27.1.0-rc.1)"
             exit 1
           fi
           echo "version=${RELEASE_TAG#v}" >> "${GITHUB_OUTPUT}"

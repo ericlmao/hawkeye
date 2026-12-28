@@ -17,10 +17,11 @@ description = "Hawkeye Paper plugin"
 // Versions are year.quarter (docs/knowledge/README.md "Release facts"), and paper-plugin.yml, /he help and the
 // startup line all show this one string:
 //   stable release   26.4      -Pversion from the GitHub release tag (CI); a second release that quarter is 26.4.1
+//   pre-release      27.1.0-rc.1  the same, from the tag of a GitHub pre-release
 //   Jenkins build    26.4.B25  the quarter of the commit plus Jenkins' BUILD_NUMBER
 //   any other build  26.4-SNAPSHOT
 // The quarter comes from the commit date (UTC), so rebuilding an old commit gives it the same version.
-val versionPattern = Regex("""\d{2}\.[1-4](\.\d+|\.B\d+|-SNAPSHOT)?""")
+val versionPattern = Regex("""\d{2}\.[1-4]((\.\d+)?(-rc\.\d+)?|\.B\d+|-SNAPSHOT)""")
 if (version == Project.DEFAULT_VERSION) {
     val commitDate = providers.exec {
         commandLine("git", "log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%d")
@@ -33,8 +34,8 @@ if (version == Project.DEFAULT_VERSION) {
     version = if (jenkinsBuild != null) "$quarter.B$jenkinsBuild" else "$quarter-SNAPSHOT"
 }
 require(versionPattern.matches(version.toString())) {
-    "Version '$version' is not year.quarter (26.4), year.quarter.hotfix (26.4.1), a Jenkins build (26.4.B25) " +
-        "or a snapshot (26.4-SNAPSHOT)"
+    "Version '$version' is not year.quarter (26.4), year.quarter.hotfix (26.4.1), a release candidate " +
+        "(27.1.0-rc.1), a Jenkins build (26.4.B25) or a snapshot (26.4-SNAPSHOT)"
 }
 
 val pluginName = "Hawkeye"

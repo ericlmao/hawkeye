@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are year.quarter (`26.4`, `26.4.1` for a
-second release in a quarter).
+second release in a quarter); a pre-release adds `-rc.1`.
 
 ## [Unreleased]
 
@@ -385,6 +385,8 @@ second release in a quarter).
 - The writer no longer spins at a full core while the database is not ready, and really backs off between retries
   during a database outage: once a full batch was queued it retried a failing batch about 14,000 times a second
   instead of waiting 0.25 s to 30 s.
+- The subcommand aliases of `commands.yml` (`/he i`, `l`, `rb`, `rs` by default) are commands of their own for the
+  server's command tree. It did not know them before.
 - Right-clicking with a block in hand while inspecting now shows the history of the spot the block would fill;
   it used to do nothing.
 - On SQLite, archiving failed with `SQLITE_BUSY_SNAPSHOT ... database is locked` (or `SQLITE_BUSY`) whenever
