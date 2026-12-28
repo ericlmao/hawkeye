@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import lombok.RequiredArgsConstructor;
+import org.bukkit.Server;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 
@@ -57,9 +58,11 @@ public final class PluginJars {
      * @return the folder, which may not exist yet; empty when {@code bukkit.yml} turns it off
      */
     public @NotNull Optional<Path> updateFolder() {
-        // An empty name would be the plugins folder itself, where a second Hawkeye must never go.
-        return plugin.getServer().getUpdateFolder().isBlank() ? Optional.empty()
-                : Optional.of(plugin.getServer().getUpdateFolderFile().toPath());
+        Server server = plugin.getServer();
+        // An empty name would be the plugins folder itself, where a second Hawkeye must never go. Resolved as Paper
+        // does when it starts: getUpdateFolderFile() puts an absolute path below the plugins folder instead.
+        return server.getUpdateFolder().isBlank() ? Optional.empty()
+                : Optional.of(server.getPluginsFolder().toPath().resolve(server.getUpdateFolder()));
     }
 
     /**
@@ -82,12 +85,16 @@ public final class PluginJars {
 
     /**
      * Where a jar is downloaded to: outside the update folder, because Paper also looks at files that are not
-     * called {@code .jar}.
+     * called {@code .jar}. The update folder is checked now, so one Hawkeye cannot write to costs no download.
      *
+     * @param folder the update folder the jar will go to
      * @return a file in the plugin's folder
-     * @throws IOException when that folder cannot be created
+     * @throws IOException when a folder cannot be created or written to
      */
-    public @NotNull Path downloadFile() throws IOException {
+    public @NotNull Path downloadFile(@NotNull Path folder) throws IOException {
+        if (!Files.isWritable(Files.createDirectories(folder))) {
+            throw new IOException("the server may not write to " + folder);
+        }
         return Files.createDirectories(plugin.getDataPath()).resolve("update.part");
     }
 
@@ -109,7 +116,6 @@ public final class PluginJars {
         if (!inside(download).equals(Optional.of(published.build()))) {
             throw new IOException("the downloaded jar is not Hawkeye " + published.build().version());
         }
-        Files.createDirectories(folder);
         for (Path old : ours(folder)) {
             Files.delete(old);
         }

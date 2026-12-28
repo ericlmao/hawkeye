@@ -14,6 +14,7 @@ import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.io.IOException;
 import java.lang.module.ModuleDescriptor;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -34,7 +35,9 @@ import org.jetbrains.annotations.Nullable;
  * {@code auto-update-type} with the running one and puts a newer jar into the server's update folder, which the
  * server installs at its next start. The running plugin is never touched. All of it happens on one thread of its
  * own, because a slow download must not hold up the heartbeats on the maintenance thread. That thread looks at the
- * settings every minute, so {@code /hawkeye reload} takes effect without waiting for the next check.
+ * settings every minute, so {@code /hawkeye reload} takes effect without waiting for the next check. It also takes a
+ * jar it put there back out when updates are turned off or another type is chosen, because the server would install
+ * it all the same.
  */
 @Slf4j
 @SpringComponent
@@ -56,6 +59,8 @@ public final class AutoUpdater implements Enableable, Disableable {
     /** The type last checked, null while updates are off. */
     private @Nullable UpdateType checked;
     private long checkedAt;
+    /** The jar this updater put into the update folder. The next start installs it, so this run is all that counts. */
+    private @Nullable Path waiting;
     /** The last thing said about updates that did not happen, so it is not repeated every half hour. */
     private @Nullable String said;
 
@@ -85,10 +90,14 @@ public final class AutoUpdater implements Enableable, Disableable {
     @NotNull Optional<UpdateResult> tick() {
         HawkeyeConfig config = configProvider.get();
         if (!config.autoUpdate()) {
+            withdraw();
             checked = null;
             return Optional.empty();
         }
         UpdateType type = config.autoUpdateType();
+        if (type != checked) {
+            withdraw();
+        }
         long now = clock.millis();
         if (type == checked && Math.abs(now - checkedAt) < INTERVAL.toMillis()) {
             return Optional.empty();
@@ -122,7 +131,10 @@ public final class AutoUpdater implements Enableable, Disableable {
             }
             return update(type, folder.get(), running.get(), latest.get());
         } catch (IOException | RuntimeException e) {
-            return new UpdateResult.Failed(e.getMessage() == null ? e.toString() : e.getMessage());
+            log.debug("The update check failed", e);
+            // The message of a file system's exception is only the path.
+            return new UpdateResult.Failed(e.getMessage() == null || e instanceof FileSystemException ? e.toString()
+                    : e.getMessage());
         }
     }
 
@@ -143,12 +155,29 @@ public final class AutoUpdater implements Enableable, Disableable {
         if (build.java() > Runtime.version().feature()) {
             return new UpdateResult.Unsupported(build.version(), "Java " + build.java());
         }
-        Path download = jars.downloadFile();
+        Path download = jars.downloadFile(folder);
         try {
             feed.download(type, build, download);
-            return new UpdateResult.Downloaded(build.version(), jars.install(download, latest, folder));
+            waiting = jars.install(download, latest, folder);
+            return new UpdateResult.Downloaded(build.version(), waiting);
         } finally {
             Files.deleteIfExists(download);
+        }
+    }
+
+    private void withdraw() {
+        Path jar = waiting;
+        waiting = null;
+        if (jar == null) {
+            return;
+        }
+        try {
+            if (Files.deleteIfExists(jar)) {
+                log.info("Removed {}: auto-update is off or takes other builds now", jar);
+            }
+        } catch (IOException e) {
+            log.warn(LogMarkers.REPORTED, "Could not remove {}, so the server installs it at its next restart: {}", jar,
+                    e.toString());
         }
     }
 

@@ -1,10 +1,14 @@
 import com.sun.management.OperatingSystemMXBean
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.lang.management.ManagementFactory
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.HexFormat
 import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
 
 plugins {
     java
@@ -114,7 +118,33 @@ dependencies {
     testRuntimeOnly(libs.junitPlatformLauncher)
 }
 
-// What auto-update (config.yml) knows about a build: its version, when its commit was made (a development build and a
+/**
+ * When the newest commit this build shares with origin/main was made, in epoch seconds: how much of main it holds. A
+ * hotfix committed on top of an old tag keeps the tag's time, so it never passes for newer than a later development
+ * build. Without origin/main (a shallow checkout of a tag) it is the time of HEAD, without git 0.
+ */
+abstract class MainCommitTime : ValueSource<String, ValueSourceParameters.None> {
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    override fun obtain(): String {
+        val shared = git("merge-base", "HEAD", "origin/main").ifEmpty { "HEAD" }
+        return git("log", "-1", "--format=%ct", shared).ifEmpty { "0" }
+    }
+
+    private fun git(vararg arguments: String): String {
+        val output = ByteArrayOutputStream()
+        val result = execOperations.exec {
+            commandLine("git", *arguments)
+            standardOutput = output
+            errorOutput = OutputStream.nullOutputStream()
+            isIgnoreExitValue = true
+        }
+        return if (result.exitValue == 0) output.toString().trim() else ""
+    }
+}
+
+// What auto-update (config.yml) knows about a build: its version, how far it is on main (a development build and a
 // release are compared by that) and the oldest Minecraft and Java it runs on. It lies in the jar, and with the jar's
 // SHA-256 next to it (updateManifest). Only shadowJar takes it: as a resource it would change the tests' class path,
 // and so rerun every test, with each commit.
@@ -123,10 +153,7 @@ val buildInfo = tasks.register("buildInfo") {
     val pluginVersion = project.version.toString()
     val minecraft = oldestMinecraft
     val java = pluginRelease
-    val committed = providers.exec {
-        commandLine("git", "log", "-1", "--format=%ct")
-        isIgnoreExitValue = true
-    }.standardOutput.asText.map { it.trim().ifEmpty { "0" } }
+    val committed = providers.of(MainCommitTime::class) {}
     val file = layout.buildDirectory.file("buildInfo/hawkeye-build.json")
     inputs.property("version", pluginVersion)
     inputs.property("minecraft", minecraft)

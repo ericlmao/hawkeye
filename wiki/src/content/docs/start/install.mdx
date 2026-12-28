@@ -100,7 +100,8 @@ who may change the world. [Commands and permissions](/reference/commands/) has e
 
 2. Stop the server and copy the database. With SQLite, copy `hawkeye.db` and every file that starts with that name.
 
-3. Replace the old jar with the new one. Leave the folder `plugins/Hawkeye/` as it is.
+3. Replace the old jar with the new one. Leave the folder `plugins/Hawkeye/` as it is. If a Hawkeye jar lies in
+   `plugins/update`, delete it, or the server installs it over yours.
 
 4. Start the server and run `/he status`.
 
@@ -136,9 +137,12 @@ Downloaded Hawkeye 27.1.1 to plugins/update/Hawkeye-27.1.1.jar: the server insta
 | `release` | Takes the latest release from [GitHub](https://github.com/ericlmao/hawkeye/releases). Pre-releases are left out |
 | `dev` | Takes the latest [development build](https://ci.moonrise.gg/job/hawkeye/job/main/) that passed its tests. Use it on test servers only |
 
-Hawkeye never replaces itself with the same or an older version. If you change `dev` to `release`, your development build
+Hawkeye never downloads the same or an older version. If you change `dev` to `release`, the development build you run
 stays until a release with newer code is out. A version that needs a newer Minecraft or Java than your server has is
 skipped, and the console says what it needs.
+
+To stop an update that is already downloaded, set `auto-update: false` and run `/he reload`. Within a minute Hawkeye takes
+its jar back out of `plugins/update`. If the server is stopped, delete the jar there yourself.
 
 :::caution[Back up your database]
 A new version may update the database tables, and then there is no way back without a copy. Make regular backups before you

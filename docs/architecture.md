@@ -931,21 +931,23 @@ written. A spool file still being written back stops there too and is stored at 
 `auto-update` (off by default) polls; nothing calls a server. GitHub allows 20 webhooks for an event and only an admin of
 the repository can add one, Jenkins keeps no list of subscribers, and most servers have no open HTTP port.
 
-- **What is published.** The Gradle build puts `hawkeye-build.json` into the jar (`version`, `committed`: the commit's
-  time in epoch seconds, `minecraft` and `java`: the oldest it runs on). `updateManifest` writes the same keys and the
+- **What is published.** The Gradle build puts `hawkeye-build.json` into the jar (`version`, `committed`: when the newest
+  commit it shares with `main` was made, in epoch seconds, `minecraft` and `java`: the oldest it runs on). `updateManifest` writes the same keys and the
   jar's `sha256` to `hawkeye-update.json` next to the jar. Jenkins archives both, `release.yml` attaches both to the
   release. `core.update.PublicSources` holds the two addresses: GitHub's `releases/latest/download/` and Jenkins's
   `lastStableBuild` of `main`. The jar is `Hawkeye-<version>.jar` in the same place. These names, keys and addresses are
   a contract with every released version: change one and older servers stop updating.
-- **What is newer** (`entity.update.BuildInfo.isNewerThan`). Two releases compare by version. Otherwise the commit times
-  decide, because a development build carries the quarter of its commit and a release the quarter it is made for. The
-  same commit is never newer.
+- **What is newer** (`entity.update.BuildInfo.isNewerThan`). Two releases compare by version. Otherwise `committed`
+  decides, because a development build carries the quarter of its commit and a release the quarter it is made for. A
+  hotfix released from an old tag keeps the tag's time, so it does not replace a later development build, whose database
+  it could refuse. The same commit is never newer.
 - **What is installed.** The jar is downloaded to `plugins/Hawkeye/update.part`, checked (SHA-256, and its own
   `hawkeye-build.json` must equal the published one) and moved into the server's update folder. Hawkeye jars already
   there are deleted first: Paper installs the first file whose plugin has the same name and leaves another one for the
   start after. Paper renames the installed jar to the name of the update.
 - **When.** At startup, every 30 minutes, and within a minute after `/hawkeye reload` turned updates on or changed the
-  type. A failure is logged once until something else happens; it is no error file.
+  type. Turning them off or changing the type also removes the jar this run put into the update folder, because Paper
+  installs what lies there whatever the settings say; a jar somebody else put there stays. A failure is logged once until something else happens; it is no error file.
 
 ## Database outages
 

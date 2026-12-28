@@ -137,9 +137,10 @@ public class AutoUpdaterTest {
         configure("auto-update: true\nauto-update-type: release\n");
         assertInstanceOf(UpdateResult.NothingPublished.class, check());
 
-        byte[] jar = publish("release", "27.1", 2_000);
-        jar[jar.length / 2] ^= 1;
-        assertInstanceOf(UpdateResult.Failed.class, check(), "a damaged download");
+        publish("release", "27.1", 2_000);
+        published.put("/release/Hawkeye-27.1.jar", jar("Changed.class", build("27.1", 2_000, "1.21.1", 21)));
+        UpdateResult.Failed changed = assertInstanceOf(UpdateResult.Failed.class, check());
+        assertTrue(changed.reason().contains("SHA-256"), changed.reason());
         publish("release", build("27.1", 2_000, "1.21.1", 21), build("27.1.1", 2_000, "1.21.1", 21));
         assertInstanceOf(UpdateResult.Failed.class, check(), "another build than described");
         published.remove("/release/Hawkeye-27.1.jar");
@@ -162,8 +163,31 @@ public class AutoUpdaterTest {
         assertInstanceOf(UpdateResult.Failed.class, check(), "no update folder");
         assertFalse(Files.exists(plugin.getDataPath().resolveSibling("Hawkeye-27.1.jar")));
         server.setUpdateFolder("update");
-        assertFalse(Files.exists(updateFolder));
+        assertEquals(List.of(), waiting());
         assertFalse(Files.exists(plugin.getDataPath().resolve("update.part")));
+    }
+
+    @Test
+    public void aDownloadedJarIsTakenBackWhenTheSettingsNoLongerAskForIt() throws Exception {
+        publish("dev", "26.4.B11", 2_000);
+        publish("release", "26.4", 500);
+        String dev = "auto-update: true\nauto-update-type: dev\n";
+        for (String changed : List.of("auto-update: false\n", "auto-update: true\nauto-update-type: release\n")) {
+            configure(dev);
+            assertInstanceOf(UpdateResult.Downloaded.class, check());
+            assertEquals(List.of("Hawkeye-26.4.B11.jar"), waiting());
+            configure(changed);
+            updater.tick();
+            assertEquals(List.of(), waiting(), changed);
+        }
+
+        Files.write(updateFolder.resolve("Hawkeye-by-hand.jar"),
+                jar(mainClass(), build("26.4.B12", 3_000, "1.21.1", 21)));
+        configure(dev);
+        assertInstanceOf(UpdateResult.AlreadyWaiting.class, check());
+        configure("auto-update: false\n");
+        updater.tick();
+        assertEquals(List.of("Hawkeye-by-hand.jar"), waiting(), "somebody else put it there");
     }
 
     @Test
