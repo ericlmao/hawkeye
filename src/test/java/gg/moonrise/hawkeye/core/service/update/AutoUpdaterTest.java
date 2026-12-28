@@ -159,9 +159,11 @@ public class AutoUpdaterTest {
         assertFalse(requests.stream().anyMatch(request -> request.endsWith(".jar")), requests.toString());
 
         publish("release", "27.1", 2_000);
-        server.setUpdateFolder("");
-        assertInstanceOf(UpdateResult.Failed.class, check(), "no update folder");
-        assertFalse(Files.exists(plugin.getDataPath().resolveSibling("Hawkeye-27.1.jar")));
+        for (String none : List.of("", ".")) {
+            server.setUpdateFolder(none);
+            assertInstanceOf(UpdateResult.Failed.class, check(), "the plugins folder is no update folder");
+            assertFalse(Files.exists(server.getPluginsFolder().toPath().resolve("Hawkeye-27.1.jar")));
+        }
         server.setUpdateFolder("update");
         assertEquals(List.of(), waiting());
         assertFalse(Files.exists(plugin.getDataPath().resolve("update.part")));
@@ -188,6 +190,13 @@ public class AutoUpdaterTest {
         configure("auto-update: false\n");
         updater.tick();
         assertEquals(List.of("Hawkeye-by-hand.jar"), waiting(), "somebody else put it there");
+
+        publish("dev", "26.4.B13", 4_000);
+        configure(dev);
+        assertInstanceOf(UpdateResult.Downloaded.class, check());
+        configure("auto-update: false\n");
+        updater.onDisable();
+        assertEquals(List.of(), waiting(), "the server stops before the next look at the settings");
     }
 
     @Test

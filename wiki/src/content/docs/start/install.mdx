@@ -141,8 +141,9 @@ Hawkeye never downloads the same or an older version. If you change `dev` to `re
 stays until a release with newer code is out. A version that needs a newer Minecraft or Java than your server has is
 skipped, and the console says what it needs.
 
-To stop an update that is already downloaded, set `auto-update: false` and run `/he reload`. Within a minute Hawkeye takes
-its jar back out of `plugins/update`. If the server is stopped, delete the jar there yourself.
+To stop an update that is already downloaded, set `auto-update: false` and run `/he reload`. Within a minute, or
+when the server stops, Hawkeye takes its jar back out of `plugins/update`. If the server is already stopped, delete the jar
+there yourself.
 
 :::caution[Back up your database]
 A new version may update the database tables, and then there is no way back without a copy. Make regular backups before you

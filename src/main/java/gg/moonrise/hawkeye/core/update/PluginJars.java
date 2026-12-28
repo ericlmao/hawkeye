@@ -55,14 +55,17 @@ public final class PluginJars {
     /**
      * The folder the server installs updates from.
      *
-     * @return the folder, which may not exist yet; empty when {@code bukkit.yml} turns it off
+     * @return the folder, which may not exist yet; empty when {@code bukkit.yml} names none or the plugins folder
+     *         itself, which turns updates off in Paper too
+     * @throws IOException when the folder cannot be looked at
      */
-    public @NotNull Optional<Path> updateFolder() {
+    public @NotNull Optional<Path> updateFolder() throws IOException {
         Server server = plugin.getServer();
-        // An empty name would be the plugins folder itself, where a second Hawkeye must never go. Resolved as Paper
-        // does when it starts: getUpdateFolderFile() puts an absolute path below the plugins folder instead.
-        return server.getUpdateFolder().isBlank() ? Optional.empty()
-                : Optional.of(server.getPluginsFolder().toPath().resolve(server.getUpdateFolder()));
+        Path plugins = server.getPluginsFolder().toPath();
+        // Resolved as Paper does when it starts: getUpdateFolderFile() puts an absolute path below the plugins folder.
+        Path folder = plugins.resolve(server.getUpdateFolder());
+        boolean off = server.getUpdateFolder().isBlank() || Files.exists(folder) && Files.isSameFile(folder, plugins);
+        return off ? Optional.empty() : Optional.of(folder);
     }
 
     /**

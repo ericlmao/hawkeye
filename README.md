@@ -495,14 +495,14 @@ nothing changes while the server runs. `/he reload` applies both keys within a m
 - Upper and lower case do not matter in `auto-update-type`.
 - A download is checked against the published SHA-256 first. A build that needs a newer Minecraft or Java than the
   server has is skipped, and the console says so.
-- When you turn updates off or change the type, Hawkeye takes a jar it downloaded back out of `plugins/update`. Do that
-  while the server runs: if you edit the file while it is stopped, delete the jar yourself.
+- When you turn updates off or change the type and run `/he reload`, Hawkeye takes a jar it downloaded back out of
+  `plugins/update`. If you edit the file without a reload or while the server is stopped, delete the jar yourself.
 - When you switch from `dev` to `release`, the running development build stays until a release with later code is out.
 - Before you install a jar by hand, delete any Hawkeye jar in `plugins/update`. The server installs that one over yours,
   even when it is older.
 - An update can upgrade the database, and an older Hawkeye then refuses it. Keep backups. Turn updates on for every
   server that shares a database, and restart those servers together.
-- Nothing is downloaded when `settings.update-folder` in `bukkit.yml` is empty.
+- Nothing is downloaded when `settings.update-folder` in `bukkit.yml` is empty or the plugins folder itself.
 
 ## ► Error and crash files
 

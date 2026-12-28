@@ -119,17 +119,22 @@ dependencies {
 }
 
 /**
- * When the newest commit this build shares with origin/main was made, in epoch seconds: how much of main it holds. A
- * hotfix committed on top of an old tag keeps the tag's time, so it never passes for newer than a later development
- * build. Without origin/main (a shallow checkout of a tag) it is the time of HEAD, without git 0.
+ * How far along main this build is: when the last commit on main's own line (first parents) was made up to which it
+ * holds everything, in epoch seconds. A hotfix committed on top of an old tag keeps the tag's time, also once it is
+ * merged into main, so it never passes for newer than a later development build. Without origin/main (Jenkins's branch
+ * builds, a shallow checkout of a tag) it is the time of HEAD, without git 0.
  */
 abstract class MainCommitTime : ValueSource<String, ValueSourceParameters.None> {
     @get:Inject
     abstract val execOperations: ExecOperations
 
     override fun obtain(): String {
-        val shared = git("merge-base", "HEAD", "origin/main").ifEmpty { "HEAD" }
-        return git("log", "-1", "--format=%ct", shared).ifEmpty { "0" }
+        if (git("rev-parse", "--verify", "origin/main").isEmpty()) {
+            return git("log", "-1", "--format=%ct", "HEAD").ifEmpty { "0" }
+        }
+        val firstMissing = git("rev-list", "--first-parent", "origin/main", "^HEAD").lines().last()
+        return git("log", "-1", "--format=%ct", if (firstMissing.isEmpty()) "origin/main" else "$firstMissing^1")
+            .ifEmpty { "0" }
     }
 
     private fun git(vararg arguments: String): String {

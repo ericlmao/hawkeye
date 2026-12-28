@@ -8,7 +8,8 @@ import org.jetbrains.annotations.NotNull;
  * What a Hawkeye jar says about itself ({@code hawkeye-build.json}, written by the {@code buildInfo} Gradle task).
  *
  * @param version   the plugin version
- * @param committed when the newest commit it shares with the main branch was made, in epoch seconds
+ * @param committed how far along the main branch it is: when the last commit was made up to which it holds all of
+ *                  main, in epoch seconds
  * @param minecraft the oldest Minecraft version it runs on
  * @param java      the oldest Java version it runs on
  */

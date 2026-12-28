@@ -55,7 +55,7 @@ public final class AutoUpdater implements Enableable, Disableable {
     private final ScheduledExecutorService thread =
             Executors.newSingleThreadScheduledExecutor(HawkeyeExecutors.threads("Hawkeye-Update"));
 
-    // Only the update thread uses these.
+    // Only the update thread uses these, and onDisable once it has ended.
     /** The type last checked, null while updates are off. */
     private @Nullable UpdateType checked;
     private long checkedAt;
@@ -74,7 +74,10 @@ public final class AutoUpdater implements Enableable, Disableable {
         thread.shutdownNow();
         try {
             // The download stops at once; its file must be gone before the plugin's classes are.
-            if (!thread.awaitTermination(2, TimeUnit.SECONDS)) {
+            if (thread.awaitTermination(2, TimeUnit.SECONDS)) {
+                // The settings may have changed since the last look, and the next start installs what is there.
+                withdrawUnwanted(configProvider.get());
+            } else {
                 log.debug("The update check is still stopping");
             }
         } catch (InterruptedException e) {
@@ -89,15 +92,12 @@ public final class AutoUpdater implements Enableable, Disableable {
      */
     @NotNull Optional<UpdateResult> tick() {
         HawkeyeConfig config = configProvider.get();
+        withdrawUnwanted(config);
         if (!config.autoUpdate()) {
-            withdraw();
             checked = null;
             return Optional.empty();
         }
         UpdateType type = config.autoUpdateType();
-        if (type != checked) {
-            withdraw();
-        }
         long now = clock.millis();
         if (type == checked && Math.abs(now - checkedAt) < INTERVAL.toMillis()) {
             return Optional.empty();
@@ -119,7 +119,7 @@ public final class AutoUpdater implements Enableable, Disableable {
         try {
             Optional<Path> folder = jars.updateFolder();
             if (folder.isEmpty()) {
-                return new UpdateResult.Failed("settings.update-folder in bukkit.yml is empty");
+                return new UpdateResult.Failed("settings.update-folder in bukkit.yml names no folder of its own");
             }
             Optional<BuildInfo> running = jars.running();
             if (running.isEmpty()) {
@@ -165,12 +165,13 @@ public final class AutoUpdater implements Enableable, Disableable {
         }
     }
 
-    private void withdraw() {
+    /** Takes the jar this updater downloaded back out, unless updates are still on for the type it came from. */
+    private void withdrawUnwanted(@NotNull HawkeyeConfig config) {
         Path jar = waiting;
-        waiting = null;
-        if (jar == null) {
+        if (jar == null || config.autoUpdate() && config.autoUpdateType() == checked) {
             return;
         }
+        waiting = null;
         try {
             if (Files.deleteIfExists(jar)) {
                 log.info("Removed {}: auto-update is off or takes other builds now", jar);
