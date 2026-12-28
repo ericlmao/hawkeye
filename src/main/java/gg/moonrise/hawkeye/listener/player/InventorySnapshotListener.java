@@ -108,7 +108,8 @@ public final class InventorySnapshotListener implements Listener {
     }
 
     /**
-     * Records the inventory a player teleports with (portals and end gateways included).
+     * Records the inventory a player teleports with (portals and end gateways included), unless they stay in the
+     * same block.
      *
      * @param event the event
      */
@@ -126,7 +127,7 @@ public final class InventorySnapshotListener implements Listener {
         boolean otherWorld = !toWorld.getName().equals(fromWorld.getName());
         // A marker from an earlier teleport that never arrived is stale now.
         announcedWorlds.remove(id);
-        if (!recorder.enabled(LogCategory.TELEPORT_SNAPSHOTS, fromWorld)) {
+        if (!recorder.enabled(LogCategory.TELEPORT_SNAPSHOTS, fromWorld) || !otherWorld && sameBlock(from, to)) {
             return;
         }
         long now = clock.millis();
@@ -141,6 +142,12 @@ public final class InventorySnapshotListener implements Listener {
         if (otherWorld) {
             announcedWorlds.put(id, toWorld.getName());
         }
+    }
+
+    /** A plugin that holds players in place, or turns them, teleports them to where they stand, again and again. */
+    private static boolean sameBlock(@NotNull Location from, @NotNull Location to) {
+        return from.getBlockX() == to.getBlockX() && from.getBlockY() == to.getBlockY()
+                && from.getBlockZ() == to.getBlockZ();
     }
 
     /**

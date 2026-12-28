@@ -278,6 +278,35 @@
   each. In 75 minutes they filled 280 GB of SQLite before the server went down. Nothing had moved: the saved
   chunk still held the full chest and the full minecart. A minecart pulls every tick without checking that it is
   full, and the event fires for each slot it tries. Bundles stack to one, so `MoveMerger` could not add the moves up.
+- The push side of `InventoryMoveItemEvent` has the same trap: hoppers, droppers (26.4 moved theirs to
+  `InsertIntoContainerDispenseBehavior`) and crafters raise it before `canPlaceItem`, `canPlaceItemThroughFace` and
+  `getSlotsForFace` are asked. `TransferSpace` holds those rules. Slots and sides
+  are the same in every version from 1.21.1 to 26.4.1. What counts as fuel is not: brewing fuel became an item tag in
+  1.21.3, and 26.3 reads fuel, compostables and brewing fuel from item components and brewing from recipes.
+  `FurnaceInventory#isFuel` and `Material#isCompostable` follow that. Known limits: a refused brewing ingredient is
+  still recorded, since no API tells one, and a custom potion mix's input, brewing fuel a datapack adds and a stack made
+  compostable by its own component are not recorded.
+- Events raised for something that does not follow, or twice for one change (read in the server code of every version
+  from 1.21.1 to 26.4.1, 2026-12-28):
+  - `PlayerBucketEmptyEvent` for water in the nether, which evaporates.
+  - `BlockFromToEvent` for lava above water: `LavaFluid#spreadTo` only forms stone, with its own `BlockFormEvent`, and
+    over a bubble column nothing. For water into a dry waterloggable block it means waterlogging, and only a source
+    does that.
+  - `PlayerBucketEmptyEvent` for a bucket with a mob and no fluid (the sulfur cube's), raised since 26.3.
+  - `EntityChangeBlockEvent` and then `TNTPrimeEvent` (cause `PROJECTILE`) for TNT hit by a burning projectile. The
+    second can still be cancelled, so it is the one recorded while `explosions` is on.
+    Before 1.21.5 Paper's older `TNTPrimeEvent` follows that one: TNT kept by cancelling only the older one is still
+    recorded as broken.
+  - 1.21.1 and 1.21.3: `EntityChangeBlockEvent` and then `BlockFadeEvent` for trampled farmland. 1.21.4 skips the fade.
+  - 26.4 and later: `EntityChangeBlockEvent` and then `BlockFadeEvent` with the same new state for ice that cracks under
+    an entity (`CrackingIceBlock#slightlyMelt`). Ice that cracks on its own raises only the second. For ice and farmland
+    alike, a plugin that cancels only the fade leaves the entity's change recorded.
+- A furnace, brewing stand, crafter or dispenser changes its contents without an event for each step, so
+  `ContainerListener` counts only what changed between a viewer's click (or recipe book pick, which is no click) and its
+  comparison. Chests are still compared at the close, because plugins that cancel a click and move the items themselves
+  are found that way; in the containers above such moves are no longer recorded. So copper golems (1.21.9), and 26.4's jukebox that swaps discs with the container above it, still
+  count for whoever has that chest open: a golem raises no event for the move, the jukebox only 26.4.1's
+  `JukeboxPlaylistAdvanceEvent`.
 - `World#isUltraWarm()` is deprecated since 1.21.11 with no replacement; fast lava is detected as the
   NETHER environment.
 - More MockBukkit 4.120 gaps: `getPistonMoveReaction`, entity serialization, item default data, the

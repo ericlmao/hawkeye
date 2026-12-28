@@ -273,6 +273,23 @@ second release in a quarter).
   recorded. The server fires the move event also for those tries, so a full hopper minecart under a chest recorded two
   events for every slot of the chest every tick, items that never moved. On one server, a chest of bundles above a full
   minecart wrote about 1,700 events a second of 43 KB each and filled 280 GB in 75 minutes.
+- More events that the server raises for something that does not happen, or raises twice, are no longer recorded.
+  Checked against every supported version, 1.21.1 to 26.4.1:
+  - With `logging.hoppers` on, a hopper, dropper or crafter that pushes an item into a block that refuses it: a shulker
+    box into a shulker box, anything but fuel into the side of a furnace, the wrong item into a brewing stand, a disabled
+    crafter slot, a bookshelf, a jukebox or a composter. A hopper kept trying, and every try was recorded.
+  - Water poured from a bucket in the nether, where it evaporates. Restoring it would have placed water there.
+  - Lava flowing down onto water, recorded as lava that replaced the water. Only the stone it forms is recorded.
+  - On 26.3 and later, a sulfur cube's bucket, which holds no water, recorded as water placed.
+  - TNT lit by a burning arrow, recorded as two breaks, or as one when a plugin kept the TNT from being lit.
+  - Farmland trampled on 1.21.1 to 1.21.3, and ice that cracks under an entity on 26.4 and later, recorded as two
+    changes: one by the entity and one by `#nature`.
+  - An inventory snapshot every second for a player whom a plugin teleports to the block they already stand in.
+- Water flowing into a dry slab, stairs or another block that can hold water is recorded as the block becoming
+  waterlogged. It was recorded as flowing water in place of the block. A campfire or candle that water gets into is
+  recorded as put out, also for a bucket.
+- What a furnace, brewing stand, crafter, dispenser or dropper uses up, makes or throws out while a player has it open is
+  no longer recorded as that player's deposits and withdrawals. What they click, drag or pick in the recipe book still is.
 - `/hawkeye rollback` and `/hawkeye restore` with `#count` (or `#sum`) no longer change the world. The flag was ignored
   and the rollback ran, also on other servers with `s:`. It is now refused with a message that names
   `/hawkeye lookup` (new `messages.yml` key `rollback.count-refused`).

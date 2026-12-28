@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -59,6 +60,8 @@ public final class CauseTracker {
     private final Cache<Key, Actor> tnt = Caffeine.newBuilder().maximumSize(50_000)
             .expireAfterWrite(TNT_TTL).build();
     private final Cache<Key, Boolean> recorded = Caffeine.newBuilder().maximumSize(200_000)
+            .expireAfterWrite(RECORDED_TTL).build();
+    private final Cache<Key, BlockData> entityChanges = Caffeine.newBuilder().maximumSize(10_000)
             .expireAfterWrite(RECORDED_TTL).build();
 
     /**
@@ -194,6 +197,29 @@ public final class CauseTracker {
      */
     public boolean recentlyRecorded(@NotNull Block block) {
         return recorded.getIfPresent(key(block)) != null;
+    }
+
+    /**
+     * Remembers a recorded change by an entity, which the server may report again as a fade.
+     *
+     * @param block the block
+     * @param after the state it changes to
+     */
+    public void rememberEntityChange(@NotNull Block block, @NotNull BlockData after) {
+        if (inRange(block)) {
+            entityChanges.put(key(block), after);
+        }
+    }
+
+    /**
+     * Whether a change was just recorded with {@link #rememberEntityChange}, forgetting it.
+     *
+     * @param block the block
+     * @param after the state it changes to
+     * @return {@code true} for the second report of the same change
+     */
+    public boolean takeEntityChange(@NotNull Block block, @NotNull BlockData after) {
+        return inRange(block) && entityChanges.asMap().remove(key(block), after);
     }
 
     private static void put(@NotNull Cache<Key, Actor> cache, @NotNull Block block, @NotNull Actor actor) {

@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.listener.container;
 
+import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent;
 import gg.moonrise.hawkeye.config.file.LogCategory;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
@@ -9,6 +10,7 @@ import gg.moonrise.hawkeye.core.service.capture.container.OpenContainers;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +34,7 @@ import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryPickupItemEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
@@ -61,6 +64,10 @@ import org.jetbrains.annotations.Nullable;
  * What a rollback puts back or takes out, and what leaves with a container that breaks or dies
  * ({@link OpenContainers}), is treated the same way.
  *
+ * <p>A furnace, brewing stand, crafter, dispenser or dropper also changes on its own while a player looks, and no
+ * event tells every such change. Their sessions are automatic from the start and again after each comparison, so only
+ * what changed between a click and its comparison counts for the viewer.
+ *
  * <p>When two players click in the same tick, the first one's change is recorded at the second one's click,
  * before that click changes anything, so neither is taken for the other's. The same goes for a close and a
  * transfer.
@@ -68,6 +75,14 @@ import org.jetbrains.annotations.Nullable;
 @SpringComponent
 @RequiredArgsConstructor
 public final class ContainerListener implements Listener, OpenContainers {
+
+    /**
+     * Containers that use up, make or throw out items on their own, without an event for each: burning fuel and
+     * smelting, brewing, crafting and dispensing. Only what a viewer's own click changed in one is the viewer's.
+     */
+    private static final Set<InventoryType> WORKING = EnumSet.of(InventoryType.FURNACE, InventoryType.BLAST_FURNACE,
+            InventoryType.SMOKER, InventoryType.BREWING, InventoryType.CRAFTER, InventoryType.DISPENSER,
+            InventoryType.DROPPER);
 
     private final @NotNull EventRecorder recorder;
     private final @NotNull ServerThreads threads;
@@ -117,6 +132,17 @@ public final class ContainerListener implements Listener, OpenContainers {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDrag(@NotNull InventoryDragEvent event) {
         schedule(event.getWhoClicked());
+    }
+
+    /**
+     * Schedules a comparison after a recipe is picked in the recipe book, which moves its items into the furnace
+     * without a click.
+     *
+     * @param event the event
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onRecipe(@NotNull PlayerRecipeBookClickEvent event) {
+        schedule(event.getPlayer());
     }
 
     /**
@@ -318,6 +344,7 @@ public final class ContainerListener implements Listener, OpenContainers {
         }
         List<InventoryDiff.Delta> deltas = InventoryDiff.diff(session.snapshot, current);
         session.snapshot = current;
+        session.automatic = session.working;
         // Each from its own view: one of them may see a single chest where the other sees the double one, and has lost
         // what this one moved from half to half. Clicks that cancel out may lie before and after another one opened it.
         sharing(session).forEach(other -> other.snapshot = InventoryDiff.copy(other.inventory.getContents()));
@@ -334,7 +361,8 @@ public final class ContainerListener implements Listener, OpenContainers {
     /**
      * One player's view of one container. The snapshot is read and replaced on the thread that owns
      * the container (the viewers' region). While {@code automatic} is set, the contents changed since
-     * the snapshot were moved by a hopper or dropper, not by the viewer.
+     * the snapshot were moved by a hopper or dropper, not by the viewer. In a {@link #WORKING} container it is set
+     * whenever no click waits for its comparison.
      */
     private static final class Session {
 
@@ -342,6 +370,7 @@ public final class ContainerListener implements Listener, OpenContainers {
         private final Location location;
         private final Place place;
         private final Inventory inventory;
+        private final boolean working;
         private final AtomicBoolean pending = new AtomicBoolean();
         private volatile @Nullable ItemStack @NotNull [] snapshot;
         private volatile boolean automatic;
@@ -353,6 +382,8 @@ public final class ContainerListener implements Listener, OpenContainers {
             this.place = Place.of(location);
             this.inventory = inventory;
             this.snapshot = snapshot;
+            this.working = WORKING.contains(inventory.getType());
+            this.automatic = working;
         }
     }
 

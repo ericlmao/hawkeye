@@ -79,6 +79,17 @@ public class FluidListenerTest {
         assertEquals("#lava", lava.actor().name());
         assertEquals(level(Material.LAVA, 2), lava.subject(), "lava drops two levels outside the nether");
 
+        Block lavaAbove = block(17, Material.LAVA);
+        lavaAbove.getRelative(BlockFace.DOWN).setType(Material.WATER);
+        server.getPluginManager().callEvent(new BlockFromToEvent(lavaAbove, lavaAbove.getRelative(BlockFace.DOWN)));
+        assertTrue(Recorded.at(17, Action.BLOCK_PLACE).isEmpty(), "lava onto water only forms stone");
+        Block slab = block(18, Material.OAK_SLAB);
+        server.getPluginManager().callEvent(new BlockFromToEvent(block(19, Material.WATER), slab));
+        assertTrue(Recorded.at(18, Action.BLOCK_PLACE).isEmpty(), "the slab stays");
+        StoredEvent wet = Recorded.onlyAt(18, Action.BLOCK_CHANGE);
+        assertEquals(slab.getBlockData().getAsString(), wet.secondary());
+        assertTrue(wet.subject().contains("waterlogged=true"), wet.subject());
+
         Block poured = pour(20, Material.WATER_BUCKET, Material.WATER);
         Block first = block(21, Material.AIR);
         server.getPluginManager().callEvent(new BlockFromToEvent(poured, first));
@@ -125,6 +136,15 @@ public class FluidListenerTest {
         server.getPluginManager().callEvent(new BlockFormEvent(block(40, Material.LAVA),
                 new BlockStateMock(Material.OBSIDIAN)));
         assertEquals("Alex", Recorded.onlyAt(40, Action.BLOCK_CHANGE).actor().name(), "poured on a touching block");
+
+        Block water = pour(50, Material.WATER_BUCKET, Material.WATER);
+        Block above = water.getRelative(BlockFace.UP);
+        server.getPluginManager().callEvent(new PlayerBucketEmptyEvent(server.addPlayer("Steve"), above, water,
+                BlockFace.UP, Material.LAVA_BUCKET, new ItemStack(Material.LAVA_BUCKET), EquipmentSlot.HAND));
+        above.setType(Material.LAVA);
+        server.getPluginManager().callEvent(new BlockFromToEvent(above, water));
+        server.getPluginManager().callEvent(new BlockFormEvent(water, new BlockStateMock(Material.STONE)));
+        assertEquals("Steve", Recorded.onlyAt(50, Action.BLOCK_CHANGE).actor().name(), "lava poured onto water");
     }
 
     @Test

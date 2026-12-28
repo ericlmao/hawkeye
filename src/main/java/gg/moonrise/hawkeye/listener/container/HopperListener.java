@@ -6,6 +6,7 @@ import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.capture.container.ContainerLocations;
 import gg.moonrise.hawkeye.core.service.capture.container.InventorySpace;
+import gg.moonrise.hawkeye.core.service.capture.container.TransferSpace;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.moss.spring.SpringComponent;
@@ -26,7 +27,7 @@ import org.jetbrains.annotations.NotNull;
  * Automatic transfers ({@link LogCategory#HOPPERS}, off by default): an item a hopper, hopper minecart
  * or dropper moves is a withdrawal at the source container and a deposit at the destination container
  * ({@link ContainerLocations}: a minecart's end is its block), by {@link Actors#HOPPER} or
- * {@link Actors#DISPENSER}, counting only what fits in the destination. A ground item a hopper or hopper
+ * {@link Actors#DISPENSER}, counting only what the destination takes. A ground item a hopper or hopper
  * minecart picks up is a deposit at the hopper (the minecart's block) by {@link Actors#HOPPER}, counting only
  * what fits. These events are among the busiest on a server, so the global switch is read before anything else.
  */
@@ -41,7 +42,9 @@ public final class HopperListener implements Listener {
      * Records both ends of a transfer, counting only what fits in the destination. The event fires before the item
      * moves, also for a try that moves nothing: a hopper minecart pulls every tick without checking that it is full,
      * and the server fires the event for every slot of the container above it, so a full minecart under a chest of
-     * unstackable items made two events per slot per tick for items that never moved.
+     * unstackable items made two events per slot per tick for items that never moved. A hopper does not ask either
+     * whether the block it faces takes the item ({@link TransferSpace}): one that holds a shulker box against another
+     * shulker box tries for ever.
      *
      * @param event the event
      */
@@ -58,7 +61,7 @@ public final class HopperListener implements Listener {
             return;
         }
         ItemStack item = event.getItem();
-        int moved = InventorySpace.room(event.getDestination(), item);
+        int moved = TransferSpace.room(event.getInitiator(), event.getDestination(), item);
         if (moved <= 0) {
             return;
         }

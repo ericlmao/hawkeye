@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.listener.block;
 
 import gg.moonrise.hawkeye.config.file.LogCategory;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.capture.CauseTracker;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.capture.block.BlockCapture;
 import gg.moonrise.hawkeye.core.service.capture.block.BlockChanges;
@@ -36,6 +37,7 @@ public final class NaturalListener implements Listener {
 
     private final @NotNull EventRecorder recorder;
     private final @NotNull BlockCapture blocks;
+    private final @NotNull CauseTracker causes;
 
     /**
      * Records leaves decaying.
@@ -61,8 +63,10 @@ public final class NaturalListener implements Listener {
             return;
         }
         BlockData before = block.getBlockData();
-        if (!BlockChanges.isFire(before.getMaterial())) {
-            blocks.changed(Actors.NATURE, block, before, event.getNewState().getBlockData());
+        BlockData after = event.getNewState().getBlockData();
+        // Farmland trampled before 1.21.4 and ice that cracks under an entity from 26.4 on are an entity change first.
+        if (!BlockChanges.isFire(before.getMaterial()) && !causes.takeEntityChange(block, after)) {
+            blocks.changed(Actors.NATURE, block, before, after);
         }
     }
 

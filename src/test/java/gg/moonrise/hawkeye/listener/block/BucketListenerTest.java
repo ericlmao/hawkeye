@@ -9,6 +9,7 @@ import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.WorldCreator;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.type.Slab;
@@ -72,6 +73,20 @@ public class BucketListenerTest {
         cauldron.setType(Material.WATER_CAULDRON);
         fill(cauldron);
         assertTrue(Recorded.at(30, Action.BLOCK_PLACE, Action.BLOCK_BREAK, Action.BLOCK_CHANGE).isEmpty());
+
+        empty(world.getBlockAt(35, 64, 0), Material.SULFUR_CUBE_BUCKET);
+        assertTrue(Recorded.at(35, Action.BLOCK_PLACE).isEmpty(), "a bucket with only a mob in it");
+        Block campfire = world.getBlockAt(36, 64, 0);
+        campfire.setType(Material.CAMPFIRE);
+        empty(campfire, Material.COD_BUCKET);
+        String doused = Recorded.onlyAt(36, Action.BLOCK_CHANGE).subject();
+        assertTrue(doused.contains("lit=false") && doused.contains("waterlogged=true"), doused);
+
+        World nether = new WorldCreator("world_nether").environment(World.Environment.NETHER).createWorld();
+        empty(nether.getBlockAt(40, 64, 0), Material.WATER_BUCKET);
+        empty(nether.getBlockAt(41, 64, 0), Material.LAVA_BUCKET);
+        assertTrue(Recorded.at(40, Action.BLOCK_PLACE).isEmpty(), "water evaporates in the nether");
+        assertEquals(1, Recorded.at(41, Action.BLOCK_PLACE).size());
     }
 
     private void fill(Block block) {

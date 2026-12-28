@@ -12,6 +12,7 @@ import gg.moonrise.moss.spring.SpringComponent;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Waterlogged;
@@ -44,7 +45,15 @@ public final class BucketListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEmpty(@NotNull PlayerBucketEmptyEvent event) {
         Block block = event.getBlock();
-        Material fluid = fluid(event.getBucket());
+        Optional<Material> poured = fluid(event.getBucket());
+        if (poured.isEmpty()) {
+            return;
+        }
+        Material fluid = poured.get();
+        if (fluid == Material.WATER && block.getWorld().getEnvironment() == World.Environment.NETHER) {
+            // It evaporates: the bucket is emptied and no water placed.
+            return;
+        }
         Actor actor = Actors.of(event.getPlayer());
         if (fluid != Material.POWDER_SNOW && configProvider.get().logging().liquidTracking()) {
             causes.rememberFluid(block, actor);
@@ -71,12 +80,14 @@ public final class BucketListener implements Listener {
         filled(before).ifPresent(after -> blocks.changed(Actors.of(event.getPlayer()), block, before, after));
     }
 
-    private static @NotNull Material fluid(@NotNull Material bucket) {
+    /** What a bucket pours: nothing for one with only a mob in it, such as the sulfur cube's. */
+    private static @NotNull Optional<Material> fluid(@NotNull Material bucket) {
         return switch (bucket) {
-            case LAVA_BUCKET -> Material.LAVA;
-            case POWDER_SNOW_BUCKET -> Material.POWDER_SNOW;
-            // Water, and the fish, axolotl and tadpole buckets, which pour water too.
-            default -> Material.WATER;
+            case LAVA_BUCKET -> Optional.of(Material.LAVA);
+            case POWDER_SNOW_BUCKET -> Optional.of(Material.POWDER_SNOW);
+            case WATER_BUCKET, COD_BUCKET, SALMON_BUCKET, PUFFERFISH_BUCKET, TROPICAL_FISH_BUCKET, AXOLOTL_BUCKET,
+                    TADPOLE_BUCKET -> Optional.of(Material.WATER);
+            default -> Optional.empty();
         };
     }
 
@@ -85,9 +96,7 @@ public final class BucketListener implements Listener {
             return Optional.of(fluid.createBlockData());
         }
         if (fluid == Material.WATER && before instanceof Waterlogged waterlogged && !waterlogged.isWaterlogged()) {
-            Waterlogged after = (Waterlogged) waterlogged.clone();
-            after.setWaterlogged(true);
-            return Optional.of(after);
+            return Optional.of(BlockChanges.waterlogged(waterlogged));
         }
         // A cauldron, or a block the fluid does not go into.
         return Optional.empty();
