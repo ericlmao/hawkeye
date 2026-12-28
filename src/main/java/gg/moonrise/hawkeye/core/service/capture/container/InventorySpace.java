@@ -64,4 +64,23 @@ public final class InventorySpace {
         }
         return room;
     }
+
+    /**
+     * How many of an item some slots of an inventory hold.
+     *
+     * @param inventory the inventory
+     * @param item      the item
+     * @param counts    whether a slot counts; asked only for slots that hold the item
+     * @return the sum over all stacks of it
+     */
+    static int held(@NotNull Inventory inventory, @NotNull ItemStack item, @NotNull IntPredicate counts) {
+        int held = 0;
+        for (int index = 0; index < inventory.getSize(); index++) {
+            ItemStack slot = inventory.getItem(index);
+            if (slot != null && slot.isSimilar(item) && counts.test(index)) {
+                held += slot.getAmount();
+            }
+        }
+        return held;
+    }
 }
