@@ -3,16 +3,19 @@ package gg.moonrise.hawkeye.listener.container;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.listener.HeldInventories;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Item;
@@ -209,6 +212,39 @@ public class ContainerListenerTest {
         player.closeInventory();
         assertTrue(Recorded.at(91, Action.CONTAINER_DEPOSIT).isEmpty(),
                 "a hopper filling a chest that became half of a double chest after it was opened");
+        assertAFurnaceWorkingWhileItIsOpenIsNotTheViewers();
+    }
+
+    private void assertAFurnaceWorkingWhileItIsOpenIsNotTheViewers() {
+        Inventory furnace = HeldInventories.typed(holder(110, 64, -3, Material.FURNACE), InventoryType.FURNACE);
+        furnace.setItem(0, new ItemStack(Material.IRON_ORE, 10));
+        player.openInventory(furnace);
+        furnace.setItem(0, new ItemStack(Material.IRON_ORE, 8));
+        furnace.setItem(2, new ItemStack(Material.IRON_INGOT, 2));
+        click(player);
+        furnace.setItem(2, null);
+        server.getScheduler().performOneTick();
+        furnace.setItem(0, new ItemStack(Material.IRON_ORE, 7));
+        furnace.setItem(2, new ItemStack(Material.IRON_INGOT, 1));
+        new PlayerRecipeBookClickEvent(player, NamespacedKey.minecraft("gold_ingot"), false).callEvent();
+        furnace.setItem(1, new ItemStack(Material.COAL, 4));
+        server.getScheduler().performOneTick();
+        furnace.setItem(1, new ItemStack(Material.COAL, 3));
+        // A hopper pulls before the click is compared.
+        click(player);
+        furnace.setItem(0, new ItemStack(Material.IRON_ORE, 1));
+        ItemStack ingot = new ItemStack(Material.IRON_INGOT);
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(furnace, ingot,
+                HeldInventories.hopper(holder(110, 63, -3, Material.HOPPER)), false));
+        furnace.setItem(2, null);
+        server.getScheduler().performOneTick();
+        player.closeInventory();
+
+        assertEquals(List.of("CONTAINER_WITHDRAW minecraft:iron_ore 6", "CONTAINER_WITHDRAW minecraft:iron_ingot 2",
+                "CONTAINER_DEPOSIT minecraft:coal 4"),
+                Recorded.at(110, Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT).stream()
+                        .map(event -> event.action() + " " + event.subject() + " " + event.amount())
+                        .sorted(Comparator.reverseOrder()).toList());
     }
 
     @Test

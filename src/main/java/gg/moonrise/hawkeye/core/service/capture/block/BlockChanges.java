@@ -6,6 +6,7 @@ import java.util.Optional;
 import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Lightable;
 import org.bukkit.block.data.Waterlogged;
 import org.jetbrains.annotations.NotNull;
 
@@ -69,6 +70,31 @@ public final class BlockChanges {
             case SEAGRASS, TALL_SEAGRASS, KELP, KELP_PLANT, BUBBLE_COLUMN -> WATER;
             default -> EventRecorder.AIR;
         };
+    }
+
+    /**
+     * A dry block with water let into it, which puts out a campfire or a candle.
+     *
+     * @param dry the state before
+     * @return the waterlogged state
+     */
+    public static @NotNull BlockData waterlogged(@NotNull Waterlogged dry) {
+        Waterlogged wet = (Waterlogged) dry.clone();
+        wet.setWaterlogged(true);
+        if (wet instanceof Lightable fire) {
+            fire.setLit(false);
+        }
+        return wet;
+    }
+
+    /**
+     * Whether a block is water or has water in it.
+     *
+     * @param state the state
+     * @return {@code true} for water, a waterlogged block and one that only stands under water
+     */
+    public static boolean holdsWater(@NotNull BlockData state) {
+        return state.getMaterial() == Material.WATER || WATER.equals(remains(state));
     }
 
     /**

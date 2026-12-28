@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.capture.container;
 
+import java.util.function.IntPredicate;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
@@ -26,6 +27,18 @@ public final class InventorySpace {
      * @return how many of it fit, from 0 to its amount
      */
     public static int room(@NotNull Inventory inventory, @NotNull ItemStack item) {
+        return room(inventory, item, slot -> true);
+    }
+
+    /**
+     * How many of an item fit into the slots that take it.
+     *
+     * @param inventory the inventory
+     * @param item      the item
+     * @param takes     whether a slot takes the item; asked only for slots with room for it
+     * @return how many of it fit, from 0 to its amount
+     */
+    static int room(@NotNull Inventory inventory, @NotNull ItemStack item, @NotNull IntPredicate takes) {
         if (item.isEmpty()) {
             return 0;
         }
@@ -36,10 +49,14 @@ public final class InventorySpace {
         int slots = inventory instanceof PlayerInventory ? STORAGE_SLOTS : inventory.getSize();
         for (int index = 0; index < slots; index++) {
             ItemStack slot = inventory.getItem(index);
+            int free = 0;
             if (slot == null || slot.isEmpty()) {
-                room += perSlot;
+                free = perSlot;
             } else if (slot.isSimilar(item)) {
-                room += Math.max(0, perSlot - slot.getAmount());
+                free = Math.max(0, perSlot - slot.getAmount());
+            }
+            if (free > 0 && takes.test(index)) {
+                room += free;
             }
             if (room >= wanted) {
                 return wanted;

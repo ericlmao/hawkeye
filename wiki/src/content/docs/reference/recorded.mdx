@@ -129,8 +129,8 @@ Two more settings decide who gets the blame:
 
 | Switch | What it records |
 |---|---|
-| `containers` | What each player put in or took out of chests, barrels, furnaces and other containers. Also jukeboxes, bookshelves, decorated pots, shelves, lecterns, chest minecarts and boats, pack animals, item frames and armour stands |
-| `hoppers` | **Off.** Items that hoppers, hopper minecarts and droppers move, and items that hoppers pick up from the ground. A busy server produces very many of these, so equal moves between the same two containers within a minute are added up, a stack at most <NewerThan release="26.4" />. Only what fits in the destination counts, so a full hopper that keeps trying records nothing <NewerThan release="26.4" /> |
+| `containers` | What each player put in or took out of chests, barrels, furnaces and other containers. Also jukeboxes, bookshelves, decorated pots, shelves, lecterns, chest minecarts and boats, pack animals, item frames and armour stands. What a furnace, brewing stand, crafter, dispenser or dropper does on its own while a player has it open is not recorded as theirs <NewerThan release="26.4" /> |
+| `hoppers` | **Off.** Items that hoppers, hopper minecarts and droppers move, and items that hoppers pick up from the ground. A busy server produces very many of these, so equal moves between the same two containers within a minute are added up, a stack at most <NewerThan release="26.4" />. Only what the destination takes counts, so a hopper that keeps trying to fill a full or unsuitable container records nothing <NewerThan release="26.4" /> |
 | `virtual-containers` | Ender chests, inventories opened with commands such as `/invsee`, and storage of other plugins |
 | `item-drops` | Dropped items, also those of a player who died |
 | `item-pickups` | Items, arrows and tridents that were picked up |
@@ -176,7 +176,7 @@ see the items.
 |---|---|
 | `join-snapshots` | When a player joins |
 | `quit-snapshots` | When a player leaves |
-| `teleport-snapshots` | Before a teleport, with the cause and the destination. At most one per second within a world |
+| `teleport-snapshots` | Before a teleport, with the cause and the destination. At most one per second within a world, and none for a teleport within the same block <NewerThan release="26.4" /> |
 | `death-snapshots` | At death, before the items drop, with the death message |
 
 ```mc

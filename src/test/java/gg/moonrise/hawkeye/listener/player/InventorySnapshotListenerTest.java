@@ -174,10 +174,11 @@ public class InventorySnapshotListenerTest {
         listener.onTeleport(teleport(carl, here, new Location(nether, 3, 64, 3)));
         listener.onTeleport(teleport(carl, new Location(nether, 3, 64, 3), new Location(nether, 4, 64, 4)));
         clock.advance(Duration.ofMillis(1000));
+        listener.onTeleport(teleport(carl, here, here.clone().add(0.2, 0.5, 0)));
         listener.onTeleport(teleport(carl, here, new Location(world, 5, 64, 5)));
         assertEquals(List.of("command to world 1 64 1", "command to world_nether 3 64 3", "command to world 5 64 5"),
                 teleportsOf("Carl").stream().map(event -> snapshot(event).detail()).toList(),
-                "within a world at most one a second, another world always");
+                "within a world at most one a second and never within a block, another world always");
     }
 
     private static @NotNull List<StoredEvent> teleportsOf(@NotNull String name) {

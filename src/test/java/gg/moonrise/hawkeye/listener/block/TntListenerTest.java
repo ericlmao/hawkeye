@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.listener.Recorded;
+import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,10 +18,12 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
+import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.TNTPrimed;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.TNTPrimeEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -35,13 +38,14 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 public class TntListenerTest {
 
     private ServerMock server;
+    private TestHawkeyePlugin plugin;
     private World world;
     private PlayerMock player;
 
     @BeforeEach
     public void setUp() {
         server = MockBukkit.mock();
-        TestPlugins.load();
+        plugin = TestPlugins.load();
         world = server.addSimpleWorld("world");
         player = server.addPlayer("Alex");
     }
@@ -69,6 +73,16 @@ public class TntListenerTest {
         front.setType(Material.SHORT_GRASS);
         prime(front, TNTPrimeEvent.PrimeCause.DISPENSER, null);
         assertTrue(Recorded.at(20, Action.BLOCK_BREAK).isEmpty());
+
+        // The server reports a burning arrow's hit as an entity change first.
+        shoot(tnt(30), false);
+        assertEquals("Alex", Recorded.onlyAt(30, Action.BLOCK_BREAK).actor().name());
+        shoot(tnt(31), true);
+        assertTrue(Recorded.at(31, Action.BLOCK_BREAK).isEmpty(), "a plugin kept the TNT");
+        TestPlugins.writeConfig(plugin, "logging:\n  explosions: false\n");
+        TestPlugins.reload();
+        shoot(tnt(32), false);
+        assertEquals("Alex", Recorded.onlyAt(32, Action.BLOCK_BREAK).actor().name(), "as an entity change");
     }
 
     @Test
@@ -103,6 +117,15 @@ public class TntListenerTest {
         assertTrue(Recorded.at(20, Action.BLOCK_BREAK).isEmpty());
         assertEquals("Alex", Actors.taggedCause(chained).orElseThrow().name());
         assertEquals(Material.TNT, first.getType(), "the first block was never touched");
+    }
+
+    private void shoot(Block block, boolean kept) {
+        Arrow arrow = world.spawn(block.getLocation(), Arrow.class);
+        arrow.setShooter(player);
+        server.getPluginManager().callEvent(new EntityChangeBlockEvent(arrow, block, Material.AIR.createBlockData()));
+        TNTPrimeEvent prime = new TNTPrimeEvent(block, TNTPrimeEvent.PrimeCause.PROJECTILE, arrow, null);
+        prime.setCancelled(kept);
+        server.getPluginManager().callEvent(prime);
     }
 
     private void prime(Block block, TNTPrimeEvent.PrimeCause cause, Entity igniter) {

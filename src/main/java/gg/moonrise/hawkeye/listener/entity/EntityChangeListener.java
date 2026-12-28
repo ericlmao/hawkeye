@@ -12,6 +12,8 @@ import gg.moonrise.moss.spring.SpringComponent;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -44,8 +46,15 @@ public final class EntityChangeListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChange(@NotNull EntityChangeBlockEvent event) {
         Block block = event.getBlock();
+        if (block.getType() == Material.TNT && event.getEntity() instanceof Projectile
+                && recorder.enabled(LogCategory.EXPLOSIONS, block.getWorld())) {
+            // A burning projectile lights it: the prime event follows, unless a plugin keeps the TNT, and records it.
+            return;
+        }
         if (recorder.enabled(LogCategory.ENTITY_CHANGES, block.getWorld())) {
-            blocks.changed(Actors.of(event.getEntity()), block, block.getBlockData(), event.getBlockData());
+            BlockData after = event.getBlockData();
+            blocks.changed(Actors.of(event.getEntity()), block, block.getBlockData(), after);
+            causes.rememberEntityChange(block, after);
         } else {
             blocks.unrecorded(block);
         }

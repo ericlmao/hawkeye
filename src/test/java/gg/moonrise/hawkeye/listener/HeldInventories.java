@@ -64,7 +64,18 @@ public final class HeldInventories {
      * @return the inventory
      */
     public static @NotNull Inventory typed(@Nullable InventoryHolder holder, @NotNull InventoryType type) {
-        return new Typed(holder, type);
+        return new Typed(holder, type, locationOf(holder));
+    }
+
+    /**
+     * An inventory at a block without a holder MockBukkit knows (a composter).
+     *
+     * @param location the block
+     * @param type     its type
+     * @return the inventory
+     */
+    public static @NotNull Inventory placed(@NotNull Location location, @NotNull InventoryType type) {
+        return new Typed(null, type, location);
     }
 
     /**
@@ -163,8 +174,11 @@ public final class HeldInventories {
 
     private static final class Typed extends InventoryMock {
 
-        private Typed(@Nullable InventoryHolder holder, @NotNull InventoryType type) {
+        private final @Nullable Location location;
+
+        private Typed(@Nullable InventoryHolder holder, @NotNull InventoryType type, @Nullable Location location) {
             super(holder, type);
+            this.location = location;
         }
 
         @Override
@@ -174,7 +188,7 @@ public final class HeldInventories {
 
         @Override
         public @Nullable Location getLocation() {
-            return locationOf(getHolder());
+            return location;
         }
     }
 

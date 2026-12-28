@@ -19,6 +19,7 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Waterlogged;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -34,9 +35,10 @@ import org.jetbrains.annotations.NotNull;
  * is a change blamed on the fluid that was not replaced; lava turning into basalt (over soul soil, next
  * to blue ice) is a change by {@link Actors#LAVA}. With {@code liquid-tracking}, a flow and the
  * stone it forms count for the player who poured the fluid, and pass that player on to the block they
- * flow into. Flow within the same fluid only changes its level and is not recorded. A sponge soaking up
- * water is a break of each water block (or a change of each drained waterlogged block) by whoever placed
- * or uncovered the sponge, or {@link Actors#SPONGE}.
+ * flow into. A block that can hold water is changed to its waterlogged state instead. Flow within the same
+ * fluid only changes its level and is not recorded. A sponge soaking up water is a break of each water block
+ * (or a change of each drained waterlogged block) by whoever placed or uncovered the sponge, or
+ * {@link Actors#SPONGE}.
  */
 @SpringComponent
 @RequiredArgsConstructor
@@ -77,7 +79,15 @@ public final class FluidListener implements Listener {
         Actor fluid = flowing.getMaterial() == Material.LAVA ? Actors.LAVA : Actors.WATER;
         boolean tracking = configProvider.get().logging().liquidTracking();
         Actor actor = tracking ? causes.fluidCause(from).orElse(fluid) : fluid;
-        recorder.block(Action.BLOCK_PLACE, actor, to, flowing, replaced, null);
+        // Lava only flows down onto water and does not replace it: a form event follows for the stone, which the player
+        // remembered below gets.
+        boolean lavaOnWater = flowing.getMaterial() == Material.LAVA && BlockChanges.holdsWater(replaced);
+        if (replaced instanceof Waterlogged dry) {
+            // Only a source gets into a block that can hold water, and the block stays.
+            blocks.changed(actor, to, replaced, BlockChanges.waterlogged(dry));
+        } else if (!lavaOnWater) {
+            recorder.block(Action.BLOCK_PLACE, actor, to, flowing, replaced, null);
+        }
         if (tracking && !actor.equals(fluid)) {
             causes.rememberFluid(to, actor);
         }

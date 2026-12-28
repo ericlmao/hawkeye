@@ -25,9 +25,11 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.Crafter;
 import org.bukkit.entity.Item;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryPickupItemEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -105,6 +107,7 @@ public class HopperListenerTest {
         move(HeldInventories.chest(holder(32, Material.CHEST)), full);
         assertTrue(Recorded.at(32, Action.CONTAINER_WITHDRAW).isEmpty(), "no transfer when nothing fits");
         assertTrue(Recorded.at(31, Action.CONTAINER_DEPOSIT).isEmpty(), "no transfer when nothing fits");
+        assertARefusedItemRecordsNothing();
 
         // Equal transfers are added up, both ends alike, until something else happens at one of them.
         Inventory feeding = HeldInventories.hopper(holder(51, Material.HOPPER));
@@ -198,6 +201,82 @@ public class HopperListenerTest {
         assertEquals("minecraft:diamond_sword", kept.subject());
         assertTrue(kept.payload().isEmpty(), "recorded without the item's data");
         assertEquals(1, Recorded.at(3, Action.CONTAINER_DEPOSIT).size(), "the writer goes on");
+    }
+
+    /** The server raises the event before it asks the block, so each refused try looks like a move. */
+    private void assertARefusedItemRecordsNothing() {
+        Inventory shulker = at(100, 64, InventoryType.SHULKER_BOX, Material.SHULKER_BOX);
+        assertMoved(0, above(100), shulker, Material.RED_SHULKER_BOX);
+        assertMoved(1, above(100), shulker, Material.BUNDLE);
+
+        Inventory furnace = at(110, 64, InventoryType.FURNACE, Material.FURNACE);
+        Inventory beside = at(111, 64, InventoryType.HOPPER, Material.HOPPER);
+        Inventory below = at(110, 63, InventoryType.DROPPER, Material.DROPPER);
+        assertMoved(0, beside, furnace, Material.IRON_ORE);
+        assertMoved(1, beside, furnace, Material.COAL);
+        assertMoved(1, below, furnace, Material.COAL);
+        assertMoved(1, beside, furnace, Material.BUCKET);
+        assertMoved(1, above(110), furnace, Material.IRON_ORE);
+        furnace.setItem(0, new ItemStack(Material.IRON_ORE, 64));
+        assertMoved(0, above(110), furnace, Material.COAL);
+        furnace.setItem(1, new ItemStack(Material.BUCKET));
+        assertMoved(0, beside, furnace, Material.BUCKET);
+
+        Inventory stand = at(120, 64, InventoryType.BREWING, Material.BREWING_STAND);
+        Inventory besideStand = at(121, 64, InventoryType.HOPPER, Material.HOPPER);
+        Inventory belowStand = at(120, 63, InventoryType.DROPPER, Material.DROPPER);
+        assertMoved(1, above(120), stand, Material.NETHER_WART);
+        assertMoved(0, besideStand, stand, Material.NETHER_WART);
+        assertMoved(1, besideStand, stand, Material.BLAZE_POWDER);
+        assertMoved(1, besideStand, stand, Material.GLASS_BOTTLE);
+        stand.setItem(3, new ItemStack(Material.NETHER_WART, 64));
+        assertMoved(0, belowStand, stand, Material.BLAZE_POWDER);
+        for (int slot = 0; slot < 3; slot++) {
+            stand.setItem(slot, new ItemStack(Material.GLASS_BOTTLE));
+        }
+        assertMoved(0, besideStand, stand, Material.GLASS_BOTTLE);
+
+        Crafter crafter = (Crafter) holder(160, Material.CRAFTER);
+        Inventory grid = HeldInventories.typed(crafter, InventoryType.CRAFTER);
+        for (int slot = 1; slot < grid.getSize(); slot++) {
+            crafter.setSlotDisabled(slot, true);
+        }
+        assertMoved(1, above(160), grid, Material.STICK);
+        crafter.setSlotDisabled(0, true);
+        assertMoved(0, above(160), grid, Material.STICK);
+
+        // Not recorded themselves, but what leaves the hopper for them is.
+        Inventory shelf = at(130, 64, InventoryType.CHISELED_BOOKSHELF, Material.CHISELED_BOOKSHELF);
+        assertMoved(0, above(130), shelf, Material.STONE);
+        assertMoved(1, above(130), shelf, Material.WRITTEN_BOOK);
+        Inventory jukebox = at(140, 64, InventoryType.JUKEBOX, Material.JUKEBOX);
+        assertMoved(0, above(140), jukebox, Material.STONE);
+        assertMoved(1, above(140), jukebox, Material.MUSIC_DISC_CAT);
+        Inventory composter = at(150, 64, InventoryType.COMPOSTER, Material.COMPOSTER);
+        assertMoved(0, above(150), composter, Material.STONE);
+        assertMoved(0, at(151, 64, InventoryType.HOPPER, Material.HOPPER), composter, Material.WHEAT);
+        assertMoved(1, above(150), composter, Material.WHEAT);
+    }
+
+    /** Moves are added up per source, so each check looks at how much the withdrawals grew. */
+    private void assertMoved(int expected, Inventory source, Inventory destination, Material item) {
+        int before = withdrawn();
+        move(source, destination, item);
+        assertEquals(expected, withdrawn() - before, item + " into " + destination.getType());
+    }
+
+    private static int withdrawn() {
+        return Recorded.events(Action.CONTAINER_WITHDRAW).stream().mapToInt(StoredEvent::amount).sum();
+    }
+
+    private Inventory above(int x) {
+        return at(x, 65, InventoryType.HOPPER, Material.HOPPER);
+    }
+
+    private Inventory at(int x, int y, InventoryType type, Material material) {
+        Block block = world.getBlockAt(x, y, 0);
+        block.setType(material);
+        return HeldInventories.placed(block.getLocation(), type);
     }
 
     private void enable() {
