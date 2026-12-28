@@ -381,6 +381,15 @@ public final class EventQueue {
         }
     }
 
+    /**
+     * Whether {@link #wake()} was called and nothing has consumed that yet.
+     *
+     * @return {@code true} when the next {@link #pause} or {@link #awaitWork} returns at once
+     */
+    public boolean woken() {
+        return woken;
+    }
+
     /** Forgets a wake not yet consumed, so the next {@link #pause} waits for a new one. */
     public void clearWake() {
         lock.lock();

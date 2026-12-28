@@ -728,6 +728,7 @@ public final class EventWriter implements Enableable, Disableable {
     /**
      * Moves the waiting events to the disk, so that neither a crash of the server nor a full queue costs them. What
      * waits for its second to end or in the {@link MoveMerger} stays in memory, as it does while the database works.
+     * A wake ends it after the file at hand.
      *
      * @param deadlineNanos when to stop, in {@link System#nanoTime()}
      * @return {@code false} when they stay in memory
@@ -760,7 +761,7 @@ public final class EventWriter implements Enableable, Disableable {
                 keeping = true;
                 keepFailed = false;
                 queue.progressed();
-            } while (running && System.nanoTime() - deadlineNanos < 0);
+            } while (running && !queue.woken() && System.nanoTime() - deadlineNanos < 0);
             return true;
         } catch (IOException | RuntimeException | Error e) {
             keepFailed(e);

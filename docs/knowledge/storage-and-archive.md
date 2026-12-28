@@ -44,7 +44,7 @@
 - What is in the spool counts as not saved until it is stored: also when the folder or a file in it
   cannot be opened. Only a damaged file is moved aside (`.broken`), because no later attempt can read it.
 - An `OutOfMemoryError` while events move from the queue to the writer may lose some, and nobody can tell which. The
-  writer goes on, but nothing counts as saved until a restart (`EventWriter.damage`).
+  writer goes on, but nothing counts as saved until a restart (`WriterFailures.damaged`).
 - Checked on Paper 1.21.1 and 26.3: a rollback, restore and undo were refused with the world unchanged while another
   process held `BEGIN IMMEDIATE`, and while the disk was full; the rollback worked 2 s after there was space again. On
   26.3 with MariaDB 11.4 the same held for a read lock and for a paused server.
@@ -63,6 +63,9 @@
 - A spool file the database refuses for what is in it ("poison") looks like an outage when it is the only thing tried.
   So an outage tries the file tried least, and only a refusal right after another write succeeded counts against the
   file.
+- Known and not solved: with no room for spool files (`max-spool-megabytes` reached or 0, a nearly full disk), one event
+  the database refuses holds up the batches in memory, as it did before there were such files. A restart moves the batch
+  to a spool file, which waits alone.
 - `Connection.setNetworkTimeout` is a socket read timeout in Connector/J and pgJDBC: it ends the connection, not only the
   statement. HikariCP sets its own value back when the connection returns to the pool, so only the writer's connections
   have it (`Database.answeringWithin`). `ServerDatabaseIntegrationTest` cuts a connection with a proxy that goes silent.

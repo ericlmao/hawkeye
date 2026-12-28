@@ -47,7 +47,7 @@ public final class SpoolBacklog {
     private boolean scanned;
     private long newestSlot = -1;
     private long bytes;
-    /** How many of the files were tried and are still here. */
+    /** How many of the files are refused. */
     private int refused;
     private volatile int waiting;
 
@@ -109,7 +109,7 @@ public final class SpoolBacklog {
     }
 
     /**
-     * Whether a file could not be stored when it was last tried.
+     * Whether a file cannot be stored or read although the database works ({@link #postpone}).
      *
      * @return {@code true} while such a file waits
      */
@@ -226,19 +226,20 @@ public final class SpoolBacklog {
     }
 
     /**
-     * Notes that a file is being stored. It counts as {@link #stuck()} until it is {@link #stored}.
+     * Notes that a file is being stored.
      *
      * @param file the file
      */
     public void attempted(@NotNull Path file) {
         SpoolFile known = files.get(file);
-        if (known != null && known.attempts++ == 0) {
-            refused++;
+        if (known != null) {
+            known.attempts++;
         }
     }
 
     /**
-     * Leaves a file alone for a while: the database works, but not for this one.
+     * Leaves a file alone for a while: the database works, but not for this one. It counts as {@link #stuck()} until it
+     * is {@link #stored}.
      *
      * @param file        the file
      * @param untilMillis when it may be tried again
@@ -247,6 +248,8 @@ public final class SpoolBacklog {
         SpoolFile known = files.get(file);
         if (known != null) {
             known.retryAtMillis = untilMillis;
+            refused += known.refused ? 0 : 1;
+            known.refused = true;
         }
     }
 
@@ -275,7 +278,7 @@ public final class SpoolBacklog {
         if (known != null) {
             bytes -= known.bytes;
             waiting -= known.events;
-            refused -= known.attempts > 0 ? 1 : 0;
+            refused -= known.refused ? 1 : 0;
         }
     }
 
@@ -310,6 +313,8 @@ public final class SpoolBacklog {
         private final int bytes;
         /** How often it was tried. */
         private int attempts;
+        /** Whether it could not be stored or read although the database works. */
+        private boolean refused;
         /** Not to be tried before, Unix milliseconds. */
         private long retryAtMillis;
     }

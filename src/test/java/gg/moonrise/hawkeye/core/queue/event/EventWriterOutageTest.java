@@ -367,6 +367,40 @@ public class EventWriterOutageTest {
     }
 
     @Test
+    public void theFailureIsOverOnceTheFirstFileOfTheOutageIsStored() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        Database database = ready.home().database();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        for (int x = 0; x < 3; x++) {
+            TestPlugins.bean(EventSpool.class).write(List.of(placed(x)));
+        }
+        EventWriter writer = writer(new EventQueue(config), TestPlugins.bean(StorageManager.class), config);
+        String onInsert = "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event();
+        execute(database, onInsert + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        writer.onEnable();
+        try {
+            // Each file was tried once.
+            await(() -> writer.stats().failures() >= 3);
+            long outageSince = writer.stats().failure().orElseThrow().sinceMillis();
+            // The database works again, but never takes the last file.
+            database.transaction(connection -> {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("DROP TRIGGER " + TRIGGER);
+                    return statement.execute(onInsert + " WHEN NEW.pos = " + BlockPositions.pack(2, 64, 0)
+                            + " BEGIN SELECT RAISE(ABORT, 'this one'); END");
+                }
+            });
+            await(() -> writer.stats().written() == 2);
+            // So the status tells of this file, not of an outage that goes on.
+            await(() -> writer.stats().failure().filter(failure -> failure.reason().contains("this one")
+                    && failure.sinceMillis() > outageSince).isPresent());
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    @Test
     public void aSpoolFileThatIsGoneDoesNotPassForAWrite() throws Exception {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         TestPlugins.flush();

@@ -950,15 +950,19 @@ Coming back:
 - The numbering starts past the newest slot in the home database and the spool. If the database was never reached, its
   newest slot is not known; the numbering then starts after the second in which this run began. Only a clock that was
   set back since the last run can make ids collide there, and the later event is then ignored.
-- A file is deleted after its events are committed. A crash between the two stores it again, which changes nothing.
+- A file is deleted after its events are committed. After a crash between the two it is stored again, and the ids that
+  are there already are ignored. Only the event table is checked: if another server archived those rows in between, they
+  exist twice, and a count adds both.
+- `/hawkeye status` tells of the outage until the first events are stored, then how many still wait on disk.
 
 A statement without an answer is the hard case, because nobody knows whether it will be committed. The writer goes on
 after 15 seconds (`EventWriter.PATIENCE_MILLIS`; one second once an outage is known). The batch of that statement gets
 a spool file of its own, which is deleted if the statement succeeds after all. Nothing else is asked until it is over.
 On MySQL, MariaDB and PostgreSQL the connection is given up after 60 seconds without an answer
 (`Database.answeringWithin`); one that dies while a batch is being sent lasts until the system gives it up. PostgreSQL
-ends the statement itself after 45 seconds, or its backend would wait for the lock without a client and keep its slot. A
-SQLite file reports a lock by itself. Only a write ends an outage: a full disk still answers reads.
+ends a statement of the writer's transactions itself after 45 seconds, or its backend would wait for the lock without a
+client and keep its slot. A SQLite file reports a lock by itself. Only a write ends an outage: a full disk still answers
+reads.
 
 There is no second database to fall back to. SQLite as the fallback would need the same replay, resolve every
 dictionary twice, and stored about a fifth as many events per second (`docs/knowledge/storage-and-archive.md`). What is
