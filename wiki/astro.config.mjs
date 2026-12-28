@@ -54,6 +54,8 @@ export default defineConfig({
       social: [{ icon: 'github', label: 'Source code on GitHub', href: links.source }],
       editLink: { baseUrl: `${links.source}/edit/main/wiki/` },
       sidebar: sections.map(({ label, pages }) => ({ label, items: pages })),
+      // The updates get links at their headings, as the pages have them.
+      markdown: { processedDirs: ['./src/content/updates/'] },
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
       components: {
         Footer: './src/components/Footer.astro',

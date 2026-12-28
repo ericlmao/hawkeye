@@ -12,9 +12,17 @@ what the code does not show.
   container query reads `em` in the font size of its container, which is how one rule in `theme.css` serves every kind of
   table.
 - `src/site.mjs` holds the menu, the previous and next links, the page index of the front page and `latestRelease`.
-  Raise `latestRelease` with every release: the "not released yet" labels of the older release then disappear. Look for
+  Raise `latestRelease` with every release, and add the update (`wiki/README.md`, "Updates"); the build fails if only one
+  of them moves. The "not released yet" labels of the older release then disappear. Look for
   sentences with "release 26.4" and "next release" at the same time (the front page has two), and rewrite the explanation on
   the Install page.
+- `/api/updates.json` is a file like every other, so there are no parameters. GitHub Pages sends
+  `access-control-allow-origin: *`, so scripts of other sites can read it (checked 2026-12-28).
+- Pre-releases get no update, and `latest` in the JSON file is always the newest stable release.
+- A page of our own (`src/pages/`) goes through `StarlightPage`. It is not in the menu, and Starlight only puts links at the
+  headings of its Markdown if the folder is in `processedDirs` (`astro.config.mjs`).
+- The header is full. After adding a link, check it at 320, 360, 390, 600, 616, 800 and 1000 px, on the front page too: that
+  one has no menu and shows its links on a phone.
 - The wiki describes `main`. A change to a command, permission, parameter, setting or default changes its page too.
 - `npm run check` builds and then checks every link, anchor, picture and heading of `dist/` (`scripts/check-site.mjs`).
   A missing capture fails the build.

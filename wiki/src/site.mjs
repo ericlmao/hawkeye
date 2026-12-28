@@ -2,7 +2,7 @@
 export const site = 'https://ericlmao.github.io';
 export const base = '/hawkeye';
 
-/** The newest release. `<NewerThan release="…" />` labels disappear once this moves past the release they name. */
+/** The newest release. It needs an update in src/content/updates. `<NewerThan release="…" />` labels disappear once this moves past the release they name. */
 export const latestRelease = '26.4';
 
 export const links = {
@@ -25,7 +25,7 @@ export const sections = [
     label: 'Run the server',
     pages: ['admin/storage', 'admin/database-server', 'admin/network', 'admin/global-settings', 'admin/worldedit', 'admin/errors', 'admin/disk', 'admin/performance'],
   },
-  { label: 'Develop', pages: ['dev/api', 'dev/dev-mode'] },
+  { label: 'Develop', pages: ['dev/api', 'dev/updates', 'dev/dev-mode'] },
   { label: 'Help', pages: ['help/faq'] },
 ];
 
