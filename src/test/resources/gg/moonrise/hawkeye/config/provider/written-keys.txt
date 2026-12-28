@@ -15,6 +15,7 @@ storage.parameters
 storage.table-prefix
 storage.pool-size
 storage.connection-timeout-millis
+storage.disk-query
 writer.flush-interval-millis
 writer.batch-size
 writer.queue-capacity
@@ -100,6 +101,12 @@ error-reports.webhook-url
 error-reports.webhook-errors
 error-reports.webhook-crashes
 error-reports.join-notice
+disk-monitor.enabled
+disk-monitor.warn-percent
+disk-monitor.forecast-hours
+disk-monitor.interval-minutes
+disk-monitor.reminder-hours
+disk-monitor.webhook-url
 experimental.dialog-lookup
 dev-mode.enabled
 global-settings.enabled
@@ -294,6 +301,8 @@ status.status-nothing-waiting
 status.status-ago
 status.status-never
 status.status-archiving-failed
+status.status-disk
+status.status-disk-unknown
 errors.join-notice
 errors.join-notice-crashes
 errors.join-notice-errors
@@ -306,6 +315,13 @@ errors.list-footer
 errors.list-empty
 errors.reviewed
 errors.unavailable
+disk.high
+disk.filling
+disk.recovered
+disk.trend-full
+disk.trend-slow
+disk.trend-steady
+disk.trend-unknown
 lookup-dialog.title
 lookup-dialog.summary
 lookup-dialog.previous
@@ -350,6 +366,7 @@ settings.section-tooltips.rollback
 settings.section-tooltips.purge
 settings.section-tooltips.archive
 settings.section-tooltips.error-reports
+settings.section-tooltips.disk-monitor
 settings.section-tooltips.experimental
 settings.section-tooltips.dev-mode
 settings.section-tooltips.commands

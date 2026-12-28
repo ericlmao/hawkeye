@@ -7,10 +7,13 @@ import gg.moonrise.hawkeye.config.message.StatusMessages;
 import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.provider.ReloadResult;
+import gg.moonrise.hawkeye.core.service.disk.DiskStatus;
 import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
+import gg.moonrise.hawkeye.entity.disk.DiskReading;
 import gg.moonrise.hawkeye.entity.storage.ArchiverStatus;
 import gg.moonrise.hawkeye.entity.storage.SaveFailure;
+import gg.moonrise.hawkeye.ui.disk.DiskNotices;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.text.ByteSizes;
 import gg.moonrise.hawkeye.util.text.Durations;
@@ -42,6 +45,7 @@ public final class HawkeyeCommand implements PaperCommand {
     private final @NotNull HawkeyeConfigProvider configProvider;
     private final @NotNull StatusService statusService;
     private final @NotNull ServerThreads threads;
+    private final @NotNull DiskNotices diskNotices;
 
     @Command(Permissions.ROOT)
     @CommandDescription("Shows the Hawkeye version")
@@ -135,6 +139,18 @@ public final class HawkeyeCommand implements PaperCommand {
                     Placeholder.unparsed("events", Integer.toString(writer.onDisk())));
         }
         tellBacklog(sender, messages, full.backlog());
+        full.disk().ifPresent(disk -> tellDisk(sender, messages, disk));
+    }
+
+    private void tellDisk(@NotNull CommandSender sender, @NotNull StatusMessages messages, @NotNull DiskStatus disk) {
+        switch (disk.reading()) {
+            case DiskReading.Measured measured ->
+                    diskNotices.send(sender, messages.getStatusDisk(), measured.space(), disk.trend());
+            case DiskReading.Unavailable unavailable -> Message.of(messages.getStatusDiskUnknown()).send(sender,
+                    Placeholder.unparsed("reason", unavailable.reason()));
+            case DiskReading.Failed failed -> Message.of(messages.getStatusDiskUnknown()).send(sender,
+                    Placeholder.unparsed("reason", failed.reason()));
+        }
     }
 
     private void tellBacklog(@NotNull CommandSender sender, @NotNull StatusMessages messages,

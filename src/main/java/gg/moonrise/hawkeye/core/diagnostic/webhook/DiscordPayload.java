@@ -59,8 +59,8 @@ public final class DiscordPayload {
         embed.addProperty("color", color(report));
         embed.addProperty("timestamp", Instant.ofEpochMilli(report.timeMillis()).toString());
         JsonArray fields = new JsonArray();
-        fields.add(field("File", cut(shownPath + (attached ? "" : " (too large to attach)"), MAX_FIELD)));
-        fields.add(field("Server", cut(server, MAX_FIELD)));
+        fields.add(field("File", shownPath + (attached ? "" : " (too large to attach)")));
+        fields.add(field("Server", server));
         if (dropped > 0) {
             fields.add(field("Not sent", dropped + " earlier report(s): too many at once"));
         }
@@ -68,7 +68,16 @@ public final class DiscordPayload {
         JsonObject footer = new JsonObject();
         footer.addProperty("text", "Hawkeye #" + report.number() + " of this run; repeats go to the file only");
         embed.add("footer", footer);
+        return message(embed);
+    }
 
+    /**
+     * A whole message: one embed under the name Hawkeye, with every mention switched off.
+     *
+     * @param embed the embed
+     * @return the {@code payload_json} object
+     */
+    static @NotNull JsonObject message(@NotNull JsonObject embed) {
         JsonObject payload = new JsonObject();
         payload.addProperty("username", "Hawkeye");
         JsonArray embeds = new JsonArray();
@@ -118,15 +127,29 @@ public final class DiscordPayload {
         return "WARN".equals(report.level()) ? WARNING_COLOR : ERROR_COLOR;
     }
 
-    private static @NotNull JsonObject field(@NotNull String name, @NotNull String value) {
+    /**
+     * One field of an embed, on a line of its own.
+     *
+     * @param name  its heading
+     * @param value its text, cut to Discord's limit
+     * @return the field
+     */
+    static @NotNull JsonObject field(@NotNull String name, @NotNull String value) {
         JsonObject field = new JsonObject();
         field.addProperty("name", name);
-        field.addProperty("value", value);
+        field.addProperty("value", cut(value, MAX_FIELD));
         field.addProperty("inline", false);
         return field;
     }
 
-    private static @NotNull String cut(@NotNull String text, int max) {
+    /**
+     * Cuts text to one of Discord's limits.
+     *
+     * @param text the text
+     * @param max  the most characters
+     * @return the text, ending in {@code ...} when it was longer
+     */
+    static @NotNull String cut(@NotNull String text, int max) {
         return text.length() <= max ? text : TextCuts.head(text, max - 3) + "...";
     }
 

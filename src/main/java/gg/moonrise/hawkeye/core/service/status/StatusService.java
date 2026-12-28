@@ -3,6 +3,8 @@ package gg.moonrise.hawkeye.core.service.status;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.service.disk.DiskMonitor;
+import gg.moonrise.hawkeye.core.service.disk.DiskStatus;
 import gg.moonrise.hawkeye.core.service.network.NetworkJobService;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archiver;
@@ -46,6 +48,7 @@ public final class StatusService {
     private final @NotNull HawkeyeExecutors executors;
     private final @NotNull Archiver archiver;
     private final @NotNull SpaceReclaimer reclaimer;
+    private final @NotNull DiskMonitor diskMonitor;
 
     /** The last read of the figures; one that hangs is shared, as more of them would use up the query threads. */
     private @Nullable CompletableFuture<Figures> reading;
@@ -68,7 +71,8 @@ public final class StatusService {
         // The status itself comes last, so it tells of a database that has just not answered.
         return read.thenCombine(tested, (figures, result) -> new Full(status(), figures.archive(),
                 new Jobs(networkJobs.runningJobs(), networkJobs.watchedJobs()),
-                new Backlog(figures.fileBytes(), figures.freeBytes(), figures.oldestHotId(), archiver.status())));
+                new Backlog(figures.fileBytes(), figures.freeBytes(), figures.oldestHotId(), archiver.status()),
+                diskMonitor.status()));
     }
 
     private synchronized @NotNull CompletableFuture<Figures> figures() {
@@ -159,9 +163,10 @@ public final class StatusService {
      * @param archive the archive's size
      * @param jobs    the network jobs in flight
      * @param backlog the database file and the archiving backlog
+     * @param disk    the last look at the database's disk; empty before the first and while it is not watched
      */
     public record Full(@NotNull Status status, @NotNull ArchiveTotals archive, @NotNull Jobs jobs,
-            @NotNull Backlog backlog) {
+            @NotNull Backlog backlog, @NotNull Optional<DiskStatus> disk) {
     }
 
     /**

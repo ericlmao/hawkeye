@@ -1,0 +1,511 @@
+---
+title: Set up a database server
+description: Install MySQL, MariaDB or PostgreSQL on another machine and connect Hawkeye to it, one command at a time.
+---
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
+
+This page starts with an empty Linux machine. At the end, Hawkeye records into a database on it. You need this for
+[several servers](/admin/network/) with one history, or to keep the history away from the game server.
+
+- If you already have a database server, go to [connect a database server](/admin/storage/#connect-a-database-server).
+- If you rent a database, or your panel has a "Databases" tab, go to [a database from your
+  host](#a-database-from-your-host).
+
+## Before you start
+
+You need a machine with Ubuntu or Debian and a user that may use `sudo`. The commands were tested on Ubuntu 24.04, those
+for MySQL and PostgreSQL also on Ubuntu 26.04, and those for MariaDB and PostgreSQL also on Debian 13.
+
+Use the private addresses of both machines if your provider has a private network. The commands on this page use these
+two. Put in yours wherever you see them:
+
+| Address | Machine |
+|---|---|
+| `10.0.0.5` | The database machine |
+| `10.0.0.10` | The game server |
+
+Hawkeye works the same with all three databases. If you have no preference, take MariaDB: it needs the least work to
+[tell how full its disk is](/admin/disk/), and from version 11.4 it needs no certificate to encrypt the connection.
+
+## Set up the database machine
+
+<Steps>
+
+1. Install the database. It starts by itself, now and after every restart of the machine.
+
+   <Tabs syncKey="database">
+   <TabItem label="MySQL">
+
+   ```bash title="Database machine"
+   sudo apt update
+   sudo apt install mysql-server
+   ```
+
+   Debian has no package for MySQL. Take MariaDB there.
+
+   </TabItem>
+   <TabItem label="MariaDB">
+
+   ```bash title="Database machine"
+   sudo apt update
+   sudo apt install mariadb-server
+   ```
+
+   </TabItem>
+   <TabItem label="PostgreSQL">
+
+   ```bash title="Database machine"
+   sudo apt update
+   sudo apt install postgresql
+   ```
+
+   </TabItem>
+   </Tabs>
+
+2. Let it answer on its private address. After the installation it only answers programs on the same machine.
+
+   <Tabs syncKey="database">
+   <TabItem label="MySQL">
+
+   ```bash title="Database machine"
+   sudo tee /etc/mysql/mysql.conf.d/zz-hawkeye.cnf <<'EOF'
+   [mysqld]
+   bind-address = 10.0.0.5
+   EOF
+   sudo systemctl restart mysql
+   ```
+
+   </TabItem>
+   <TabItem label="MariaDB">
+
+   ```bash title="Database machine"
+   sudo tee /etc/mysql/mariadb.conf.d/99-hawkeye.cnf <<'EOF'
+   [mysqld]
+   bind-address = 10.0.0.5
+   EOF
+   sudo systemctl restart mariadb
+   ```
+
+   </TabItem>
+   <TabItem label="PostgreSQL">
+
+   The second command lets the user `hawkeye` in from the game server, and only into the database `hawkeye`.
+
+   ```bash title="Database machine"
+   sudo -u postgres psql -c "ALTER SYSTEM SET listen_addresses = 'localhost,10.0.0.5'"
+   echo 'host hawkeye hawkeye 10.0.0.10/32 scram-sha-256' | sudo tee -a "$(sudo -u postgres psql -tAc 'SHOW hba_file')"
+   sudo systemctl restart postgresql
+   ```
+
+   If `psql` says `could not change directory`, ignore it. The command worked.
+
+   </TabItem>
+   </Tabs>
+
+3. Let only the game server reach the port. If your provider has a firewall in its own panel, open the port there too.
+
+   :::caution[Allow SSH first]
+   `ufw enable` closes every port you did not allow. If your SSH does not use port 22, put its port in place of `22`, or
+   you lock yourself out.
+   :::
+
+   <Tabs syncKey="database">
+   <TabItem label="MySQL">
+
+   ```bash title="Database machine"
+   sudo apt install ufw
+   sudo ufw allow 22/tcp
+   sudo ufw allow from 10.0.0.10 to any port 3306 proto tcp
+   sudo ufw enable
+   ```
+
+   </TabItem>
+   <TabItem label="MariaDB">
+
+   ```bash title="Database machine"
+   sudo apt install ufw
+   sudo ufw allow 22/tcp
+   sudo ufw allow from 10.0.0.10 to any port 3306 proto tcp
+   sudo ufw enable
+   ```
+
+   </TabItem>
+   <TabItem label="PostgreSQL">
+
+   ```bash title="Database machine"
+   sudo apt install ufw
+   sudo ufw allow 22/tcp
+   sudo ufw allow from 10.0.0.10 to any port 5432 proto tcp
+   sudo ufw enable
+   ```
+
+   </TabItem>
+   </Tabs>
+
+4. Create a password for Hawkeye and write it down:
+
+   ```bash title="Database machine"
+   openssl rand -hex 24
+   ```
+
+5. Create the database and the user. Put the password in place of `your-password`. The user needs all rights on this
+   database, because Hawkeye creates and updates its tables itself.
+
+   <Tabs syncKey="database">
+   <TabItem label="MySQL">
+
+   ```bash title="Database machine"
+   sudo mysql
+   ```
+
+   ```sql title="MySQL"
+   CREATE DATABASE hawkeye;
+   CREATE USER 'hawkeye'@'10.0.0.10' IDENTIFIED BY 'your-password';
+   GRANT ALL PRIVILEGES ON hawkeye.* TO 'hawkeye'@'10.0.0.10';
+   exit
+   ```
+
+   </TabItem>
+   <TabItem label="MariaDB">
+
+   ```bash title="Database machine"
+   sudo mariadb
+   ```
+
+   ```sql title="MariaDB"
+   CREATE DATABASE hawkeye;
+   CREATE USER 'hawkeye'@'10.0.0.10' IDENTIFIED BY 'your-password';
+   GRANT ALL PRIVILEGES ON hawkeye.* TO 'hawkeye'@'10.0.0.10';
+   exit
+   ```
+
+   </TabItem>
+   <TabItem label="PostgreSQL">
+
+   ```bash title="Database machine"
+   sudo -u postgres psql
+   ```
+
+   ```sql title="PostgreSQL"
+   CREATE USER hawkeye WITH PASSWORD 'your-password';
+   CREATE DATABASE hawkeye OWNER hawkeye;
+   exit
+   ```
+
+   </TabItem>
+   </Tabs>
+
+</Steps>
+
+## Connect the game server
+
+<Steps>
+
+1. Ask the database for its version. If this works, the network, the firewall and the login are right. If not, the
+   command says why, which Hawkeye does not: see [if it does not connect](#if-it-does-not-connect).
+
+   <Tabs syncKey="database">
+   <TabItem label="MySQL">
+
+   ```bash title="Game server"
+   sudo apt install default-mysql-client
+   mysql -h 10.0.0.5 -u hawkeye -p -e 'SELECT VERSION()' hawkeye
+   ```
+
+   </TabItem>
+   <TabItem label="MariaDB">
+
+   ```bash title="Game server"
+   sudo apt install mariadb-client
+   mariadb -h 10.0.0.5 -u hawkeye -p -e 'SELECT VERSION()' hawkeye
+   ```
+
+   </TabItem>
+   <TabItem label="PostgreSQL">
+
+   ```bash title="Game server"
+   sudo apt install postgresql-client
+   psql -h 10.0.0.5 -U hawkeye -c 'SELECT version()' hawkeye
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   If your host gives you no shell on the game server, skip this step.
+
+2. Set the login in the start script of the game server:
+
+   ```bash title="start.sh"
+   export HAWKEYE_DB_USERNAME='hawkeye'
+   export HAWKEYE_DB_PASSWORD='your-password'
+   java -jar paper.jar
+   ```
+
+   If your host does not let you do that, write the values into `username` and `password` in the next step.
+
+3. Change these values in `config.yml`. Every server that uses the database needs a `name` of its own.
+
+   <Tabs syncKey="database">
+   <TabItem label="MySQL">
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   server:
+     name: survival
+   storage:
+     type: MYSQL
+     host: 10.0.0.5
+     database: hawkeye
+     username: '${HAWKEYE_DB_USERNAME}'
+     password: '${HAWKEYE_DB_PASSWORD}'
+   ```
+
+   </TabItem>
+   <TabItem label="MariaDB">
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   server:
+     name: survival
+   storage:
+     type: MARIADB
+     host: 10.0.0.5
+     database: hawkeye
+     username: '${HAWKEYE_DB_USERNAME}'
+     password: '${HAWKEYE_DB_PASSWORD}'
+   ```
+
+   </TabItem>
+   <TabItem label="PostgreSQL">
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   server:
+     name: survival
+   storage:
+     type: POSTGRESQL
+     host: 10.0.0.5
+     database: hawkeye
+     username: '${HAWKEYE_DB_USERNAME}'
+     password: '${HAWKEYE_DB_PASSWORD}'
+   ```
+
+   </TabItem>
+   </Tabs>
+
+4. Restart the game server and look for this line in the console. MariaDB shows as `MYSQL` here.
+
+   ```text
+   Connected to MYSQL as server 'survival' (node 1)
+   ```
+
+5. Let the database tell how full its disk is <NewerThan release="26.4" />. A database on another machine does not do that
+   by itself, and Hawkeye cannot save anything once that disk is full. The steps are on the page about disk space:
+   [MySQL](/admin/disk/#mysql), [MariaDB](/admin/disk/#mariadb) or [PostgreSQL](/admin/disk/#postgresql).
+
+</Steps>
+
+## Add another game server
+
+Let the address of every further game server in. For a server with the address `10.0.0.11`:
+
+<Tabs syncKey="database">
+<TabItem label="MySQL">
+
+```bash title="Database machine"
+sudo ufw allow from 10.0.0.11 to any port 3306 proto tcp
+sudo mysql
+```
+
+```sql title="MySQL"
+CREATE USER 'hawkeye'@'10.0.0.11' IDENTIFIED BY 'your-password';
+GRANT ALL PRIVILEGES ON hawkeye.* TO 'hawkeye'@'10.0.0.11';
+exit
+```
+
+</TabItem>
+<TabItem label="MariaDB">
+
+```bash title="Database machine"
+sudo ufw allow from 10.0.0.11 to any port 3306 proto tcp
+sudo mariadb
+```
+
+```sql title="MariaDB"
+CREATE USER 'hawkeye'@'10.0.0.11' IDENTIFIED BY 'your-password';
+GRANT ALL PRIVILEGES ON hawkeye.* TO 'hawkeye'@'10.0.0.11';
+exit
+```
+
+</TabItem>
+<TabItem label="PostgreSQL">
+
+```bash title="Database machine"
+sudo ufw allow from 10.0.0.11 to any port 5432 proto tcp
+echo 'host hawkeye hawkeye 10.0.0.11/32 scram-sha-256' | sudo tee -a "$(sudo -u postgres psql -tAc 'SHOW hba_file')"
+sudo systemctl reload postgresql
+```
+
+</TabItem>
+</Tabs>
+
+Then [connect it](#connect-the-game-server) like the first one, with a `server.name` that no other server has. [Several
+servers](/admin/network/) shows what you can do with the shared history.
+
+## Encrypt the connection
+
+You need this when the two machines talk over the internet or another network you do not control. In a private network of
+your own you can leave it out.
+
+Hawkeye must also know that it talks to your database and not to somebody in between. For that you give it the
+certificate of the database.
+
+`config.yml` already has the sections `storage` and `parameters`. Add the lines there. If it says `parameters: {}`, remove
+the `{}`.
+
+<Tabs syncKey="database">
+<TabItem label="MySQL">
+
+MySQL created its own certificate when it was installed.
+
+<Steps>
+
+1. Show the certificate. Save what it prints as `plugins/Hawkeye/database.pem` on the game server. The file is not secret.
+
+   ```bash title="Database machine"
+   sudo cat /var/lib/mysql/ca.pem
+   ```
+
+2. Set this in `config.yml` and restart the game server. The path starts at the folder of `paper.jar`.
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   storage:
+     parameters:
+       sslMode: verify-ca
+       serverSslCert: plugins/Hawkeye/database.pem
+   ```
+
+3. When Hawkeye is connected, refuse connections without encryption:
+
+   ```bash title="Database machine"
+   sudo mysql -e "ALTER USER 'hawkeye'@'10.0.0.10' REQUIRE SSL"
+   ```
+
+   Repeat this with the address of every other game server.
+
+</Steps>
+
+</TabItem>
+<TabItem label="MariaDB">
+
+MariaDB 11.4 and newer can encrypt from the start, and Hawkeye recognises the server without a certificate. Older ones,
+such as the one of Ubuntu 24.04, need one. `sudo mariadb -e 'SELECT VERSION()'` shows your version.
+
+<Steps>
+
+1. Before MariaDB 11.4, create a certificate with the address of the database machine. Skip this step with a newer one.
+
+   ```bash title="Database machine"
+   sudo openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj '/CN=hawkeye' \
+     -addext 'subjectAltName=IP:10.0.0.5' -keyout /etc/mysql/hawkeye-key.pem -out /etc/mysql/hawkeye.pem
+   sudo chown mysql: /etc/mysql/hawkeye-key.pem
+   sudo tee /etc/mysql/mariadb.conf.d/99-hawkeye-tls.cnf <<'EOF'
+   [mysqld]
+   ssl_cert = /etc/mysql/hawkeye.pem
+   ssl_key = /etc/mysql/hawkeye-key.pem
+   EOF
+   sudo systemctl restart mariadb
+   sudo cat /etc/mysql/hawkeye.pem
+   ```
+
+   Save what the last command prints as `plugins/Hawkeye/database.pem` on the game server. The file is not secret.
+
+2. Set this in `config.yml` and restart the game server. Leave out the line `serverSslCert` if you skipped the first step.
+   The path starts at the folder of `paper.jar`.
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   storage:
+     parameters:
+       sslMode: verify-full
+       serverSslCert: plugins/Hawkeye/database.pem
+   ```
+
+3. When Hawkeye is connected, refuse connections without encryption:
+
+   ```bash title="Database machine"
+   sudo mariadb -e "ALTER USER 'hawkeye'@'10.0.0.10' REQUIRE SSL"
+   ```
+
+   Repeat this with the address of every other game server.
+
+</Steps>
+
+</TabItem>
+<TabItem label="PostgreSQL">
+
+PostgreSQL from Ubuntu or Debian comes with a certificate, and Hawkeye encrypts the connection when the server can. With
+these steps it accepts nothing else, and no other server.
+
+<Steps>
+
+1. Show the certificate. Save what it prints as `plugins/Hawkeye/database.pem` on the game server. The file is not secret.
+
+   ```bash title="Database machine"
+   sudo cat "$(sudo -u postgres psql -tAc 'SHOW ssl_cert_file')"
+   ```
+
+2. Set this in `config.yml` and restart the game server. The path starts at the folder of `paper.jar`.
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   storage:
+     parameters:
+       sslmode: verify-ca
+       sslrootcert: plugins/Hawkeye/database.pem
+   ```
+
+3. When Hawkeye is connected, refuse connections without encryption:
+
+   ```bash title="Database machine"
+   sudo sed -i 's/^host hawkeye /hostssl hawkeye /' "$(sudo -u postgres psql -tAc 'SHOW hba_file')"
+   sudo systemctl reload postgresql
+   ```
+
+</Steps>
+
+</TabItem>
+</Tabs>
+
+## A database from your host
+
+Many hosts and panels create the database for you, and you install nothing. In Pterodactyl, open the "Databases" tab of
+your server and create one. Then copy the values into `config.yml`:
+
+| In the panel | In `storage` |
+|---|---|
+| Endpoint, such as `10.0.0.5:3306` | `host`, with the port |
+| Database name, such as `s5_hawkeye` | `database` |
+| Username | `username` |
+| Password | `password` |
+
+Set `type` to `MARIADB` or `MYSQL`: Hawkeye treats both the same. Check that the version is [new
+enough](/admin/storage/). For the disk, see [a database you rent](/admin/disk/#a-database-you-rent).
+
+## If it does not connect
+
+The game server starts anyway, and Hawkeye tries again by itself. The console shows this line, whatever the reason is:
+
+```text
+Could not connect to the database (attempt 1), retrying in 2 s: Hawkeye-home - Connection is not available, request timed out after 10002ms
+```
+
+To find the reason, run the command from [the first step](#connect-the-game-server) on the game server. This is what it
+says:
+
+| Message | What to do |
+|---|---|
+| `Can't connect to`, or `Connection refused`, at once | The database does not answer on this address. Repeat step 2 on the database machine, and check the address and the port |
+| The same after a long wait, or `timeout expired` | A firewall is in between. Repeat step 3, and look at the firewall in the panel of your provider |
+| `Host '10.0.0.10' is not allowed to connect` | The user was created for another address. Create it for the one in the message |
+| `no pg_hba.conf entry for host "10.0.0.10"` | The line from step 2 is missing, or it has another address, user or database. Repeat step 2 |
+| `Access denied for user`, `password authentication failed` | The password is wrong. With `to database` at the end, the name of the database is |
+
+If the command works and Hawkeye still does not connect, compare the values in `config.yml` with those in the command.
+After you turned on [encryption](#encrypt-the-connection), also check the path and the content of `database.pem`.

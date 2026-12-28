@@ -23,7 +23,7 @@ export const sections = [
   },
   {
     label: 'Run the server',
-    pages: ['admin/storage', 'admin/network', 'admin/global-settings', 'admin/worldedit', 'admin/errors', 'admin/performance'],
+    pages: ['admin/storage', 'admin/database-server', 'admin/network', 'admin/global-settings', 'admin/worldedit', 'admin/errors', 'admin/disk', 'admin/performance'],
   },
   { label: 'Develop', pages: ['dev/api', 'dev/updates', 'dev/dev-mode'] },
   { label: 'Help', pages: ['help/faq'] },

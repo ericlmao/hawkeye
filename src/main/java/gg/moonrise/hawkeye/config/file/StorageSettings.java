@@ -109,6 +109,12 @@ public final class StorageSettings {
 
     private long connectionTimeoutMillis = 10_000;
 
+    @Comment({"MYSQL, MARIADB and POSTGRESQL: a query the disk monitor runs instead of asking the database itself. Its",
+            "first row gives two numbers: the size of the disk and what is free of it, in bytes. Empty asks the",
+            "database: MariaDB with its DISKS plugin, PostgreSQL with the system_stats extension, and any of them when",
+            "it runs on this machine. Ways to write one: https://ericlmao.github.io/hawkeye/admin/disk/"})
+    private String diskQuery = "";
+
     /**
      * Where the server listens, with every {@code ${NAME}} reference resolved. Validation ({@link #problems})
      * makes sure it resolves for a server engine.
@@ -318,6 +324,15 @@ public final class StorageSettings {
             @NotNull Environment environment) {
         EnvReferences.unset(text(value), environment)
                 .forEach(variable -> problems.add(EnvReferences.unsetMessage(key, variable)));
+    }
+
+    /**
+     * The query that tells the size and the free bytes of the database host's disk.
+     *
+     * @return the query, blank when the database is asked itself
+     */
+    public @NotNull String diskQuery() {
+        return text(diskQuery).strip();
     }
 
     /** An empty YAML value reads as {@code null}; it means no text. */

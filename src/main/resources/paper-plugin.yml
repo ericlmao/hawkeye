@@ -34,6 +34,7 @@ permissions:
       hawkeye.network: true
       hawkeye.admin: true
       hawkeye.errors: true
+      hawkeye.disk: true
       hawkeye.dev: true
       hawkeye.settings: true
   hawkeye.help:
@@ -68,6 +69,9 @@ permissions:
     default: op
   hawkeye.errors:
     description: /hawkeye errors and the notice on join about error and crash files waiting for review
+    default: op
+  hawkeye.disk:
+    description: The notices about the disk the database is on (config.yml disk-monitor)
     default: op
   hawkeye.dev:
     description: /hawkeye dev generate, status and cancel (dev mode, config.yml dev-mode.enabled)

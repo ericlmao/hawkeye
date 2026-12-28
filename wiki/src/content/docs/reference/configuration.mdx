@@ -26,7 +26,8 @@ The reply to `/he reload` names the changed sections that still wait for a resta
 need a restart too, see [messages and aliases](/reference/messages/).
 
 With [global settings](/admin/global-settings/) on, `logging`, `lookup`, `rollback`, `purge`, `archive`,
-`error-reports`, `experimental` and `dev-mode` come from the database, and Hawkeye ignores those sections of the file.
+`error-reports`, `disk-monitor`, `experimental` and `dev-mode` come from the database, and Hawkeye ignores those sections
+of the file.
 
 ## How Hawkeye reads the file
 
@@ -54,7 +55,7 @@ SQLite, so events go to `plugins/Hawkeye/hawkeye.db` instead of your database se
 - `username`, `password` and the values of `parameters`, in `storage` and in every shard
 - `host` and `port` in the same places <NewerThan release="26.4" />
 - `network.redis-uri`
-- `error-reports.webhook-url`
+- `error-reports.webhook-url` and `disk-monitor.webhook-url`
 
 Put such a value in quotes, because Hawkeye cannot read the file without them. If a variable is not set, the file is
 invalid and the error names the variable. Variables in settings you do not use are not checked: SQLite needs no login,
@@ -90,6 +91,7 @@ The database this server writes to. [Databases and storage](/admin/storage/) sho
 | `table-prefix` | `hawkeye_` | Up to 24 of `a-z`, `0-9`, `_` | The start of every table name. Servers that share a database need the same prefix. |
 | `pool-size` | `6` | 2 to 64 | The number of connections. One is for writing, the others are for lookups and rollbacks. SQLite uses at most 8, in 26.4 at most 4. |
 | `connection-timeout-millis` | `10000` | 250 or more | How long Hawkeye waits for a connection, in milliseconds. |
+| `disk-query` <NewerThan release="26.4" /> | empty | A query, or empty | Tells how full the disk of the database server is, for databases that do not tell it themselves. [Disk space](/admin/disk/#your-own-query) has examples. SQLite does not need it. |
 
 ## writer
 
@@ -256,6 +258,20 @@ The whole section is new <NewerThan release="26.4" />. [Error and crash files](/
 | `webhook-errors` | `true` | `true`, `false` | Sends errors and warnings to the webhook. |
 | `webhook-crashes` | `true` | `true`, `false` | Sends crashes to the webhook. |
 | `join-notice` | `true` | `true`, `false` | Tells players with `hawkeye.errors` on join how many files wait for review. |
+
+## disk-monitor
+
+The whole section is new <NewerThan release="26.4" />. [Disk space](/admin/disk/) shows what staff see and which databases
+can tell how full their disk is.
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `enabled` | `true` | `true`, `false` | Watches the disk of the database. |
+| `warn-percent` | `90` | 50 to 99 | Staff with `hawkeye.disk` are told once this much of the disk is used. |
+| `forecast-hours` | `72` | 0 to 504 | Staff are told earlier when the disk will be full within this many hours. `0` turns that off. |
+| `interval-minutes` | `5` | 1 to 1440 | The time between two looks at the disk. |
+| `reminder-hours` | `12` | 1 to 168 | How long until staff are told again while nothing changes. |
+| `webhook-url` | empty | Empty, or an `https://` or `http://` address | A Discord webhook that gets the same messages. The address holds a token, so keep it in an environment variable: `'${HAWKEYE_WEBHOOK_URL}'`. |
 
 ## experimental
 

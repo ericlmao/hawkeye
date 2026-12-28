@@ -36,6 +36,7 @@ public class SettingsDialogLayoutTest {
         Map<String, String> active = new LinkedHashMap<>(GlobalSettingsCodec.export(new HawkeyeConfig(),
                 new CommandsConfig()));
         active.put("error-reports.webhook-url", WEBHOOK);
+        active.put("disk-monitor.webhook-url", WEBHOOK);
         active.put("logging.redacted-commands", "['', ' /login ']");
 
         Map<String, DialogScreen.Field> lookup = fields("lookup", active);
@@ -64,8 +65,12 @@ public class SettingsDialogLayoutTest {
             assertEquals(Map.of(), edits(entries, answers).changed(),
                     section + ": every field as the dialog showed it");
         }
-        assertEquals(messages.getHiddenValue(), answers.texts.get("webhook_url"),
-                "a literal webhook URL is never shown");
+        // Both name the field webhook_url; the answers below are for error-reports.
+        for (String section : List.of("disk-monitor", "error-reports")) {
+            answers.asShown(layout.entries(section, active));
+            assertEquals(messages.getHiddenValue(), answers.texts.get("webhook_url"),
+                    section + ": a literal webhook URL is never shown");
+        }
 
         answers.toggles.put("webhook_errors", false);
         List<String> redacted = GlobalSettingsCodec.items(active.get("logging.redacted-commands"));

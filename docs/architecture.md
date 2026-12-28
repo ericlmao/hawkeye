@@ -889,6 +889,7 @@ step, in `core.service.rollback`:
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |
 | Replies to a command sender | The sender's own thread |
 | Hawkeye's warnings, errors and crashes (`core.diagnostic`) | Sorted on the logging thread by a log4j filter on the root logger (no I/O, never blocks); one `Hawkeye-ErrorLog` thread writes `errors/` and `crash/`; one `Hawkeye-Webhook` thread posts first times to Discord (50 waiting at most) |
+| The disk monitor (`core.service.disk`) | Timed on the `Hawkeye-Maintenance` thread, measured on the `Hawkeye-Query` executor (at most 10 s an answer), told to each player on the player's own thread, posted to Discord on one `Hawkeye-Disk-Webhook` thread that starts with the first message |
 | Files waiting for review (`/he errors`, the notice on join) | Listed (and for `/he errors` read) on the `Hawkeye-Query` executor; the join notice only counts the folder listings. Marked reviewed (moved) on the `Hawkeye-ErrorLog` thread between two writes, or on `Hawkeye-Query` when the error log is not running; replies on the receiver's thread |
 
 Capture inflates Paper's gzip item and entity NBT on the event's thread with one `Inflater` per thread
@@ -968,6 +969,49 @@ reads.
 There is no second database to fall back to. SQLite as the fallback would need the same replay, resolve every
 dictionary twice, and stored about a fifth as many events per second (`docs/knowledge/storage-and-archive.md`). What is
 in the spool cannot be looked up until it is stored.
+
+## Disk monitor
+
+`DiskMonitor` measures the disk of the home database every `disk-monitor.interval-minutes` (it checks every minute whether
+it is time to or the settings changed). Remote shards are the home of
+other servers, which watch them. `DiskProbe` measures, and the first of these that answers counts:
+
+1. SQLite: the file system of the file.
+2. `storage.disk-query`, when set. Nothing else is tried then. It belongs to `storage`, so it is neither shared nor
+   editable in game: `hawkeye.settings` must not be a way to run SQL.
+3. What the engine tells: MariaDB's `information_schema.DISKS`, or `pg_sys_disk_info()` of PostgreSQL's `system_stats`
+   extension. The mount with the longest path that leads to the data folder is the one.
+4. The data folder on this machine, when the server demonstrably runs here: MySQL and MariaDB have the same host name, a
+   local address and a folder that exists here; PostgreSQL has a local address at both ends, a backend process that exists
+   here and the folder. A tunnel or a container behind a local port fails one of these.
+
+Otherwise the disk is not known, and the status and one INFO line say why. Hawkeye never runs a program on the database
+host itself, even where its user could (`COPY ... FROM PROGRAM`).
+
+The percentage is that of `df`: used of used plus free, without the blocks reserved for root.
+
+**Trend.** `DiskTrends` takes the median of the slopes between all pairs of measurements (Theil-Sen) over the last hour, six
+hours, day and week, each thinned to 24 points, so a dump that comes and goes hardly moves it. A forecast warns only up to
+three times as far ahead as the history behind it, and only when the newer half of the stretch, its newest step and the
+stretch without its largest step each forecast the same: a dump that is on the disk already is a step, not growth. One that
+is written for a quarter of an hour or longer looks like growth, and is told when the disk would be full that soon at its
+rate. The price is that growth in rare bursts may be told only at `warn-percent`. The shortest stretch that is backed so far
+wins. `DiskHistoryFile`
+keeps a week in `plugins/Hawkeye/disk-history.txt`, written every 15 minutes and at shutdown, under a hash of engine,
+address and place: the history of another database is not continued.
+
+**Alerts.** `DiskAlerts` is a pure state machine: HIGH at `warn-percent`, again for every further 2 percent and every
+`reminder-hours`; FILLING when the disk will be full within `forecast-hours`, at most once per reminder period; RECOVERED
+2 percent below the limit. While the disk is not known nobody is told on join, and what was told already still counts.
+`DiskNotices` tells players with `hawkeye.disk`, `DiskNoticeListener` those who join while it
+lasts, and the console gets one line that the error log does not file.
+
+**Webhook.** Every server tells its own staff; the holder of the lease `disk-webhook` posts (`DiskPosts`; an SQLite file
+has one server and needs no lease). Renewing the lease is a write,
+which a full disk refuses: then the last answer counts, and a server that never had one posts, because two messages are
+better than none. A server that takes the lease over catches up on the last alert it left to the holder, unless that is
+older than `reminder-hours`, because the holder may have been gone already. So it does when the webhook is set after the
+alert. Discord is tried five times, a minute apart, when the failure is a temporary one.
 
 ## Multi-server and sharding
 

@@ -145,6 +145,14 @@ you can attach it to a bug report as it is.
 - Set `error-reports.webhook-url` to a Discord webhook to get the first time of every problem in a
   channel, with its file attached. Repeats are never sent, and mentions are turned off.
 
+### ➥ A warning before the disk is full
+
+Hawkeye watches the disk its database is on, also when the database runs on another machine. Staff with
+`hawkeye.disk` are told in chat when it is 90% full, and earlier when it will be full within three days at
+the rate it fills up. `/he status` shows how full it is and where it is heading, and
+`disk-monitor.webhook-url` posts the warnings to Discord. MySQL, MariaDB and PostgreSQL on another machine
+need a [short setup](https://ericlmao.github.io/hawkeye/admin/disk/).
+
 <details>
 <summary>What is recorded</summary>
 
@@ -199,7 +207,8 @@ The root command is `/hawkeye`, with the alias `/he`. You can change every alias
 | `/he errors reviewed` | `hawkeye.errors` | Marks them reviewed |
 
 All permissions default to operators, and `hawkeye.*` grants them all. Players with `hawkeye.errors` are
-also told on join when error or crash files wait for review.
+also told on join when error or crash files wait for review, and players with `hawkeye.disk` when the
+database's disk fills up.
 
 `/he dev` (`hawkeye.dev`) belongs to dev mode, which writes fake history for developing Hawkeye itself. It
 is off by default (`dev-mode.enabled` in `config.yml`) and is not meant for any real server.
