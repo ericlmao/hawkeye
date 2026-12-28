@@ -5,6 +5,7 @@ import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.Crafter;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.FurnaceInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -15,9 +16,10 @@ import org.jetbrains.annotations.NotNull;
  * some blocks have about which slot takes what from which side. The server raises the move event before it asks
  * those rules, and a hopper that is refused tries again for as long as it holds the item.
  *
- * <p>The rules are the server's from 1.21.1 to 26.4.1. Two things the API does not tell are answered in favour of
- * recording: whether an item is a brewing ingredient, and the side when an end has no block. An item that only a custom
- * potion mix, a datapack's brewing fuel or its own component makes acceptable counts as refused.
+ * <p>The rules are the server's from 1.21.1 to 26.4.1. The API does not tell what a brewing stand takes as an
+ * ingredient, nor what a potion mix or a datapack adds to its bottles and fuel, so {@link #possibleRoom} names what
+ * only the stand can answer. An item only its own component makes compostable counts as refused. When an end has no
+ * block, every side is allowed.
  */
 public final class TransferSpace {
 
@@ -64,6 +66,39 @@ public final class TransferSpace {
         };
     }
 
+    /**
+     * How many of an item a brewing stand takes if it knows the item, for one that {@link #room} counts as refused.
+     * Only the stand's contents after the move tell.
+     *
+     * @param initiator   the inventory of the block that moves the item
+     * @param destination the inventory it moves to
+     * @param item        the item
+     * @return how many of it could fit, 0 for every other destination
+     */
+    public static int possibleRoom(@NotNull Inventory initiator, @NotNull Inventory destination,
+            @NotNull ItemStack item) {
+        if (destination.getType() != InventoryType.BREWING) {
+            return 0;
+        }
+        BlockFace side = side(initiator, destination);
+        return InventorySpace.room(destination, item, slot -> brewingReaches(side, slot)
+                && (slot == BREWING_INGREDIENT || slot == BREWING_FUEL || isFree(destination, slot)));
+    }
+
+    /**
+     * How many of an item a brewing stand holds in the slots the initiator reaches. What another hopper puts in from
+     * another side is not counted.
+     *
+     * @param initiator the inventory of the block that moves the item
+     * @param stand     the brewing stand's inventory
+     * @param item      the item
+     * @return the sum over those slots
+     */
+    public static int heldInReach(@NotNull Inventory initiator, @NotNull Inventory stand, @NotNull ItemStack item) {
+        BlockFace side = side(initiator, stand);
+        return InventorySpace.held(stand, item, slot -> brewingReaches(side, slot));
+    }
+
     private static int roomIf(boolean taken, @NotNull Inventory destination, @NotNull ItemStack item) {
         return taken ? InventorySpace.room(destination, item) : 0;
     }
@@ -84,13 +119,29 @@ public final class TransferSpace {
         return furnace instanceof FurnaceInventory cooking ? cooking.isFuel(item) : item.getType().isFuel();
     }
 
-    /** From above the ingredient, from the sides bottles and fuel, from below bottles and the ingredient. */
+    /**
+     * What a stand takes for certain: known bottles and fuel, and more of the ingredient or fuel it already took. The
+     * bottle or bucket that a used up ingredient or fuel leaves in its slot was not taken.
+     */
     private static boolean brewingTakes(@NotNull Inventory stand, @NotNull BlockFace side, int slot,
             @NotNull Material type) {
+        if (!brewingReaches(side, slot)) {
+            return false;
+        }
+        boolean more = !isFree(stand, slot) && type != Material.GLASS_BOTTLE && type != Material.BUCKET;
+        return switch (slot) {
+            case BREWING_INGREDIENT -> more;
+            case BREWING_FUEL -> more || type == Material.BLAZE_POWDER;
+            default -> isBottle(type) && isFree(stand, slot);
+        };
+    }
+
+    /** From above the ingredient, from the sides bottles and fuel, from below bottles and the ingredient. */
+    private static boolean brewingReaches(@NotNull BlockFace side, int slot) {
         return switch (slot) {
             case BREWING_INGREDIENT -> side == BlockFace.UP || side == BlockFace.DOWN || side == BlockFace.SELF;
-            case BREWING_FUEL -> side != BlockFace.UP && side != BlockFace.DOWN && type == Material.BLAZE_POWDER;
-            default -> side != BlockFace.UP && isBottle(type) && isFree(stand, slot);
+            case BREWING_FUEL -> side != BlockFace.UP && side != BlockFace.DOWN;
+            default -> side != BlockFace.UP;
         };
     }
 

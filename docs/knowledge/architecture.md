@@ -283,9 +283,13 @@
   `getSlotsForFace` are asked. `TransferSpace` holds those rules. Slots and sides
   are the same in every version from 1.21.1 to 26.4.1. What counts as fuel is not: brewing fuel became an item tag in
   1.21.3, and 26.3 reads fuel, compostables and brewing fuel from item components and brewing from recipes.
-  `FurnaceInventory#isFuel` and `Material#isCompostable` follow that. Known limits: a refused brewing ingredient is
-  still recorded, since no API tells one, and a custom potion mix's input, brewing fuel a datapack adds and a stack made
-  compostable by its own component are not recorded.
+  `FurnaceInventory#isFuel` and `Material#isCompostable` follow that. No API tells
+  what a brewing stand takes as an ingredient, or what a potion mix or datapack adds to its bottles and fuel. Such an
+  item is recorded only if, a tick later, the stand holds more of it in the slots that side reaches (brewing takes 400
+  ticks by default). Once the slot holds one, more of it is certain, except for the glass bottle or bucket that a used
+  up ingredient or fuel leaves there. Known limits: a datapack's fuel that an unfuelled stand burns in the tick it
+  arrives, a custom input when as much of it leaves the stand's bottles in that tick (a hopper below, a finished brew),
+  and a stack made compostable by its own component are not recorded.
 - Events raised for something that does not follow, or twice for one change (read in the server code of every version
   from 1.21.1 to 26.4.1, 2026-12-28):
   - `PlayerBucketEmptyEvent` for water in the nether, which evaporates.

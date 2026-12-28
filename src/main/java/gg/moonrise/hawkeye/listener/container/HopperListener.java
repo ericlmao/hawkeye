@@ -7,10 +7,12 @@ import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.capture.container.ContainerLocations;
 import gg.moonrise.hawkeye.core.service.capture.container.InventorySpace;
 import gg.moonrise.hawkeye.core.service.capture.container.TransferSpace;
+import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.Optional;
+import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import org.bukkit.Location;
 import org.bukkit.event.EventHandler;
@@ -37,6 +39,7 @@ public final class HopperListener implements Listener {
 
     private final @NotNull EventRecorder recorder;
     private final @NotNull HawkeyeConfigProvider configProvider;
+    private final @NotNull ServerThreads threads;
 
     /**
      * Records both ends of a transfer, counting only what fits in the destination. The event fires before the item
@@ -44,7 +47,8 @@ public final class HopperListener implements Listener {
      * and the server fires the event for every slot of the container above it, so a full minecart under a chest of
      * unstackable items made two events per slot per tick for items that never moved. A hopper does not ask either
      * whether the block it faces takes the item ({@link TransferSpace}): one that holds a shulker box against another
-     * shulker box tries for ever.
+     * shulker box tries for ever. Only a brewing stand itself knows some items, so those are recorded once they are
+     * in it.
      *
      * @param event the event
      */
@@ -61,12 +65,33 @@ public final class HopperListener implements Listener {
             return;
         }
         ItemStack item = event.getItem();
+        Actor actor = event.getInitiator().getType() == InventoryType.DROPPER ? Actors.DISPENSER : Actors.HOPPER;
         int moved = TransferSpace.room(event.getInitiator(), event.getDestination(), item);
-        if (moved <= 0) {
+        if (moved > 0) {
+            recorder.transfer(actor, source.orElse(null), destination.orElse(null), item, moved);
             return;
         }
-        Actor actor = event.getInitiator().getType() == InventoryType.DROPPER ? Actors.DISPENSER : Actors.HOPPER;
-        recorder.transfer(actor, source.orElse(null), destination.orElse(null), item, moved);
+        int possible = TransferSpace.possibleRoom(event.getInitiator(), event.getDestination(), item);
+        if (possible > 0) {
+            whenArrived(event, destination.orElse(any.get()), item.clone(), possible,
+                    arrived -> recorder.transfer(actor, source.orElse(null), destination.orElse(null), arrived,
+                            arrived.getAmount()));
+        }
+    }
+
+    /** Looks a tick later whether the item is there. A stand needs far longer to brew with it. */
+    private void whenArrived(@NotNull InventoryMoveItemEvent event, @NotNull Location location,
+            @NotNull ItemStack item, int possible, @NotNull Consumer<ItemStack> record) {
+        Inventory initiator = event.getInitiator();
+        Inventory stand = event.getDestination();
+        int before = TransferSpace.heldInReach(initiator, stand, item);
+        threads.runAtChunk(location.getWorld(), location.getBlockX() >> 4, location.getBlockZ() >> 4, () -> {
+            int arrived = Math.min(possible, TransferSpace.heldInReach(initiator, stand, item) - before);
+            if (arrived > 0) {
+                item.setAmount(arrived);
+                record.accept(item);
+            }
+        });
     }
 
     /**

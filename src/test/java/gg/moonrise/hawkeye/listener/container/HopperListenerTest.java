@@ -225,8 +225,22 @@ public class HopperListenerTest {
         Inventory stand = at(120, 64, InventoryType.BREWING, Material.BREWING_STAND);
         Inventory besideStand = at(121, 64, InventoryType.HOPPER, Material.HOPPER);
         Inventory belowStand = at(120, 63, InventoryType.DROPPER, Material.DROPPER);
-        assertMoved(1, above(120), stand, Material.NETHER_WART);
+        // Whether the stand takes these shows a tick later.
+        int before = withdrawn();
+        move(above(120), stand, Material.DIRT);
+        move(besideStand, stand, Material.NETHER_WART);
+        move(above(120), stand, Material.NETHER_WART);
+        stand.setItem(3, new ItemStack(Material.NETHER_WART));
+        server.getScheduler().performOneTick();
+        assertEquals(1, withdrawn() - before, "only the wart from above went in");
         assertMoved(0, besideStand, stand, Material.NETHER_WART);
+        assertMoved(1, above(120), stand, Material.NETHER_WART);
+        // What dragon's breath leaves in the slot is no ingredient.
+        stand.setItem(3, new ItemStack(Material.GLASS_BOTTLE));
+        before = withdrawn();
+        move(above(120), stand, Material.GLASS_BOTTLE);
+        server.getScheduler().performOneTick();
+        assertEquals(0, withdrawn() - before, "a refused bottle");
         assertMoved(1, besideStand, stand, Material.BLAZE_POWDER);
         assertMoved(1, besideStand, stand, Material.GLASS_BOTTLE);
         stand.setItem(3, new ItemStack(Material.NETHER_WART, 64));
