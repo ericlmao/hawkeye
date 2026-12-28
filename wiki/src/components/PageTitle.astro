@@ -2,7 +2,7 @@
 import { sections } from '@site';
 
 const { entry } = Astro.locals.starlightRoute;
-const section = sections.find(({ pages }) => pages.includes(entry.id))?.label;
+const section = entry.id.startsWith('updates/') ? 'Updates' : sections.find(({ pages }) => pages.includes(entry.id))?.label;
 ---
 
 <div class="head">

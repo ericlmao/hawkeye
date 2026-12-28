@@ -153,6 +153,10 @@ site-search :is(.dialog-frame, .pagefind-ui__drawer) {
     padding-inline-end: calc(var(--hk-gutter) - var(--sl-content-pad-x));
   }
 }
+/* Without "On this page" the text still starts under the search. */
+[data-has-sidebar]:not([data-has-toc]) {
+  --sl-content-margin-inline: 0 auto;
+}
 @media (min-width: 72rem) {
   :root {
     --hk-toc-width: 15.5rem;
