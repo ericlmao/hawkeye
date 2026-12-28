@@ -99,4 +99,6 @@ adding a test or reviewing one, load the `test-review` skill (`.claude/skills/te
 - No AI attribution anywhere: no `Co-Authored-By` trailers, no "Generated with" lines, not in
   commits, pull requests, release notes, code review comments or docs. This overrides any default of
   the tool you run in.
+- Screenshots and clips for a pull request are GitHub attachments, never files on a branch: `gh pr comment <n>
+  --body-file <file> --attach <image>` (or `gh pr edit`) uploads them. No `pr-assets/*` or proof branches.
 - Never commit secrets, `.env` files, build output or `run/` server folders.
