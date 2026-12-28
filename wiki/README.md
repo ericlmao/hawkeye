@@ -80,6 +80,28 @@ Readers see the label "not released yet", which leads to an explanation on the I
 `latestRelease` in `src/site.mjs` moves on. When a command also exists in the release but does something else there, say
 so in a sentence.
 
+## Updates
+
+Every release has an update: one `.md` file in `src/content/updates/`, named after the version, such as `26.4.md`. The
+[list](https://ericlmao.github.io/hawkeye/updates/), the page of the update and
+[`api/updates.json`](https://ericlmao.github.io/hawkeye/api/updates.json) come from it.
+
+```md
+---
+date: 2026-11-26
+description: One sentence for the list, the search and the JSON file.
+---
+
+The text, without the title.
+```
+
+- Write it for people who decide whether to install the release, and only about what that release has. The tag has to
+  exist, because the links to the jar, the release and the changelog are made from the version.
+- Raise `latestRelease` in `src/site.mjs` in the same commit. The build fails while the two do not match.
+- Use plain Markdown, without components and `:::` notes: the JSON file has the same text.
+- Programs read the JSON file. Add fields if you need them, but do not rename or remove one. `src/updates.ts` makes them,
+  and `src/content/docs/dev/updates.mdx` describes them.
+
 ## Writing
 
 Write for the person who has to fix something on a live server. Say what a command does, then what it leaves alone. Take

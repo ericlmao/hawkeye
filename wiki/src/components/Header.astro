@@ -15,6 +15,10 @@ const starts = await Promise.all(
     return { href: url(`/${id}/`), title: entry.data.title };
   }),
 );
+
+const updates = url('/updates/');
+const { pathname } = Astro.url;
+const current = pathname === updates ? 'page' : pathname.startsWith(updates) ? 'true' : undefined;
 ---
 
 <div class="bar">
@@ -39,7 +43,8 @@ const starts = await Promise.all(
   </div>
   <div class="tools print:hidden">
     <a class="pages" href={url('/#pages')}>Pages</a>
-    <a class="text" href={links.download}>Download Hawkeye {latestRelease}</a>
+    <a class="updates" href={updates} aria-current={current}>Updates</a>
+    <a class="text" href={links.download}>Download<span>&nbsp;Hawkeye {latestRelease}</span></a>
     <a class="icon" href={links.source} aria-label="Source code on GitHub"><Icon name="github" size="1.25rem" /></a>
     <ThemeSelect />
   </div>
@@ -204,6 +209,7 @@ const starts = await Promise.all(
   }
   .icon,
   .pages,
+  .updates,
   .text {
     align-items: center;
     height: 2.75rem;
@@ -212,12 +218,27 @@ const starts = await Promise.all(
     white-space: nowrap;
   }
   .pages,
+  .updates,
   .text {
     font-size: var(--sl-text-sm);
     font-weight: 500;
   }
-  .pages {
+  .pages,
+  .updates {
     display: inline-flex;
+    margin-inline-end: 0.5rem;
+  }
+  .updates[aria-current] {
+    color: var(--sl-color-white);
+  }
+  /* The two words more only where the search keeps its room. */
+  .text span {
+    display: none;
+  }
+  @media (min-width: 40rem) and (max-width: 49.99rem), (min-width: 60rem) {
+    .text span {
+      display: inline;
+    }
   }
   .icon {
     display: none;
@@ -226,6 +247,12 @@ const starts = await Promise.all(
   }
   .bar {
     gap: 0.5rem;
+  }
+  /* The front page has no menu for its links, so on a small phone they take the place of the name. */
+  @media (max-width: 24.36rem) {
+    :global(:root:not([data-has-sidebar])) .brand span {
+      display: none;
+    }
   }
   @media (min-width: 37.5rem) {
     .bar {
@@ -238,12 +265,16 @@ const starts = await Promise.all(
     .text {
       display: inline-flex;
     }
+    .updates {
+      margin-inline-end: 1.25rem;
+    }
     .text {
       margin-inline-end: 0.75rem;
     }
   }
   @media (hover: hover) {
     .pages:hover,
+    .updates:hover,
     .text:hover,
     .icon:hover {
       color: var(--sl-color-white);

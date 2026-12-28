@@ -1,10 +1,11 @@
 ---
 import ThemeSelect from 'virtual:starlight/components/ThemeSelect';
 import { Icon } from '@astrojs/starlight/components';
-import { latestRelease, links } from '@site';
+import { latestRelease, links, url } from '@site';
 ---
 
 <div class="foot">
+  <a class="updates" href={url('/updates/')}>Updates</a>
   <a class="download" href={links.download}>Download Hawkeye {latestRelease}</a>
   <a class="icon" href={links.source} aria-label="Source code on GitHub"><Icon name="github" size="1.25rem" /></a>
   <ThemeSelect />
@@ -13,8 +14,8 @@ import { latestRelease, links } from '@site';
 <style>
   .foot {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem;
     margin: 1rem 0.5rem 0;
     padding-block: 0.75rem;
     border-top: 1px solid var(--sl-color-hairline-light);
@@ -26,8 +27,14 @@ import { latestRelease, links } from '@site';
     color: var(--sl-color-gray-3);
     text-decoration: none;
   }
+  .updates {
+    flex-basis: 100%;
+  }
   .download {
-    margin-inline-end: auto;
+    flex: 1;
+  }
+  .updates,
+  .download {
     color: var(--sl-color-white);
     font-weight: 500;
   }

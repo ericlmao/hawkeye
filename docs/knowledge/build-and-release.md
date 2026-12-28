@@ -100,7 +100,8 @@
   `-Pversion=26.4` (jar and `verifyPluginJar`, no tests: Jenkins ran them), attaches `Hawkeye-26.4.jar` and
   uploads the same jar to Modrinth (`./gradlew modrinth`): a release, or a beta for a GitHub pre-release, with
   the release notes as changelog, else the `## [26.4]` section of `CHANGELOG.md`, else a link to it. Without the
-  `MODRINTH_TOKEN` secret the upload is skipped with a warning. Nothing to bump afterwards.
+  `MODRINTH_TOKEN` secret the upload is skipped with a warning. No version to bump in the plugin afterwards; the wiki
+  gets the update about the release and its new `latestRelease` (`wiki/README.md`, "Updates").
 - Without GitHub Actions: build locally with `./gradlew build -Pversion=26.4` and attach
   `build/libs/Hawkeye-26.4.jar` with `gh release create 26.4 --verify-tag`.
 - `MODRINTH.md` is the Modrinth project description (Modrinth slug `hawkeye`, free on 2026-11-26). Links and

@@ -1,0 +1,49 @@
+---
+title: Updates as JSON
+description: Read the releases of Hawkeye from a bot, a website or an update checker.
+---
+
+The [updates](/updates/) of this site are also a JSON file. You can read it without a key, and from a script in the browser:
+
+```bash
+curl https://ericlmao.github.io/hawkeye/api/updates.json
+```
+
+```json title="updates.json"
+{
+  "latest": "26.4",
+  "updates": [
+    {
+      "version": "26.4",
+      "title": "Hawkeye 26.4",
+      "description": "The first release of Hawkeye, with lookups, …",
+      "date": "2026-11-26",
+      "url": "https://ericlmao.github.io/hawkeye/updates/26.4/",
+      "release": "https://github.com/ericlmao/hawkeye/releases/tag/26.4",
+      "download": "https://github.com/ericlmao/hawkeye/releases/download/26.4/Hawkeye-26.4.jar",
+      "changelog": "https://github.com/ericlmao/hawkeye/blob/26.4/CHANGELOG.md",
+      "markdown": "Hawkeye 26.4 is the first release. It logs …"
+    }
+  ]
+}
+```
+
+## Fields
+
+| Field | What it is |
+|---|---|
+| `latest` | The version of the newest release. Pre-releases and development builds do not count |
+| `updates` | One entry for every release, the newest first |
+| `version` | The version, as in the name of the jar: the year and the quarter, such as `26.4`, and a third number for another release in the same quarter |
+| `title` and `description` | The headline and one sentence about the release |
+| `date` | The day of the release, with the year first |
+| `url` | The update on this site |
+| `release` | The release on GitHub |
+| `download` | The jar |
+| `changelog` | The full list of changes at that release |
+| `markdown` | The text of the update as Markdown. Its links are complete addresses |
+
+## Read it in a program
+
+New fields can be added, so ignore the ones you do not know. Do not ask more often than every ten minutes: GitHub Pages
+keeps its copy that long. A new release can be on GitHub and Modrinth before its update is here.

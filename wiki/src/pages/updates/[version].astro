@@ -1,0 +1,55 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { links, url } from '@site';
+import { render } from 'astro:content';
+import { getUpdates } from '../../updates';
+
+export async function getStaticPaths() {
+  return (await getUpdates()).map(update => ({ params: { version: update.version }, props: { update } }));
+}
+const { update } = Astro.props;
+const { Content, headings } = await render(update.entry);
+---
+
+<StarlightPage
+  frontmatter={{
+    title: update.title,
+    description: update.description,
+    editUrl: `${links.source}/edit/main/wiki/${update.entry.filePath}`,
+  }}
+  headings={headings}
+>
+  <p class="facts not-content" data-pagefind-ignore>
+    <time datetime={update.date}>{update.day}</time>
+    <a href={update.release}>Download</a>
+    <a href={update.changelog}>Changelog</a>
+    <a href={url('/updates/')}>All updates</a>
+  </p>
+  <Content />
+</StarlightPage>
+
+<style>
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1.5rem;
+    margin-bottom: 1.5rem;
+    border-block: 1px solid var(--sl-color-hairline-light);
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+  }
+  .facts a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: var(--sl-color-text-accent);
+    text-decoration-color: var(--hk-gold-line);
+    text-underline-offset: 0.25em;
+  }
+  @media (hover: hover) {
+    .facts a:hover {
+      text-decoration-color: currentcolor;
+    }
+  }
+</style>
