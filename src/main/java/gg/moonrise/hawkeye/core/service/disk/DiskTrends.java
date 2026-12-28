@@ -11,13 +11,17 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Works out where a disk is heading from its free space over time. The rate over a stretch of time is the median of the
- * rates between every two of its points (Theil-Sen), so a backup that takes space for an hour and gives it back does
+ * rates between every two of its points (Theil-Sen), so a backup that takes space for a while and gives it back does
  * not bend it, as it would bend an average.
  *
  * <p>The last hour, six hours, day and week are looked at in that order. A forecast is trusted only as far ahead as
  * {@link #REACH} times the history behind it: an hour of fast growth warns about the next three hours, a day about the
- * next three days. The first stretch whose own forecast is that near wins, so a disk that suddenly fills up is noticed
- * at once; else the longest one is shown, without a warning.
+ * next three days. The newer half of the stretch alone has to forecast the same, or a backup that was put on the disk in
+ * one go would look like growth once half of the stretch lies behind it. While one is still being written it is growth:
+ * nobody can tell yet that the space will be given back.
+ *
+ * <p>The first stretch whose own forecast is that near wins, so a disk that suddenly fills up is noticed soon; else the
+ * longest one is shown, without a warning.
  */
 final class DiskTrends {
 
@@ -44,7 +48,7 @@ final class DiskTrends {
      * The trend at the last sample.
      *
      * @param samples the history, oldest first
-     * @return the trend; empty until there is half an hour of history
+     * @return the trend; empty until there are four samples and half an hour of history
      */
     static @NotNull Optional<DiskTrend> of(@NotNull List<DiskSample> samples) {
         Optional<DiskTrend> longest = Optional.empty();
@@ -70,13 +74,22 @@ final class DiskTrends {
         if (history < stretch / 2) {
             return Optional.empty();
         }
-        double perDay = -medianRate(points) * DAY_MILLIS;
-        double days = perDay <= 0 ? Double.POSITIVE_INFINITY : last.freeBytes() / perDay;
-        if (days > FAR_DAYS) {
-            return Optional.of(new DiskTrend(Math.round(perDay), null, false));
+        double rate = medianRate(points);
+        long perDay = Math.round(-rate * DAY_MILLIS);
+        double full = untilFull(last, rate);
+        if (full > FAR_DAYS * DAY_MILLIS) {
+            return Optional.of(new DiskTrend(perDay, null, false));
         }
-        long full = Math.round(days * DAY_MILLIS);
-        return Optional.of(new DiskTrend(Math.round(perDay), Duration.ofMillis(full), full <= history * REACH));
+        List<DiskSample> newer = points.stream().filter(point -> last.millis() - point.millis() <= history / 2)
+                .toList();
+        boolean backed = full <= history * REACH && newer.size() > 1
+                && untilFull(last, medianRate(newer)) <= history * REACH;
+        return Optional.of(new DiskTrend(perDay, Duration.ofMillis(Math.round(full)), backed));
+    }
+
+    /** Milliseconds until nothing is free at a rate of change; infinite when space is not getting less. */
+    private static double untilFull(@NotNull DiskSample last, double rate) {
+        return rate >= 0 ? Double.POSITIVE_INFINITY : last.freeBytes() / -rate;
     }
 
     /** The last sample of every part of the stretch that ends with the last sample. */

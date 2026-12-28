@@ -972,7 +972,8 @@ in the spool cannot be looked up until it is stored.
 
 ## Disk monitor
 
-`DiskMonitor` measures the disk of the home database every `disk-monitor.interval-minutes`. Remote shards are the home of
+`DiskMonitor` measures the disk of the home database every `disk-monitor.interval-minutes` (it checks every minute whether
+it is time to, so a reload counts at once). Remote shards are the home of
 other servers, which watch them. `DiskProbe` measures, and the first of these that answers counts:
 
 1. SQLite: the file system of the file.
@@ -991,18 +992,22 @@ The percentage is that of `df`: used of used plus free, without the blocks reser
 
 **Trend.** `DiskTrends` takes the median of the slopes between all pairs of measurements (Theil-Sen) over the last hour, six
 hours, day and week, each thinned to 24 points, so a dump that comes and goes hardly moves it. A forecast warns only up to
-three times as far ahead as the history behind it, and the shortest stretch that is backed so far wins. `DiskHistoryFile`
+three times as far ahead as the history behind it, and only when the newer half of the stretch alone forecasts the same: a
+dump that lands in one go is a step, not growth. One that is still being written looks like growth, and would be told if the
+disk were full within three hours at that rate. The shortest stretch that is backed so far wins. `DiskHistoryFile`
 keeps a week in `plugins/Hawkeye/disk-history.txt`, written every 15 minutes and at shutdown, under a hash of engine,
 address and place: the history of another database is not continued.
 
 **Alerts.** `DiskAlerts` is a pure state machine: HIGH at `warn-percent`, again for every further 2 percent and every
 `reminder-hours`; FILLING when the disk will be full within `forecast-hours`, at most once per reminder period; RECOVERED
-2 percent below the limit. `DiskNotices` tells players with `hawkeye.disk`, `DiskNoticeListener` those who join while it
+2 percent below the limit. While the disk is not known nobody is told on join, and what was told already still counts.
+`DiskNotices` tells players with `hawkeye.disk`, `DiskNoticeListener` those who join while it
 lasts, and the console gets one line that the error log does not file.
 
 **Webhook.** Every server tells its own staff; the holder of the lease `disk-webhook` posts. Renewing the lease is a write,
 which a full disk refuses: then the last answer counts, and a server that never had one posts, because two messages are
-better than none. Discord is tried five times, a minute apart, when the failure is a temporary one.
+better than none. A server that takes the lease over posts the last alert it left to the holder if that is no older than
+one and a half leases, because the holder may have been gone already. Discord is tried five times, a minute apart, when the failure is a temporary one.
 
 ## Multi-server and sharding
 

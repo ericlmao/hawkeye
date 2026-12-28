@@ -51,6 +51,22 @@ public class DiskAlertsTest {
         assertEquals("none/FILLING", judge(80, trend(5, true)));
     }
 
+    @Test
+    public void aDiskThatWasUnknownForAWhileAndAClockThatWasSetBackNeitherRepeatNorSwallowWhatIsTold() {
+        assertEquals("HIGH/HIGH", judge(90, null));
+        alerts.unknown();
+        assertEquals("none", name(alerts.active()));
+        assertEquals("none/HIGH", judge(90, null));
+        alerts.unknown();
+        assertEquals("RECOVERED/none", judge(50, null));
+        assertEquals("FILLING/FILLING", judge(50, trend(5, true)));
+        now -= Duration.ofDays(30).toMillis();
+        assertEquals("FILLING/FILLING", judge(50, trend(5, true)));
+        assertEquals("HIGH/HIGH", judge(90, null));
+        now -= Duration.ofDays(30).toMillis();
+        assertEquals("HIGH/HIGH", judge(90, null));
+    }
+
     /** What is told now, and what staff who join afterwards are told. */
     private @NotNull String judge(double percent, @Nullable DiskTrend trend) {
         long used = Math.round(percent * 10);

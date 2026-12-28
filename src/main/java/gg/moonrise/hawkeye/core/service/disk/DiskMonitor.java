@@ -43,7 +43,8 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Every server on a database measures and tells its own staff, but only the holder of the {@value #LEASE} lease posts
  * to the webhook. The lease is a write, which a full disk refuses: then what this server last knew counts, and one that
- * never knew posts, as two messages are better than none.
+ * never knew posts, as two messages are better than none. A server that takes over posts what happened since the holder
+ * may have been gone.
  */
 @Slf4j
 @SpringComponent
@@ -55,6 +56,12 @@ public final class DiskMonitor implements Enableable, Disableable {
 
     /** The first look, once start-up and the database connection have settled. */
     private static final Duration FIRST_RUN = Duration.ofSeconds(30);
+
+    /** How often the monitor checks whether it is time to look, so that a reload counts at once. */
+    private static final Duration TICK = Duration.ofMinutes(1);
+
+    /** So many looks in a row have to fail before the console is told: a restarting database is no news. */
+    private static final int FAILURES_TOLD = 3;
 
     private static final Duration LEASE_ANSWER = Duration.ofSeconds(10);
     private static final long WRITE_EVERY_MILLIS = Duration.ofMinutes(15).toMillis();
@@ -77,15 +84,21 @@ public final class DiskMonitor implements Enableable, Disableable {
     private volatile @Nullable DiskStatus status;
     private volatile boolean stopped;
 
-    // One look at a time: the next is scheduled when the last is over. The lock is for onDisable.
+    // One look at a time: the next tick is scheduled when the last is over. The lock is for onDisable.
     private final Object lock = new Object();
     private @Nullable String diskKey;
     private @NotNull DiskHistory history = new DiskHistory(List.of());
     private long writtenMillis;
     private boolean unwritten;
+    /** When the last look began ({@link System#nanoTime}), {@code null} before the first and while the monitor is off. */
+    private @Nullable Long lookedNanos;
     /** Whether this server posts to the webhook, as far as it knows. */
     private boolean posts = true;
-    /** The last reason logged for not knowing the disk, so it is logged once. */
+    /** The last alert that was left to the holder of the lease, and when. */
+    private @Nullable DiskAlert leftToHolder;
+    private long leftMillis;
+    private int failures;
+    /** The last reason logged for not knowing the disk, without its numbers, so it is logged once. */
     private @Nullable String toldUnavailable;
 
     @Override
@@ -111,16 +124,20 @@ public final class DiskMonitor implements Enableable, Disableable {
      * @return the status; empty before the first look and while the monitor is off
      */
     public @NotNull Optional<DiskStatus> status() {
-        return Optional.ofNullable(status);
+        return enabled() ? Optional.ofNullable(status) : Optional.empty();
     }
 
     /**
      * What staff who join now should know.
      *
-     * @return the alert that lasts, empty while nothing is wrong with the disk
+     * @return the alert that lasts, empty while nothing is wrong with the disk and while the monitor is off
      */
     public @NotNull Optional<DiskAlert> active() {
-        return alerts.active();
+        return enabled() ? alerts.active() : Optional.empty();
+    }
+
+    private boolean enabled() {
+        return configProvider.get().diskMonitor().enabled();
     }
 
     private void schedule(@NotNull Duration delay) {
@@ -128,40 +145,47 @@ public final class DiskMonitor implements Enableable, Disableable {
             return;
         }
         try {
-            executors.maintenance().schedule(this::start, delay.toMillis(), TimeUnit.MILLISECONDS);
+            executors.maintenance().schedule(this::tick, delay.toMillis(), TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException e) {
             log.debug("Not watching the disk: the plugin is shutting down");
         }
     }
 
-    /** Looks on a query thread: a database that does not answer must not hold up the heartbeat. */
-    private void start() {
+    /** Looks when it is time to, on a query thread: a database that does not answer must not hold up the heartbeat. */
+    private void tick() {
+        if (!enabled()) {
+            status = null;
+            alerts = new DiskAlerts();
+            lookedNanos = null;
+            schedule(TICK);
+            return;
+        }
+        long now = System.nanoTime();
+        Duration interval = Duration.ofMinutes(configProvider.get().diskMonitor().intervalMinutes());
+        if (lookedNanos != null && now - lookedNanos < interval.toNanos()) {
+            schedule(TICK);
+            return;
+        }
         try {
             executors.query().execute(this::look);
+            lookedNanos = now;
         } catch (RejectedExecutionException e) {
             log.debug("Not looking at the disk this time: too many queries wait");
-            schedule(interval());
+            schedule(TICK);
         }
     }
 
     private void look() {
         try {
             StorageSettings settings = watched;
-            if (settings != null && configProvider.get().diskMonitor().enabled()) {
+            if (settings != null) {
                 take(probe.read(storage.home().database(), settings, plugin.getDataPath()));
-            } else {
-                status = null;
-                alerts = new DiskAlerts();
             }
         } catch (RuntimeException e) {
             log.warn("Could not look at the database's disk", e);
         } finally {
-            schedule(interval());
+            schedule(TICK);
         }
-    }
-
-    private @NotNull Duration interval() {
-        return Duration.ofMinutes(configProvider.get().diskMonitor().intervalMinutes());
     }
 
     /**
@@ -174,8 +198,12 @@ public final class DiskMonitor implements Enableable, Disableable {
             case DiskReading.Measured measured -> measured(measured);
             case DiskReading.Unavailable unavailable -> {
                 status = new DiskStatus(unavailable, null);
-                if (!unavailable.reason().equals(toldUnavailable)) {
-                    toldUnavailable = unavailable.reason();
+                alerts.unknown();
+                failures = 0;
+                // The numbers of a connection or of the disk differ at every look.
+                String problem = unavailable.reason().replaceAll("[0-9]+", "#");
+                if (!problem.equals(toldUnavailable)) {
+                    toldUnavailable = problem;
                     // INFO, never WARN: the error log files every WARN as a problem waiting for review.
                     log.info("The disk monitor does not know how full the disk of the database is: {}. "
                             + "Turn it off with disk-monitor.enabled", unavailable.reason());
@@ -183,7 +211,11 @@ public final class DiskMonitor implements Enableable, Disableable {
             }
             case DiskReading.Failed failed -> {
                 status = new DiskStatus(failed, null);
-                log.debug("Could not measure the disk of the database: {}", failed.reason());
+                failures++;
+                if (failures == FAILURES_TOLD) {
+                    log.info("The disk monitor could not measure the disk of the database {} times in a row: {}",
+                            failures, failed.reason());
+                }
             }
         }
     }
@@ -197,16 +229,35 @@ public final class DiskMonitor implements Enableable, Disableable {
             trend = DiskTrends.of(remember(space, now).samples());
         }
         toldUnavailable = null;
+        failures = 0;
         status = new DiskStatus(measured, trend.orElse(null));
-        String url = settings.webhook(environment);
-        boolean post = !url.isEmpty() && holdsWebhook(settings);
-        alerts.judge(space, trend, settings, now).ifPresent(alert -> {
-            tellConsole(alert);
-            listener.onAlert(alert);
-            if (post) {
-                webhook.submit(url, alert, configProvider.get().server().name(), type().name());
-            }
+        Optional<DiskAlert> alert = alerts.judge(space, trend, settings, now);
+        alert.ifPresent(told -> {
+            tellConsole(told);
+            listener.onAlert(told);
         });
+        String url = settings.webhook(environment);
+        if (!url.isEmpty()) {
+            post(url, alert.orElse(null), settings, now);
+        }
+    }
+
+    /** Posts an alert if that is up to this server, or the one the last holder of the lease may have missed. */
+    private void post(@NotNull String url, @Nullable DiskAlert alert, @NotNull DiskMonitorSettings settings, long now) {
+        long lease = Duration.ofMinutes(settings.intervalMinutes()).multipliedBy(2).plus(FIRST_RUN).toMillis();
+        if (alert != null) {
+            leftToHolder = alert;
+            leftMillis = now;
+        }
+        if (!holdsWebhook(lease, now)) {
+            return;
+        }
+        // The holder renewed the lease at its last look. What came after that is at most as old as the lease, and as
+        // long as it took this server to look again.
+        if (leftToHolder != null && now - leftMillis <= lease + lease / 2) {
+            webhook.submit(url, leftToHolder, configProvider.get().server().name(), type().name());
+        }
+        leftToHolder = null;
     }
 
     private @NotNull DiskHistory remember(@NotNull DiskSpace space, long now) {
@@ -234,16 +285,12 @@ public final class DiskMonitor implements Enableable, Disableable {
     }
 
     /** Whether this server is the one that posts for the database. Renews the lease, so it is asked at every look. */
-    private boolean holdsWebhook(@NotNull DiskMonitorSettings settings) {
-        if (type() == StorageType.SQLITE) {
-            return true;
-        }
+    private boolean holdsWebhook(long lasts, long now) {
         Optional<StorageState.Ready> ready = storage.readyNow();
         if (ready.isPresent()) {
-            long lasts = Duration.ofMinutes(settings.intervalMinutes()).multipliedBy(2).plus(FIRST_RUN).toMillis();
             try {
                 posts = leases.tryAcquire(ready.get().home().database().answeringWithin(LEASE_ANSWER), LEASE,
-                        configProvider.get().server().name(), clock.millis(), lasts);
+                        configProvider.get().server().name(), now, lasts);
             } catch (SQLException | RuntimeException e) {
                 log.debug("Could not renew the lease for the disk webhook", e);
             }

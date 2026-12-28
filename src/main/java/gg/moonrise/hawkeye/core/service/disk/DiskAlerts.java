@@ -21,7 +21,7 @@ final class DiskAlerts {
     static final int STEP = 2;
 
     private volatile @Nullable DiskAlert active;
-    /** When staff were last told that it is too full, 0 for never. */
+    /** When staff were last told that it is too full, 0 while it is not. */
     private long highToldMillis;
     private double highToldPercent;
     /** When staff were last told that it is going to be full, 0 for never. */
@@ -40,11 +40,11 @@ final class DiskAlerts {
             @NotNull DiskMonitorSettings settings, long now) {
         double percent = space.percentUsed();
         long reminder = Duration.ofHours(settings.reminderHours()).toMillis();
-        boolean wasHigh = active().filter(alert -> alert.kind() == DiskAlert.Kind.HIGH).isPresent();
+        boolean wasHigh = highToldMillis != 0;
         if (percent >= settings.warnPercent() - (wasHigh ? STEP : 0)) {
             DiskAlert high = new DiskAlert(DiskAlert.Kind.HIGH, space, trend.orElse(null));
             active = high;
-            if (wasHigh && percent < highToldPercent + STEP && now - highToldMillis < reminder) {
+            if (percent < highToldPercent + STEP && within(reminder, highToldMillis, now)) {
                 return Optional.empty();
             }
             highToldMillis = now;
@@ -56,23 +56,34 @@ final class DiskAlerts {
         DiskAlert alert = new DiskAlert(DiskAlert.Kind.FILLING, space, trend.orElse(null));
         active = filling ? alert : null;
         if (wasHigh) {
+            highToldMillis = 0;
             if (filling) {
                 // This message says so too.
                 fillingToldMillis = now;
             }
             return Optional.of(new DiskAlert(DiskAlert.Kind.RECOVERED, space, trend.orElse(null)));
         }
-        if (!filling || fillingToldMillis != 0 && now - fillingToldMillis < reminder) {
+        if (!filling || within(reminder, fillingToldMillis, now)) {
             return Optional.empty();
         }
         fillingToldMillis = now;
         return Optional.of(alert);
     }
 
+    /** The disk is not known any more: staff who join later are told nothing, and what was told already still counts. */
+    void unknown() {
+        active = null;
+    }
+
+    /** Whether something was told less than a reminder ago; not when the clock was set back since. */
+    private static boolean within(long reminder, long toldMillis, long now) {
+        return toldMillis != 0 && now >= toldMillis && now - toldMillis < reminder;
+    }
+
     /**
      * What is wrong with the disk now, for staff who join later.
      *
-     * @return {@link DiskAlert.Kind#HIGH} or {@link DiskAlert.Kind#FILLING}, empty while nothing is
+     * @return {@link DiskAlert.Kind#HIGH} or {@link DiskAlert.Kind#FILLING}, empty while nothing is or nobody knows
      */
     @NotNull Optional<DiskAlert> active() {
         return Optional.ofNullable(active);

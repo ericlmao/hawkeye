@@ -34,6 +34,6 @@ public final class DiskMessages {
     @Comment("<trend> while the disk does not fill up.")
     private String trendSteady = "<gray>not filling up</gray>";
 
-    @Comment("<trend> until the disk was watched for half an hour.")
+    @Comment("<trend> until the disk was looked at four times in at least half an hour.")
     private String trendUnknown = "<gray>trend not known yet</gray>";
 }

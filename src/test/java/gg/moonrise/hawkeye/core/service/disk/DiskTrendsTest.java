@@ -46,11 +46,15 @@ public class DiskTrendsTest {
 
     @Test
     public void aNightlyBackupThatGivesItsSpaceBackDoesNotBendTheTrend() {
-        // 1 GB a day, and 40 GB more during two hours of every night. The last sample is after the backup.
-        DiskTrend trend = trend(Duration.ofDays(7), minute -> 100 * GB - minute * GB / 1440
-                - (minute % 1440 < 120 && minute < 10_000 ? 40 * GB : 0)).orElseThrow();
-        assertEquals(GB, trend.bytesPerDay(), GB / 2.0);
-        assertFalse(trend.backed(), trend.toString());
+        // 1 GB a day, and 40 GB more during two hours of every night.
+        DiskHistory history = new DiskHistory(List.of());
+        for (long minute = 0; minute <= Duration.ofDays(7).toMinutes(); minute += 5) {
+            history.add(new DiskSample(START + minute * 60_000, 100 * GB - minute * GB / 1440
+                    - (minute % 1440 >= 1200 && minute % 1440 < 1320 ? 40 * GB : 0)));
+            Optional<DiskTrend> trend = DiskTrends.of(history.samples());
+            assertFalse(trend.isPresent() && trend.get().backed(), "after " + minute + " minutes: " + trend);
+        }
+        assertEquals(GB, DiskTrends.of(history.samples()).orElseThrow().bytesPerDay(), GB / 2.0);
     }
 
     @Test

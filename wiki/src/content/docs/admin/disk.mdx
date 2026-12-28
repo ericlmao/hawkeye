@@ -38,7 +38,8 @@ Hawkeye looks every 5 minutes. The first look is half a minute after the start, 
 
 Hawkeye measures how fast the free space shrinks over the last hour, six hours, day and week. It keeps the measurements
 in `plugins/Hawkeye/disk-history.txt`, so a restart does not lose them. A backup that takes space for a while and gives it
-back does not count as growth.
+back does not count as growth. Only while a large one is being written for half an hour or more, Hawkeye cannot tell the
+difference: staff are told if the disk would be full within three hours at that rate.
 
 It warns only as far ahead as three times the time it has watched: after an hour it can warn about the next three hours,
 after a day about the next three days. `/he status` shows the longer forecast before that too.
@@ -55,7 +56,7 @@ disk-monitor:
   webhook-url: '${HAWKEYE_WEBHOOK_URL}'
 ```
 
-[Configuration](/reference/configuration/#disk-monitor) explains every key. `/he reload` applies a change.
+[Configuration](/reference/configuration/#disk-monitor) explains every key. `/he reload` applies a change within a minute.
 
 `webhook-url` posts the same messages to a Discord channel. It is empty by default. It can be the webhook you use for
 [errors](/admin/errors/#send-errors-to-discord), and that page shows how to create one. If several servers share a
@@ -87,7 +88,7 @@ Check that limit in the panel.
 ### Your own query
 
 `storage.disk-query` is a query that Hawkeye runs instead of asking the database itself. Its first row must hold two
-numbers: the size of the disk and the free space, both in bytes. Restart the server after you change it. With several
+numbers: the size of the disk and the free space, both in bytes, not in gigabytes. Restart the server after you change it. With several
 servers on one database, set it on each: `storage` is not part of the [global settings](/admin/global-settings/).
 
 ### MariaDB

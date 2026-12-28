@@ -51,6 +51,11 @@ public final class DiskProbe {
     /** How long the database may take for one answer. */
     private static final Duration ANSWER = Duration.ofSeconds(10);
 
+    /** A size below 1 MiB is no disk: the query returned percents or gigabytes. */
+    private static final BigDecimal MIN_SIZE = BigDecimal.valueOf(1L << 20);
+
+    private static final BigDecimal MAX_SIZE = BigDecimal.valueOf(Long.MAX_VALUE);
+
     private static final String HELP = "; storage.disk-query can tell it";
 
     /** Only a function that belongs to the extension: anybody may be able to create one of the same name. */
@@ -183,12 +188,13 @@ public final class DiskProbe {
                     }
                     BigDecimal total = rows.getBigDecimal(1);
                     BigDecimal free = rows.getBigDecimal(2);
-                    if (total == null || free == null || total.signum() <= 0 || free.compareTo(total) > 0) {
-                        return new DiskReading.Unavailable(key + " returned a size of " + total + " and " + free
-                                + " free");
+                    if (total == null || free == null || total.compareTo(MIN_SIZE) < 0
+                            || total.compareTo(MAX_SIZE) > 0 || free.compareTo(total) > 0) {
+                        return new DiskReading.Unavailable(key + " must return the size and the free space in bytes, "
+                                + "not " + total + " and " + free);
                     }
                     // A quota that is used up may leave less than nothing.
-                    long left = Math.max(0, free.longValue());
+                    long left = free.signum() > 0 ? free.longValue() : 0;
                     return new DiskReading.Measured(new DiskSpace(key, total.longValue(), total.longValue() - left,
                             left));
                 }

@@ -201,11 +201,12 @@ public class ServerDatabaseIntegrationTest {
             DiskReading own = probe.read(database, settings, folder);
             assertFalse(own instanceof DiskReading.Failed, own.toString());
 
-            query.set(settings, "SELECT 1000, 250.0");
-            assertEquals(new DiskReading.Measured(new DiskSpace("storage.disk-query", 1000, 750, 250)),
+            query.set(settings, "SELECT 4000000, 1000000.0");
+            assertEquals(new DiskReading.Measured(new DiskSpace("storage.disk-query", 4_000_000, 3_000_000, 1_000_000)),
                     probe.read(database, settings, folder));
-            for (String useless : List.of("SELECT 1000", "SELECT 1000, NULL", "SELECT 10, 20",
-                    "SELECT 1000, 250 WHERE 1 = 0", "SELECT size, free FROM no_such_table")) {
+            for (String useless : List.of("SELECT 4000000", "SELECT 4000000, NULL", "SELECT 4000000, 5000000",
+                    "SELECT 500, 45", "SELECT 1, 0.07", "SELECT 18446744073709551615, 5",
+                    "SELECT 4000000, 1000000 WHERE 1 = 0", "SELECT size, free FROM no_such_table")) {
                 query.set(settings, useless);
                 assertInstanceOf(DiskReading.Unavailable.class, probe.read(database, settings, folder), useless);
             }
