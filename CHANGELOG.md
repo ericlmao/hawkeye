@@ -255,6 +255,10 @@ second release in a quarter).
 
 ### Fixed
 
+- With `logging.hoppers` on, a transfer counts only what fits in the destination, and a try that moves nothing is not
+  recorded. The server fires the move event also for those tries, so a full hopper minecart under a chest recorded two
+  events for every slot of the chest every tick, items that never moved. On one server, a chest of bundles above a full
+  minecart wrote about 1,700 events a second of 43 KB each and filled 280 GB in 75 minutes.
 - `/hawkeye rollback` and `/hawkeye restore` with `#count` (or `#sum`) no longer change the world. The flag was ignored
   and the rollback ran, also on other servers with `s:`. It is now refused with a message that names
   `/hawkeye lookup` (new `messages.yml` key `rollback.count-refused`).

@@ -101,6 +101,10 @@ public class HopperListenerTest {
         pickup(full, 8);
         assertEquals(3, Recorded.onlyAt(30, Action.CONTAINER_DEPOSIT).amount(), "only what fits");
         assertTrue(Recorded.at(31, Action.CONTAINER_DEPOSIT).isEmpty(), "nothing when nothing fits");
+        // A try that moves nothing: a full hopper minecart pulls from the chest above it every tick.
+        move(HeldInventories.chest(holder(32, Material.CHEST)), full);
+        assertTrue(Recorded.at(32, Action.CONTAINER_WITHDRAW).isEmpty(), "no transfer when nothing fits");
+        assertTrue(Recorded.at(31, Action.CONTAINER_DEPOSIT).isEmpty(), "no transfer when nothing fits");
 
         // Equal transfers are added up, both ends alike, until something else happens at one of them.
         Inventory feeding = HeldInventories.hopper(holder(51, Material.HOPPER));
