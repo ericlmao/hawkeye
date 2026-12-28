@@ -630,17 +630,20 @@ public final class EventWriter implements Enableable, Disableable {
         }
         int batchSize = Math.max(settings().batchSize(), SpoolBacklog.FILE_EVENTS);
         backlog.attempted(file);
-        for (int from = 0; from < events.size(); from += batchSize) {
+        int start = backlog.storedPart(file);
+        for (int from = start; from < events.size(); from += batchSize) {
             List<PendingEvent> batch = events.subList(from, Math.min(events.size(), from + batchSize));
             if (!running) {
                 return Replay.NONE;
             }
             if (write(ready, batch)) {
+                backlog.storedPart(file, from + batch.size());
                 continue;
             }
             if (unanswered != null) {
-                unanswered = batch.size() == events.size() ? unanswered.in(file) : unanswered;
-            } else if ((works || from > 0) && takesWrites(ready)) {
+                // With its last events the whole file is stored, should the answer still come.
+                unanswered = from + batch.size() == events.size() ? unanswered.in(file) : unanswered;
+            } else if ((works || from > start) && takesWrites(ready)) {
                 backlog.postpone(file, clock.millis() + spoolRetryMillis);
             }
             return Replay.FAILED;

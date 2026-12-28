@@ -401,11 +401,44 @@ public class EventWriterOutageTest {
     }
 
     @Test
-    public void aLargeFileRefusedInItsSecondBatchIsOneFailureThatGoesOn() throws Exception {
-        StorageState.Ready ready = TestPlugins.awaitStorage();
+    public void aLargeFileRefusedAtItsEndIsOneFailureAndLeftAloneForAWhile() throws Exception {
+        leaveALargeFileRefusedAtItsEnd();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        writer.onEnable();
+        try {
+            await(() -> writer.stats().failure().isPresent());
+            long since = writer.stats().failure().orElseThrow().sinceMillis();
+            queue.offer(placed(-1));
+            await(() -> writer.stats().written() == SpoolBacklog.FILE_EVENTS + 1);
+            await(() -> writer.stats().unsaved() == 1);
+            assertEquals(1, writer.stats().failures());
+            assertEquals(since, writer.stats().failure().orElseThrow().sinceMillis());
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    @Test
+    public void whatIsStoredOfALargeFileIsNotStoredAgainWithEveryAttempt() throws Exception {
+        leaveALargeFileRefusedAtItsEnd();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        EventWriter writer = writer(new EventQueue(config), TestPlugins.bean(StorageManager.class), config);
+        writer.tune(15_000, 100);
+        writer.onEnable();
+        try {
+            await(() -> writer.stats().failures() > 2);
+            assertEquals(SpoolBacklog.FILE_EVENTS, writer.stats().written());
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    /** As a shutdown leaves it: larger than one transaction. The database takes all its events but the last. */
+    private static void leaveALargeFileRefusedAtItsEnd() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
         TestPlugins.flush();
-        Database database = ready.home().database();
-        // As a shutdown leaves it: larger than one transaction.
         List<PendingEvent> events = new ArrayList<>();
         for (int x = 0; x <= SpoolBacklog.FILE_EVENTS; x++) {
             events.add(placed(x));
@@ -414,18 +447,6 @@ public class EventWriterOutageTest {
         execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
                 + " WHEN NEW.pos = " + BlockPositions.pack(SpoolBacklog.FILE_EVENTS, 64, 0)
                 + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
-        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
-        EventWriter writer = writer(new EventQueue(config), TestPlugins.bean(StorageManager.class), config);
-        writer.tune(15_000, 100);
-        writer.onEnable();
-        try {
-            await(() -> writer.stats().failures() > 0);
-            long since = writer.stats().failure().orElseThrow().sinceMillis();
-            await(() -> writer.stats().failures() > 3);
-            assertEquals(since, writer.stats().failure().orElseThrow().sinceMillis());
-        } finally {
-            writer.onDisable();
-        }
     }
 
     @Test

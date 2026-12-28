@@ -950,9 +950,10 @@ Coming back:
 - The numbering starts past the newest slot in the home database and the spool. If the database was never reached, its
   newest slot is not known; the numbering then starts after the second in which this run began. Only a clock that was
   set back since the last run can make ids collide there, and the later event is then ignored.
-- A file is deleted after its events are committed. After a crash between the two, or when it cannot be deleted, it is
-  stored again, and the ids that are there already are ignored. Only the event table is checked: if those rows were
-  archived in between, they exist twice, and a count adds both.
+- A file is deleted after its events are committed; of a larger one the writer remembers what is stored. After a crash in
+  between, or when it cannot be deleted, it is stored again at the next start, and the ids that are there already are
+  ignored. Only the event table is checked: if those rows were archived in between, they exist twice, and a count adds
+  both.
 - `/hawkeye status` tells of the outage until the first events are stored, then how many still wait on disk.
 
 A statement without an answer is the hard case, because nobody knows whether it will be committed. The writer goes on

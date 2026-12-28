@@ -238,6 +238,32 @@ public final class SpoolBacklog {
     }
 
     /**
+     * How many of a file's events are stored, from the first. The next attempt goes on after them: once the archiver
+     * has moved them out of the event table, storing them again would not be noticed.
+     *
+     * @param file the file
+     * @return the count, 0 before the first of its transactions
+     */
+    public int storedPart(@NotNull Path file) {
+        SpoolFile known = files.get(file);
+        return known == null ? 0 : known.stored;
+    }
+
+    /**
+     * Notes how many of a file's events are stored. This is known until the server stops.
+     *
+     * @param file  the file
+     * @param count how many, from the first
+     */
+    public void storedPart(@NotNull Path file, int count) {
+        SpoolFile known = files.get(file);
+        if (known != null) {
+            waiting -= count - known.stored;
+            known.stored = count;
+        }
+    }
+
+    /**
      * Leaves a file alone for a while: the database works, but not for this one. It counts as {@link #stuck()} until it
      * is {@link #stored}.
      *
@@ -277,7 +303,7 @@ public final class SpoolBacklog {
         SpoolFile known = files.remove(file);
         if (known != null) {
             bytes -= known.bytes;
-            waiting -= known.events;
+            waiting -= known.events - known.stored;
             refused -= known.refused ? 1 : 0;
         }
     }
@@ -311,6 +337,8 @@ public final class SpoolBacklog {
         private final @NotNull Path path;
         private final int events;
         private final int bytes;
+        /** How many of its events are stored, from the first. */
+        private int stored;
         /** How often it was tried. */
         private int attempts;
         /** Whether it could not be stored or read although the database works. */
