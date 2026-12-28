@@ -28,7 +28,7 @@ mariadb = "4.0.0"
 postgresql = "42.7.15"
 caffeine = "3.3.1"
 lettuce = "7.9.0.RELEASE"
-zstd = "1.6.0-2"
+zstd = "1.6.0-3"
 re2j = "1.9"
 
 # log4j-core as Paper 1.21.1 (the oldest supported server) ships it: main compiles the error log's log4j filter
