@@ -1,0 +1,200 @@
+---
+title: Disk space
+description: Get a warning in game and in Discord before the disk of your database is full, also when the database runs on another machine.
+---
+import NewerThan from '@components/NewerThan.astro';
+
+Hawkeye watches the disk that holds its database and tells your staff before it is full <NewerThan release="26.4" />. A
+database on a full disk saves nothing, so this gives you time to act.
+
+It watches the disk of the machine the database runs on. With SQLite that is your game server. With MySQL, MariaDB or
+PostgreSQL it is the database server, which has to tell Hawkeye. Not every database does: see
+[which databases tell it](#which-databases-tell-it).
+
+## What staff see
+
+Players with the permission `hawkeye.disk` get a line in chat, and again when they join while it lasts. Operators have this
+permission by default.
+
+```text
+Hawkeye » The database's disk is 91.0% full: 45.0 GB of 500.0 GB free, +6.2 GB a day, full in about 1w
+```
+
+| When | What happens |
+|---|---|
+| The disk is 90% full | Staff are told, and again for every further 2% and every 12 hours |
+| The disk will be full within 72 hours | Staff are told once every 12 hours, however full it is now |
+| The disk has space again | Staff are told once, 2% below the limit |
+
+`/he status` shows the disk at any time:
+
+```text
+Database disk (/var/lib/mysql): 62.4% used, 188.0 GB of 500.0 GB free, +1.2 GB a day, full in about 22w2d
+```
+
+Hawkeye looks every 5 minutes. The first look is half a minute after the start, so the line is missing until then.
+
+### How the forecast works
+
+Hawkeye measures how fast the free space shrinks over the last hour, six hours, day and week. It keeps the measurements
+in `plugins/Hawkeye/disk-history.txt`, so a restart does not lose them. A backup that takes space for a while and gives it
+back does not count as growth.
+
+It warns only as far ahead as three times the time it has watched: after an hour it can warn about the next three hours,
+after a day about the next three days. `/he status` shows the longer forecast before that too.
+
+## Settings
+
+```yaml title="plugins/Hawkeye/config.yml"
+disk-monitor:
+  enabled: true
+  warn-percent: 90
+  forecast-hours: 72
+  interval-minutes: 5
+  reminder-hours: 12
+  webhook-url: '${HAWKEYE_WEBHOOK_URL}'
+```
+
+[Configuration](/reference/configuration/#disk-monitor) explains every key. `/he reload` applies a change.
+
+`webhook-url` posts the same messages to a Discord channel. It is empty by default. It can be the webhook you use for
+[errors](/admin/errors/#send-errors-to-discord), and that page shows how to create one. If several servers share a
+database, each tells its own staff, but only one of them posts to Discord. The messages never ping anyone.
+
+## Which databases tell it
+
+| Database | What it needs |
+|---|---|
+| SQLite | Nothing |
+| MySQL, MariaDB or PostgreSQL on the same machine as the game server | Nothing for MySQL and MariaDB. PostgreSQL: `GRANT pg_read_all_settings` to the Hawkeye user |
+| MariaDB on another machine | [The DISKS plugin](#mariadb) |
+| PostgreSQL on another machine | [The `system_stats` extension or a function](#postgresql) |
+| MySQL on another machine | [A table with the figures](#mysql) |
+| A database you rent | [Your own query](#a-database-you-rent) |
+
+A database in a container counts as another machine. If Hawkeye cannot find out how full the disk is, `/he status` says why,
+and the console says it once:
+
+```text
+Database disk: not known (MySQL does not tell how full its disk is; storage.disk-query can tell it)
+```
+
+:::note[Containers and panels]
+In a panel such as Pterodactyl, a server with SQLite sees the disk of the whole machine, not the disk limit of your server.
+Check that limit in the panel.
+:::
+
+### Your own query
+
+`storage.disk-query` is a query that Hawkeye runs instead of asking the database itself. Its first row must hold two
+numbers: the size of the disk and the free space, both in bytes. Restart the server after you change it. With several
+servers on one database, set it on each: `storage` is not part of the [global settings](/admin/global-settings/).
+
+### MariaDB
+
+Install the plugin once, as an administrator of the database:
+
+```sql
+INSTALL SONAME 'disks';
+```
+
+Only users with the `FILE` privilege can read it, and that privilege also lets them read and write files on the database
+server. So do not give it to Hawkeye. Make a view that shows the two numbers, still as an administrator:
+
+```sql
+CREATE SQL SECURITY DEFINER VIEW hawkeye.host_disk AS
+  SELECT Total * 1024 AS total_bytes, Available * 1024 AS free_bytes
+  FROM information_schema.DISKS WHERE Path = '/';
+GRANT SELECT ON hawkeye.host_disk TO 'hawkeye'@'%';
+```
+
+`Path` is the mount point that holds the data of MariaDB. `SELECT * FROM information_schema.DISKS` lists all of them. Then
+name the view:
+
+```yaml title="plugins/Hawkeye/config.yml"
+storage:
+  disk-query: SELECT total_bytes, free_bytes FROM hawkeye.host_disk
+```
+
+If your Hawkeye user has the `FILE` privilege anyway, the plugin is enough and you need no query.
+
+### PostgreSQL
+
+With the extension [`system_stats`](https://github.com/EnterpriseDB/system_stats) installed in the database of Hawkeye, give
+the user two roles:
+
+```sql
+GRANT monitor_system_stats, pg_read_all_settings TO hawkeye;
+```
+
+Without the extension, a function can run `df` on the database server. Create it as a superuser, in the database of Hawkeye:
+
+```sql
+CREATE SCHEMA host_disk;
+CREATE FUNCTION host_disk.space(OUT total_bytes bigint, OUT free_bytes bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  CREATE TEMP TABLE host_disk_df (line text) ON COMMIT DROP;
+  COPY pg_temp.host_disk_df FROM PROGRAM 'df -B1 --output=size,avail . | tail -n 1';
+  SELECT split_part(btrim(line), ' ', 1)::bigint, regexp_replace(line, '^.*\s', '')::bigint
+    INTO total_bytes, free_bytes FROM pg_temp.host_disk_df;
+END $$;
+REVOKE ALL ON FUNCTION host_disk.space() FROM PUBLIC;
+GRANT USAGE ON SCHEMA host_disk TO hawkeye;
+GRANT EXECUTE ON FUNCTION host_disk.space() TO hawkeye;
+```
+
+The Hawkeye user can run this one command and nothing else. The dot stands for the data folder of PostgreSQL. Then name the
+function:
+
+```yaml title="plugins/Hawkeye/config.yml"
+storage:
+  disk-query: SELECT total_bytes, free_bytes FROM host_disk.space()
+```
+
+### MySQL
+
+MySQL cannot tell how full its disk is, so the database server has to write it into a table. Create the table:
+
+```sql
+CREATE TABLE hawkeye.host_disk (
+  id INT PRIMARY KEY, total_bytes BIGINT NOT NULL, free_bytes BIGINT NOT NULL, measured DATETIME NOT NULL
+);
+```
+
+Let cron on the database server fill it every minute. The user that runs it needs a login in `~/.my.cnf`:
+
+```bash title="crontab -e"
+* * * * * df -B1 --output=size,avail /var/lib/mysql | tail -n 1 | awk '{print "REPLACE INTO hawkeye.host_disk VALUES (1," $1 "," $2 ",NOW())"}' | mysql
+```
+
+Then read it. The condition makes sure that Hawkeye does not trust old figures when cron stops:
+
+```yaml title="plugins/Hawkeye/config.yml"
+storage:
+  disk-query: SELECT total_bytes, free_bytes FROM hawkeye.host_disk WHERE measured > NOW() - INTERVAL 15 MINUTE
+```
+
+### A database you rent
+
+A provider seldom lets you see the disk, but you know how much space you pay for. Compare that with the size of your
+tables. This is an estimate, because logs and other databases are missing. For 50 GB on MySQL or MariaDB:
+
+```yaml title="plugins/Hawkeye/config.yml"
+storage:
+  disk-query: SELECT 50 * 1073741824, 50 * 1073741824 - SUM(data_length + index_length) FROM information_schema.TABLES
+```
+
+And on PostgreSQL:
+
+```yaml title="plugins/Hawkeye/config.yml"
+storage:
+  disk-query: SELECT 50 * 1073741824::bigint, 50 * 1073741824::bigint - pg_database_size(current_database())
+```
+
+## What to do when the disk is full
+
+- Delete history you no longer need: `purge.retention-days` or [`/he purge`](/reference/commands/).
+- Look for other large files on that disk first, such as backups and logs. Hawkeye is often not what fills it.
+- [Databases and storage](/admin/storage/) says how Hawkeye gives space back, and what happens while the database cannot
+  save.

@@ -45,6 +45,9 @@ public final class Permissions {
     /** {@code /hawkeye errors} and the notice on join about error and crash files waiting for review. */
     public static final String ERRORS = "hawkeye.errors";
 
+    /** The notices about the disk of the home database: how full it is and when it will be. */
+    public static final String DISK = "hawkeye.disk";
+
     /** {@code /hawkeye settings}: editing the global settings every server on the database shares. */
     public static final String SETTINGS = "hawkeye.settings";
 

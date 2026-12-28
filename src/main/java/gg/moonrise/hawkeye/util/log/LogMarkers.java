@@ -22,8 +22,8 @@ public final class LogMarkers {
     public static final Marker CRASH = MarkerFactory.getMarker(CRASH_NAME);
 
     /**
-     * A line the error log already handled (its one console line for a problem, or its own failure): printed
-     * as it is, never filed again.
+     * A line that is not filed: the error log handled it already (its one console line for a problem, or its own
+     * failure), or it is no problem of Hawkeye's own and staff are told another way (a disk filling up).
      */
     public static final Marker REPORTED = MarkerFactory.getMarker(REPORTED_NAME);
 

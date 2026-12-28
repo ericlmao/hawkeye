@@ -9,7 +9,7 @@ update them in the same change when you learn something durable or an entry stop
 | Page | Read when |
 |---|---|
 | [architecture.md](architecture.md) | Core Hawkeye facts, capture cost on server thread, concurrency, item, text and container searches, read/write paths |
-| [storage-and-archive.md](storage-and-archive.md) | SQLite transactions, a full disk or locked database, Archive format 3, SQLite space and WAL behavior |
+| [storage-and-archive.md](storage-and-archive.md) | SQLite transactions, a full disk or locked database, how full a database server's disk is, Archive format 3, SQLite space and WAL behavior |
 | [rollback.md](rollback.md) | Changing rollback, restore, preview or undo: item rules, container lifetimes, known limits |
 | [multi-instance.md](multi-instance.md) | Shared startup, event identity, ownership, routing and multi-instance checks |
 | [coreprotect-import.md](coreprotect-import.md) | CoreProtect import mapping, its block data formats and migration quirks |

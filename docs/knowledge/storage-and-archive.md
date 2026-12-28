@@ -81,6 +81,19 @@
   them left the area empty. The build before lost the 16,384 events of the first step. A killed MariaDB is noticed
   only after `storage.connection-timeout-millis` (10 s), the time HikariCP looks for a connection.
 
+## How full a database server's disk is (verified 2026-12-28)
+
+Hawkeye's design is in `docs/architecture.md`, "Disk monitor"; the setup for operators is on the wiki page "Disk space".
+
+- MariaDB 11.4: the `DISKS` plugin ships with the server but is not active (`INSTALL SONAME 'disks'`). A user without
+  the `FILE` privilege gets no rows and no error. A view with `SQL SECURITY DEFINER` works for a user without it. The
+  numbers are KiB.
+- MySQL 8.4 has nothing like it. `@@hostname` and `@@datadir` can be read by everybody.
+- PostgreSQL 17 has no figure either, and hides `data_directory` from a user without `pg_read_all_settings`: `pg_settings`
+  leaves the row out. A `SECURITY DEFINER` function of a superuser can run `df` through `COPY ... FROM PROGRAM` for a user
+  without rights, any number of times on one connection. The `system_stats` extension was only read about, never run here.
+- In a container the file system is the host's, so a panel's disk limit is not seen.
+
 ## Archive format 3 (verified 2026-12-10)
 
 - `SegmentRepackBenchmark` (opt-in: `HAWKEYE_BENCH_REPACK=<hawkeye.db>`, opened read-only;

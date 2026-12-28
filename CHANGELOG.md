@@ -8,6 +8,14 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Added
 
+- A disk space monitor for the home database: this machine's disk for SQLite, the database host's for MySQL, MariaDB and
+  PostgreSQL. Players with the new permission `hawkeye.disk` (operators by default) are told in chat and on join when the
+  disk is 90 percent full, and earlier when it will be full within 72 hours at the rate it fills up. A Discord webhook can
+  get the same messages, from one server per database. `/hawkeye status` shows how full the disk is and where it is heading.
+  New `config.yml` section `disk-monitor` (part of the global settings) and key `storage.disk-query`, for databases that do
+  not tell how full their disk is: MySQL never does, MariaDB needs its `DISKS` plugin and PostgreSQL the `system_stats`
+  extension, unless they run on the same machine. New `messages.yml` section `disk` and keys `status.status-disk`,
+  `status.status-disk-unknown` and `settings.section-tooltips.disk-monitor`. New file `plugins/Hawkeye/disk-history.txt`.
 - Events survive a database outage on disk. While the database takes no writes (it is down, locked, full or does not
   answer), events go to files in `plugins/Hawkeye/spool/` about once a second and are written to the database by
   themselves once it works again, together with new ones and none of them twice. They stayed in memory before: a crash

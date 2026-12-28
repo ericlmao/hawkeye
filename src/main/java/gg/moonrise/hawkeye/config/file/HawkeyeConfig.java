@@ -56,6 +56,10 @@ public final class HawkeyeConfig {
             "on join. Every key takes effect on /hawkeye reload."})
     private ErrorReportSettings errorReports = new ErrorReportSettings();
 
+    @Comment({"The disk the home database is on: tells staff, and a Discord webhook if set, before it is full. Every",
+            "key takes effect on /hawkeye reload."})
+    private DiskMonitorSettings diskMonitor = new DiskMonitorSettings();
+
     @Comment({"Features still being tried out: off by default, and they may change or go away in any release.",
             "Every switch takes effect on /hawkeye reload."})
     private ExperimentalSettings experimental = new ExperimentalSettings();
@@ -65,8 +69,8 @@ public final class HawkeyeConfig {
             "real server, for any purpose. Leave it off. Takes effect on /hawkeye reload."})
     private DevModeSettings devMode = new DevModeSettings();
 
-    @Comment({"Global settings: share the logging, lookup, rollback, purge, archive, error-reports, experimental and",
-            "dev-mode sections and commands.yml between every server of a MYSQL, MARIADB or POSTGRESQL database."})
+    @Comment({"Global settings: share the logging, lookup, rollback, purge, archive, error-reports, disk-monitor,",
+            "experimental and dev-mode sections and commands.yml between every server of a MYSQL, MARIADB or POSTGRESQL database."})
     private GlobalSettings globalSettings = new GlobalSettings();
 
     /** Keep the running registration, bus and ownership rules together until the next start. */
@@ -98,6 +102,7 @@ public final class HawkeyeConfig {
         }
         problems.addAll(archive.problems());
         problems.addAll(errorReports.problems(environment));
+        problems.addAll(diskMonitor.problems(environment));
         problems.addAll(globalSettings.problems());
         return problems;
     }

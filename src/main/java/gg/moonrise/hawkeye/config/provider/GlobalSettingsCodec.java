@@ -38,13 +38,13 @@ public final class GlobalSettingsCodec {
 
     /** The sections of {@code config.yml} the table holds, in file order. */
     public static final List<String> CONFIG_SECTIONS = List.of("logging", "lookup", "rollback", "purge", "archive",
-            "error-reports", "experimental", "dev-mode");
+            "error-reports", "disk-monitor", "experimental", "dev-mode");
 
     /** The first part of the name of every {@code commands.yml} key. */
     public static final String COMMANDS_SECTION = "commands";
 
     /** Keys whose value may be a secret: they are never shown in full in game. */
-    private static final Set<String> SECRET_KEYS = Set.of("error-reports.webhook-url");
+    private static final Set<String> SECRET_KEYS = Set.of("error-reports.webhook-url", "disk-monitor.webhook-url");
 
     private GlobalSettingsCodec() {
     }
@@ -142,7 +142,7 @@ public final class GlobalSettingsCodec {
      * Whether a key's value may be a secret, so it is shown masked.
      *
      * @param key a shared key
-     * @return {@code true} for the webhook URL
+     * @return {@code true} for a webhook URL
      */
     public static boolean secret(@NotNull String key) {
         return SECRET_KEYS.contains(key);

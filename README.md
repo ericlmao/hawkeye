@@ -205,7 +205,8 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he settings` | `hawkeye.settings` | Edits the [global settings](#global-settings) every server on the database shares (a dialog) |
 
 All permissions default to operators, and `hawkeye.*` grants them all. `s:` in any command also needs
-`hawkeye.network`. Players with `hawkeye.errors` are also told on join when error or crash files wait.
+`hawkeye.network`. Players with `hawkeye.errors` are also told on join when error or crash files wait,
+and players with `hawkeye.disk` when the [disk of the database](#-disk-space) fills up.
 `hawkeye.settings` edits settings every server on the database uses: give it to administrators only.
 
 ### ➥ Inspector
@@ -385,7 +386,7 @@ fixed: check the log after editing `storage`. `/he reload` applies everything ex
 | Section | Highlights |
 |---|---|
 | `server` | `name` (unique across the network), `world-scope` (one logical world namespace) |
-| `storage` | `type` (`SQLITE`, `MYSQL`, `MARIADB`, `POSTGRESQL`), connection, `parameters`, `table-prefix`, `pool-size` |
+| `storage` | `type` (`SQLITE`, `MYSQL`, `MARIADB`, `POSTGRESQL`), connection, `parameters`, `table-prefix`, `pool-size`, `disk-query` (see [Disk space](#-disk-space)) |
 | `writer` | `flush-interval-millis` (500), `batch-size`, `queue-capacity`, `max-spool-megabytes` (10240; events of a database outage on disk), `shutdown-timeout-seconds` |
 | `logging` | One switch per category, `hopper-merge-seconds` (60), `crop-growth-stages`, `liquid-tracking`, `attached-blocks`, `disabled-worlds`, `redacted-commands` |
 | `lookup` | `page-size`, `near-radius`, `max-radius`, session and timeout limits, `background-counts` (2), `teleport-command` (blank) |
@@ -394,6 +395,7 @@ fixed: check the log after editing `storage`. `/he reload` applies everything ex
 | `network` | `bus` (`NONE` or `REDIS`), `redis-uri`, `poll-interval-seconds`, `shards`, `zones` |
 | `archive` | `enabled`, `segment-events` (262144), `settle-seconds` (60), `after-hours` (24), `interval-minutes` (1), `reclaim-space` (true: SQLite gives the space of archived events back to the file system) |
 | `error-reports` | `webhook-url` (a Discord webhook, empty for none), `webhook-errors`, `webhook-crashes`, `join-notice` |
+| `disk-monitor` | `enabled` (true), `warn-percent` (90), `forecast-hours` (72), `interval-minutes` (5), `reminder-hours` (12), `webhook-url`: warns before the database's disk is full; see [Disk space](#-disk-space) |
 | `experimental` | `dialog-lookup`: lookups as a dialog (off by default) |
 | `dev-mode` | `enabled`: for developing Hawkeye only, off by default; see [Dev mode](#dev-mode) |
 | `global-settings` | `enabled` (off), `poll-seconds` (5): share the sections above and `commands.yml` through the database; see [Global settings](#global-settings) |
@@ -439,7 +441,7 @@ An alias needs the same permission as its command, takes a restart, and may use 
 
 Servers that share a MySQL, MariaDB or PostgreSQL database can share their settings too. With
 `global-settings.enabled: true` in `config.yml` (and `/he reload`), the `logging`, `lookup`, `rollback`, `purge`,
-`archive`, `error-reports`, `experimental` and `dev-mode` sections and all of `commands.yml` come from the
+`archive`, `error-reports`, `disk-monitor`, `experimental` and `dev-mode` sections and all of `commands.yml` come from the
 database table `<prefix>setting` instead of the files; `server`, `storage`, `writer`, `network` and
 `global-settings` stay per server. Turn it on in every server's `config.yml`.
 
@@ -447,7 +449,7 @@ database table `<prefix>setting` instead of the files; `server`, `storage`, `wri
   value of the first server's file that has it.
 - `/he settings` (`hawkeye.settings`) opens the editor, a dialog with one button per section (its tooltip says
   what is in it) and a field per key: a checkbox for a switch, a slider for a number with a fixed range
-  (`lookup.page-size`, `lookup.background-counts`, `rollback.concurrent-chunks`), a text box for text and any other
+  (`lookup.page-size`, `lookup.background-counts`, `rollback.concurrent-chunks`, `disk-monitor.warn-percent`), a text box for text and any other
   number, one box per entry for a list (empty a box to remove the entry, fill the last, empty one to add), and one
   box per subcommand for `commands.subcommand-aliases`, including those with no aliases yet (several aliases
   separated by commas; an empty box is the same as no aliases). Save writes only the
@@ -462,7 +464,7 @@ database table `<prefix>setting` instead of the files; `server`, `storage`, `wri
   by hand) are logged once and the previous settings stay.
 - The last values read are kept in `plugins/Hawkeye/global-settings-cache.yml`, so a server starts with them
   (its command aliases included) before the database answers.
-- `error-reports.webhook-url` is shown as `(hidden)` unless it is empty or a `${NAME}` reference; keep the
+- `error-reports.webhook-url` and `disk-monitor.webhook-url` are shown as `(hidden)` unless empty or a `${NAME}` reference; keep the
   token in an environment variable, which every server resolves on its own. A server that lacks a variable the
   table names refuses the whole table (logged) and keeps its previous settings, so set it on every server.
 - Turning it off (and `/he reload`) brings back the files' values. On SQLite the switch is ignored with a warning.
@@ -512,6 +514,31 @@ The first time of every problem (never its repeats) is posted to the channel wit
 holds the webhook's token: keep it in an environment variable, Hawkeye never logs it. Mentions are off, so
 text from the game cannot ping anyone. A failed start is posted too, and `/he reload` applies a change at
 once.
+
+## ► Disk space
+
+Hawkeye watches the disk its home database is on and tells players with `hawkeye.disk` (operators by default) in chat,
+and on join, before it is full:
+
+- at `disk-monitor.warn-percent` (90) percent, for every further 2 percent, and every `reminder-hours` (12);
+- earlier, when it will be full within `forecast-hours` (72) at the rate it fills up. A forecast reaches three times as
+  far as the history behind it, which `plugins/Hawkeye/disk-history.txt` keeps across restarts;
+- when there is space again.
+
+`disk-monitor.webhook-url` posts the same to a Discord channel (one server per database does). `/he status` always shows
+the disk: `Database disk (/var/lib/mysql): 62.4% used, 188.0 GB of 500.0 GB free, +1.2 GB a day, full in about 22w2d`.
+
+| Database | How Hawkeye measures its disk |
+|---|---|
+| SQLite | The file system of the file. In a container this is the machine's disk, not a panel's disk limit |
+| MariaDB | Its `DISKS` plugin, which needs the `FILE` privilege; a view with `disk-query` does without |
+| PostgreSQL | The `system_stats` extension (`monitor_system_stats` and `pg_read_all_settings`), or `disk-query` |
+| MySQL | Has no figure of its own: `disk-query` |
+| Any of them on this machine | Its data folder, with no setup (PostgreSQL: `pg_read_all_settings`) |
+
+`storage.disk-query` is a query whose first row gives the size and the free bytes of the disk. The
+[wiki](https://ericlmao.github.io/hawkeye/admin/disk/) has one for each engine and for rented databases. Hawkeye never
+runs a program on the database server by itself. When the disk is not known, `/he status` and one console line say why.
 
 ## ► Running several servers
 

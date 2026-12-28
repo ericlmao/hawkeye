@@ -101,6 +101,7 @@ public final class SettingsMessages {
         tooltips.put("purge", "Deleting old history: how long it is kept, batch size and how often.");
         tooltips.put("archive", "Moving older history into compact archive segments.");
         tooltips.put("error-reports", "Error and crash files: the Discord webhook and the staff join notice.");
+        tooltips.put("disk-monitor", "The disk the database is on: when staff are warned, and the Discord webhook.");
         tooltips.put("experimental", "Features still being tried out.");
         tooltips.put("dev-mode", "For developing Hawkeye only: never on a real server.");
         tooltips.put("commands", "Extra names for /hawkeye and its subcommands; they apply after a restart.");

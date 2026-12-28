@@ -25,9 +25,9 @@ public final class GlobalSettings {
     /** The longest {@code poll-seconds} an operator may configure. */
     public static final int MAX_POLL_SECONDS = 3_600;
 
-    @Comment({"Read logging, lookup, rollback, purge, archive, error-reports, experimental, dev-mode and all of",
-            "commands.yml from the database (table <prefix>setting) instead of these files, so every server on the",
-            "database shares them. Needs a MYSQL, MARIADB or POSTGRESQL storage. The first server to turn it on fills",
+    @Comment({"Read logging, lookup, rollback, purge, archive, error-reports, disk-monitor, experimental, dev-mode",
+            "and all of commands.yml from the database (table <prefix>setting) instead of these files, so every server",
+            "on the database shares them. Needs a MYSQL, MARIADB or POSTGRESQL storage. The first server to turn it on fills",
             "the table from its own files; edit it in game with /hawkeye settings. The files' values of those",
             "sections are then ignored (they come back when this is turned off)."})
     private boolean enabled = false;

@@ -43,6 +43,9 @@ public final class MessagesConfig {
     @Comment("/hawkeye errors and the notice on join about error and crash files.")
     private ErrorMessages errors = new ErrorMessages();
 
+    @Comment("The notices about the disk the database is on (config.yml: disk-monitor).")
+    private DiskMessages disk = new DiskMessages();
+
     @Comment("/hawkeye lookup and near as a dialog (config.yml: experimental.dialog-lookup).")
     private LookupDialogMessages lookupDialog = new LookupDialogMessages();
 

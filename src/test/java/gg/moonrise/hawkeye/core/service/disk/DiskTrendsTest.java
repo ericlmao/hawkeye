@@ -1,0 +1,74 @@
+package gg.moonrise.hawkeye.core.service.disk;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import gg.moonrise.hawkeye.entity.disk.DiskSample;
+import gg.moonrise.hawkeye.entity.disk.DiskTrend;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.LongUnaryOperator;
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Test;
+
+/** Trends of free space sampled every five minutes, kept as {@link DiskHistory} keeps it. */
+public class DiskTrendsTest {
+
+    private static final long GB = 1L << 30;
+    private static final long START = 1_800_000_000_000L;
+    private static final long STEP = Duration.ofMinutes(5).toMillis();
+
+    @Test
+    public void steadyGrowthIsForecastAndTrustedThreeTimesAsFarAsItsHistory() {
+        // 24 GB a day; 60 GB, 2.5 days, are left at the end.
+        assertEquals(Optional.empty(), trend(Duration.ofMinutes(25), minute -> 60 * GB), "too little history");
+
+        DiskTrend young = trend(Duration.ofHours(12), minute -> 72 * GB - minute * GB / 60).orElseThrow();
+        assertEquals(24 * GB, young.bytesPerDay(), GB / 100.0);
+        assertEquals(60, young.untilFull().orElseThrow().toHours(), 1);
+        assertFalse(young.backed(), "12 hours of history say nothing certain about 60");
+
+        DiskTrend old = trend(Duration.ofHours(24), minute -> 84 * GB - minute * GB / 60).orElseThrow();
+        assertEquals(60, old.untilFull().orElseThrow().toHours(), 1);
+        assertTrue(old.backed());
+    }
+
+    @Test
+    public void aSuddenGrowthIsNoticedWithinTheHourThoughTheWeekWasQuiet() {
+        long quiet = Duration.ofDays(6).toMinutes();
+        DiskTrend trend = trend(Duration.ofDays(6).plusHours(1),
+                minute -> 100 * GB - Math.max(0, minute - quiet) * GB).orElseThrow();
+        assertTrue(trend.backed());
+        assertEquals(40, trend.untilFull().orElseThrow().toMinutes(), 5);
+    }
+
+    @Test
+    public void aNightlyBackupThatGivesItsSpaceBackDoesNotBendTheTrend() {
+        // 1 GB a day, and 40 GB more during two hours of every night. The last sample is after the backup.
+        DiskTrend trend = trend(Duration.ofDays(7), minute -> 100 * GB - minute * GB / 1440
+                - (minute % 1440 < 120 && minute < 10_000 ? 40 * GB : 0)).orElseThrow();
+        assertEquals(GB, trend.bytesPerDay(), GB / 2.0);
+        assertFalse(trend.backed(), trend.toString());
+    }
+
+    @Test
+    public void spaceBeingFreedAndGrowthOverMoreThanAYearHaveNoEnd() {
+        DiskTrend freed = trend(Duration.ofDays(2), minute -> 10 * GB + minute * GB / 1440).orElseThrow();
+        assertTrue(freed.bytesPerDay() < 0, freed.toString());
+        assertEquals(Optional.empty(), freed.untilFull());
+        DiskTrend slow = trend(Duration.ofDays(2), minute -> 500 * GB - minute * GB / 1440).orElseThrow();
+        assertEquals(GB, slow.bytesPerDay(), GB / 100.0);
+        assertEquals(Optional.empty(), slow.untilFull());
+    }
+
+    private static @NotNull Optional<DiskTrend> trend(@NotNull Duration length, @NotNull LongUnaryOperator free) {
+        DiskHistory history = new DiskHistory(List.of());
+        for (long millis = 0; millis <= length.toMillis(); millis += STEP) {
+            history.add(new DiskSample(START + millis, free.applyAsLong(millis / 60_000)));
+        }
+        assertTrue(history.samples().size() <= 24 + 4 * 24 * 7 + 2, "thinned: " + history.samples().size());
+        return DiskTrends.of(history.samples());
+    }
+}

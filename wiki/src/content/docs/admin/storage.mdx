@@ -291,6 +291,8 @@ Not saving since 9s ago: 96 event(s) wait, 0 of them on disk. Rollbacks and rest
 Hawkeye can still read the database, but it cannot write the newest events. A rollback would miss them and could give
 items back a second time, so it does not start and changes nothing.
 
+[Disk space](/admin/disk/) explains how Hawkeye warns you before the disk is full.
+
 | Reason | What to do |
 |---|---|
 | `SQLITE_FULL`, or `disk is full` | Free space on the disk that holds the database. If `spool/` is on the same disk, do it before you stop the server: Hawkeye cannot save the waiting events there either, and those that are not on disk are lost |

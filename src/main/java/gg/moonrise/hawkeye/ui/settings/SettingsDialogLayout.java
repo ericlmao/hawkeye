@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.ui.settings;
 
 import gg.moonrise.engine.message.Message;
+import gg.moonrise.hawkeye.config.file.DiskMonitorSettings;
 import gg.moonrise.hawkeye.config.file.LoggingSettings;
 import gg.moonrise.hawkeye.config.file.LookupSettings;
 import gg.moonrise.hawkeye.config.file.RollbackSettings;
@@ -57,7 +58,9 @@ public record SettingsDialogLayout(@NotNull SettingsMessages messages, @NotNull 
             "logging.hopper-merge-seconds", new Bounds(0, LoggingSettings.MAX_HOPPER_MERGE_SECONDS),
             "lookup.page-size", new Bounds(LookupSettings.MIN_PAGE_SIZE, LookupSettings.MAX_PAGE_SIZE),
             "lookup.background-counts", new Bounds(0, LookupSettings.MAX_BACKGROUND_COUNTS),
-            "rollback.concurrent-chunks", new Bounds(1, RollbackSettings.MAX_CONCURRENT_CHUNKS));
+            "rollback.concurrent-chunks", new Bounds(1, RollbackSettings.MAX_CONCURRENT_CHUNKS),
+            "disk-monitor.warn-percent", new Bounds(DiskMonitorSettings.MIN_WARN_PERCENT,
+                    DiskMonitorSettings.MAX_WARN_PERCENT));
 
     /** Between a field's key and the number of one of its boxes. */
     private static final String PART = "__";

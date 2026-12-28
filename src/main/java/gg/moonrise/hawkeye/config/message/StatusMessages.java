@@ -84,4 +84,13 @@ public final class StatusMessages {
     @Comment({"Sent after the status lines when this server's last archiving run failed. Placeholders: <failed-runs>",
             "(failed runs in a row), <error> (the last error)."})
     private String statusArchivingFailed = "<red>Archiving failed <failed-runs> run(s) in a row: <error>";
+
+    @Comment({"Sent after the status lines: the disk the database is on (config.yml disk-monitor). Placeholders:",
+            "<percent> (used), <free>, <total>, <disk> (the file, mount point or folder), <trend> (disk.trend-full and",
+            "the keys after it)."})
+    private String statusDisk = "<gray>Database disk (<disk>): <white><percent>%</white> used, <white><free></white> of "
+            + "<total> free, <trend>";
+
+    @Comment("Sent instead while it is not known how full that disk is. Placeholder: <reason>.")
+    private String statusDiskUnknown = "<gray>Database disk: not known (<reason>)";
 }

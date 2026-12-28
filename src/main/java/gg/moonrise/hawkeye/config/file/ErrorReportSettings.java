@@ -3,15 +3,9 @@ package gg.moonrise.hawkeye.config.file;
 import de.exlll.configlib.Comment;
 import de.exlll.configlib.Configuration;
 import de.exlll.configlib.SerializeWith;
-import gg.moonrise.hawkeye.config.env.EnvReferences;
-import gg.moonrise.hawkeye.config.env.EnvValue;
 import gg.moonrise.hawkeye.config.env.Environment;
 import gg.moonrise.hawkeye.entity.diagnostic.WebhookSettings;
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -55,14 +49,12 @@ public final class ErrorReportSettings {
      *
      * @param environment where variables are looked up
      * @param serverName  this server's name
-     * @return the settings; {@link WebhookSettings#OFF} when a referenced variable is not set
+     * @return the settings; {@link WebhookSettings#OFF} without a URL and when a referenced variable is not set
      */
     public @NotNull WebhookSettings webhook(@NotNull Environment environment, @NotNull String serverName) {
-        return switch (EnvReferences.resolve(url(), environment)) {
-            case EnvValue.Resolved url -> new WebhookSettings(url.value().strip(), webhookErrors, webhookCrashes,
-                    serverName);
-            case EnvValue.Unset unset -> WebhookSettings.OFF;
-        };
+        String url = WebhookUrl.resolve(webhookUrl, environment);
+        return url.isEmpty() ? WebhookSettings.OFF
+                : new WebhookSettings(url, webhookErrors, webhookCrashes, serverName);
     }
 
     /**
@@ -72,32 +64,6 @@ public final class ErrorReportSettings {
      * @return one message per problem
      */
     public @NotNull List<String> problems(@NotNull Environment environment) {
-        List<String> problems = new ArrayList<>();
-        switch (EnvReferences.resolve(url(), environment)) {
-            case EnvValue.Resolved url when !url.value().isBlank() && !isWebUrl(url.value().strip()) ->
-                    problems.add("error-reports.webhook-url must be a Discord webhook URL "
-                            + "(https://discord.com/api/webhooks/...) or empty");
-            case EnvValue.Resolved url -> {
-                // Empty (no webhook) or a usable URL.
-            }
-            case EnvValue.Unset unset -> unset.variables().forEach(variable ->
-                    problems.add(EnvReferences.unsetMessage("error-reports.webhook-url", variable)));
-        }
-        return problems;
-    }
-
-    private @NotNull String url() {
-        return Objects.requireNonNullElse(webhookUrl, "");
-    }
-
-    /** An http(s) URL with a host; http is accepted for a local relay. */
-    private static boolean isWebUrl(@NotNull String text) {
-        try {
-            URI uri = new URI(text);
-            return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
-                    && uri.getHost() != null && !uri.getHost().isBlank();
-        } catch (URISyntaxException e) {
-            return false;
-        }
+        return WebhookUrl.problems("error-reports.webhook-url", webhookUrl, environment);
     }
 }

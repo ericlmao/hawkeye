@@ -28,6 +28,7 @@ import gg.moonrise.hawkeye.core.repository.settings.SettingRepositoryTest;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
 import gg.moonrise.hawkeye.core.storage.archive.PreparedSegment;
+import gg.moonrise.hawkeye.core.storage.disk.DiskProbe;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
 import gg.moonrise.hawkeye.core.storage.importer.ImportStore;
@@ -37,6 +38,8 @@ import gg.moonrise.hawkeye.core.storage.shard.Dictionaries;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
+import gg.moonrise.hawkeye.entity.disk.DiskReading;
+import gg.moonrise.hawkeye.entity.disk.DiskSpace;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.importer.CheckpointResult;
@@ -179,6 +182,32 @@ public class ServerDatabaseIntegrationTest {
                 });
             } finally {
                 run(database, "DROP TABLE " + table);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void theDiskIsMeasuredWithTheOperatorsQueryAndOtherwiseOnlyWhenTheServerTellsIt(@NotNull String variable)
+            throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        StorageSettings settings = settings(URI.create(url), "disk_");
+        Field query = StorageSettings.class.getDeclaredField("diskQuery");
+        query.setAccessible(true);
+        DiskProbe probe = new DiskProbe(name -> Optional.empty());
+        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it", settings, folder)) {
+            // Which of the two it is depends on the server; an error in the questions asked would be a Failed.
+            DiskReading own = probe.read(database, settings, folder);
+            assertFalse(own instanceof DiskReading.Failed, own.toString());
+
+            query.set(settings, "SELECT 1000, 250.0");
+            assertEquals(new DiskReading.Measured(new DiskSpace("storage.disk-query", 1000, 750, 250)),
+                    probe.read(database, settings, folder));
+            for (String useless : List.of("SELECT 1000", "SELECT 1000, NULL", "SELECT 10, 20",
+                    "SELECT 1000, 250 WHERE 1 = 0", "SELECT size, free FROM no_such_table")) {
+                query.set(settings, useless);
+                assertInstanceOf(DiskReading.Unavailable.class, probe.read(database, settings, folder), useless);
             }
         }
     }
