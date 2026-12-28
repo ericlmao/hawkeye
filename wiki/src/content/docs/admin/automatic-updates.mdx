@@ -1,0 +1,229 @@
+---
+title: Automatic updates
+description: Let Hawkeye download its own updates. What you gain, what you risk, and how to turn it on and off.
+---
+import { Steps } from '@astrojs/starlight/components';
+import NewerThan from '@components/NewerThan.astro';
+
+Hawkeye has an auto updater <NewerThan release="26.4" />. It downloads new versions by itself, and your server installs
+them at its next restart. It is off until you turn it on.
+
+You choose what it takes: `release` takes finished versions, `dev` takes test versions that are made after every change to
+the code.
+
+:::danger[Use it at your own risk]
+With `auto-update: true`, your server runs new code that nobody on your team has looked at. If a version has a serious
+mistake, your server gets it too. If an attacker breaks into the place where the updates come from, your server can
+download and run harmful code.
+
+Hawkeye is free software and comes [without any warranty](https://github.com/ericlmao/hawkeye/blob/main/LICENSE). You are
+responsible for your server and its backups. If you are not sure, leave it off and [update by hand](/start/install/#update).
+:::
+
+## What you gain
+
+- **Fixes arrive without work.** A fix for a security hole or for lost history is on your server after a restart, even if
+  nobody has time to look for updates.
+- **No server is forgotten.** You do not copy jars to each server.
+- **No fake download sites.** Hawkeye only asks the project's own addresses, so you cannot pick a wrong site by mistake.
+  This does not help if somebody takes over the project itself.
+- **Nothing changes while the server runs.** A new version waits for the next restart, and Hawkeye never restarts the server.
+- **It only goes forward.** Hawkeye never downloads the same or an older version. It also skips a version that needs a newer
+  Minecraft or Java than you have.
+
+## What you risk
+
+A plugin can do everything your server can. It can read and change every file the server can reach, run commands as the
+console, read your database and its password, and connect to other machines. That is true for every plugin, also for one you
+install by hand. With automatic updates, nobody looks before the code runs, and there is less time for others to notice a
+bad version first.
+
+### Somebody takes over the source
+
+Whoever controls the GitHub project or the build server can publish a harmful version, for example with a stolen account.
+Harmful code can also come in through a library or a build tool that Hawkeye uses, and the project itself may not notice it.
+Every server with automatic updates would download the version within about half an hour and run it after its next restart.
+
+Hawkeye checks each download with a checksum (SHA-256), a kind of fingerprint that is published next to the jar. It shows
+when a download is damaged. **It does not protect you from an attacker**: whoever can replace the jar can replace the
+fingerprint too. The jars also have no digital signature, so Hawkeye cannot check who made them.
+
+If the project withdraws a version, a jar that already waits in `plugins/update` is still installed. If you hear about a bad
+version, [turn updates off](#turn-it-off) before the next restart, and check that no Hawkeye jar is left in `plugins/update`.
+
+With `dev` the risk is higher. Every change to the code reaches you as soon as its tests pass, and nobody has decided that
+it is ready for a release. The builds also come from the project's own server, `ci.moonrise.gg`, and not from GitHub.
+
+### A version has a mistake
+
+A new version can have a bug, change how something works or stop another plugin that uses Hawkeye. Any restart installs it,
+also the scheduled one at night or the one after a crash, when nobody is watching. Only the console says that a version
+waits. Players and staff are not told in game.
+
+### You may not be able to go back
+
+A new version may change the tables in your database. An older one then refuses the database: it writes nothing to it, and
+lookups and rollbacks do not work. To go back, you need a copy of the database from before the update, and you lose the
+history that was recorded after that copy. The server also replaces the old jar and keeps no copy.
+
+### Servers with one database need the same version
+
+If several servers share a database, the first one that restarts with the new version can change the tables for all of them.
+One crash at night is enough. The others may then fail to read some of the history, and after their own next restart they
+refuse the database until they have the new version too.
+
+### The server has to change its own plugins
+
+The server needs the right to write to `plugins` and `plugins/update`. On most servers it has that already. If you have
+locked these folders so that an attacker cannot change your plugins, automatic updates do not work. Keep the lock and update
+by hand.
+
+## Should you turn it on?
+
+| Your server | Advice |
+|---|---|
+| A test server with its own database and its own passwords | Yes, also with `dev` |
+| A small server with regular backups, and nobody has time to update by hand | Yes, with `release`. An old version with known mistakes is usually worse |
+| A small server, and you have time to update by hand | No. You can wait and read about a version first |
+| A server with many players | No. Turn it on for a separate test server, and update this one by hand after you have tried the version |
+| Several servers with one database | No. Update them by hand, all together |
+| A server without backups | No. [Make backups](/admin/storage/#backup-and-updates) first |
+
+You can also hear about new versions without installing them. On [GitHub](https://github.com/ericlmao/hawkeye), choose
+Watch, then Custom, then Releases. [Updates](/updates/) says what each release changes.
+
+If you turn it on, these make a bad version less harmful:
+
+- Use `release` on every server with real players.
+- Make backups of the database and the server often. If your server restarts by a schedule, make the backup before the
+  restart, not after it. Keep several, in a place where the game server cannot delete or change them.
+- Run the server as its own user, never as `root` or as an administrator.
+- With MySQL, MariaDB or PostgreSQL, give Hawkeye a database user that can only reach Hawkeye's database. The steps in
+  [Set up a database server](/admin/database-server/) do that.
+- Restart while somebody is there, and read what is new before you do.
+
+## Turn it on
+
+<Steps>
+
+1. Make a [backup](/admin/storage/#backup-and-updates), and make sure that you get new ones regularly.
+
+2. Set both keys. They stand at the end of the file.
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   auto-update: true
+   auto-update-type: release
+   ```
+
+3. Run `/he reload`. Hawkeye looks for a new version within a minute, then every 30 minutes and at every start.
+
+</Steps>
+
+When a version is ready, the console says so once:
+
+```text
+Downloaded Hawkeye 27.1.1 to plugins/update/Hawkeye-27.1.1.jar: the server installs it at its next restart
+```
+
+After the restart, `/he` shows the version that runs.
+
+| `auto-update-type` | What it does |
+|---|---|
+| `release` | Takes the latest [release](https://github.com/ericlmao/hawkeye/releases). Pre-releases are left out |
+| `dev` | Takes the latest [development build](https://ci.moonrise.gg/job/hawkeye/job/main/) that passed its tests. For test servers only |
+
+If you change `dev` to `release`, the development build you run stays until a release with newer code is out.
+
+Each server decides for itself. The two keys are not part of the [global settings](/admin/global-settings/), so nobody can
+turn updates on with `/he settings` or through the database.
+
+If you turn it on for servers that share a database after all, turn it on for all of them. Restart them together, after the
+console of each one has said that the version is downloaded.
+
+## Turn it off
+
+Set `auto-update: false` and run `/he reload`. Within a minute, or when the server stops, Hawkeye also takes a version it
+has downloaded back out of `plugins/update`, so the next restart does not install it.
+
+If you changed the file but did not run `/he reload`, stop the server first. Then delete the Hawkeye jar in `plugins/update`
+before you start it again. While the server runs, Hawkeye would download it again.
+
+While `auto-update` is on, a new version replaces any Hawkeye jar in `plugins/update`, also one you put there. Turn it off
+before you install a jar of your own.
+
+## Go back to an older version
+
+<Steps>
+
+1. Stop the server. If several servers share the database, stop all of them, and do steps 2 and 3 on each one.
+
+2. Set `auto-update: false`. Otherwise Hawkeye downloads the version you want to get rid of again.
+
+3. Delete the Hawkeye jar in `plugins` and any in `plugins/update`. Put the jar of the version you used before the update into
+   `plugins`. Releases are on [GitHub](https://github.com/ericlmao/hawkeye/releases), the last development builds on
+   [ci.moonrise.gg](https://ci.moonrise.gg/job/hawkeye/job/main/). A version that is even older may refuse your backup too.
+
+4. Start the server, or only one of them if they share the database. If the console says that the database is
+   [newer than this Hawkeye understands](/help/faq/#newer-than-this-hawkeye-understands), stop it and
+   [bring back your backup](/admin/storage/#bring-back-a-backup) from before the update. The history that was recorded after
+   that backup is lost, for every server that uses the database.
+
+5. Start the other servers.
+
+</Steps>
+
+Turn `auto-update` on again when a newer version has fixed the problem.
+
+:::danger[If a version was harmful]
+Removing the jar is not enough, because the code has already run. It may have changed other files on the machine and in the
+database.
+
+<Steps>
+
+1. Take the server offline, and every other server that had this version or uses the same database.
+
+2. Copy your backups to another machine. The next step deletes everything on this one.
+
+3. Set up the machine or container of each server that had this version again, or ask your host to do it.
+
+4. Bring back the servers and [the database](/admin/storage/#bring-back-a-backup) from backups that are older than the update.
+   Do not start them yet.
+
+5. Set `auto-update: false` and delete any Hawkeye jar in `plugins/update`. Otherwise the same version can come back.
+
+6. Change every password, token and webhook address that was on the servers, and write the new ones into your configuration.
+   Start with the password of the database. Then start the servers.
+
+</Steps>
+:::
+
+## What it connects to
+
+While `auto-update` is on, Hawkeye connects to these servers. It always uses HTTPS, and no setting can point it to another
+address.
+
+| `auto-update-type` | Servers |
+|---|---|
+| `release` | `github.com` and `release-assets.githubusercontent.com` |
+| `dev` | `ci.moonrise.gg` |
+
+They see the IP address of your server and the name `Hawkeye`. Hawkeye does not send its version, the name of your server
+or anything about your players.
+
+## When nothing is downloaded
+
+The console gives each reason once and does not repeat it, so search the whole log since the last start.
+
+| The console says | What it means |
+|---|---|
+| `No release build of Hawkeye is published for updates yet` | The latest release has no information for the updater. Wait for the next one |
+| `Not updating to Hawkeye 27.1.1: it needs Java 25 or newer` | Update Java or Minecraft first, then Hawkeye follows |
+| `Could not update Hawkeye: https://...` | The address could not be reached, was too slow or answered with an error. The text after the address says which. Hawkeye tries again in 30 minutes. If it stays like this, check that your firewall or your host allows [the servers above](#what-it-connects-to) |
+| `Could not update Hawkeye: the downloaded jar has SHA-256 ..., expected ...` | The download is damaged or is not the published file. Hawkeye has deleted it and installs nothing. If the message comes back after a restart, turn updates off and [tell us](https://github.com/ericlmao/hawkeye/issues) |
+| `Could not update Hawkeye: the server may not write to ...` or `Could not update Hawkeye: java.nio.file.AccessDeniedException: ...` | The server has no right to create or change its update folder |
+| `Could not update Hawkeye: settings.update-folder in bukkit.yml names no folder of its own` | The setting is empty or points to `plugins`. The normal value is `update` |
+
+If another text follows `Could not update Hawkeye:`, the update failed for that reason, and Hawkeye tries again in 30 minutes.
+
+If the console says nothing about updates, you already have the newest version, it waits in `plugins/update`, or `auto-update`
+is not active yet. In that case run `/he reload`.

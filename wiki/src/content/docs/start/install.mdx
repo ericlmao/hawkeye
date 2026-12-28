@@ -100,7 +100,8 @@ who may change the world. [Commands and permissions](/reference/commands/) has e
 
 2. Stop the server and copy the database. With SQLite, copy `hawkeye.db` and every file that starts with that name.
 
-3. Replace the old jar with the new one. Leave the folder `plugins/Hawkeye/` as it is.
+3. Replace the old jar with the new one. Leave the folder `plugins/Hawkeye/` as it is. If a Hawkeye jar lies in
+   `plugins/update`, delete it, or the server installs it over yours.
 
 4. Start the server and run `/he status`.
 
@@ -110,9 +111,15 @@ Hawkeye adds new options to your configuration files and keeps your values. It a
 starts.
 
 :::caution
-When a newer Hawkeye has updated the tables, an older one refuses the database and records nothing. To go back, you need
-your copy from step 2. Update all servers that share a database together, for the same reason.
+When a newer Hawkeye has updated the tables, an older one refuses the database: it writes nothing to it, and lookups and
+rollbacks do not work. To go back, you need your copy from step 2. Update all servers that share a database together, for the same reason.
 :::
+
+### Automatic updates
+
+Hawkeye can download new versions by itself, and your server installs them at its next restart <NewerThan release="26.4" />.
+This is off by default. It saves you work, but your server then runs code that nobody on your team has looked at. Read
+[what you gain and what you risk](/admin/automatic-updates/) before you turn it on.
 
 ## Features that are not released yet
 

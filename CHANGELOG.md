@@ -16,6 +16,12 @@ second release in a quarter); a pre-release adds `-rc.1`.
   not tell how full their disk is: MySQL never does, MariaDB needs its `DISKS` plugin and PostgreSQL the `system_stats`
   extension, unless they run on the same machine. New `messages.yml` section `disk` and keys `status.status-disk`,
   `status.status-disk-unknown` and `settings.section-tooltips.disk-monitor`. New file `plugins/Hawkeye/disk-history.txt`.
+- Automatic updates, off by default. With the new `config.yml` key `auto-update: true`, Hawkeye compares the newest build
+  with the running one at startup and every 30 minutes, and puts a newer jar into `plugins/update`, which the server
+  installs at its next restart. The new key `auto-update-type` picks `release` (the latest GitHub release, no
+  pre-releases) or `dev` (the latest build of `main` on Jenkins that passed its tests), in any case. The same or an older
+  build is never downloaded. Jenkins builds and GitHub releases now come with a `hawkeye-update.json` that describes the
+  jar; releases up to 26.4 have none.
 - Events survive a database outage on disk. While the database takes no writes (it is down, locked, full or does not
   answer), events go to files in `plugins/Hawkeye/spool/` about once a second and are written to the database by
   themselves once it works again, together with new ones and none of them twice. They stayed in memory before: a crash

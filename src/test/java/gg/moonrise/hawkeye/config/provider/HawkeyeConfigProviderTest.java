@@ -153,6 +153,10 @@ public class HawkeyeConfigProviderTest {
             assertSame(before, provider.get());
         }
 
+        write(HawkeyeConfigProvider.CONFIG_FILE, "auto-update-type: nightly\n");
+        failed = assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
+        assertTrue(failed.reason().contains("auto-update-type"), failed.reason());
+
         write(HawkeyeConfigProvider.CONFIG_FILE, "writer: [not, a, section]\n");
         assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
         assertSame(before, provider.get());

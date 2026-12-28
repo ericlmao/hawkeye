@@ -399,6 +399,8 @@ fixed: check the log after editing `storage`. `/he reload` applies everything ex
 | `experimental` | `dialog-lookup`: lookups as a dialog (off by default) |
 | `dev-mode` | `enabled`: for developing Hawkeye only, off by default; see [Dev mode](#dev-mode) |
 | `global-settings` | `enabled` (off), `poll-seconds` (5): share the sections above and `commands.yml` through the database; see [Global settings](#global-settings) |
+| `auto-update` | Off by default. Downloads newer Hawkeye jars for the next restart; see [Automatic updates](#-automatic-updates) |
+| `auto-update-type` | `release` (default) or `dev` |
 
 Every player-facing message is a MiniMessage template in `messages.yml`.
 
@@ -445,8 +447,8 @@ An alias needs the same permission as its command, takes a restart, and may use 
 Servers that share a MySQL, MariaDB or PostgreSQL database can share their settings too. With
 `global-settings.enabled: true` in `config.yml` (and `/he reload`), the `logging`, `lookup`, `rollback`, `purge`,
 `archive`, `error-reports`, `disk-monitor`, `experimental` and `dev-mode` sections and all of `commands.yml` come from the
-database table `<prefix>setting` instead of the files; `server`, `storage`, `writer`, `network` and
-`global-settings` stay per server. Turn it on in every server's `config.yml`.
+database table `<prefix>setting` instead of the files; `server`, `storage`, `writer`, `network`,
+`global-settings`, `auto-update` and `auto-update-type` stay per server. Turn it on in every server's `config.yml`.
 
 - The first server to turn it on fills the table from its own files. A key a later update adds joins with the
   value of the first server's file that has it.
@@ -471,6 +473,44 @@ database table `<prefix>setting` instead of the files; `server`, `storage`, `wri
   token in an environment variable, which every server resolves on its own. A server that lacks a variable the
   table names refuses the whole table (logged) and keeps its previous settings, so set it on every server.
 - Turning it off (and `/he reload`) brings back the files' values. On SQLite the switch is ignored with a warning.
+
+### ➥ Automatic updates
+
+Hawkeye can download its own updates. This is off until you turn it on:
+
+```yaml
+auto-update: true
+auto-update-type: release
+```
+
+At startup and every 30 minutes Hawkeye compares the newest published build with the running one. A newer jar goes to
+`plugins/update`, and the server installs it at its next restart. The same or an older build is never downloaded, and
+nothing changes while the server runs. `/he reload` applies both keys within a minute.
+
+**Use it at your own risk.** Your server then runs new code that nobody on your team has looked at: a faulty version, or
+one from a stolen account or a hacked build server, reaches you as well. The SHA-256 comes from the same place as the
+jar, so it finds damaged downloads, not an attacker. The wiki says
+[what you gain and what you risk](https://ericlmao.github.io/hawkeye/admin/automatic-updates/).
+
+| `auto-update-type` | What it downloads |
+|---|---|
+| `release` | The latest [GitHub release](https://github.com/ericlmao/hawkeye/releases), never a pre-release |
+| `dev` | The latest build of `main` on [Jenkins](https://ci.moonrise.gg/job/hawkeye/job/main/) that passed its tests. For test servers |
+
+- Upper and lower case do not matter in `auto-update-type`.
+- A download is checked against the published SHA-256 first. A build that needs a newer Minecraft or Java than the
+  server has is skipped, and the console says so.
+- When you turn updates off or change the type and run `/he reload`, Hawkeye takes a jar it downloaded back out of
+  `plugins/update`. If you edit the file without a reload, stop the server and then delete the jar yourself.
+- When you switch from `dev` to `release`, the running development build stays until a release with later code is out.
+- Before you install a jar by hand, delete any Hawkeye jar in `plugins/update`. The server installs that one over yours,
+  even when it is older.
+- A new version replaces any Hawkeye jar in `plugins/update`, also one you put there. To install your own that way,
+  turn `auto-update` off and run `/he reload` first.
+- An update can upgrade the database, and an older Hawkeye then refuses it. Keep backups. If servers share a
+  database, leave updates off and update them by hand, all together: the first one with the new version can upgrade the
+  database for all.
+- Nothing is downloaded when `settings.update-folder` in `bukkit.yml` is empty or the plugins folder itself.
 
 ## ► Error and crash files
 

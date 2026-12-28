@@ -111,6 +111,8 @@ experimental.dialog-lookup
 dev-mode.enabled
 global-settings.enabled
 global-settings.poll-seconds
+auto-update
+auto-update-type
 # messages.yml
 general.info
 general.help

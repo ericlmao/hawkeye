@@ -887,6 +887,7 @@ step, in `core.service.rollback`:
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |
+| Automatic updates (`core.service.update.AutoUpdater`) | One `Hawkeye-Update` thread, which looks at the settings every minute and only downloads when `auto-update` is on ([Automatic updates](#automatic-updates)) |
 | Replies to a command sender | The sender's own thread |
 | Hawkeye's warnings, errors and crashes (`core.diagnostic`) | Sorted on the logging thread by a log4j filter on the root logger (no I/O, never blocks); one `Hawkeye-ErrorLog` thread writes `errors/` and `crash/`; one `Hawkeye-Webhook` thread posts first times to Discord (50 waiting at most) |
 | The disk monitor (`core.service.disk`) | Timed on the `Hawkeye-Maintenance` thread, measured on the `Hawkeye-Query` executor (at most 10 s an answer), told to each player on the player's own thread, posted to Discord on one `Hawkeye-Disk-Webhook` thread that starts with the first message |
@@ -924,6 +925,30 @@ opens it before the Spring context (so a context that fails to start is a crash 
 `onDisable`, after the context. Shutdown flushes the queue
 (bounded by `shutdown-timeout`, counted from `onDisable` and checked between batches) and spools what could not be
 written. A spool file still being written back stops there too and is stored at the next start.
+
+## Automatic updates
+
+`auto-update` (off by default) polls; nothing calls a server. GitHub allows 20 webhooks for an event and only an admin of
+the repository can add one, Jenkins keeps no list of subscribers, and most servers have no open HTTP port.
+
+- **What is published.** The Gradle build puts `hawkeye-build.json` into the jar (`version`, `committed`: when the last
+  commit on the first-parent line of `main` was made up to which it holds everything, in epoch seconds, `minecraft` and `java`: the oldest it runs on). `updateManifest` writes the same keys and the
+  jar's `sha256` to `hawkeye-update.json` next to the jar. Jenkins archives both, `release.yml` attaches both to the
+  release. `core.update.PublicSources` holds the two addresses: GitHub's `releases/latest/download/` and Jenkins's
+  `lastStableBuild` of `main`. The jar is `Hawkeye-<version>.jar` in the same place. These names, keys and addresses are
+  a contract with every released version: change one and older servers stop updating.
+- **What is newer** (`entity.update.BuildInfo.isNewerThan`). Two releases compare by version. Otherwise `committed`
+  decides, because a development build carries the quarter of its commit and a release the quarter it is made for. A
+  hotfix released from an old tag keeps the tag's time, merged back or not, so it does not replace a later development build, whose database
+  it could refuse. The same commit is never newer.
+- **What is installed.** The jar is downloaded to `plugins/Hawkeye/update.part`, checked (SHA-256, and its own
+  `hawkeye-build.json` must equal the published one) and moved into the server's update folder. Hawkeye jars already
+  there are deleted first: Paper installs the first file whose plugin has the same name and leaves another one for the
+  start after. Paper renames the installed jar to the name of the update.
+- **When.** At startup, every 30 minutes, and within a minute after `/hawkeye reload` turned updates on or changed the
+  type. Turning them off or changing the type also removes the jar this run put into the update folder (at the latest when
+  the plugin stops), because Paper installs what lies there whatever the settings say; a jar somebody else put there
+  under another name stays. A failure is logged once until something else happens; it is no error file.
 
 ## Database outages
 

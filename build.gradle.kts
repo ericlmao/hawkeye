@@ -1,8 +1,14 @@
 import com.sun.management.OperatingSystemMXBean
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.lang.management.ManagementFactory
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.HexFormat
 import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
 
 plugins {
     java
@@ -112,6 +118,77 @@ dependencies {
     testRuntimeOnly(libs.junitPlatformLauncher)
 }
 
+/**
+ * How far along main this build is: when the last commit on main's own line (first parents) was made up to which it
+ * holds everything, in epoch seconds. A hotfix committed on top of an old tag keeps the tag's time, also once it is
+ * merged into main, so it never passes for newer than a later development build. Without origin/main (Jenkins's branch
+ * builds, a shallow checkout of a tag) it is the time of HEAD, without git 0.
+ */
+abstract class MainCommitTime : ValueSource<String, ValueSourceParameters.None> {
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    override fun obtain(): String {
+        if (git("rev-parse", "--verify", "origin/main").isEmpty()) {
+            return git("log", "-1", "--format=%ct", "HEAD").ifEmpty { "0" }
+        }
+        val firstMissing = git("rev-list", "--first-parent", "origin/main", "^HEAD").lines().last()
+        return git("log", "-1", "--format=%ct", if (firstMissing.isEmpty()) "origin/main" else "$firstMissing^1")
+            .ifEmpty { "0" }
+    }
+
+    private fun git(vararg arguments: String): String {
+        val output = ByteArrayOutputStream()
+        val result = execOperations.exec {
+            commandLine("git", *arguments)
+            standardOutput = output
+            errorOutput = OutputStream.nullOutputStream()
+            isIgnoreExitValue = true
+        }
+        return if (result.exitValue == 0) output.toString().trim() else ""
+    }
+}
+
+// What auto-update (config.yml) knows about a build: its version, how far it is on main (a development build and a
+// release are compared by that) and the oldest Minecraft and Java it runs on. It lies in the jar, and with the jar's
+// SHA-256 next to it (updateManifest). Only shadowJar takes it: as a resource it would change the tests' class path,
+// and so rerun every test, with each commit.
+val buildInfo = tasks.register("buildInfo") {
+    description = "Writes hawkeye-build.json, the jar's description of itself."
+    val pluginVersion = project.version.toString()
+    val minecraft = oldestMinecraft
+    val java = pluginRelease
+    val committed = providers.of(MainCommitTime::class) {}
+    val file = layout.buildDirectory.file("buildInfo/hawkeye-build.json")
+    inputs.property("version", pluginVersion)
+    inputs.property("minecraft", minecraft)
+    inputs.property("java", java)
+    inputs.property("committed", committed)
+    outputs.file(file)
+    doLast {
+        file.get().asFile.writeText("""{"version":"$pluginVersion","committed":${committed.get()},""" +
+            """"minecraft":"$minecraft","java":$java}""" + "\n")
+    }
+}
+
+// Published next to every jar: Jenkins archives it (Jenkinsfile), release.yml attaches it to the GitHub release.
+// Servers read it from there (core.update.PublicSources), so its name, folder and keys are a contract with them.
+val updateManifest = tasks.register("updateManifest") {
+    description = "Writes build/libs/hawkeye-update.json, which servers with auto-update compare themselves with."
+    group = "build"
+    val jar = tasks.shadowJar.flatMap { it.archiveFile }
+    val info = buildInfo.map { it.outputs.files.singleFile }
+    val file = layout.buildDirectory.file("libs/hawkeye-update.json")
+    inputs.file(jar)
+    inputs.file(info)
+    outputs.file(file)
+    doLast {
+        val sha256 = HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest(jar.get().asFile.readBytes()))
+        file.get().asFile.writeText(info.get().readText().trim().removeSuffix("}") + ""","sha256":"$sha256"}""" + "\n")
+    }
+}
+
 tasks {
     withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
@@ -179,6 +256,7 @@ tasks {
         archiveBaseName.set(pluginName)
         archiveClassifier.set("")
         from(newerApi.output)
+        from(buildInfo)
 
         // Paper provides itself and the loader resolves the engine's libraries: only the engine is bundled.
         dependencies {
@@ -247,6 +325,7 @@ val verifyPluginJar = tasks.register("verifyPluginJar") {
                 "${ours}libs/engine/paper/PaperPlugin.class",
                 "${ours}libs/engine/paper/loader/PaperPluginLoader.class",
                 "paper-plugin.yml",
+                "hawkeye-build.json",
                 // Spring lists a package's classes through its directory entry.
                 ours,
             ).forEach { require(it in names) { "${file.name} is missing $it" } }

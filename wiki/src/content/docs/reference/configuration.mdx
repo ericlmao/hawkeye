@@ -19,6 +19,7 @@ single server, so you can start without changing anything.
 |---|---|
 | `server`, `storage`, `writer`, `network` | After a server restart |
 | `archive.interval-minutes` | After a server restart |
+| `auto-update`, `auto-update-type` | Within a minute after `/he reload` |
 | Every other key of `config.yml` | On `/he reload` |
 
 The reply to `/he reload` names the changed sections that still wait for a restart, for example
@@ -298,3 +299,13 @@ This section is new <NewerThan release="26.4" />. [Global settings](/admin/globa
 |---|---|---|---|
 | `enabled` | `false` | `true`, `false` | Reads the shared sections and `commands.yml` from the database. Needs MySQL, MariaDB or PostgreSQL. |
 | `poll-seconds` | `5` | 1 to 3600 | Seconds between checks for changes made by another server. |
+
+## auto-update
+
+These two keys <NewerThan release="26.4" /> stand at the end of the file, outside any section.
+Use them at your own risk: [Automatic updates](/admin/automatic-updates/) says what you gain and what you risk.
+
+| Key | Default | Allowed | Effect |
+|---|---|---|---|
+| `auto-update` | `false` | `true`, `false` | Downloads newer versions of Hawkeye. The server installs them at its next restart. |
+| `auto-update-type` | `release` | `release`, `dev` in upper or lower case | Which versions: the latest release, or the latest development build that passed its tests. |

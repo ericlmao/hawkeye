@@ -48,6 +48,8 @@ pipeline {
         // The jar is named after its version (Hawkeye-26.4.B12.jar). Every jar already in build/libs is deleted
         // first: an earlier build's Hawkeye jar, or another project's (a Jenkins job once archived another
         // plugin's jars from a reused workspace), so only this build's jar is archived; archiving fails if it is missing.
+        // hawkeye-update.json describes that jar: servers with auto-update-type dev read it and the jar from the last
+        // stable build of main (core.update.PublicSources), so neither may move or change its name.
         stage('Build') {
             steps {
                 sh '''
@@ -55,9 +57,9 @@ pipeline {
                     if [ -d build/libs ]; then
                         find build/libs -maxdepth 1 -type f -name '*.jar' -print -delete
                     fi
-                    ./gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 shadowJar
+                    ./gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 shadowJar updateManifest
                 '''
-                archiveArtifacts artifacts: 'build/libs/Hawkeye-*.jar', fingerprint: true
+                archiveArtifacts artifacts: 'build/libs/Hawkeye-*.jar, build/libs/hawkeye-update.json', fingerprint: true
             }
         }
 

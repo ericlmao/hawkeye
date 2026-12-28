@@ -3,8 +3,10 @@ package gg.moonrise.hawkeye.config.file;
 import de.exlll.configlib.Comment;
 import de.exlll.configlib.Configuration;
 import gg.moonrise.hawkeye.config.env.Environment;
+import gg.moonrise.hawkeye.entity.update.UpdateType;
 import java.util.ArrayList;
 import java.util.List;
+import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.ToString;
@@ -73,6 +75,16 @@ public final class HawkeyeConfig {
             "experimental and dev-mode sections and commands.yml between every server of a MYSQL, MARIADB or POSTGRESQL database."})
     private GlobalSettings globalSettings = new GlobalSettings();
 
+    @Comment({"Keep Hawkeye up to date: at startup and every 30 minutes the newest build is compared with the running",
+            "one. A newer jar goes to plugins/update and the server installs it at its next restart. The same or an",
+            "older one is never downloaded. Takes effect on /hawkeye reload."})
+    private boolean autoUpdate = false;
+
+    @Comment({"What auto-update takes: release (the latest GitHub release, no pre-releases) or dev (the latest build",
+            "of the main branch on ci.moonrise.gg that passed its tests). Use dev on test servers only."})
+    @Getter(AccessLevel.NONE)
+    private String autoUpdateType = "release";
+
     /** Keep the running registration, bus and ownership rules together until the next start. */
     public void retainTopology(@NotNull HawkeyeConfig active) {
         server = active.server();
@@ -104,7 +116,19 @@ public final class HawkeyeConfig {
         problems.addAll(errorReports.problems(environment));
         problems.addAll(diskMonitor.problems(environment));
         problems.addAll(globalSettings.problems());
+        if (UpdateType.parse(autoUpdateType).isEmpty()) {
+            problems.add("auto-update-type must be release or dev");
+        }
         return problems;
+    }
+
+    /**
+     * Which builds {@code auto-update} takes. Validation ({@link #problems}) makes sure it names a type.
+     *
+     * @return the type, {@link UpdateType#RELEASE} when the setting names none
+     */
+    public @NotNull UpdateType autoUpdateType() {
+        return UpdateType.parse(autoUpdateType).orElse(UpdateType.RELEASE);
     }
 
     /**
