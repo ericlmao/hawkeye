@@ -167,6 +167,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Changed
 
+- Security updates of the libraries the plugin downloads at server start: PostgreSQL JDBC 42.7.15 and zstd-jni 1.6.0-2
+  (both fix published vulnerabilities), and sqlite-jdbc 3.55.0.0. With PostgreSQL and no `sslmode` set, an `ssl`
+  value in `storage.parameters` other than `true` or `false` (such as `require` or `1`) now stops the connection with
+  "Invalid ssl value"; before, it was accepted without enforcing TLS. Set `sslmode` instead (`sslmode: require`).
 - Minecraft 26.4 and 26.4.1 are supported on Paper, from the same jar, and Modrinth uploads list them. Folia has no
   26.4 build yet.
 - Writing keeps up with far busier hoppers. While the writer is behind, one or two more threads serialize items ahead

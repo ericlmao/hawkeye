@@ -18,12 +18,12 @@ public final class HawkeyePluginLoader extends PaperPluginLoader {
     /** Hawkeye's runtime libraries, {@code group:artifact:version}. */
     public static final List<String> LIBRARIES = List.of(
             "com.zaxxer:HikariCP:7.1.0",
-            "org.xerial:sqlite-jdbc:3.54.1.0",
+            "org.xerial:sqlite-jdbc:3.55.0.0",
             "org.mariadb.jdbc:mariadb-java-client:4.0.0",
-            "org.postgresql:postgresql:42.7.14",
+            "org.postgresql:postgresql:42.7.15",
             "com.github.ben-manes.caffeine:caffeine:3.3.1",
             "io.lettuce:lettuce-core:7.9.0.RELEASE",
-            "com.github.luben:zstd-jni:1.5.7-28",
+            "com.github.luben:zstd-jni:1.6.0-2",
             "com.google.re2j:re2j:1.9");
 
     @Override
