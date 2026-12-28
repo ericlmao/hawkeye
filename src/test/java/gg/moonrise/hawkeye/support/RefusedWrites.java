@@ -41,17 +41,6 @@ public final class RefusedWrites implements AutoCloseable {
         return refuse(database, "UPDATE ON " + database.sql().tables().server());
     }
 
-    /**
-     * Refuses the renewal and the taking over of leases.
-     *
-     * @param database the SQLite database
-     * @return ends it when closed
-     * @throws SQLException when the database already refuses the trigger
-     */
-    public static @NotNull RefusedWrites ofLeases(@NotNull Database database) throws SQLException {
-        return refuse(database, "UPDATE ON " + database.sql().tables().lease());
-    }
-
     @Override
     public void close() throws SQLException {
         execute(database, "DROP TRIGGER " + TRIGGER);

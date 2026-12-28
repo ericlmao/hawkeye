@@ -8,12 +8,9 @@ import com.sun.net.httpserver.HttpServer;
 import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
 import gg.moonrise.hawkeye.core.diagnostic.webhook.DiskWebhook;
-import gg.moonrise.hawkeye.core.repository.network.LeaseRepository;
-import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.storage.disk.DiskHistoryFile;
 import gg.moonrise.hawkeye.entity.disk.DiskReading;
 import gg.moonrise.hawkeye.entity.disk.DiskSpace;
-import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
@@ -75,19 +72,16 @@ public class DiskMonitorTest {
     }
 
     @Test
-    public void aFullDiskIsToldToStaffOnlineAndJoiningInTheStatusAndByOneServerToTheWebhook() throws Exception {
+    public void aFullDiskIsToldToStaffOnlineAndJoiningInTheStatusAndToTheWebhook() throws Exception {
         PlayerMock staff = player("Staff", true);
         PlayerMock builder = player("Builder", false);
-        Database database = TestPlugins.awaitStorage().home().database();
-        LeaseRepository leases = TestPlugins.bean(LeaseRepository.class);
-        assertTrue(leases.tryAcquire(database, DiskMonitor.LEASE, "other", System.currentTimeMillis(), 3_600_000));
         assertFalse(status(server.getConsoleSender()).stream().anyMatch(line -> line.startsWith("Database disk")),
                 "nothing before the first look");
 
-        monitor.take(used(91));
+        monitor.take(full());
         assertEquals(List.of(FULL), AwaitReplies.until(server, staff, lines -> !lines.isEmpty()));
         assertEquals(List.of(), AwaitReplies.quiet(server, builder), "without hawkeye.disk");
-        monitor.take(used(91));
+        monitor.take(full());
         assertEquals(List.of(), AwaitReplies.quiet(server, staff), "told once");
         server.getPluginManager().callEvent(new PlayerJoinEvent(staff, Component.empty()));
         server.getPluginManager().callEvent(new PlayerJoinEvent(builder, Component.empty()));
@@ -97,14 +91,14 @@ public class DiskMonitorTest {
         assertTrue(status(server.getConsoleSender()).contains("Database disk (/data): 91.0% used, 9.0 GB of 100.0 GB "
                 + "free, trend not known yet"));
 
-        // The other server is gone: this one posts what it left to it last, once, and then its own.
-        monitor.take(used(93));
-        leases.release(database, DiskMonitor.LEASE, "other");
-        monitor.take(used(93));
-        monitor.take(used(93));
-        try (RefusedWrites full = RefusedWrites.ofLeases(database)) {
-            monitor.take(used(95));
-        }
+        TestPlugins.writeConfig(plugin, "disk-monitor:\n  enabled: false\n");
+        TestPlugins.reload();
+        assertFalse(status(server.getConsoleSender()).stream().anyMatch(line -> line.startsWith("Database disk")),
+                "switched off");
+        assertEquals(Optional.empty(), monitor.active(), "switched off");
+        TestPlugins.writeConfig(plugin, "disk-monitor:\n  enabled: true\n");
+        TestPlugins.reload();
+        assertTrue(monitor.active().isPresent(), "switched on again");
 
         String logger = DiskMonitor.class.getName();
         Level before = LogManager.getLogger(logger).getLevel();
@@ -123,15 +117,14 @@ public class DiskMonitorTest {
         String written = Files.readString(plugin.getDataPath().resolve(DiskHistoryFile.FILE));
         String key = written.lines().filter(line -> line.startsWith("disk ")).findFirst().orElseThrow().substring(5);
         DiskHistoryFile file = TestPlugins.bean(DiskHistoryFile.class);
-        assertEquals(5 * GB, file.read(key).getLast().freeBytes(), "the history outlives a restart");
+        assertEquals(9 * GB, file.read(key).getLast().freeBytes(), "the history outlives a restart");
         assertEquals(List.of(), file.read(key + "0"), "another disk's history");
 
         // Waits for what is queued.
         TestPlugins.bean(DiskWebhook.class).close();
-        assertEquals(2, posted.size(), posted.toString());
-        assertTrue(posted.getFirst().contains("\"title\":\"The database's disk is 93.0% full\""), posted.getFirst());
+        assertEquals(1, posted.size(), posted.toString());
+        assertTrue(posted.getFirst().contains("\"title\":\"The database's disk is 91.0% full\""), posted.getFirst());
         assertTrue(posted.getFirst().contains("SQLITE (/data)"), posted.getFirst());
-        assertTrue(posted.getLast().contains("95.0% full"), posted.getLast());
     }
 
     private @NotNull List<String> status(@NotNull CommandSender console) {
@@ -149,7 +142,7 @@ public class DiskMonitorTest {
         return player;
     }
 
-    private static @NotNull DiskReading used(int percent) {
-        return new DiskReading.Measured(new DiskSpace("/data", 100 * GB, percent * GB, (100 - percent) * GB));
+    private static @NotNull DiskReading full() {
+        return new DiskReading.Measured(new DiskSpace("/data", 100 * GB, 91 * GB, 9 * GB));
     }
 }

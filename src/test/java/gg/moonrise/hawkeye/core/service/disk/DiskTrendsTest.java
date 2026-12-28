@@ -12,6 +12,8 @@ import java.util.Optional;
 import java.util.function.LongUnaryOperator;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Trends of free space sampled every five minutes, kept as {@link DiskHistory} keeps it. */
 public class DiskTrendsTest {
@@ -44,13 +46,14 @@ public class DiskTrendsTest {
         assertEquals(40, trend.untilFull().orElseThrow().toMinutes(), 5);
     }
 
-    @Test
-    public void aNightlyBackupThatGivesItsSpaceBackDoesNotBendTheTrend() {
-        // 1 GB a day, and 40 GB more during two hours of every night.
+    @ParameterizedTest
+    @ValueSource(longs = {5, 6, 10, 15, 60, 240, 360})
+    public void aNightlyBackupThatGivesItsSpaceBackDoesNotBendTheTrend(long interval) {
+        // 1 GB a day, and 40 GB more during a part of every night that every interval sees.
         DiskHistory history = new DiskHistory(List.of());
-        for (long minute = 0; minute <= Duration.ofDays(7).toMinutes(); minute += 5) {
+        for (long minute = 0; minute <= Duration.ofDays(7).toMinutes(); minute += interval) {
             history.add(new DiskSample(START + minute * 60_000, 100 * GB - minute * GB / 1440
-                    - (minute % 1440 >= 1200 && minute % 1440 < 1320 ? 40 * GB : 0)));
+                    - (minute % 1440 >= 1080 && minute % 1440 < 1320 + interval ? 40 * GB : 0)));
             Optional<DiskTrend> trend = DiskTrends.of(history.samples());
             assertFalse(trend.isPresent() && trend.get().backed(), "after " + minute + " minutes: " + trend);
         }

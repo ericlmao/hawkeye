@@ -42,9 +42,7 @@ import org.jetbrains.annotations.Nullable;
  * shards are the home of other servers, which watch them.
  *
  * <p>Every server on a database measures and tells its own staff, but only the holder of the {@value #LEASE} lease posts
- * to the webhook. The lease is a write, which a full disk refuses: then what this server last knew counts, and one that
- * never knew posts, as two messages are better than none. A server that takes over posts what happened since the holder
- * may have been gone.
+ * to the webhook ({@link DiskPosts}).
  */
 @Slf4j
 @SpringComponent
@@ -90,13 +88,11 @@ public final class DiskMonitor implements Enableable, Disableable {
     private @NotNull DiskHistory history = new DiskHistory(List.of());
     private long writtenMillis;
     private boolean unwritten;
-    /** When the last look began ({@link System#nanoTime}), {@code null} before the first and while the monitor is off. */
-    private @Nullable Long lookedNanos;
-    /** Whether this server posts to the webhook, as far as it knows. */
-    private boolean posts = true;
-    /** The last alert that was left to the holder of the lease, and when. */
-    private @Nullable DiskAlert leftToHolder;
-    private long leftMillis;
+    /** When the last look began ({@link System#nanoTime}). */
+    private long lookedNanos;
+    /** The settings of the last look, {@code null} before the first and while the monitor is off. */
+    private @Nullable DiskMonitorSettings lookedWith;
+    private final DiskPosts posts = new DiskPosts();
     private int failures;
     /** The last reason logged for not knowing the disk, without its numbers, so it is logged once. */
     private @Nullable String toldUnavailable;
@@ -151,24 +147,25 @@ public final class DiskMonitor implements Enableable, Disableable {
         }
     }
 
-    /** Looks when it is time to, on a query thread: a database that does not answer must not hold up the heartbeat. */
+    /** Looks when it is time to or the settings changed, on a query thread: a database that does not answer must not hold up the heartbeat. */
     private void tick() {
         if (!enabled()) {
             status = null;
             alerts = new DiskAlerts();
-            lookedNanos = null;
+            lookedWith = null;
             schedule(TICK);
             return;
         }
         long now = System.nanoTime();
-        Duration interval = Duration.ofMinutes(configProvider.get().diskMonitor().intervalMinutes());
-        if (lookedNanos != null && now - lookedNanos < interval.toNanos()) {
+        DiskMonitorSettings settings = configProvider.get().diskMonitor();
+        if (settings.equals(lookedWith) && now - lookedNanos < TimeUnit.MINUTES.toNanos(settings.intervalMinutes())) {
             schedule(TICK);
             return;
         }
         try {
             executors.query().execute(this::look);
             lookedNanos = now;
+            lookedWith = settings;
         } catch (RejectedExecutionException e) {
             log.debug("Not looking at the disk this time: too many queries wait");
             schedule(TICK);
@@ -238,26 +235,24 @@ public final class DiskMonitor implements Enableable, Disableable {
         });
         String url = settings.webhook(environment);
         if (!url.isEmpty()) {
-            post(url, alert.orElse(null), settings, now);
+            posts.due(alert, alerts.active(), settings, now, lease(now)).ifPresent(due ->
+                    webhook.submit(url, due, configProvider.get().server().name(), type().name()));
         }
     }
 
-    /** Posts an alert if that is up to this server, or the one the last holder of the lease may have missed. */
-    private void post(@NotNull String url, @Nullable DiskAlert alert, @NotNull DiskMonitorSettings settings, long now) {
-        long lease = Duration.ofMinutes(settings.intervalMinutes()).multipliedBy(2).plus(FIRST_RUN).toMillis();
-        if (alert != null) {
-            leftToHolder = alert;
-            leftMillis = now;
+    /**
+     * The lease of the webhook. An SQLite file has one server, and its lease would wait for a compaction, so there it
+     * is always held.
+     */
+    private @NotNull DiskPosts.Lease lease(long now) {
+        if (type() == StorageType.SQLITE) {
+            return lasts -> true;
         }
-        if (!holdsWebhook(lease, now)) {
-            return;
-        }
-        // The holder renewed the lease at its last look. What came after that is at most as old as the lease, and as
-        // long as it took this server to look again.
-        if (leftToHolder != null && now - leftMillis <= lease + lease / 2) {
-            webhook.submit(url, leftToHolder, configProvider.get().server().name(), type().name());
-        }
-        leftToHolder = null;
+        return lasts -> {
+            StorageState.Ready ready = storage.readyNow().orElseThrow(() -> new SQLException("not connected"));
+            return leases.tryAcquire(ready.home().database().answeringWithin(LEASE_ANSWER), LEASE,
+                    configProvider.get().server().name(), now, lasts);
+        };
     }
 
     private @NotNull DiskHistory remember(@NotNull DiskSpace space, long now) {
@@ -282,20 +277,6 @@ public final class DiskMonitor implements Enableable, Disableable {
         String address = settings == null || type() == StorageType.SQLITE ? ""
                 : settings.address(environment).authority();
         return Integer.toHexString((type() + "|" + address + "|" + space.place()).hashCode());
-    }
-
-    /** Whether this server is the one that posts for the database. Renews the lease, so it is asked at every look. */
-    private boolean holdsWebhook(long lasts, long now) {
-        Optional<StorageState.Ready> ready = storage.readyNow();
-        if (ready.isPresent()) {
-            try {
-                posts = leases.tryAcquire(ready.get().home().database().answeringWithin(LEASE_ANSWER), LEASE,
-                        configProvider.get().server().name(), now, lasts);
-            } catch (SQLException | RuntimeException e) {
-                log.debug("Could not renew the lease for the disk webhook", e);
-            }
-        }
-        return posts;
     }
 
     private void tellConsole(@NotNull DiskAlert alert) {

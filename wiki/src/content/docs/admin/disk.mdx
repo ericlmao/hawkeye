@@ -39,7 +39,7 @@ Hawkeye looks every 5 minutes. The first look is half a minute after the start, 
 Hawkeye measures how fast the free space shrinks over the last hour, six hours, day and week. It keeps the measurements
 in `plugins/Hawkeye/disk-history.txt`, so a restart does not lose them. A backup that takes space for a while and gives it
 back does not count as growth. Only while a large one is being written for half an hour or more, Hawkeye cannot tell the
-difference: staff are told if the disk would be full within three hours at that rate.
+difference: staff are told if the disk would soon be full at that rate.
 
 It warns only as far ahead as three times the time it has watched: after an hour it can warn about the next three hours,
 after a day about the next three days. `/he status` shows the longer forecast before that too.
