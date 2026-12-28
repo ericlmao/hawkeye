@@ -272,6 +272,12 @@
   the whole hand stack; `EntityConstructEvent` fires before the built entity is added.
 - `InventoryPickupItemEvent` fires before a hopper takes the item and the take may be partial, so only
   what fits is recorded.
+- `InventoryMoveItemEvent` also fires for a try that moves nothing, so a transfer counts only what fits in the
+  destination. Seen on a production server on Paper 26.3 (2026-12-27): a full hopper minecart, stopped under a double
+  chest of 54 bundles, made about 1,700 events a second at that one spot, roughly two per slot per tick, of about 43 KB
+  each. In 75 minutes they filled 280 GB of SQLite before the server went down. Nothing had moved: the saved
+  chunk still held the full chest and the full minecart. A minecart pulls every tick without checking that it is
+  full, and the event fires for each slot it tries. Bundles stack to one, so `MoveMerger` could not add the moves up.
 - `World#isUltraWarm()` is deprecated since 1.21.11 with no replacement; fast lava is detected as the
   NETHER environment.
 - More MockBukkit 4.120 gaps: `getPistonMoveReaction`, entity serialization, item default data, the
