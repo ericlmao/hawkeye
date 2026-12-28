@@ -115,6 +115,13 @@
   "Create versions" (the uploads);
   `MODRINTH_PROJECT_ID` is optional (defaults to `hawkeye`). The Modrinth badges show "not found" until the
   project exists.
+- `BUILTBYBIT.bbcode` is the BuiltByBit resource description, generated from `MODRINTH.md` by
+  `scripts/builtbybit-description.py` and pasted into the store by hand (nothing uploads it). Regenerate it
+  in the same commit whenever `MODRINTH.md` changes. XenForo BBCode turns every newline into a line break, so
+  the script joins wrapped paragraphs and list items. It drops the shields.io badges and turns `<details>` into
+  `[SPOILER]` and `##`/`###` into `[HEADING=1]`/`[HEADING=2]`. It writes a blank line only between two text
+  paragraphs and before a heading: lists, tables, code and spoilers bring their own margins, and the owner found
+  blank lines everywhere too loose and none at all too cramped. It handles only the Markdown `MODRINTH.md` uses.
 - Modrinth versions come from Minotaur (`com.modrinth.minotaur` 2.10.0, `modrinth { }` in `build.gradle.kts`),
   configured through `MODRINTH_*` environment variables; `MODRINTH_DEBUG=true` prints the upload instead of
   sending it (verified 2026-11-26 for both workflows' steps). Its task reads `Task.project` at execution time, so
