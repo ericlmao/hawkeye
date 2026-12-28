@@ -1,7 +1,9 @@
 import com.sun.management.OperatingSystemMXBean
 import java.lang.management.ManagementFactory
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.HexFormat
 import java.util.zip.ZipFile
 
 plugins {
@@ -112,6 +114,49 @@ dependencies {
     testRuntimeOnly(libs.junitPlatformLauncher)
 }
 
+// What auto-update (config.yml) knows about a build: its version, when its commit was made (a development build and a
+// release are compared by that) and the oldest Minecraft and Java it runs on. It lies in the jar, and with the jar's
+// SHA-256 next to it (updateManifest). Only shadowJar takes it: as a resource it would change the tests' class path,
+// and so rerun every test, with each commit.
+val buildInfo = tasks.register("buildInfo") {
+    description = "Writes hawkeye-build.json, the jar's description of itself."
+    val pluginVersion = project.version.toString()
+    val minecraft = oldestMinecraft
+    val java = pluginRelease
+    val committed = providers.exec {
+        commandLine("git", "log", "-1", "--format=%ct")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.map { it.trim().ifEmpty { "0" } }
+    val file = layout.buildDirectory.file("buildInfo/hawkeye-build.json")
+    inputs.property("version", pluginVersion)
+    inputs.property("minecraft", minecraft)
+    inputs.property("java", java)
+    inputs.property("committed", committed)
+    outputs.file(file)
+    doLast {
+        file.get().asFile.writeText("""{"version":"$pluginVersion","committed":${committed.get()},""" +
+            """"minecraft":"$minecraft","java":$java}""" + "\n")
+    }
+}
+
+// Published next to every jar: Jenkins archives it (Jenkinsfile), release.yml attaches it to the GitHub release.
+// Servers read it from there (core.update.PublicSources), so its name, folder and keys are a contract with them.
+val updateManifest = tasks.register("updateManifest") {
+    description = "Writes build/libs/hawkeye-update.json, which servers with auto-update compare themselves with."
+    group = "build"
+    val jar = tasks.shadowJar.flatMap { it.archiveFile }
+    val info = buildInfo.map { it.outputs.files.singleFile }
+    val file = layout.buildDirectory.file("libs/hawkeye-update.json")
+    inputs.file(jar)
+    inputs.file(info)
+    outputs.file(file)
+    doLast {
+        val sha256 = HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest(jar.get().asFile.readBytes()))
+        file.get().asFile.writeText(info.get().readText().trim().removeSuffix("}") + ""","sha256":"$sha256"}""" + "\n")
+    }
+}
+
 tasks {
     withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
@@ -179,6 +224,7 @@ tasks {
         archiveBaseName.set(pluginName)
         archiveClassifier.set("")
         from(newerApi.output)
+        from(buildInfo)
 
         // Paper provides itself and the loader resolves the engine's libraries: only the engine is bundled.
         dependencies {
@@ -247,6 +293,7 @@ val verifyPluginJar = tasks.register("verifyPluginJar") {
                 "${ours}libs/engine/paper/PaperPlugin.class",
                 "${ours}libs/engine/paper/loader/PaperPluginLoader.class",
                 "paper-plugin.yml",
+                "hawkeye-build.json",
                 // Spring lists a package's classes through its directory entry.
                 ours,
             ).forEach { require(it in names) { "${file.name} is missing $it" } }

@@ -267,6 +267,11 @@ network:
   redis-uri: redis://:${HAWKEYE_REDIS_PASSWORD}@localhost:6379
 ```
 
+Hawkeye can download its own updates. This is off by default. With `auto-update: true` it checks
+[GitHub releases](https://github.com/ericlmao/hawkeye/releases) at startup and every 30 minutes, or the
+[development builds](https://ci.moonrise.gg/job/hawkeye/job/main/) with `auto-update-type: dev`. A newer jar goes
+to `plugins/update`, and your server installs it at its next restart.
+
 See [every option](https://github.com/ericlmao/hawkeye#configuration).
 
 </details>

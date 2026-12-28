@@ -102,8 +102,18 @@
   the release notes as changelog, else the `## [26.4]` section of `CHANGELOG.md`, else a link to it. Without the
   `MODRINTH_TOKEN` secret the upload is skipped with a warning. No version to bump in the plugin afterwards; the wiki
   gets the update about the release and its new `latestRelease` (`wiki/README.md`, "Updates").
-- Without GitHub Actions: build locally with `./gradlew build -Pversion=26.4` and attach
-  `build/libs/Hawkeye-26.4.jar` with `gh release create 26.4 --verify-tag`.
+- Without GitHub Actions: build locally with `./gradlew build updateManifest -Pversion=26.4` and attach
+  `build/libs/Hawkeye-26.4.jar` and `build/libs/hawkeye-update.json` with `gh release create 26.4 --verify-tag`.
+- Automatic updates poll by the owner's choice (2026-12-28): push needs a relay service, since GitHub and Jenkins cannot
+  call servers that sign up by themselves. A relay could later trigger the same check. A release without
+  `hawkeye-update.json` updates nobody: servers with `release` read it from GitHub's latest release and log once that
+  nothing is published.
+- Paper's update folder (read in the bytecode of Paper 1.21.1 and 26.3, and run on both and on Folia 26.3 on
+  2026-12-28): Paper matches by plugin name, looks at files of any extension, takes the first match only, copies it
+  over the installed jar, renames that to the update's name and deletes the update. `MyHawkeye.jar` became
+  `Hawkeye-26.4.B11.jar`. An empty `settings.update-folder` makes `getUpdateFolderFile()` the plugins folder itself.
+- The build description is an input of `shadowJar` only, not a resource: it changes with every commit, and on the test
+  class path it would rerun every test each time.
 - `MODRINTH.md` is the Modrinth project description (Modrinth slug `hawkeye`, free on 2026-11-26). Links and
   images in it are absolute (GitHub, `raw.githubusercontent.com/.../main/assets/banner.png`): Modrinth cannot
   resolve repository paths.

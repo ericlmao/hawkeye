@@ -52,17 +52,18 @@ jobs:
       - name: Build the jar
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: ./gradlew shadowJar verifyPluginJar -Pversion="${VERSION}"
+        run: ./gradlew shadowJar updateManifest verifyPluginJar -Pversion="${VERSION}"
 
-      # The jar carries the version in its name (Hawkeye-26.4.jar).
-      - name: Upload release asset
+      # The jar carries the version in its name (Hawkeye-26.4.jar). hawkeye-update.json describes it: servers with
+      # auto-update-type release read both from the latest release (core.update.PublicSources).
+      - name: Upload release assets
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          gh release upload "${TAG}" build/libs/*.jar --clobber --repo "${GITHUB_REPOSITORY}"
+          gh release upload "${TAG}" build/libs/*.jar build/libs/hawkeye-update.json --clobber --repo "${GITHUB_REPOSITORY}"
 
       # A GitHub pre-release becomes a Modrinth beta. The changelog is the release notes, else the version's section
       # of CHANGELOG.md, else a link to it.

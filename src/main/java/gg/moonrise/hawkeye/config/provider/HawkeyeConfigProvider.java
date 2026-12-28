@@ -66,8 +66,8 @@ public final class HawkeyeConfigProvider implements Reloadable {
 
     private static final String CONFIG_HEADER = """
             Hawkeye configuration. /hawkeye reload applies the logging, lookup, rollback, purge, archive,
-            error-reports, disk-monitor, experimental, dev-mode and global-settings sections; server, storage, writer
-            and network changes need a restart.
+            error-reports, disk-monitor, experimental, dev-mode and global-settings sections and the auto-update
+            keys; server, storage, writer and network changes need a restart.
             Database and Redis credentials are best read from environment variables: ${NAME} in a value.
             """;
 
