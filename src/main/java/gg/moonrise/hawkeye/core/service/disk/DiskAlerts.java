@@ -70,7 +70,7 @@ final class DiskAlerts {
         return Optional.of(alert);
     }
 
-    /** The disk is not known any more: staff who join later are told nothing, and what was told already still counts. */
+    /** The disk is not known any more: staff who join are told nothing, and what was told already still counts. */
     void unknown() {
         active = null;
     }

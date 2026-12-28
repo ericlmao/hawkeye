@@ -39,7 +39,8 @@ public class DiskPostsTest {
         assertEquals("none", look(high(90), high(90)));
         assertEquals("none", look(null, null));
         lease = lasts -> true;
-        assertEquals("none", look(null, null), "it is over");
+        assertEquals("none", look(null, null), "not known, or a forecast that is gone for a look");
+        assertEquals("HIGH 91.0", look(null, high(91)));
     }
 
     @Test
@@ -47,6 +48,7 @@ public class DiskPostsTest {
         assertEquals("none", look(high(90), high(90)));
         now += Duration.ofHours(13).toMillis();
         lease = lasts -> true;
+        assertEquals("none", look(null, high(90)));
         assertEquals("none", look(null, high(90)));
     }
 
@@ -65,7 +67,10 @@ public class DiskPostsTest {
 
     private @NotNull String look(@Nullable DiskAlert told, @Nullable DiskAlert active) {
         now += Duration.ofMinutes(5).toMillis();
-        return posts.due(Optional.ofNullable(told), Optional.ofNullable(active), SETTINGS, now, lease)
+        if (told != null) {
+            posts.told(told, now);
+        }
+        return posts.due(Optional.ofNullable(active), SETTINGS, now, lease)
                 .map(alert -> alert.kind() + " " + alert.space().percentText()).orElse("none");
     }
 

@@ -41,8 +41,8 @@ import org.jetbrains.annotations.Nullable;
  * thread, works out where it is heading, and tells staff on this server and a Discord webhook before it is full. Remote
  * shards are the home of other servers, which watch them.
  *
- * <p>Every server on a database measures and tells its own staff, but only the holder of the {@value #LEASE} lease posts
- * to the webhook ({@link DiskPosts}).
+ * <p>Every server on a database measures and tells its own staff, but only the holder of the {@value #LEASE} lease
+ * posts to the webhook ({@link DiskPosts}).
  */
 @Slf4j
 @SpringComponent
@@ -147,7 +147,10 @@ public final class DiskMonitor implements Enableable, Disableable {
         }
     }
 
-    /** Looks when it is time to or the settings changed, on a query thread: a database that does not answer must not hold up the heartbeat. */
+    /**
+     * Looks when it is time to or the settings changed, on a query thread: a database that does not answer must not
+     * hold up the heartbeat.
+     */
     private void tick() {
         if (!enabled()) {
             status = null;
@@ -232,10 +235,11 @@ public final class DiskMonitor implements Enableable, Disableable {
         alert.ifPresent(told -> {
             tellConsole(told);
             listener.onAlert(told);
+            posts.told(told, now);
         });
         String url = settings.webhook(environment);
         if (!url.isEmpty()) {
-            posts.due(alert, alerts.active(), settings, now, lease(now)).ifPresent(due ->
+            posts.due(alerts.active(), settings, now, lease(now)).ifPresent(due ->
                     webhook.submit(url, due, configProvider.get().server().name(), type().name()));
         }
     }
@@ -286,8 +290,8 @@ public final class DiskMonitor implements Enableable, Disableable {
         String free = ByteSizes.format(space.freeBytes());
         String total = ByteSizes.format(space.totalBytes());
         switch (alert.kind()) {
-            case HIGH, FILLING -> log.warn(LogMarkers.REPORTED, "The disk of the {} database ({}) is {}% full, {} of {} "
-                    + "free{}", type(), space.place(), space.percentText(), free, total, rate);
+            case HIGH, FILLING -> log.warn(LogMarkers.REPORTED, "The disk of the {} database ({}) is {}% full, {} of "
+                    + "{} free{}", type(), space.place(), space.percentText(), free, total, rate);
             case RECOVERED -> log.info("The disk of the {} database ({}) has space again: {}% full, {} of {} free{}",
                     type(), space.place(), space.percentText(), free, total, rate);
         }

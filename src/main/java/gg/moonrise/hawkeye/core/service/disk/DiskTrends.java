@@ -16,9 +16,9 @@ import org.jetbrains.annotations.NotNull;
  *
  * <p>The last hour, six hours, day and week are looked at in that order. A forecast is trusted only as far ahead as
  * {@link #REACH} times the history behind it: an hour of fast growth warns about the next three hours, a day about the
- * next three days. The newer half of the stretch alone has to forecast the same, and so has the stretch without its
- * largest step, or a backup that was put on the disk in one go would look like growth. While one is still being written
- * it is growth: nobody can tell yet that the space will be given back.
+ * next three days. The newer half of the stretch alone has to forecast the same, and so have its newest step and the
+ * stretch without its largest one, or a backup that is on the disk already would look like growth. While a long one is
+ * still being written it is growth: nobody can tell yet that the space will be given back.
  *
  * <p>The first stretch whose own forecast is that near wins, so a disk that suddenly fills up is noticed soon; else the
  * longest one is shown, without a warning.
@@ -84,6 +84,7 @@ final class DiskTrends {
                 .toList();
         boolean backed = full <= history * REACH && newer.size() > 1
                 && untilFull(last, medianRate(newer)) <= history * REACH
+                && untilFull(last, medianRate(points.subList(points.size() - 2, points.size()))) <= history * REACH
                 && untilFull(last, rateWithoutLargestStep(points)) <= history * REACH;
         return Optional.of(new DiskTrend(perDay, Duration.ofMillis(Math.round(full)), backed));
     }
