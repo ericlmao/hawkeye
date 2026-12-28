@@ -117,41 +117,9 @@ your copy from step 2. Update all servers that share a database together, for th
 
 ### Automatic updates
 
-Hawkeye can download new versions by itself <NewerThan release="26.4" />. This is off until you turn it on:
-
-```yaml title="plugins/Hawkeye/config.yml"
-auto-update: true
-auto-update-type: release
-```
-
-Run `/he reload` or restart. Hawkeye then looks for a newer version at every start and every 30 minutes. It puts the new
-jar into `plugins/update`, and your server installs it at the next restart. Until then nothing changes. The console tells
-you when a version is ready:
-
-```text
-Downloaded Hawkeye 27.1.1 to plugins/update/Hawkeye-27.1.1.jar: the server installs it at its next restart
-```
-
-| `auto-update-type` | What it does |
-|---|---|
-| `release` | Takes the latest release from [GitHub](https://github.com/ericlmao/hawkeye/releases). Pre-releases are left out |
-| `dev` | Takes the latest [development build](https://ci.moonrise.gg/job/hawkeye/job/main/) that passed its tests. Use it on test servers only |
-
-Hawkeye never downloads the same or an older version. If you change `dev` to `release`, the development build you run
-stays until a release with newer code is out. A version that needs a newer Minecraft or Java than your server has is
-skipped, and the console says what it needs.
-
-To stop an update that is already downloaded, set `auto-update: false` and run `/he reload`. Within a minute, or
-when the server stops, Hawkeye takes its jar back out of `plugins/update`. If the server is already stopped, delete the jar
-there yourself.
-
-While `auto-update` is on, a new version replaces any Hawkeye jar in `plugins/update`, also one you put there. To install a
-jar of your own, turn `auto-update` off and run `/he reload` first.
-
-:::caution[Back up your database]
-A new version may update the database tables, and then there is no way back without a copy. Make regular backups before you
-turn this on. If several servers share a database, turn it on for all of them and restart them together.
-:::
+Hawkeye can download new versions by itself, and your server installs them at its next restart <NewerThan release="26.4" />.
+This is off by default. It saves you work, but your server then runs code that nobody on your team has looked at. Read
+[what you gain and what you risk](/admin/automatic-updates/) before you turn it on.
 
 ## Features that are not released yet
 

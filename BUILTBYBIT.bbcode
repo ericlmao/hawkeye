@@ -177,7 +177,7 @@ purge:
 network:
   bus: REDIS # NONE (the default) polls the database instead
   redis-uri: redis://:${HAWKEYE_REDIS_PASSWORD}@localhost:6379[/CODE]
-Hawkeye can download its own updates. This is off by default. With [ICODE]auto-update: true[/ICODE] it checks [URL=https://github.com/ericlmao/hawkeye/releases]GitHub releases[/URL] at startup and every 30 minutes, or the [URL=https://ci.moonrise.gg/job/hawkeye/job/main/]development builds[/URL] with [ICODE]auto-update-type: dev[/ICODE]. A newer jar goes to [ICODE]plugins/update[/ICODE], and your server installs it at its next restart.
+Hawkeye can download its own updates. This is off by default. With [ICODE]auto-update: true[/ICODE] it checks [URL=https://github.com/ericlmao/hawkeye/releases]GitHub releases[/URL] at startup and every 30 minutes, or the [URL=https://ci.moonrise.gg/job/hawkeye/job/main/]development builds[/URL] with [ICODE]auto-update-type: dev[/ICODE]. A newer jar goes to [ICODE]plugins/update[/ICODE], and your server installs it at its next restart. Use it at your own risk: your server then runs new code that nobody on your team has looked at. The wiki says [URL=https://ericlmao.github.io/hawkeye/admin/automatic-updates/]what you gain and what you risk[/URL].
 
 See [URL=https://github.com/ericlmao/hawkeye#configuration]every option[/URL].
 [/SPOILER]

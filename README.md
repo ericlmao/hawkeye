@@ -487,6 +487,11 @@ At startup and every 30 minutes Hawkeye compares the newest published build with
 `plugins/update`, and the server installs it at its next restart. The same or an older build is never downloaded, and
 nothing changes while the server runs. `/he reload` applies both keys within a minute.
 
+**Use it at your own risk.** Your server then runs new code that nobody on your team has looked at: a faulty version, or
+one from a stolen account or a hacked build server, reaches you as well. The SHA-256 comes from the same place as the
+jar, so it finds damaged downloads, not an attacker. The wiki says
+[what you gain and what you risk](https://ericlmao.github.io/hawkeye/admin/automatic-updates/).
+
 | `auto-update-type` | What it downloads |
 |---|---|
 | `release` | The latest [GitHub release](https://github.com/ericlmao/hawkeye/releases), never a pre-release |
