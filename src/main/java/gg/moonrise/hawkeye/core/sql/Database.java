@@ -67,6 +67,14 @@ public final class Database implements AutoCloseable {
      * more. A connection on which the server is silent for longer fails and is closed. It shares the pool and
      * {@link #exclusive}. SQLite has no such connection and is not limited.
      *
+     * <p>PostgreSQL does not notice that a client is gone while its statement waits for a lock: every one given up
+     * would keep a connection of the server until the lock is free. So a {@link #transaction} ends such a statement on
+     * the server before the limit is reached. {@link #read} does not: nothing outside a transaction can be limited
+     * without changing the session, which a connection pooler hands to others.
+     *
+     * <p>The limit counts while an answer is waited for. A statement that is still being sent into a dead connection
+     * fails only when the system gives up.
+     *
      * @param limit the longest silence
      * @return the limited view; closing it closes the pool
      */
@@ -153,7 +161,7 @@ public final class Database implements AutoCloseable {
         Lock shared = gate.readLock();
         shared.lock();
         try (Connection connection = connect()) {
-            return dialect == Dialect.SQLITE ? immediate(connection, work) : jdbc(connection, work);
+            return dialect == Dialect.SQLITE ? immediate(connection, work) : jdbc(connection, ends(work));
         } finally {
             shared.unlock();
         }
@@ -197,6 +205,17 @@ public final class Database implements AutoCloseable {
         } catch (Exception e) {
             log.warn("Could not close the {} pool", name, e);
         }
+    }
+
+    /** The work of a transaction, in which PostgreSQL ends a statement before {@link #answerMillis} are over. */
+    private <T> @NotNull SqlWork<T> ends(@NotNull SqlWork<T> work) {
+        if (answerMillis == 0 || dialect != Dialect.POSTGRESQL) {
+            return work;
+        }
+        return connection -> {
+            execute(connection, "SET LOCAL statement_timeout = " + answerMillis * 3L / 4);
+            return work.run(connection);
+        };
     }
 
     private @NotNull Connection connect() throws SQLException {

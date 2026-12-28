@@ -444,7 +444,10 @@
   `awaitWork`) spun. `WriterOutageBenchmark` (opt-in, `HAWKEYE_BENCH_WRITER=<report file>`), three alternating runs
   per side at load 6-11, medians: not ready 909 -> 0.5 ms writer CPU per second; inserts failing 927 -> 0.8 ms
   CPU per second and 14,233 -> 0.5 attempts per second; `offer` while not ready 258 -> 62 ns (contended lock).
-  `EventWriterOutageTest` guards both. (Since 2026-12-28 a pause lasts a second at most while events are kept on disk.)
+  `EventWriterOutageTest` guards both. Since events of an outage are kept on disk (2026-12-28) a pause lasts a second at
+  most. Two alternating runs a side at load 2, build before -> now: not ready 1.5 and 1.4 -> 2.1 and 2.0 ms CPU per
+  second, inserts failing 1.1 and 1.6 -> 3.9 and 3.4 (without the `Hawkeye-Database` thread), 0.5 attempts per second
+  on both.
 - Adding up what hoppers move (`MoveMerger`, 2026-12-24) has rules that simpler versions broke. (1) The two ends of a
   transfer are one sum. Held per block, another event at one end closed that end's sum only, and a `t:` limit between
   the two closings took 250 items at one end and 175 at the other. (2) Sums that share a block are released together

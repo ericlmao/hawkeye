@@ -159,7 +159,7 @@ public final class EventStore {
     public long newestId(@NotNull Shard home) throws SQLException {
         Database database = home.database();
         Sql sql = database.sql();
-        return database.read(connection -> Math.max(eventRepository.newestId(connection, sql),
+        return database.transaction(connection -> Math.max(eventRepository.newestId(connection, sql),
                 archive.newestId(connection, sql)));
     }
 

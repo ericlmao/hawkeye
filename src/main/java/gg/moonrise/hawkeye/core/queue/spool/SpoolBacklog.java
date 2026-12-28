@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
@@ -21,9 +22,9 @@ import org.jetbrains.annotations.Nullable;
  * The events that wait in spool files for the database: those of this run's outage and those an earlier run left
  * behind. They carry their final stamps, so they are stored as they are and never renumbered.
  *
- * <p>Events are added to the newest file until it is full: the file is written anew with all its events and moved
- * into place, so it is whole at any moment, and a quiet server does not end an outage with thousands of tiny files.
- * A file added to this way holds at most {@link #FILE_EVENTS}, which are stored in one transaction.
+ * <p>Events are added to the newest file until it is full or the database is tried with it: the file is written anew
+ * with all its events and moved into place, so it is whole at any moment, and not every second of an outage leaves a
+ * file of its own. A file added to this way holds at most {@link #FILE_EVENTS}, which are stored in one transaction.
  *
  * <p>Used by the writer thread only; {@link #waiting()} may be read from any thread.
  */
@@ -54,14 +55,19 @@ public final class SpoolBacklog {
      * Reads the files in the folder that are not known yet, for {@link #newestSlot()} and {@link #waiting()}. A
      * damaged one is moved aside.
      *
+     * @param goOn asked before every file, since many can take a while; once it says no, the rest stays unknown and
+     *             {@link #scanned()} is {@code false}
      * @throws IOException when the folder or a file cannot be read, so what is left is unknown; the files stay, and
      *                     those that could be read are known from now on
      */
-    public void scan() throws IOException {
+    public void scan(@NotNull BooleanSupplier goOn) throws IOException {
         IOException failed = null;
         try {
             spool.deleteUnfinished();
             for (Path file : spool.files()) {
+                if (!goOn.getAsBoolean()) {
+                    return;
+                }
                 if (files.containsKey(file)) {
                     continue;
                 }
@@ -176,7 +182,6 @@ public final class SpoolBacklog {
     public @NotNull Path addFile(@NotNull List<PendingEvent> events) throws IOException {
         Path file = spool.next();
         put(new SpoolFile(file, events.size(), spool.write(file, events)));
-        open = null;
         return file;
     }
 

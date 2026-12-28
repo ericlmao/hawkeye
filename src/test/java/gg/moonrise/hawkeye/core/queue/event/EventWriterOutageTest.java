@@ -305,7 +305,7 @@ public class EventWriterOutageTest {
 
             // What a server that crashes now finds when it starts again.
             SpoolBacklog restarted = new SpoolBacklog(TestPlugins.bean(EventSpool.class));
-            restarted.scan();
+            restarted.scan(() -> true);
             assertEquals(events + 1, restarted.waiting());
             assertUnsaved(events + 1, save(writer));
         }
@@ -361,6 +361,31 @@ public class EventWriterOutageTest {
             queue.offer(placed(8));
             await(() -> writer.stats().written() == 1 && writer.stats().unsaved() == 1);
             assertEquals(List.of(8), places(database));
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    @Test
+    public void aSpoolFileThatIsGoneDoesNotPassForAWrite() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        Database database = ready.home().database();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
+                + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
+            writer.onEnable();
+            queue.offer(placed(1));
+            await(() -> writer.stats().onDisk() == 1);
+            for (Path file : spoolFiles()) {
+                Files.delete(file);
+            }
+            // The first attempt finds the file missing; a rollback must not take that for a database that works.
+            assertUnsaved(0, save(writer));
+            assertTrue(writer.stats().failure().isPresent());
         } finally {
             writer.onDisable();
         }
@@ -588,10 +613,11 @@ public class EventWriterOutageTest {
 
     private static void await(@NotNull BooleanSupplier condition) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+        // Asked once a round: the writer's counters change while an event moves on, so a second look may differ.
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline);
             Thread.onSpinWait();
         }
-        assertTrue(condition.getAsBoolean());
     }
 
     private static @NotNull EventWriter writer(@NotNull EventQueue queue, @NotNull StorageManager storage,

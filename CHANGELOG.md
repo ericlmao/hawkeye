@@ -18,9 +18,10 @@ second release in a quarter).
   limits the folder, and the last 512 MB of the disk stay free; beyond that events wait in memory as before.
   `/hawkeye status` says how many events are on disk: new placeholder `<on-disk>` in `status.status-not-saving` and new
   `messages.yml` key `status.status-on-disk`. Spool files keep their format.
-- The writer no longer hangs with a database that does not answer. It goes on after 15 seconds, and gives a connection
-  to MySQL, MariaDB or PostgreSQL up after 60 seconds of silence, so a connection the network lost is replaced. It
-  waited for as long as the operating system kept the connection before, and nothing was stored meanwhile.
+- The writer no longer hangs with a database that does not answer. It goes on after 15 seconds, and stops waiting for an
+  answer of MySQL, MariaDB or PostgreSQL after 60 seconds, so a connection the network lost is replaced. It waited for as
+  long as the operating system kept the connection before. That still holds for a batch that is only partly sent when the
+  network goes; new events are kept on disk meanwhile.
 - A wiki at <https://ericlmao.github.io/hawkeye/>: installing, a staff guide, the reference of every command,
   parameter, action and setting, running networks, and the API, with screenshots and clips taken in game. Its
   source is `wiki/`; `.github/workflows/wiki.yml` checks it on pull requests and publishes it from `main`.

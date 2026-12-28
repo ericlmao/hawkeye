@@ -933,7 +933,8 @@ Events go to the database, to files when it takes none, and to memory when the f
 2. **Spool files** (`core.queue.spool`, `plugins/Hawkeye/spool/`). After a failed or unanswered write, or when the
    database was not reached five seconds after the start, the writer moves waiting events to disk about once a second.
    They are numbered first, so a file is stored as it is. `SpoolBacklog` writes the newest file anew (temporary file,
-   `fsync`, atomic move) until it holds 2,000 events or 1 MiB, so a file is always whole and there are few of them. A
+   `fsync`, atomic move) until it holds 2,000 events or 1 MiB, or the database is tried with it. So a file is always
+   whole, and a quiet server adds about one per attempt (some 2,000 a day), not one per second. A
    crash loses what was not moved yet, the events of the second still open and what `MoveMerger` holds. At the start
    of an outage that is more: the first write fails only after `storage.connection-timeout-millis` (10 s) when the server
    is gone, and is given up after 15 s when it is silent.
@@ -954,8 +955,10 @@ Coming back:
 A statement without an answer is the hard case, because nobody knows whether it will be committed. The writer goes on
 after 15 seconds (`EventWriter.PATIENCE_MILLIS`; one second once an outage is known). The batch of that statement gets
 a spool file of its own, which is deleted if the statement succeeds after all. Nothing else is asked until it is over.
-On MySQL, MariaDB and PostgreSQL the connection is given up after 60 seconds of silence (`Database.answeringWithin`);
-a SQLite file reports a lock by itself. Only a write ends an outage: a full disk still answers reads.
+On MySQL, MariaDB and PostgreSQL the connection is given up after 60 seconds without an answer
+(`Database.answeringWithin`); one that dies while a batch is being sent lasts until the system gives it up. PostgreSQL
+ends the statement itself after 45 seconds, or its backend would wait for the lock without a client and keep its slot. A
+SQLite file reports a lock by itself. Only a write ends an outage: a full disk still answers reads.
 
 There is no second database to fall back to. SQLite as the fallback would need the same replay, resolve every
 dictionary twice, and stored about a fifth as many events per second (`docs/knowledge/storage-and-archive.md`). What is

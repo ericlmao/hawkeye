@@ -162,8 +162,8 @@ public final class EventWriter implements Enableable, Disableable {
     private @Nullable Unanswered unanswered;
     /** Whether events were kept on disk since the database last took any. */
     private boolean keeping;
-    /** Why events could not be kept on disk lately; {@code null} while they can. */
-    private @Nullable String keepFailure;
+    /** Whether events could not be kept on disk when that was last tried. */
+    private boolean keepFailed;
     /** When this run began, Unix milliseconds; what is in the spool then is older. */
     private long startedMillis;
     private long startedNanos;
@@ -262,13 +262,14 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     /**
-     * Whether events are on their way into the database, so that one which takes no writes shows by itself. Events
-     * still in the queue are not: what hoppers moved may be held back for a minute ({@link MoveMerger}).
+     * Whether events are on their way into the database, those in the spool included, so that one which takes no
+     * writes shows by itself. Events still in the queue are not: what hoppers moved may be held back for a minute
+     * ({@link MoveMerger}).
      *
      * @return whether such events wait
      */
     public boolean storing() {
-        return intake.onTheirWay() > 0;
+        return intake.onTheirWay() > 0 || backlog.waiting() > 0;
     }
 
     /** Events not stored yet: in memory and in the spool. */
@@ -399,10 +400,12 @@ public final class EventWriter implements Enableable, Disableable {
             if (replay == Replay.FAILED && outage) {
                 return unsuccessful();
             }
-            progress |= replay == Replay.STORED;
-            if (progress) {
+            if (progress || replay == Replay.STORED) {
                 wrote = true;
                 answerStored();
+                continue;
+            }
+            if (replay == Replay.GONE) {
                 continue;
             }
             if (!wrote && testDue() && !takesWrites(ready.get())) {
@@ -589,7 +592,7 @@ public final class EventWriter implements Enableable, Disableable {
             return;
         }
         try {
-            backlog.scan();
+            backlog.scan(() -> running);
         } catch (IOException e) {
             // Nobody knows which events wait there, so nothing may count as saved until they can be read.
             failures.failed(Where.SPOOL, 0, e);
@@ -604,7 +607,7 @@ public final class EventWriter implements Enableable, Disableable {
      * although the database works (it is tried again every {@link #SPOOL_RETRY_MILLIS}) must not stop the logging.
      *
      * @param ready the database
-     * @param works whether it has just taken other events
+     * @param works whether it has just taken other events, so that a failure may be the file's
      * @return how it ended
      */
     private @NotNull Replay replayFile(@NotNull StorageState.Ready ready, boolean works) {
@@ -617,7 +620,7 @@ public final class EventWriter implements Enableable, Disableable {
         try {
             Optional<List<PendingEvent>> read = backlog.read(file);
             if (read.isEmpty()) {
-                return Replay.STORED;
+                return Replay.GONE;
             }
             events = read.get();
         } catch (IOException e) {
@@ -637,8 +640,7 @@ public final class EventWriter implements Enableable, Disableable {
             }
             if (unanswered != null) {
                 unanswered = batch.size() == events.size() ? unanswered.in(file) : unanswered;
-            } else if (works) {
-                outage = false;
+            } else if (works && takesWrites(ready)) {
                 backlog.postpone(file, clock.millis() + spoolRetryMillis);
             }
             return Replay.FAILED;
@@ -756,7 +758,7 @@ public final class EventWriter implements Enableable, Disableable {
                             EventSpool.FOLDER);
                 }
                 keeping = true;
-                keepFailure = null;
+                keepFailed = false;
                 queue.progressed();
             } while (running && System.nanoTime() - deadlineNanos < 0);
             return true;
@@ -767,11 +769,11 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     private void keepFailed(@NotNull Throwable e) {
-        String reason = WriterFailures.reason(e);
-        if (!reason.equals(keepFailure)) {
-            log.warn("Could not keep waiting events on disk, they stay in memory: {}", reason);
+        // Once: it is tried every second, and the reason may name another file each time.
+        if (!keepFailed) {
+            log.warn("Could not keep waiting events on disk, they stay in memory: {}", WriterFailures.reason(e));
         }
-        keepFailure = reason;
+        keepFailed = true;
     }
 
     /**
@@ -917,8 +919,9 @@ public final class EventWriter implements Enableable, Disableable {
 
     /** How the attempt to store a spool file ended. */
     private enum Replay {
-        /** It is stored, or was damaged and is out of the way. */
         STORED,
+        /** It was damaged or missing and is no longer waited for. This says nothing about the database. */
+        GONE,
         FAILED,
         /** No file is to be tried now. */
         NONE

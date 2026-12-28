@@ -37,7 +37,7 @@
   `/hawkeye status` calls a write unanswered after 5 s (`EventWriter.UNANSWERED_MILLIS`).
 - MariaDB leaves a write without an answer for as long as somebody holds `FLUSH TABLES WITH READ LOCK` (a backup does).
   A rollback waited 47 s on one before `save` got a limit of its own: 15 s for one statement, no limit while batches go
-  through. The writer's thread hangs in that statement, so another thread gives the answer.
+  through. The statement hangs on the `Hawkeye-Database` thread; the writer gives the answer (since 2026-12-28).
 - `LOCK TABLES … WRITE` on the event table (MariaDB 11.4) stops reads as well: the writer hangs in its first
   `SELECT MAX(id)`, and `/hawkeye status` hung in the archive figures until the lock was gone. The status now shows them
   as `?` after 5.5 s, and one hanging read is not joined by more, which would use up the four query threads.
@@ -66,6 +66,17 @@
 - `Connection.setNetworkTimeout` is a socket read timeout in Connector/J and pgJDBC: it ends the connection, not only the
   statement. HikariCP sets its own value back when the connection returns to the pool, so only the writer's connections
   have it (`Database.answeringWithin`). `ServerDatabaseIntegrationTest` cuts a connection with a proxy that goes silent.
+  It limits reads only: a batch larger than the socket's send buffer blocks in `write` until the system gives up.
+- PostgreSQL does not notice that a client is gone while its statement waits for a lock
+  (`client_connection_check_interval` is off by default). 110 inserts given up one after another against a locked table
+  ended in `FATAL: sorry, too many clients already` (18.6). So the writer's transactions set `statement_timeout` to three
+  quarters of the network timeout, with `SET LOCAL`: a session setting would reach other clients through PgBouncer. MariaDB
+  11.4 ends such a session by itself, with `LOCK TABLES … WRITE` and with `FLUSH TABLES WITH READ LOCK`.
+- Real server, 2026-12-28 (Paper 1.21.1, FastAsyncWorldEdit `//set` of 16,384 blocks a step, MariaDB 11.4): the
+  database killed and the server then killed with `SIGKILL`; a start without the database; the database frozen for 87 s
+  (`SIGSTOP`); an outage, a normal stop and a start. All 147,456 events were stored, each once, and a rollback of all of
+  them left the area empty. The build before lost the 16,384 events of the first step. A killed MariaDB is noticed
+  only after `storage.connection-timeout-millis` (10 s), the time HikariCP looks for a connection.
 
 ## Archive format 3 (verified 2026-12-10)
 

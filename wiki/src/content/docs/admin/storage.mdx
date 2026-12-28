@@ -285,7 +285,7 @@ when the database is back.
 
 ```text
 Server: survival (node 1) on SQLITE: connected, but events are not being saved ([SQLITE_FULL] Insertion failed because database is full (database or disk is full))
-Not saving since 9s ago: 96 event(s) wait, 96 of them on disk. Rollbacks and restores do not run until they are saved.
+Not saving since 9s ago: 96 event(s) wait, 0 of them on disk. Rollbacks and restores do not run until they are saved.
 ```
 
 Hawkeye can still read the database, but it cannot write the newest events. A rollback would miss them and could give

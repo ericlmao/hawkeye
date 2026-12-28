@@ -49,8 +49,8 @@ history, and logs that take megabytes instead of gigabytes.
 - **Tiny storage.** Old history is packed into compressed column segments, about 1.1 bytes per event on real
   server history.
 - **Built for networks.** Any number of servers on one database, shards, and network-wide lookups and rollbacks.
-- **Keeps every event.** Lookups see events up to the moment you run them, and queued events survive a
-  database outage or restart.
+- **Keeps every event.** Lookups see events up to the moment you run them, and events wait on disk through
+  a database outage, a restart or a crash during it.
 - **One jar** for Paper and Folia, 1.21.1 to 26.4.
 
 ### ➥ Compared with CoreProtect
@@ -61,7 +61,7 @@ history, and logs that take megabytes instead of gigabytes.
 | Several servers, one database | One writer only | Any number of writers, plus sharding |
 | Network rollbacks | No | `s:<server>` or `s:#network` |
 | Newest events in lookups | Misses the last 0.5 s | Always included |
-| Database outage | Queued events lost on a crash or restart | Retried, and saved to disk on shutdown |
+| Database outage | Queued events lost on a crash or restart | Kept on disk within seconds, stored once the database is back |
 | Timestamps | 32-bit, overflow in 2038 | 64-bit, good until 2094 |
 
 The ratio depends on your history: that database was 35 minutes of mass edits, which packs best. On a real
@@ -126,7 +126,7 @@ How the writer copes with a slow or missing database (`WriterOutageBenchmark`, `
 
 | | Before | Now |
 |---|---:|---:|
-| Writer CPU while the database is unreachable | 909 ms/s | **0.5 ms/s** |
+| Writer CPU while the database is unreachable | 909 ms/s | **2 ms/s**, with new events kept on disk |
 | Write attempts while every insert fails | 14,233/s | **0.5/s** |
 | Longest event write while a purge rewrites the archive | 15.5 s | **0.5 s** |
 | Event writes failing with `SQLITE_BUSY` during that purge | 2-8 a run | **0** |

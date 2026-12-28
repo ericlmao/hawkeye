@@ -144,6 +144,68 @@ public class ServerDatabaseIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void aStatementGivenUpInALockDoesNotKeepItsConnectionOnTheServer(@NotNull String variable)
+            throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        String table = "locked" + Long.toHexString(System.nanoTime());
+        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
+                settings(URI.create(url), "lock_"), folder)) {
+            boolean postgres = database.dialect() == Dialect.POSTGRESQL;
+            Database limited = database.answeringWithin(Duration.ofSeconds(1));
+            run(database, "CREATE TABLE " + table + " (id INT)");
+            try {
+                database.transaction(connection -> {
+                    try (Statement holder = connection.createStatement()) {
+                        holder.execute(postgres ? "LOCK TABLE " + table : "LOCK TABLES " + table + " WRITE");
+                        assertThrows(SQLException.class,
+                                () -> run(limited, "INSERT INTO " + table + " VALUES (1)"));
+                        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                        int waiting = waiting(database, table);
+                        while (waiting > 0 && System.nanoTime() < deadline) {
+                            Thread.sleep(100);
+                            waiting = waiting(database, table);
+                        }
+                        assertEquals(0, waiting);
+                        if (!postgres) {
+                            holder.execute("UNLOCK TABLES");
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return null;
+                });
+            } finally {
+                run(database, "DROP TABLE " + table);
+            }
+        }
+    }
+
+    /** How many sessions of the server still run the insert into a table. */
+    private static int waiting(@NotNull Database database, @NotNull String table) throws SQLException {
+        boolean postgres = database.dialect() == Dialect.POSTGRESQL;
+        return database.read(connection -> {
+            try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(postgres
+                    ? "SELECT COUNT(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'INSERT INTO "
+                            + table + "%'"
+                    : "SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE 'INSERT INTO " + table
+                            + "%'")) {
+                rows.next();
+                return rows.getInt(1);
+            }
+        });
+    }
+
+    private static void run(@NotNull Database database, @NotNull String statementSql) throws SQLException {
+        database.transaction(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                return statement.execute(statementSql);
+            }
+        });
+    }
+
     private static int one(@NotNull Database database) throws SQLException {
         return database.read(connection -> {
             try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(
