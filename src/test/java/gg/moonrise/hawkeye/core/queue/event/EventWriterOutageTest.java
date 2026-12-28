@@ -401,6 +401,34 @@ public class EventWriterOutageTest {
     }
 
     @Test
+    public void aLargeFileRefusedInItsSecondBatchIsOneFailureThatGoesOn() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        Database database = ready.home().database();
+        // As a shutdown leaves it: larger than one transaction.
+        List<PendingEvent> events = new ArrayList<>();
+        for (int x = 0; x <= SpoolBacklog.FILE_EVENTS; x++) {
+            events.add(placed(x));
+        }
+        TestPlugins.bean(EventSpool.class).write(events);
+        execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
+                + " WHEN NEW.pos = " + BlockPositions.pack(SpoolBacklog.FILE_EVENTS, 64, 0)
+                + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        EventWriter writer = writer(new EventQueue(config), TestPlugins.bean(StorageManager.class), config);
+        writer.tune(15_000, 100);
+        writer.onEnable();
+        try {
+            await(() -> writer.stats().failures() > 0);
+            long since = writer.stats().failure().orElseThrow().sinceMillis();
+            await(() -> writer.stats().failures() > 3);
+            assertEquals(since, writer.stats().failure().orElseThrow().sinceMillis());
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    @Test
     public void aSpoolFileThatIsGoneDoesNotPassForAWrite() throws Exception {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         TestPlugins.flush();

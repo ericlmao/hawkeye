@@ -640,7 +640,7 @@ public final class EventWriter implements Enableable, Disableable {
             }
             if (unanswered != null) {
                 unanswered = batch.size() == events.size() ? unanswered.in(file) : unanswered;
-            } else if (works && takesWrites(ready)) {
+            } else if ((works || from > 0) && takesWrites(ready)) {
                 backlog.postpone(file, clock.millis() + spoolRetryMillis);
             }
             return Replay.FAILED;
@@ -676,6 +676,7 @@ public final class EventWriter implements Enableable, Disableable {
             long millis = Math.max(1, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             backlogBatch = (int) Math.min(SQLITE_BACKLOG_BATCH, batch.size() * SQLITE_BACKLOG_MILLIS / millis);
             intake.remove(batch.size());
+            recovered();
         }
         return true;
     }
@@ -688,7 +689,6 @@ public final class EventWriter implements Enableable, Disableable {
                     written.addAndGet(batch.size());
                     batches.incrementAndGet();
                     lastFlushMillis.set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
-                    recovered();
                 });
     }
 
