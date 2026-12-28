@@ -55,14 +55,19 @@ import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Field;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -72,6 +77,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -110,6 +116,42 @@ public class ServerDatabaseIntegrationTest {
             drop(database);
             database.close();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void aConnectionTheNetworkLostIsGivenUpAndTheNextOneWorks(@NotNull String variable) throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        URI server = URI.create(url);
+        try (SilentNetwork network = new SilentNetwork(server);
+                Database database = new DatabaseFactory(name -> Optional.empty()).open("it", settings(new URI(
+                        server.getScheme(), server.getUserInfo(), "127.0.0.1", network.port(), server.getPath(), null,
+                        null), "lost_"), folder)) {
+            Database limited = database.answeringWithin(Duration.ofSeconds(1));
+            assertEquals(1, one(limited));
+            network.silent(true);
+            long start = System.nanoTime();
+            assertThrows(SQLException.class, () -> limited.transaction(connection -> {
+                try (Statement statement = connection.createStatement()) {
+                    return statement.execute("SELECT 1");
+                }
+            }));
+            long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(waited < 15_000, "gave up after " + waited + " ms");
+            network.silent(false);
+            assertEquals(1, one(limited));
+        }
+    }
+
+    private static int one(@NotNull Database database) throws SQLException {
+        return database.read(connection -> {
+            try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(
+                    "SELECT 1")) {
+                rows.next();
+                return rows.getInt(1);
+            }
+        });
     }
 
     @ParameterizedTest
@@ -553,5 +595,58 @@ public class ServerDatabaseIntegrationTest {
             }
             return null;
         });
+    }
+
+    /** A way to the server that can lose every packet without closing a connection, as a failed network does. */
+    private static final class SilentNetwork implements AutoCloseable {
+
+        private final ServerSocket listener = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+        private final List<Socket> sockets = new CopyOnWriteArrayList<>();
+        private volatile boolean silent;
+
+        private SilentNetwork(@NotNull URI server) throws IOException {
+            Thread.ofVirtual().start(() -> {
+                while (!listener.isClosed()) {
+                    try {
+                        Socket client = listener.accept();
+                        Socket target = new Socket(server.getHost(), server.getPort());
+                        sockets.addAll(List.of(client, target));
+                        Thread.ofVirtual().start(() -> forward(client, target));
+                        Thread.ofVirtual().start(() -> forward(target, client));
+                    } catch (IOException e) {
+                        // Closed.
+                    }
+                }
+            });
+        }
+
+        private int port() {
+            return listener.getLocalPort();
+        }
+
+        private void silent(boolean lost) {
+            silent = lost;
+        }
+
+        private void forward(@NotNull Socket from, @NotNull Socket to) {
+            byte[] buffer = new byte[8192];
+            try {
+                for (int read = from.getInputStream().read(buffer); read >= 0; read = from.getInputStream().read(buffer)) {
+                    if (!silent) {
+                        to.getOutputStream().write(buffer, 0, read);
+                    }
+                }
+            } catch (IOException e) {
+                // Closed.
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            listener.close();
+            for (Socket socket : sockets) {
+                socket.close();
+            }
+        }
     }
 }

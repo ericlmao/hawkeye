@@ -51,9 +51,15 @@ public final class StatusMessages {
     private String serverOffline = "<red>offline</red>";
 
     @Comment({"Sent after the status lines while events are not being saved. Placeholders: <events> (how many wait),",
-            "<since> (when it began, as status-ago), <reason> (the database's error)."})
-    private String statusNotSaving = "<red>Not saving since <since>: <white><events></white> event(s) wait. Rollbacks and "
-            + "restores do not run until they are saved.";
+            "<since> (when it began, as status-ago), <reason> (the database's error), <on-disk> (how many of them",
+            "are in files in the spool folder, where a crash does not lose them)."})
+    private String statusNotSaving = "<red>Not saving since <since>: <white><events></white> event(s) wait, "
+            + "<white><on-disk></white> of them on disk. Rollbacks and restores do not run until they are saved.";
+
+    @Comment({"Sent after the status lines while events wait in the spool folder: the database was not reached yet, or",
+            "works again and they are being written to it. Placeholder: <events> (how many are left)."})
+    private String statusOnDisk = "<yellow><white><events></white> event(s) wait on disk to be written to the "
+            + "database. Rollbacks and restores do not run until they are saved.";
 
     @Comment({"Sent after the status lines on SQLite: the database file. Placeholders: <file-size>, <free-size> (free",
             "pages inside the file, given back to the file system after archiving runs)."})

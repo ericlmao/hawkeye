@@ -150,14 +150,15 @@ Only one program at a time can write to an SQLite file, and something else is us
 - Never let two servers use the same SQLite file. Servers that share a history need MySQL, MariaDB or PostgreSQL.
 - On a busy server, release 26.4 can cause this itself while it packs old events. Newer versions do not.
 
-Hawkeye tries again by itself. Until then, the events wait in memory, and rollbacks do not run
+Hawkeye tries again by itself. Until then, the events wait, and rollbacks do not run
 <NewerThan release="26.4" />.
 
 ### What happens when the database is down?
 
-Events wait in memory, up to 1,000,000 (`writer.queue-capacity`). Hawkeye writes them when the database is back. When
-the server stops first, it saves them to `plugins/Hawkeye/spool/` and writes them after the next start. Events are lost
-only if the queue is full or the server crashes, and "Dropped" in `/he status` counts the first kind.
+Events wait in files in `plugins/Hawkeye/spool/` <NewerThan release="26.4" />, and Hawkeye writes them when the database is
+back, also after a restart or a crash in between. A crash loses only the last seconds. Release 26.4 keeps them in memory
+instead, so a crash loses all of them. [When the database is down](/admin/storage/#when-the-database-is-down) has the
+details and the limits.
 
 ### "newer than this Hawkeye understands"
 

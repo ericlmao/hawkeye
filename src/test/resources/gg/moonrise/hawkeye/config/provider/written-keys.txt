@@ -18,6 +18,7 @@ storage.connection-timeout-millis
 writer.flush-interval-millis
 writer.batch-size
 writer.queue-capacity
+writer.max-spool-megabytes
 writer.shutdown-timeout-seconds
 writer.max-retry-delay-seconds
 logging.block-break
@@ -286,6 +287,7 @@ status.network-server
 status.server-online
 status.server-offline
 status.status-not-saving
+status.status-on-disk
 status.status-database
 status.status-archiving
 status.status-nothing-waiting

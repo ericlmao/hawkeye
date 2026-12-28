@@ -8,6 +8,19 @@ second release in a quarter).
 
 ### Added
 
+- Events survive a database outage on disk. While the database takes no writes (it is down, locked, full or does not
+  answer), events go to files in `plugins/Hawkeye/spool/` about once a second and are written to the database by
+  themselves once it works again, together with new ones and none of them twice. They stayed in memory before: a crash
+  during the outage lost all of them, and so did a queue of 1,000,000. This holds for every engine, and from the start
+  of the server when the database was never reached. A crash still loses what is not on disk yet: the last two or three
+  seconds, up to 15 seconds while an outage begins and the first write has not failed yet, and moves of hoppers that are
+  still being added up. The new `config.yml` key `writer.max-spool-megabytes` (10240, 0 keeps events in memory only)
+  limits the folder, and the last 512 MB of the disk stay free; beyond that events wait in memory as before.
+  `/hawkeye status` says how many events are on disk: new placeholder `<on-disk>` in `status.status-not-saving` and new
+  `messages.yml` key `status.status-on-disk`. Spool files keep their format.
+- The writer no longer hangs with a database that does not answer. It goes on after 15 seconds, and gives a connection
+  to MySQL, MariaDB or PostgreSQL up after 60 seconds of silence, so a connection the network lost is replaced. It
+  waited for as long as the operating system kept the connection before, and nothing was stored meanwhile.
 - A wiki at <https://ericlmao.github.io/hawkeye/>: installing, a staff guide, the reference of every command,
   parameter, action and setting, running networks, and the API, with screenshots and clips taken in game. Its
   source is `wiki/`; `.github/workflows/wiki.yml` checks it on pull requests and publishes it from `main`.

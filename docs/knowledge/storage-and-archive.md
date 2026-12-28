@@ -41,7 +41,7 @@
 - `LOCK TABLES … WRITE` on the event table (MariaDB 11.4) stops reads as well: the writer hangs in its first
   `SELECT MAX(id)`, and `/hawkeye status` hung in the archive figures until the lock was gone. The status now shows them
   as `?` after 5.5 s, and one hanging read is not joined by more, which would use up the four query threads.
-- What an earlier run left in the spool counts as not saved until it is stored: also when the folder or a file in it
+- What is in the spool counts as not saved until it is stored: also when the folder or a file in it
   cannot be opened. Only a damaged file is moved aside (`.broken`), because no later attempt can read it.
 - An `OutOfMemoryError` while events move from the queue to the writer may lose some, and nobody can tell which. The
   writer goes on, but nothing counts as saved until a restart (`EventWriter.damage`).
@@ -52,6 +52,20 @@
   fail with `ENOSPC` for files that would grow under one folder while a flag file exists. A `tmpfs` needs `unshare`,
   which this host refuses.
 - With a full disk at shutdown the spool file cannot be written either. Those events are lost, and the log says so.
+- Events of an outage go to spool files, not to a second database (2026-12-28; design in `docs/architecture.md`,
+  "Database outages"). Measured in batches of 2,000 events, 200,000 in all, three runs, ext4: the real `EventStore` on a
+  SQLite file 44,642, 51,358 and 54,471 events/s at 345 B an event, the spool codec with an `fsync` a file 232,250,
+  271,631 and 396,741 events/s at 187 B an event. SQLite as the fallback would also need the replay the files have.
+- The spool writes through a `FileOutputStream` and `getFD().sync()`, not a `FileChannel`: an interrupted thread closes
+  a channel, and the writer is interrupted when it does not stop in time.
+- A successful read must not end an outage, or the failure count: a full disk answers `SELECT MAX(id)` between two
+  failed writes, and `/hawkeye status` would show a new "since" every time (`EventWriter.accept`).
+- A spool file the database refuses for what is in it ("poison") looks like an outage when it is the only thing tried.
+  So an outage tries the file tried least, and only a refusal right after another write succeeded counts against the
+  file.
+- `Connection.setNetworkTimeout` is a socket read timeout in Connector/J and pgJDBC: it ends the connection, not only the
+  statement. HikariCP sets its own value back when the connection returns to the pool, so only the writer's connections
+  have it (`Database.answeringWithin`). `ServerDatabaseIntegrationTest` cuts a connection with a proxy that goes silent.
 
 ## Archive format 3 (verified 2026-12-10)
 

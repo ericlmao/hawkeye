@@ -444,7 +444,7 @@
   `awaitWork`) spun. `WriterOutageBenchmark` (opt-in, `HAWKEYE_BENCH_WRITER=<report file>`), three alternating runs
   per side at load 6-11, medians: not ready 909 -> 0.5 ms writer CPU per second; inserts failing 927 -> 0.8 ms
   CPU per second and 14,233 -> 0.5 attempts per second; `offer` while not ready 258 -> 62 ns (contended lock).
-  `EventWriterOutageTest` guards both.
+  `EventWriterOutageTest` guards both. (Since 2026-12-28 a pause lasts a second at most while events are kept on disk.)
 - Adding up what hoppers move (`MoveMerger`, 2026-12-24) has rules that simpler versions broke. (1) The two ends of a
   transfer are one sum. Held per block, another event at one end closed that end's sum only, and a `t:` limit between
   the two closings took 250 items at one end and 175 at the other. (2) Sums that share a block are released together
@@ -456,7 +456,7 @@
   chest. (4) An event beside a held block releases it unless it is a container transaction: the break of the other half
   of a double chest is stored at its own block. (5) Held moves are in `WriterStats.queued` and in what a shutdown
   spools, but `EventWriter.storing()` is false for them, so `StatusService` tries a write of its own, which writes them
-  too. (6) The writer takes a withdrawal's deposit along when its room ends between the two (`EventWriter.take`): a
+  too. (6) The writer takes a withdrawal's deposit along when its room ends between the two (`EventIntake.take`): a
   queue longer than the room, as after an outage, was cut there in every other batch, and each cut made two sums of one
   transfer. (7) The stamps a block's sums are written with never go back, which is what lets a time limit cut a block's
   history at one moment. An edit (`EditLog`, `ChunkCopy`) is stamped before it is queued, so a move made during the copy

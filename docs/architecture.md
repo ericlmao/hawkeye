@@ -18,7 +18,7 @@ commit as the code.
 | Sharding | None | Each server writes to its home shard; network lookups fan out to every shard and merge by id |
 | Network operations | None | Durable network jobs (rollback/restore on other servers) with a Redis or database-polling bus |
 | Freshness | Lookups miss events still in the 500 ms queue | Every lookup first flushes the local queue (read-your-writes) |
-| Durability | Queue lost on crash or database outage | Events stay queued through outages with retry and back-off, and are spooled to disk on shutdown when the database is unreachable. Rollbacks wait for them: none runs while an event is not stored |
+| Durability | Queue lost on crash or database outage | Events of an outage are kept in files on disk within seconds and stored once the database works again; a crash or a stop in between does not lose them. Rollbacks wait for them: none runs while an event is not stored |
 
 ## Storage format
 
@@ -811,7 +811,7 @@ step, in `core.service.rollback`:
   items back. Previews do not wait. Servers need no lock between them: each changes only its own worlds or zones.
 - **Nothing runs on a gap.** A rollback, restore, undo, applied preview, new preview and a network job first ask the
   writer to store everything captured so far (`EventWriter.save`) and stop with `RollbackOutcome.Unsaved` when it
-  cannot, or when spool files of an earlier run are not stored yet: planned without an event, they would return items
+  cannot, or when spool files are not stored yet: planned without an event, they would return items
   that were already returned. With nothing to write, the writer proves with a heartbeat that the database takes
   writes, since a full disk still answers every read. A preview that cannot be applied stays with its player. Lookups
   only need `flush`, and read what is stored when it fails. Events dropped from a full queue are gone and hold nothing
@@ -880,7 +880,8 @@ step, in `core.service.rollback`:
 | Capturing an event (block state strings, sign text, block data, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
 | Capturing a FastAsyncWorldEdit edit | FastAsyncWorldEdit's threads, which wait while edited blocks fill more than half of the queue's capacity ([WorldEdit edits](#worldedit-edits)) |
 | Queueing | Lock-free `EventQueue` of single events and whole edited chunks (bounded; overflow is counted and reported, never blocks the game) |
-| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`) that no `Hawkeye-Encoder` thread has yet, makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch (on SQLite up to 10,000 events while more wait), retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) |
+| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`) that no `Hawkeye-Encoder` thread has yet, makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch (on SQLite up to 10,000 events while more wait), retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) and moves waiting events to spool files once a second ([Database outages](#database-outages)) |
+| The writer's statements (`core.queue.event.DatabaseCalls`) | One `Hawkeye-Database` thread, one statement at a time. The writer waits for the answer, but not forever |
 | Serializing items ahead of the writer (`core.queue.event.AheadEncoder`) | `Hawkeye-Encoder` threads (one or two), only while at least 1,000 events with items wait; they end after 30 s without work. The events stay in the queue: the writer takes them in order and waits for one that is being serialized |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
@@ -902,9 +903,9 @@ server's own item codec, found by name, without the gzip that `ItemStack#seriali
 (it took more than half of the time). The bytes are the same. The API serializes instead when a name is missing, when
 the codec refuses an item, and for good once one of the first 64 items differs between the two.
 A stack that cannot be serialized there is left out (a container slot, a snapshot slot and its items) or the event
-is written without the item's data; the writer goes on. While the writer cannot write (the database is not ready,
-a back-off) it serializes queued copies ahead (`EventQueue.prepare`), so an outage holds bytes, not copies, and
-the shutdown spool has little left to serialize. At shutdown the queue's rest is serialized for at most two seconds
+is written without the item's data; the writer goes on. While the writer can neither write nor keep events on disk it
+serializes queued copies ahead (`EventQueue.prepare`), so an outage holds bytes, not copies, and the shutdown spool
+has little left to serialize. At shutdown the queue's rest is serialized for at most two seconds
 past `writer.shutdown-timeout-seconds` (`EventQueue.drainAll`); later events are spooled without the items still
 unserialized (a snapshot keeps its detail; a broken container's contents are lost, so its rollback places it
 empty) and a warning counts them, and edited chunks still waiting are left out and counted in an error, so the spool is
@@ -921,7 +922,44 @@ Every executor is owned by a bean with a `Disableable` shutdown path, except the
 opens it before the Spring context (so a context that fails to start is a crash file) and closes it last in
 `onDisable`, after the context. Shutdown flushes the queue
 (bounded by `shutdown-timeout`, counted from `onDisable` and checked between batches) and spools what could not be
-written. A spool file still being written back from an earlier run stops there too and goes on at the next start.
+written. A spool file still being written back stops there too and goes on at the next start.
+
+## Database outages
+
+Events go to the database, to files when it takes none, and to memory when the files cannot take any either:
+
+1. **Database.** `EventWriter` numbers events and stores them in batches that ignore ids already present, so any batch
+   can be sent again.
+2. **Spool files** (`core.queue.spool`, `plugins/Hawkeye/spool/`). After a failed or unanswered write, or when the
+   database was not reached five seconds after the start, the writer moves waiting events to disk about once a second.
+   They are numbered first, so a file is stored as it is. `SpoolBacklog` writes the newest file anew (temporary file,
+   `fsync`, atomic move) until it holds 2,000 events or 1 MiB, so a file is always whole and there are few of them. A
+   crash loses what was not moved yet, the events of the second still open and what `MoveMerger` holds. At the start
+   of an outage that is more: the first write fails only after `storage.connection-timeout-millis` (10 s) when the server
+   is gone, and is given up after 15 s when it is silent.
+3. **Memory.** Beyond `writer.max-spool-megabytes`, with less than 512 MB of disk space left, or when a file cannot be
+   written, events stay in the queue up to `writer.queue-capacity`; more are dropped and counted. The spool a shutdown
+   writes ignores both limits, because there is nowhere else to go.
+
+Coming back:
+
+- During an outage every attempt stores one spool file, always the one tried least: a file the database refuses for
+  what is in it cannot hide that the database works again. Once it works, files are stored in turns with new events,
+  and a refused file is tried again every 30 seconds.
+- The numbering starts past the newest slot in the home database and the spool. If the database was never reached, its
+  newest slot is not known; the numbering then starts after the second in which this run began. Only a clock that was
+  set back since the last run can make ids collide there, and the later event is then ignored.
+- A file is deleted after its events are committed. A crash between the two stores it again, which changes nothing.
+
+A statement without an answer is the hard case, because nobody knows whether it will be committed. The writer goes on
+after 15 seconds (`EventWriter.PATIENCE_MILLIS`; one second once an outage is known). The batch of that statement gets
+a spool file of its own, which is deleted if the statement succeeds after all. Nothing else is asked until it is over.
+On MySQL, MariaDB and PostgreSQL the connection is given up after 60 seconds of silence (`Database.answeringWithin`);
+a SQLite file reports a lock by itself. Only a write ends an outage: a full disk still answers reads.
+
+There is no second database to fall back to. SQLite as the fallback would need the same replay, resolve every
+dictionary twice, and stored about a fifth as many events per second (`docs/knowledge/storage-and-archive.md`). What is
+in the spool cannot be looked up until it is stored.
 
 ## Multi-server and sharding
 

@@ -31,7 +31,9 @@ public final class Database implements AutoCloseable {
     private final @NotNull Tables tables;
     private final @NotNull DataSource dataSource;
     private final @NotNull AutoCloseable closer;
-    private final ReentrantReadWriteLock gate = new ReentrantReadWriteLock();
+    private final ReentrantReadWriteLock gate;
+    /** The longest silence of the server before a connection is given up, in milliseconds; 0 for no limit. */
+    private final int answerMillis;
 
     /**
      * Wraps a pool.
@@ -44,11 +46,32 @@ public final class Database implements AutoCloseable {
      */
     public Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
             @NotNull DataSource dataSource, @NotNull AutoCloseable closer) {
+        this(name, dialect, tables, dataSource, closer, new ReentrantReadWriteLock(), 0);
+    }
+
+    private Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
+            @NotNull DataSource dataSource, @NotNull AutoCloseable closer, @NotNull ReentrantReadWriteLock gate,
+            int answerMillis) {
         this.name = name;
         this.dialect = dialect;
         this.tables = tables;
         this.dataSource = dataSource;
         this.closer = closer;
+        this.gate = gate;
+        this.answerMillis = answerMillis;
+    }
+
+    /**
+     * This database, for work that must not wait for ever on a connection that is dead: after a network failure
+     * nothing tells the driver so, and it would wait until the system gives the connection up, a quarter of an hour or
+     * more. A connection on which the server is silent for longer fails and is closed. It shares the pool and
+     * {@link #exclusive}. SQLite has no such connection and is not limited.
+     *
+     * @param limit the longest silence
+     * @return the limited view; closing it closes the pool
+     */
+    public @NotNull Database answeringWithin(@NotNull Duration limit) {
+        return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()));
     }
 
     /**
@@ -98,7 +121,7 @@ public final class Database implements AutoCloseable {
     public <T> T read(@NotNull SqlWork<T> work) throws SQLException {
         Lock shared = gate.readLock();
         shared.lock();
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = connect()) {
             return work.run(connection);
         } finally {
             shared.unlock();
@@ -129,7 +152,7 @@ public final class Database implements AutoCloseable {
     public <T> T transaction(@NotNull SqlWork<T> work) throws SQLException {
         Lock shared = gate.readLock();
         shared.lock();
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = connect()) {
             return dialect == Dialect.SQLITE ? immediate(connection, work) : jdbc(connection, work);
         } finally {
             shared.unlock();
@@ -174,6 +197,20 @@ public final class Database implements AutoCloseable {
         } catch (Exception e) {
             log.warn("Could not close the {} pool", name, e);
         }
+    }
+
+    private @NotNull Connection connect() throws SQLException {
+        Connection connection = dataSource.getConnection();
+        if (answerMillis > 0 && dialect != Dialect.SQLITE) {
+            try {
+                // The pool sets it back when the connection is returned.
+                connection.setNetworkTimeout(Runnable::run, answerMillis);
+            } catch (SQLException | RuntimeException e) {
+                connection.close();
+                throw e;
+            }
+        }
+        return connection;
     }
 
     /** A SQLite transaction by explicit statements on a connection left in auto-commit mode. */
