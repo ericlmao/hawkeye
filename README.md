@@ -399,7 +399,7 @@ fixed: check the log after editing `storage`. `/he reload` applies everything ex
 | `experimental` | `dialog-lookup`: lookups as a dialog (off by default) |
 | `dev-mode` | `enabled`: for developing Hawkeye only, off by default; see [Dev mode](#dev-mode) |
 | `global-settings` | `enabled` (off), `poll-seconds` (5): share the sections above and `commands.yml` through the database; see [Global settings](#global-settings) |
-| `auto-update` | Off by default. Downloads newer Hawkeye jars for the next restart; see [Automatic updates](#automatic-updates) |
+| `auto-update` | Off by default. Downloads newer Hawkeye jars for the next restart; see [Automatic updates](#-automatic-updates) |
 | `auto-update-type` | `release` (default) or `dev` |
 
 Every player-facing message is a MiniMessage template in `messages.yml`.
@@ -500,6 +500,8 @@ nothing changes while the server runs. `/he reload` applies both keys within a m
 - When you switch from `dev` to `release`, the running development build stays until a release with later code is out.
 - Before you install a jar by hand, delete any Hawkeye jar in `plugins/update`. The server installs that one over yours,
   even when it is older.
+- A new version replaces any Hawkeye jar in `plugins/update`, also one you put there. To install your own that way,
+  turn `auto-update` off and run `/he reload` first.
 - An update can upgrade the database, and an older Hawkeye then refuses it. Keep backups. Turn updates on for every
   server that shares a database, and restart those servers together.
 - Nothing is downloaded when `settings.update-folder` in `bukkit.yml` is empty or the plugins folder itself.

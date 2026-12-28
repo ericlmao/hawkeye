@@ -145,6 +145,9 @@ To stop an update that is already downloaded, set `auto-update: false` and run `
 when the server stops, Hawkeye takes its jar back out of `plugins/update`. If the server is already stopped, delete the jar
 there yourself.
 
+While `auto-update` is on, a new version replaces any Hawkeye jar in `plugins/update`, also one you put there. To install a
+jar of your own, turn `auto-update` off and run `/he reload` first.
+
 :::caution[Back up your database]
 A new version may update the database tables, and then there is no way back without a copy. Make regular backups before you
 turn this on. If several servers share a database, turn it on for all of them and restart them together.

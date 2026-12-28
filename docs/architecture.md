@@ -948,7 +948,7 @@ the repository can add one, Jenkins keeps no list of subscribers, and most serve
 - **When.** At startup, every 30 minutes, and within a minute after `/hawkeye reload` turned updates on or changed the
   type. Turning them off or changing the type also removes the jar this run put into the update folder (at the latest when
   the plugin stops), because Paper installs what lies there whatever the settings say; a jar somebody else put there
-  stays. A failure is logged once until something else happens; it is no error file.
+  under another name stays. A failure is logged once until something else happens; it is no error file.
 
 ## Database outages
 
