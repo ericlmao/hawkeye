@@ -37,6 +37,17 @@ what the code does not show.
 - Starlight sets its colours on `::backdrop` too. Overriding them on `:root` does not reach a dialog's backdrop.
 - The look is written down in `wiki/.tastemaker/style-lock.md`, the values are in `src/styles/theme.css`.
 
+## Commands for a database server
+
+- The commands of `admin/database-server` and `admin/disk` were run as printed on 2026-12-28, on fresh machines: containers
+  of Ubuntu and Debian with systemd as process 1, which need no privileged mode with `--security-opt
+  writable-cgroups=true --tmpfs /run --tmpfs /run/lock --cap-add NET_ADMIN --cap-add NET_RAW` (the last two for `ufw`).
+  Remove `/usr/sbin/policy-rc.d` first, or a package does not start its service. MariaDB of Ubuntu 26.04 does not start in
+  such a container. Paper then connected with the page's `config.yml` and showed the disk in `/he status`. Do that again
+  after changing a command.
+- A Docker network with the gateway `10.0.0.10` makes the host the game server of the page.
+- MySQL's own certificate has no name in it, so `verify-full` refuses it and only `verify-ca` works.
+
 ## Publishing
 
 - `.github/workflows/wiki.yml` builds on pull requests that touch `wiki/` and publishes from `main` only. The

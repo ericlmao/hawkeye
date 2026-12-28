@@ -24,6 +24,9 @@ start with an empty history. The old file or database stays where it is.
 
 ## Connect a database server
 
+These steps are for a database server that already runs and that your game server can reach. [Set up a database
+server](/admin/database-server/) starts earlier: it installs MySQL, MariaDB or PostgreSQL on another machine.
+
 <Steps>
 
 1. Create a database and a user. The user needs all rights on this database, because Hawkeye creates and updates its
@@ -123,8 +126,9 @@ start with an empty history. The old file or database stays where it is.
 If the console says `Using the default configuration:` instead, `config.yml` has a mistake or a variable is not set.
 Hawkeye then records into the SQLite file. Fix what the line names and restart.
 
-If the database does not answer, the server starts anyway. Hawkeye keeps trying and holds the events in memory until it
-is connected.
+If the database does not answer, the server starts anyway. Hawkeye keeps trying, and the events wait until it is
+connected. [If it does not connect](/admin/database-server/#if-it-does-not-connect) explains what the console says, and
+[when the database is down](#when-the-database-is-down) where the events wait.
 
 For more than one server, continue with [several servers](/admin/network/).
 
@@ -169,6 +173,10 @@ storage:
   parameters:
     sslMode: verify-full
 ```
+
+This is enough for MariaDB 11.4 and newer, and for a database with a certificate from a public authority. A MySQL server
+that you installed yourself has a certificate of its own, which Hawkeye refuses until it knows it. [Encrypt the
+connection](/admin/database-server/#encrypt-the-connection) has the steps for each database.
 
 `parameters` goes to the database driver as it is. MySQL and MariaDB both use the MariaDB driver, so look up names in
 the MariaDB Connector/J documentation. PostgreSQL uses its own driver, where the setting is called `sslmode`.

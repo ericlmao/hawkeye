@@ -2,6 +2,7 @@
 title: Disk space
 description: Get a warning in game and in Discord before the disk of your database is full, also when the database runs on another machine.
 ---
+import { Steps } from '@astrojs/starlight/components';
 import NewerThan from '@components/NewerThan.astro';
 
 Hawkeye watches the disk that holds its database and tells your staff before it is full <NewerThan release="26.4" />. A
@@ -38,8 +39,8 @@ Hawkeye looks every 5 minutes. The first look is half a minute after the start, 
 
 Hawkeye measures how fast the free space shrinks over the last hour, six hours, day and week. It keeps the measurements
 in `plugins/Hawkeye/disk-history.txt`, so a restart does not lose them. A backup that takes space for a while and gives it
-back does not count as growth. Only while a large one is being written for a quarter of an hour or longer, Hawkeye cannot tell the
-difference: staff are told if the disk would soon be full at that rate.
+back does not count as growth. Only while a large one is being written for a quarter of an hour or longer, Hawkeye cannot
+tell the difference: staff are told if the disk would soon be full at that rate.
 
 It warns only as far ahead as three times the time it has watched: after an hour it can warn about the next three hours,
 after a day about the next three days. `/he status` shows the longer forecast before that too.
@@ -67,14 +68,15 @@ database, each tells its own staff, but only one of them posts to Discord. The m
 | Database | What it needs |
 |---|---|
 | SQLite | Nothing |
-| MySQL, MariaDB or PostgreSQL on the same machine as the game server | Nothing for MySQL and MariaDB. PostgreSQL: `GRANT pg_read_all_settings` to the Hawkeye user |
-| MariaDB on another machine | [The DISKS plugin](#mariadb) |
-| PostgreSQL on another machine | [The `system_stats` extension or a function](#postgresql) |
-| MySQL on another machine | [A table with the figures](#mysql) |
+| MySQL or MariaDB on the same machine as the game server | Nothing |
+| PostgreSQL on the same machine as the game server | One right: `GRANT pg_read_all_settings TO hawkeye;` |
+| MariaDB on another machine | [A plugin and a view](#mariadb) |
+| PostgreSQL on another machine | [A function](#postgresql) |
+| MySQL on another machine | [A table and a cron job](#mysql) |
+| A database in Docker | The same as on another machine, with [other commands](#a-database-in-docker) |
 | A database you rent | [Your own query](#a-database-you-rent) |
 
-A database in a container counts as another machine. If Hawkeye cannot find out how full the disk is, `/he status` says why,
-and the console says it once:
+If Hawkeye cannot find out how full the disk is, `/he status` says why, and the console says it once:
 
 ```text
 Database disk: not known (MySQL does not tell how full its disk is; storage.disk-query can tell it)
@@ -85,96 +87,180 @@ In a panel such as Pterodactyl, a server with SQLite sees the disk of the whole 
 Check that limit in the panel.
 :::
 
-### Your own query
-
-`storage.disk-query` is a query that Hawkeye runs instead of asking the database itself. Its first row must hold two
-numbers: the size of the disk and the free space, both in bytes, not in gigabytes. Restart the server after you change it. With several
-servers on one database, set it on each: `storage` is not part of the [global settings](/admin/global-settings/).
-
-### MariaDB
-
-Install the plugin once, as an administrator of the database:
-
-```sql
-INSTALL SONAME 'disks';
-```
-
-Only users with the `FILE` privilege can read it, and that privilege also lets them read and write files on the database
-server. So do not give it to Hawkeye. Make a view that shows the two numbers, still as an administrator:
-
-```sql
-CREATE SQL SECURITY DEFINER VIEW hawkeye.host_disk AS
-  SELECT Total * 1024 AS total_bytes, Available * 1024 AS free_bytes
-  FROM information_schema.DISKS WHERE Path = '/';
-GRANT SELECT ON hawkeye.host_disk TO 'hawkeye'@'%';
-```
-
-`Path` is the mount point that holds the data of MariaDB. `SELECT * FROM information_schema.DISKS` lists all of them. Then
-name the view:
-
-```yaml title="plugins/Hawkeye/config.yml"
-storage:
-  disk-query: SELECT total_bytes, free_bytes FROM hawkeye.host_disk
-```
-
-If your Hawkeye user has the `FILE` privilege anyway, the plugin is enough and you need no query.
-
-### PostgreSQL
-
-With the extension [`system_stats`](https://github.com/EnterpriseDB/system_stats) installed in the database of Hawkeye, give
-the user two roles:
-
-```sql
-GRANT monitor_system_stats, pg_read_all_settings TO hawkeye;
-```
-
-Without the extension, a function can run `df` on the database server. Create it as a superuser, in the database of Hawkeye:
-
-```sql
-CREATE SCHEMA host_disk;
-CREATE FUNCTION host_disk.space(OUT total_bytes bigint, OUT free_bytes bigint)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-BEGIN
-  CREATE TEMP TABLE host_disk_df (line text) ON COMMIT DROP;
-  COPY pg_temp.host_disk_df FROM PROGRAM 'df -B1 --output=size,avail . | tail -n 1';
-  SELECT split_part(btrim(line), ' ', 1)::bigint, regexp_replace(line, '^.*\s', '')::bigint
-    INTO total_bytes, free_bytes FROM pg_temp.host_disk_df;
-END $$;
-REVOKE ALL ON FUNCTION host_disk.space() FROM PUBLIC;
-GRANT USAGE ON SCHEMA host_disk TO hawkeye;
-GRANT EXECUTE ON FUNCTION host_disk.space() TO hawkeye;
-```
-
-The Hawkeye user can run this one command and nothing else. The dot stands for the data folder of PostgreSQL. Then name the
-function:
-
-```yaml title="plugins/Hawkeye/config.yml"
-storage:
-  disk-query: SELECT total_bytes, free_bytes FROM host_disk.space()
-```
+The steps below are for a database on another machine. They use the names of [Set up a database
+server](/admin/database-server/): the database and the user are both called `hawkeye`. Do the steps on the database
+machine once. The last two, `config.yml` and the restart, are for every game server that uses the database. `config.yml`
+already has a section `storage`: set `disk-query` there, and do not add a second section.
 
 ### MySQL
 
-MySQL cannot tell how full its disk is, so the database server has to write it into a table. Create the table:
+MySQL cannot tell how full its disk is. So the database machine writes it into a table every minute.
 
-```sql
-CREATE TABLE hawkeye.host_disk (
-  id INT PRIMARY KEY, total_bytes BIGINT NOT NULL, free_bytes BIGINT NOT NULL, measured DATETIME NOT NULL
-);
+<Steps>
+
+1. Create the table:
+
+   ```bash title="Database machine"
+   sudo mysql
+   ```
+
+   ```sql title="MySQL"
+   CREATE TABLE hawkeye.host_disk (
+     id INT PRIMARY KEY,
+     total_bytes BIGINT NOT NULL,
+     free_bytes BIGINT NOT NULL,
+     measured DATETIME NOT NULL
+   );
+   exit
+   ```
+
+2. Let cron fill it. `/var/lib/mysql` is the data folder of MySQL. If you moved it, write the new folder.
+
+   ```bash title="Database machine"
+   sudo tee /etc/cron.d/hawkeye-disk <<'EOF'
+   * * * * * root df -B1 --output=size,avail /var/lib/mysql | awk 'NR==2 {print "REPLACE INTO hawkeye.host_disk VALUES (1," $1 "," $2 ",UTC_TIMESTAMP())"}' | mysql
+   EOF
+   ```
+
+   This works while `sudo mysql` asks for no password. If it asks for one, put the login into `/root/.my.cnf`.
+
+3. Wait a minute, then look. The two numbers are the size and the free space in bytes.
+
+   ```bash title="Database machine"
+   sudo mysql -e 'SELECT * FROM hawkeye.host_disk'
+   ```
+
+4. Give Hawkeye the query. The condition makes sure that it does not trust old figures when cron stops.
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   storage:
+     disk-query: SELECT total_bytes, free_bytes FROM hawkeye.host_disk WHERE measured > UTC_TIMESTAMP() - INTERVAL 15 MINUTE
+   ```
+
+5. Restart the game server and [check that it works](#check-that-it-works).
+
+</Steps>
+
+### MariaDB
+
+MariaDB has a plugin that knows its disks. Only users with the `FILE` privilege can read it, and that privilege also lets
+them read and write files on the database machine. So do not give it to Hawkeye: a view shows it the two numbers and
+nothing else.
+
+<Steps>
+
+1. Find out where the disk with the data of MariaDB is mounted. Often that is just `/`.
+
+   ```bash title="Database machine"
+   df --output=target /var/lib/mysql | tail -n 1
+   ```
+
+2. Install the plugin and create the view. If the first step did not print `/`, put what it printed after `Path =`.
+
+   ```bash title="Database machine"
+   sudo mariadb
+   ```
+
+   ```sql title="MariaDB"
+   INSTALL SONAME 'disks';
+   CREATE SQL SECURITY DEFINER VIEW hawkeye.host_disk AS
+     SELECT Total * 1024 AS total_bytes, Available * 1024 AS free_bytes
+     FROM information_schema.DISKS WHERE Path = '/' LIMIT 1;
+   SELECT * FROM hawkeye.host_disk;
+   exit
+   ```
+
+   The last query must show one row with the size and the free space in bytes. If it shows none, the path is wrong:
+   `SELECT * FROM information_schema.DISKS;` lists all of them. Remove the view with `DROP VIEW hawkeye.host_disk;` and
+   create it again.
+
+3. Give Hawkeye the query:
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   storage:
+     disk-query: SELECT total_bytes, free_bytes FROM hawkeye.host_disk
+   ```
+
+4. Restart the game server and [check that it works](#check-that-it-works).
+
+</Steps>
+
+### PostgreSQL
+
+PostgreSQL cannot tell how full its disk is, but it can run `df` on its machine. Only a superuser may do that, so a
+superuser puts it into a function. Hawkeye can call this function and run nothing else.
+
+<Steps>
+
+1. Open the database `hawkeye` as the superuser:
+
+   ```bash title="Database machine"
+   sudo -u postgres psql hawkeye
+   ```
+
+2. Create the function. The dot after `df -Pk` stands for the data folder of PostgreSQL.
+
+   ```sql title="PostgreSQL"
+   CREATE SCHEMA host_disk;
+   CREATE FUNCTION host_disk.space(OUT total_bytes bigint, OUT free_bytes bigint)
+   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+   DECLARE
+     field text[];
+   BEGIN
+     CREATE TEMP TABLE host_disk_df (line text) ON COMMIT DROP;
+     COPY pg_temp.host_disk_df FROM PROGRAM 'df -Pk . | tail -n 1';
+     SELECT regexp_split_to_array(line, '\s+') INTO field FROM pg_temp.host_disk_df;
+     total_bytes := field[2]::bigint * 1024;
+     free_bytes := field[4]::bigint * 1024;
+   END $$;
+   REVOKE ALL ON FUNCTION host_disk.space() FROM PUBLIC;
+   GRANT USAGE ON SCHEMA host_disk TO hawkeye;
+   GRANT EXECUTE ON FUNCTION host_disk.space() TO hawkeye;
+   SELECT * FROM host_disk.space();
+   exit
+   ```
+
+   The last query must show the size and the free space in bytes.
+
+3. Give Hawkeye the query:
+
+   ```yaml title="plugins/Hawkeye/config.yml"
+   storage:
+     disk-query: SELECT total_bytes, free_bytes FROM host_disk.space()
+   ```
+
+4. Restart the game server and [check that it works](#check-that-it-works).
+
+</Steps>
+
+If you already use the extension [`system_stats`](https://github.com/EnterpriseDB/system_stats) in the database `hawkeye`, you
+need no function and no query. Run `GRANT monitor_system_stats, pg_read_all_settings TO hawkeye;` as the superuser.
+
+### A database in Docker
+
+Follow the steps for your database, with these differences. `database` stands for the name of your container, which `docker
+ps` shows.
+
+| Database | How to open it | What is different |
+|---|---|---|
+| MySQL | `docker exec -it database mysql -u root -p` | The file for cron, see below |
+| MariaDB | `docker exec -it database mariadb -u root -p` | The path is the folder in the container, usually `/var/lib/mysql`. `docker exec database df --output=target /var/lib/mysql` shows it |
+| PostgreSQL | `docker exec -it database psql -U postgres hawkeye` | Nothing |
+
+For MySQL, cron runs on the machine that runs Docker. Write the folder where Docker keeps the data, and the name of your
+container:
+
+```bash title="Database machine"
+sudo tee /etc/cron.d/hawkeye-disk <<'EOF'
+* * * * * root df -B1 --output=size,avail /var/lib/docker | awk 'NR==2 {print "REPLACE INTO hawkeye.host_disk VALUES (1," $1 "," $2 ",UTC_TIMESTAMP())"}' | docker exec -i database sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD"' 2>/dev/null
+EOF
 ```
 
-Let cron on the database server fill it every minute. The user that runs it needs a login in `~/.my.cnf`:
+### Your own query
 
-```bash title="crontab -e"
-* * * * * df -B1 --output=size,avail /var/lib/mysql | tail -n 1 | awk '{print "REPLACE INTO hawkeye.host_disk VALUES (1," $1 "," $2 ",NOW())"}' | mysql
-```
-
-Then read it. The condition makes sure that Hawkeye does not trust old figures when cron stops:
-
-```yaml title="plugins/Hawkeye/config.yml"
-storage:
-  disk-query: SELECT total_bytes, free_bytes FROM hawkeye.host_disk WHERE measured > NOW() - INTERVAL 15 MINUTE
-```
+`storage.disk-query` is a query that Hawkeye runs instead of asking the database itself. You can write any query that fits
+your setup. Its first row must hold two numbers: the size of the disk and the free space, both in bytes. Restart the server
+after you change it. It is not part of the [global settings](/admin/global-settings/), so set it on each server.
 
 ### A database you rent
 
@@ -192,6 +278,32 @@ And on PostgreSQL:
 storage:
   disk-query: SELECT 50 * 1073741824::bigint, 50 * 1073741824::bigint - pg_database_size(current_database())
 ```
+
+### Check that it works
+
+Half a minute after the restart, run this in game or in the console:
+
+```mc
+/he status
+```
+
+With a query, the line starts like this:
+
+```text
+Database disk (storage.disk-query): 62.4% used, 188.0 GB of 500.0 GB free, trend not known yet
+```
+
+If it says `not known`, look for the reason here. After a change in the database you only have to wait for the next look, five
+minutes at most. After a change of `disk-query`, restart the server.
+
+| Reason | What to do |
+|---|---|
+| `MySQL does not tell how full its disk is` | `disk-query` is empty, or the server was not restarted |
+| `MariaDB tells how full its disk is only with its DISKS plugin` | The same |
+| `PostgreSQL does not tell this user where its data is` | The same |
+| `storage.disk-query returned no row` | MySQL: cron did not write for 15 minutes. Run the line from the cron file by hand, without the stars and `root`, but with `sudo` before the last `mysql`. MariaDB: the path in the view is wrong |
+| `storage.disk-query failed`, and the error of the database | The table, view or function is missing, or Hawkeye may not use it. Repeat the step that creates it |
+| `must return the size and the free space in bytes` | Your query returns gigabytes or percent, or the free space first |
 
 ## What to do when the disk is full
 

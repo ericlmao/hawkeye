@@ -31,8 +31,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   long as the operating system kept the connection before. That still holds for a batch that is only partly sent when the
   network goes; new events are kept on disk meanwhile.
 - A wiki at <https://ericlmao.github.io/hawkeye/>: installing, a staff guide, the reference of every command,
-  parameter, action and setting, running networks, and the API, with screenshots and clips taken in game. Its
-  source is `wiki/`; `.github/workflows/wiki.yml` checks it on pull requests and publishes it from `main`.
+  parameter, action and setting, setting up a database server, running networks, and the API, with screenshots and
+  clips taken in game. Its source is `wiki/`; `.github/workflows/wiki.yml` checks it on pull requests and publishes it
+  from `main`.
 - Global settings: with the new `config.yml` option `global-settings.enabled` (off by default) and a MySQL,
   MariaDB or PostgreSQL storage, the `logging`, `lookup`, `rollback`, `purge`, `archive`, `error-reports`,
   `experimental` and `dev-mode` sections and all of `commands.yml` come from the new database table

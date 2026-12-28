@@ -410,6 +410,9 @@ MariaDB or PostgreSQL only need those three variables set (SQLite needs none). W
 do without `HAWKEYE_DB_HOST`. Give each shard its own host (`'${HAWKEYE_SHARD_EU_HOST}'`): a shard without one
 reads `HAWKEYE_DB_HOST` as well.
 
+The wiki shows [how to set up a database server](https://ericlmao.github.io/hawkeye/admin/database-server/) on another
+machine, from its installation to an encrypted connection.
+
 - The host may carry the port: `HAWKEYE_DB_HOST=db.myserver.com:3306` (IPv6: `[::1]:5432`).
 - `storage.port` stays `0` (the port in the host, else 3306 or 5432); set it to a number or to
   `'${HAWKEYE_DB_PORT}'` to read the port on its own (set but empty means `0`). A port in the host and a
