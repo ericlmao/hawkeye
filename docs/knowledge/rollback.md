@@ -103,7 +103,8 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - A killed server (`kill -9`, a crash) can lose about the last second of flags, or the world changes since its last
   save. Neither the world files nor the database can be written in one transaction with the other.
 - A custom name on a placed head is not recorded. `Skull#customName` exists only since about 1.21.8.
-- Hopper logging (off by default) records what a hopper tried to move, not what arrived.
+- Hopper logging (off by default) counts what the destination takes; a refused brewing ingredient is still
+  recorded ([architecture](architecture.md)).
 - A minecart, boat or donkey is found again only at the block where it was opened.
 - A rollback that removes a container removes what others put in it. An undo brings that back.
 - What others had put into a container that the player both placed and broke comes back only when a container stood
