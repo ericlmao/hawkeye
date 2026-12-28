@@ -111,8 +111,8 @@ Hawkeye adds new options to your configuration files and keeps your values. It a
 starts.
 
 :::caution
-When a newer Hawkeye has updated the tables, an older one refuses the database and records nothing. To go back, you need
-your copy from step 2. Update all servers that share a database together, for the same reason.
+When a newer Hawkeye has updated the tables, an older one refuses the database: it writes nothing to it, and lookups and
+rollbacks do not work. To go back, you need your copy from step 2. Update all servers that share a database together, for the same reason.
 :::
 
 ### Automatic updates

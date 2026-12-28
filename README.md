@@ -501,14 +501,15 @@ jar, so it finds damaged downloads, not an attacker. The wiki says
 - A download is checked against the published SHA-256 first. A build that needs a newer Minecraft or Java than the
   server has is skipped, and the console says so.
 - When you turn updates off or change the type and run `/he reload`, Hawkeye takes a jar it downloaded back out of
-  `plugins/update`. If you edit the file without a reload or while the server is stopped, delete the jar yourself.
+  `plugins/update`. If you edit the file without a reload, stop the server and then delete the jar yourself.
 - When you switch from `dev` to `release`, the running development build stays until a release with later code is out.
 - Before you install a jar by hand, delete any Hawkeye jar in `plugins/update`. The server installs that one over yours,
   even when it is older.
 - A new version replaces any Hawkeye jar in `plugins/update`, also one you put there. To install your own that way,
   turn `auto-update` off and run `/he reload` first.
-- An update can upgrade the database, and an older Hawkeye then refuses it. Keep backups. Turn updates on for every
-  server that shares a database, and restart those servers together.
+- An update can upgrade the database, and an older Hawkeye then refuses it. Keep backups. If servers share a
+  database, leave updates off and update them by hand, all together: the first one with the new version can upgrade the
+  database for all.
 - Nothing is downloaded when `settings.update-folder` in `bukkit.yml` is empty or the plugins folder itself.
 
 ## ► Error and crash files

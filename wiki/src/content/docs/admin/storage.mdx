@@ -331,3 +331,24 @@ start and writes nothing until you update it:
 ```text
 The database has schema version 10, newer than this Hawkeye understands; nothing will be written until Hawkeye is updated
 ```
+
+### Bring back a backup
+
+Do not copy a backup over a database that is still full: parts of the newer one would stay and damage the older one.
+
+<Steps>
+
+1. Stop every server that uses the database.
+
+2. Make a copy of the database as it is now, in case something goes wrong. The history that was recorded after your backup is
+   only in this copy.
+
+3. Empty the database. With SQLite, delete `hawkeye.db`, `hawkeye.db-wal` and `hawkeye.db-shm` in `plugins/Hawkeye/`. With a
+   database server, delete all tables whose names start with your `table-prefix`, which is `hawkeye_` by default.
+
+4. Bring back the backup. With SQLite, copy its files to `plugins/Hawkeye/`. With a database server, load the file with its
+   own tool, such as `mysql`, `mariadb` or `psql`.
+
+5. Start the servers with the version of Hawkeye that made the backup, or a newer one. Run `/he status` to check.
+
+</Steps>
