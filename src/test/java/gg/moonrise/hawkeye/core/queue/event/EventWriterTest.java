@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
 import gg.moonrise.hawkeye.core.queue.spool.EventSpool;
-import gg.moonrise.hawkeye.core.queue.spool.SpoolReplay;
+import gg.moonrise.hawkeye.core.queue.spool.SpoolBacklog;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.sql.Database;
@@ -178,7 +178,7 @@ public class EventWriterTest {
         writer.flush().get(20, TimeUnit.SECONDS);
         WriterStats failed = writer.stats();
         assertTrue(failed.failures() > 0, failed.toString());
-        assertEquals(10, failed.queued(), failed.toString());
+        assertEquals(10, failed.unsaved(), failed.toString());
 
         execute(ready.home().database(), "DROP TRIGGER " + TRIGGER);
         // Smaller positions: had the failed batch been numbered again with these, they would rank first.
@@ -251,8 +251,7 @@ public class EventWriterTest {
         HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
         EventQueue queue = new EventQueue(config);
         EventWriter writer = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
-                TestPlugins.bean(SpoolReplay.class), TestPlugins.bean(EventClock.class), config);
+                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
         // More than a batch, and more than a whole number of insert statements.
         List<Encoded> events = IntStream.range(0, 2_300).mapToObj(Encoded::new).toList();
         events.forEach(queue::offer);
@@ -271,8 +270,7 @@ public class EventWriterTest {
         // The work ahead cannot even begin: the first of these fails when it is asked whether it is encoded.
         EventQueue next = new EventQueue(config);
         EventWriter alone = new EventWriter(next, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
-                TestPlugins.bean(SpoolReplay.class), TestPlugins.bean(EventClock.class), config);
+                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
         IntStream.range(2_300, 3_300).mapToObj(Encoded::new).forEach(next::offer);
         alone.onEnable();
         try {
@@ -345,8 +343,7 @@ public class EventWriterTest {
         FailingClock clock = new FailingClock();
         EventClock stamps = new EventClock(clock);
         EventWriter writer = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
-                TestPlugins.bean(SpoolReplay.class), stamps, config);
+                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), stamps, config);
         Database database = ready.home().database();
         // A queue longer than the writer has room for is not cut between the two ends of a transfer.
         EventQueue longer = new EventQueue(config);
@@ -357,11 +354,11 @@ public class EventWriterTest {
         }
         longer.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
         assertEquals(List.of(Action.BLOCK_PLACE, Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT),
-                EventWriter.take(longer, 2).stream().map(PendingEvent::action).toList());
+                EventIntake.take(longer, 2).stream().map(PendingEvent::action).toList());
         assertEquals(List.of(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT),
-                EventWriter.take(longer, 2).stream().map(PendingEvent::action).toList());
+                EventIntake.take(longer, 2).stream().map(PendingEvent::action).toList());
         assertEquals(List.of(Action.CONTAINER_WITHDRAW),
-                EventWriter.take(longer, 2).stream().map(PendingEvent::action).toList(), "the last one queued");
+                EventIntake.take(longer, 2).stream().map(PendingEvent::action).toList(), "the last one queued");
         // Queued before the writer starts, so that it takes both ends of every transfer in one go.
         for (int i = 0; i < 40; i++) {
             queue.offer(moved(stamps, Action.CONTAINER_WITHDRAW, 5));
@@ -402,8 +399,7 @@ public class EventWriterTest {
         String table = database.sql().tables().event();
         EventQueue late = new EventQueue(config);
         EventWriter stopping = new EventWriter(late, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
-                TestPlugins.bean(SpoolReplay.class), stamps, config);
+                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), stamps, config);
         execute(database, "ALTER TABLE " + table + " RENAME TO " + table + "_hidden");
         try {
             stopping.onEnable();
@@ -473,8 +469,7 @@ public class EventWriterTest {
         EventQueue queue = new EventQueue(config);
         FailingClock clock = new FailingClock();
         EventWriter writer = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
-                TestPlugins.bean(SpoolReplay.class), new EventClock(clock), config);
+                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), new EventClock(clock), config);
         writer.onEnable();
         try {
             writer.flush().get(20, TimeUnit.SECONDS);
@@ -523,8 +518,7 @@ public class EventWriterTest {
         HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
         EventQueue queue = new EventQueue(config);
         EventWriter reader = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
-                TestPlugins.bean(SpoolReplay.class), TestPlugins.bean(EventClock.class), config);
+                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
         try (ConsoleLines console = ConsoleLines.attach()) {
             execute(database, "ALTER TABLE " + table + " RENAME TO " + table + "_hidden");
             boolean hidden = true;
@@ -557,7 +551,7 @@ public class EventWriterTest {
 
     /** What the writers showed on the console. */
     private static @NotNull List<String> shown(@NotNull ConsoleLines console) {
-        return console.of(EventWriter.class.getName()).stream()
+        return console.of(WriterFailures.class.getName()).stream()
                 .map(event -> event.getMessage().getFormattedMessage()).toList();
     }
 

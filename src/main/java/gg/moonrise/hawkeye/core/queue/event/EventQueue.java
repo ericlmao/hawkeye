@@ -23,8 +23,8 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * The hand-off between the game threads and the writer. {@link #offer} is lock-free and never blocks:
- * when the queue holds {@code writer.queue-capacity} events (the database has been down for a long
- * time) new events are dropped and counted. The writer sleeps in {@link #awaitWork} until a full
+ * when the queue holds {@code writer.queue-capacity} events (the database is down and the disk takes no events
+ * either) new events are dropped and counted. The writer sleeps in {@link #awaitWork} until a full
  * batch is waiting, the flush interval passes or {@link #wake()} is called, and in {@link #pause} (while
  * the database is unreachable) until {@link #wake()} is called or the delay passes: a backed-up queue
  * does not end a pause, so the writer never spins on a queue it cannot drain. An event whose payload is still
@@ -140,8 +140,8 @@ public final class EventQueue {
 
     /**
      * Encodes the payloads of queued events ahead of {@link #drain} ({@link QueuedEvent#prepare}), oldest first,
-     * until the deadline or a {@link #wake()}: the writer calls it while it cannot write, so a long outage holds
-     * bytes, not item copies, and the shutdown spool has little left to encode.
+     * until the deadline or a {@link #wake()}: the writer calls it while it can neither write the events nor keep them
+     * on disk, so a long outage holds bytes, not item copies, and the shutdown spool has little left to encode.
      *
      * @param deadlineNanos when to stop, in {@link System#nanoTime()}
      */
@@ -365,18 +365,29 @@ public final class EventQueue {
      * the wake is left set, so the {@link #awaitWork} after it returns at once.
      *
      * @param delayMillis the longest wait
+     * @return whether it was woken
      * @throws InterruptedException when the writer thread is interrupted
      */
-    public void pause(long delayMillis) throws InterruptedException {
+    public boolean pause(long delayMillis) throws InterruptedException {
         long remaining = TimeUnit.MILLISECONDS.toNanos(delayMillis);
         lock.lock();
         try {
             while (!woken && remaining > 0) {
                 remaining = woke.awaitNanos(remaining);
             }
+            return woken;
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Whether {@link #wake()} was called and nothing has consumed that yet.
+     *
+     * @return {@code true} when the next {@link #pause} or {@link #awaitWork} returns at once
+     */
+    public boolean woken() {
+        return woken;
     }
 
     /** Forgets a wake not yet consumed, so the next {@link #pause} waits for a new one. */

@@ -31,7 +31,9 @@ public final class Database implements AutoCloseable {
     private final @NotNull Tables tables;
     private final @NotNull DataSource dataSource;
     private final @NotNull AutoCloseable closer;
-    private final ReentrantReadWriteLock gate = new ReentrantReadWriteLock();
+    private final ReentrantReadWriteLock gate;
+    /** The longest silence of the server before a connection is given up, in milliseconds; 0 for no limit. */
+    private final int answerMillis;
 
     /**
      * Wraps a pool.
@@ -44,11 +46,40 @@ public final class Database implements AutoCloseable {
      */
     public Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
             @NotNull DataSource dataSource, @NotNull AutoCloseable closer) {
+        this(name, dialect, tables, dataSource, closer, new ReentrantReadWriteLock(), 0);
+    }
+
+    private Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
+            @NotNull DataSource dataSource, @NotNull AutoCloseable closer, @NotNull ReentrantReadWriteLock gate,
+            int answerMillis) {
         this.name = name;
         this.dialect = dialect;
         this.tables = tables;
         this.dataSource = dataSource;
         this.closer = closer;
+        this.gate = gate;
+        this.answerMillis = answerMillis;
+    }
+
+    /**
+     * This database, for work that must not wait for ever on a connection that is dead: after a network failure
+     * nothing tells the driver so, and it would wait until the system gives the connection up, a quarter of an hour or
+     * more. A connection on which the server is silent for longer fails and is closed. It shares the pool and
+     * {@link #exclusive}. SQLite has no such connection and is not limited.
+     *
+     * <p>PostgreSQL does not notice that a client is gone while its statement waits for a lock: every one given up
+     * would keep a connection of the server until the lock is free. So a {@link #transaction} ends such a statement on
+     * the server before the limit is reached. {@link #read} does not: nothing outside a transaction can be limited
+     * without changing the session, which a connection pooler hands to others.
+     *
+     * <p>The limit counts while an answer is waited for. A statement that is still being sent into a dead connection
+     * fails only when the system gives up.
+     *
+     * @param limit the longest silence
+     * @return the limited view; closing it closes the pool
+     */
+    public @NotNull Database answeringWithin(@NotNull Duration limit) {
+        return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()));
     }
 
     /**
@@ -98,7 +129,7 @@ public final class Database implements AutoCloseable {
     public <T> T read(@NotNull SqlWork<T> work) throws SQLException {
         Lock shared = gate.readLock();
         shared.lock();
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = connect()) {
             return work.run(connection);
         } finally {
             shared.unlock();
@@ -129,8 +160,8 @@ public final class Database implements AutoCloseable {
     public <T> T transaction(@NotNull SqlWork<T> work) throws SQLException {
         Lock shared = gate.readLock();
         shared.lock();
-        try (Connection connection = dataSource.getConnection()) {
-            return dialect == Dialect.SQLITE ? immediate(connection, work) : jdbc(connection, work);
+        try (Connection connection = connect()) {
+            return dialect == Dialect.SQLITE ? immediate(connection, work) : jdbc(connection, ends(work));
         } finally {
             shared.unlock();
         }
@@ -174,6 +205,31 @@ public final class Database implements AutoCloseable {
         } catch (Exception e) {
             log.warn("Could not close the {} pool", name, e);
         }
+    }
+
+    /** The work of a transaction, in which PostgreSQL ends a statement before {@link #answerMillis} are over. */
+    private <T> @NotNull SqlWork<T> ends(@NotNull SqlWork<T> work) {
+        if (answerMillis == 0 || dialect != Dialect.POSTGRESQL) {
+            return work;
+        }
+        return connection -> {
+            execute(connection, "SET LOCAL statement_timeout = " + answerMillis * 3L / 4);
+            return work.run(connection);
+        };
+    }
+
+    private @NotNull Connection connect() throws SQLException {
+        Connection connection = dataSource.getConnection();
+        if (answerMillis > 0 && dialect != Dialect.SQLITE) {
+            try {
+                // The pool sets it back when the connection is returned.
+                connection.setNetworkTimeout(Runnable::run, answerMillis);
+            } catch (SQLException | RuntimeException e) {
+                connection.close();
+                throw e;
+            }
+        }
+        return connection;
     }
 
     /** A SQLite transaction by explicit statements on a connection left in auto-commit mode. */

@@ -128,7 +128,12 @@ public final class HawkeyeCommand implements PaperCommand {
         failure.ifPresent(failed -> Message.of(messages.getStatusNotSaving()).send(sender,
                 Placeholder.unparsed("events", Integer.toString(writer.unsaved())),
                 Placeholder.parsed("since", ago(messages, System.currentTimeMillis() - failed.sinceMillis())),
+                Placeholder.unparsed("on-disk", Integer.toString(writer.onDisk())),
                 Placeholder.unparsed("reason", failed.reason())));
+        if (failure.isEmpty() && writer.onDisk() > 0) {
+            Message.of(messages.getStatusOnDisk()).send(sender,
+                    Placeholder.unparsed("events", Integer.toString(writer.onDisk())));
+        }
         tellBacklog(sender, messages, full.backlog());
     }
 

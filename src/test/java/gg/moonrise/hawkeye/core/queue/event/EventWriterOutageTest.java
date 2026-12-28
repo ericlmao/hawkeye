@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.queue.spool.EventSpool;
-import gg.moonrise.hawkeye.core.queue.spool.SpoolReplay;
+import gg.moonrise.hawkeye.core.queue.spool.SpoolBacklog;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
@@ -43,6 +43,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -52,6 +53,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -163,8 +165,7 @@ public class EventWriterOutageTest {
 
         // The next start is stopped as well, while it writes that spool.
         EventWriter next = new EventWriter(new EventQueue(config), TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class), new SpoolReplay(
-                TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
+                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
         next.onEnable();
         await(() -> next.stats().batches() > 0);
         long start = System.nanoTime();
@@ -235,27 +236,274 @@ public class EventWriterOutageTest {
     }
 
     @Test
-    public void aLockedDatabaseShowsInTheStatusLongBeforeItsWriteFails() throws Exception {
+    public void aLockedDatabaseShowsInTheStatusLongBeforeItsWriteFailsAndCostsNoEvent() throws Exception {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         TestPlugins.flush();
         EventWriter writer = TestPlugins.bean(EventWriter.class);
         StatusService status = TestPlugins.bean(StatusService.class);
-        CompletableFuture<SaveResult> waiting;
         try (Connection other = DriverManager.getConnection("jdbc:sqlite:" + plugin.getDataPath().resolve(
                 "hawkeye.db")); Statement statement = other.createStatement()) {
             statement.execute("BEGIN IMMEDIATE");
             // The database refuses a write only after a busy timeout of 15 seconds.
             StatusService.Status shown = status.full().get(10, TimeUnit.SECONDS).status();
             assertTrue(shown.counters().failure().isPresent(), shown.toString());
-            waiting = writer.save();
-            // MySQL and MariaDB may give no answer for hours; a rollback is refused before that.
+            CompletableFuture<SaveResult> waiting = writer.save();
+            statement.execute("ROLLBACK");
+            assertInstanceOf(SaveResult.Saved.class, waiting.get(20, TimeUnit.SECONDS));
+            assertTrue(status.full().get(10, TimeUnit.SECONDS).status().counters().failure().isEmpty());
+
+            // MySQL and MariaDB may give no answer for hours; a rollback is refused before that, and neither the
+            // events in that statement nor those that come meanwhile stay in memory.
             writer.tune(500, 0);
+            statement.execute("BEGIN IMMEDIATE");
+            TestPlugins.bean(EventQueue.class).offer(placed(1));
             SaveResult.Unsaved unanswered = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
             assertEquals("the database does not answer", unanswered.reason());
+            TestPlugins.bean(EventQueue.class).offer(placed(2));
+            await(() -> writer.stats().onDisk() == 2 && writer.stats().queued() == 0);
+
+            // A server that stops now does not wait for the answer either.
+            EventQueue queue = new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class));
+            EventWriter stopping = writer(queue, TestPlugins.bean(StorageManager.class), smallBatches());
+            queue.offer(placed(3));
+            stopping.onEnable();
+            stopping.flush();
+            await(() -> stopping.stats().queued() == 1 && queue.size() == 0);
+            stopping.onDisable();
+            assertEquals(1, stopping.stats().spooled(), stopping.stats().toString());
             statement.execute("ROLLBACK");
         }
-        assertInstanceOf(SaveResult.Saved.class, waiting.get(20, TimeUnit.SECONDS));
-        assertTrue(status.full().get(10, TimeUnit.SECONDS).status().counters().failure().isEmpty());
+        awaitSaved(writer);
+        // The database may still have taken the last one after the stop. The next start writes it again either way.
+        EventWriter next = writer(new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class)),
+                TestPlugins.bean(StorageManager.class), TestPlugins.bean(HawkeyeConfigProvider.class));
+        next.onEnable();
+        try {
+            awaitSaved(next);
+        } finally {
+            next.onDisable();
+        }
+        assertEquals(List.of(1, 2, 3), places(ready.home().database()), "each is stored once");
+    }
+
+    @Test
+    public void anOutageKeepsEventsInAFewFilesThatOutliveACrashAndStoresThemAfterwards() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        TestPlugins.flush();
+        EventQueue queue = TestPlugins.bean(EventQueue.class);
+        EventWriter writer = TestPlugins.bean(EventWriter.class);
+        int events = SpoolBacklog.FILE_EVENTS + 100;
+        try (RefusedWrites refused = RefusedWrites.ofEvents(database)) {
+            for (int x = 0; x < events; x++) {
+                queue.offer(placed(x));
+            }
+            await(() -> writer.stats().onDisk() == events && writer.stats().queued() == 0);
+            // They come one by one on a quiet server, and must not make a file each.
+            queue.offer(placed(events));
+            await(() -> writer.stats().onDisk() == events + 1);
+            assertEquals(2, spoolFiles().size());
+
+            // What a server that crashes now finds when it starts again.
+            SpoolBacklog restarted = new SpoolBacklog(TestPlugins.bean(EventSpool.class));
+            restarted.scan(() -> true);
+            assertEquals(events + 1, restarted.waiting());
+            assertUnsaved(events + 1, save(writer));
+        }
+        awaitSaved(writer);
+        assertEquals(IntStream.rangeClosed(0, events).boxed().toList(), places(database), "in order, each once");
+        assertEquals(List.of(), spoolFiles());
+    }
+
+    @Test
+    public void eventsStayInMemoryOnceTheSpoolHasReachedItsLimit() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        TestPlugins.flush();
+        HawkeyeConfigProvider config = settings("writer:\n  max-spool-megabytes: 1\n");
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        writer.onEnable();
+        try {
+            try (RefusedWrites refused = RefusedWrites.ofEvents(database)) {
+                for (int x = 0; x < 2; x++) {
+                    queue.offer(new PendingEvent(TestPlugins.bean(EventClock.class).next(), "world",
+                            BlockPositions.pack(x, 64, 0), Actors.NATURE, Action.BLOCK_PLACE, "minecraft:stone",
+                            "minecraft:air", 0, new byte[1024 * 1024]));
+                    int kept = x + 1;
+                    await(() -> writer.stats().unsaved() == kept && writer.stats().onDisk() == 1);
+                }
+                long failures = writer.stats().failures();
+                await(() -> writer.stats().failures() > failures);
+                assertEquals(1, writer.stats().onDisk(), writer.stats().toString());
+            }
+            awaitSaved(writer);
+        } finally {
+            writer.onDisable();
+        }
+        assertEquals(List.of(0, 1), places(database));
+    }
+
+    @Test
+    public void aFileTheDatabaseRefusesDoesNotKeepTheOthersFromBeingStored() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        Database database = ready.home().database();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        // An earlier run left it. The database takes everything but this event.
+        TestPlugins.bean(EventSpool.class).write(List.of(placed(7)));
+        execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
+                + " WHEN NEW.pos = " + BlockPositions.pack(7, 64, 0) + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        writer.onEnable();
+        try {
+            // With nothing else to store this looks like an outage, so the next event goes to the disk as well.
+            await(() -> writer.stats().failures() > 0);
+            queue.offer(placed(8));
+            await(() -> writer.stats().written() == 1 && writer.stats().unsaved() == 1);
+            assertEquals(List.of(8), places(database));
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    @Test
+    public void theFailureIsOverOnceTheFirstFileOfTheOutageIsStored() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        Database database = ready.home().database();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        for (int x = 0; x < 3; x++) {
+            TestPlugins.bean(EventSpool.class).write(List.of(placed(x)));
+        }
+        EventWriter writer = writer(new EventQueue(config), TestPlugins.bean(StorageManager.class), config);
+        String onInsert = "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event();
+        execute(database, onInsert + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        writer.onEnable();
+        try {
+            // Each file was tried once.
+            await(() -> writer.stats().failures() >= 3);
+            long outageSince = writer.stats().failure().orElseThrow().sinceMillis();
+            // The database works again, but never takes the last file.
+            database.transaction(connection -> {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("DROP TRIGGER " + TRIGGER);
+                    return statement.execute(onInsert + " WHEN NEW.pos = " + BlockPositions.pack(2, 64, 0)
+                            + " BEGIN SELECT RAISE(ABORT, 'this one'); END");
+                }
+            });
+            await(() -> writer.stats().written() == 2);
+            // So the status tells of this file, not of an outage that goes on.
+            await(() -> writer.stats().failure().filter(failure -> failure.reason().contains("this one")
+                    && failure.sinceMillis() > outageSince).isPresent());
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    @Test
+    public void aLargeFileRefusedAtItsEndIsOneFailureAndLeftAloneForAWhile() throws Exception {
+        leaveALargeFileRefusedAtItsEnd();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        writer.onEnable();
+        try {
+            await(() -> writer.stats().failure().isPresent());
+            long since = writer.stats().failure().orElseThrow().sinceMillis();
+            queue.offer(placed(-1));
+            await(() -> writer.stats().written() == SpoolBacklog.FILE_EVENTS + 1);
+            await(() -> writer.stats().unsaved() == 1);
+            assertEquals(1, writer.stats().failures());
+            assertEquals(since, writer.stats().failure().orElseThrow().sinceMillis());
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    @Test
+    public void whatIsStoredOfALargeFileIsNotStoredAgainWithEveryAttempt() throws Exception {
+        leaveALargeFileRefusedAtItsEnd();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        EventWriter writer = writer(new EventQueue(config), TestPlugins.bean(StorageManager.class), config);
+        writer.tune(15_000, 100);
+        writer.onEnable();
+        try {
+            await(() -> writer.stats().failures() > 2);
+            assertEquals(SpoolBacklog.FILE_EVENTS, writer.stats().written());
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    /** As a shutdown leaves it: larger than one transaction. The database takes all its events but the last. */
+    private static void leaveALargeFileRefusedAtItsEnd() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        TestPlugins.flush();
+        List<PendingEvent> events = new ArrayList<>();
+        for (int x = 0; x <= SpoolBacklog.FILE_EVENTS; x++) {
+            events.add(placed(x));
+        }
+        TestPlugins.bean(EventSpool.class).write(events);
+        execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
+                + " WHEN NEW.pos = " + BlockPositions.pack(SpoolBacklog.FILE_EVENTS, 64, 0)
+                + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    }
+
+    @Test
+    public void aSpoolFileThatIsGoneDoesNotPassForAWrite() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        TestPlugins.flush();
+        Database database = ready.home().database();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
+                + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
+            writer.onEnable();
+            queue.offer(placed(1));
+            await(() -> writer.stats().onDisk() == 1);
+            for (Path file : spoolFiles()) {
+                Files.delete(file);
+            }
+            // The first attempt finds the file missing; a rollback must not take that for a database that works.
+            assertUnsaved(0, save(writer));
+            assertTrue(writer.stats().failure().isPresent());
+        } finally {
+            writer.onDisable();
+        }
+    }
+
+    @Test
+    public void eventsAreKeptOnDiskWhileTheDatabaseHasNeverBeenReached() throws Exception {
+        TestPlugins.awaitStorage();
+        JavaPlugin other = MockBukkit.createMockPlugin("Unreachable");
+        HawkeyeConfigProvider config = settings(other,
+                "storage:\n  sqlite-file: down.db\n  connection-timeout-millis: 250\n");
+        // A folder in the place of the database file.
+        Path down = Files.createDirectory(other.getDataPath().resolve("down.db"));
+        StorageManager storage = new StorageManager(other, config, TestPlugins.bean(DatabaseFactory.class),
+                TestPlugins.bean(DictionaryRepository.class), TestPlugins.bean(ActorRepository.class),
+                TestPlugins.bean(ServerRepository.class), TestPlugins.bean(HawkeyeExecutors.class),
+                TestPlugins.bean(Clock.class));
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = new EventWriter(queue, storage, TestPlugins.bean(EventStore.class),
+                new SpoolBacklog(new EventSpool(other, TestPlugins.bean(Clock.class))),
+                TestPlugins.bean(EventClock.class), config);
+        storage.onEnable();
+        writer.onEnable();
+        try {
+            queue.offer(placed(1));
+            await(() -> writer.stats().onDisk() == 1);
+            Files.delete(down);
+            await(() -> writer.stats().written() == 1 && writer.stats().unsaved() == 0);
+            queue.offer(placed(2));
+            awaitSaved(writer);
+            assertEquals(List.of(1, 2), places(storage.home().database()));
+        } finally {
+            writer.onDisable();
+            storage.close();
+        }
     }
 
     @Test
@@ -307,8 +555,7 @@ public class EventWriterOutageTest {
             Path closed = wholeFolder ? file.getParent() : file;
             Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(closed);
             EventWriter writer = new EventWriter(queue,
-                    TestPlugins.bean(StorageManager.class), TestPlugins.bean(EventStore.class), spool,
-                    new SpoolReplay(spool), TestPlugins.bean(EventClock.class),
+                    TestPlugins.bean(StorageManager.class), TestPlugins.bean(EventStore.class), new SpoolBacklog(spool), TestPlugins.bean(EventClock.class),
                     TestPlugins.bean(HawkeyeConfigProvider.class));
             writer.tune(20_000, 0);
             Files.setPosixFilePermissions(closed, Set.of());
@@ -345,6 +592,25 @@ public class EventWriterOutageTest {
             Thread.currentThread().interrupt();
             return false;
         }
+    }
+
+    /** The x of every stored event of this test, in the order of their ids. */
+    private static @NotNull List<Integer> places(@NotNull Database database) throws SQLException {
+        return database.read(connection -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet rows = statement.executeQuery("SELECT pos FROM " + database.sql().tables().event()
+                            + " ORDER BY id")) {
+                List<Integer> found = new ArrayList<>();
+                while (rows.next()) {
+                    found.add(BlockPositions.x(rows.getLong(1)));
+                }
+                return found;
+            }
+        });
+    }
+
+    private static @NotNull List<Path> spoolFiles() throws IOException {
+        return TestPlugins.bean(EventSpool.class).files();
     }
 
     private static long events(@NotNull Database database) throws SQLException {
@@ -404,10 +670,17 @@ public class EventWriterOutageTest {
 
     /** Settings of their own: small batches and a second to shut down in. */
     private static @NotNull HawkeyeConfigProvider smallBatches() throws IOException {
-        JavaPlugin other = MockBukkit.createMockPlugin("Settings");
+        return settings("writer:\n  batch-size: 500\n  shutdown-timeout-seconds: 1\n");
+    }
+
+    private static @NotNull HawkeyeConfigProvider settings(@NotNull String yaml) throws IOException {
+        return settings(MockBukkit.createMockPlugin("Settings"), yaml);
+    }
+
+    private static @NotNull HawkeyeConfigProvider settings(@NotNull JavaPlugin other, @NotNull String yaml)
+            throws IOException {
         Files.createDirectories(other.getDataPath());
-        Files.writeString(other.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE),
-                "writer:\n  batch-size: 500\n  shutdown-timeout-seconds: 1\n");
+        Files.writeString(other.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE), yaml);
         HawkeyeConfigProvider config = new HawkeyeConfigProvider(other, name -> Optional.empty());
         config.load();
         return config;
@@ -423,16 +696,16 @@ public class EventWriterOutageTest {
 
     private static void await(@NotNull BooleanSupplier condition) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+        // Asked once a round: the writer's counters change while an event moves on, so a second look may differ.
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline);
             Thread.onSpinWait();
         }
-        assertTrue(condition.getAsBoolean());
     }
 
     private static @NotNull EventWriter writer(@NotNull EventQueue queue, @NotNull StorageManager storage,
             @NotNull HawkeyeConfigProvider config) {
-        return new EventWriter(queue, storage, TestPlugins.bean(EventStore.class), TestPlugins.bean(EventSpool.class),
-                TestPlugins.bean(SpoolReplay.class), TestPlugins.bean(EventClock.class), config);
+        return new EventWriter(queue, storage, TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
     }
 
     /** Enables a writer and returns its thread. */

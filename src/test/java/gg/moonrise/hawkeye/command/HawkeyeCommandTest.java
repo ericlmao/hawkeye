@@ -214,7 +214,7 @@ public class HawkeyeCommandTest {
             assertTrue(replies.stream().anyMatch(line -> line.contains("connected, but events are not being saved (")
                     && line.contains(RefusedWrites.REASON)), replies.toString());
             assertTrue(replies.stream().anyMatch(line -> line.startsWith("Not saving since ")
-                    && line.contains("0 event(s) wait.")), replies.toString());
+                    && line.contains("0 event(s) wait, 0 of them on disk.")), replies.toString());
         }
         // The writer tries again by itself; asked right after a failed attempt, it would still tell about that one.
         EventWriter writer = TestPlugins.bean(EventWriter.class);

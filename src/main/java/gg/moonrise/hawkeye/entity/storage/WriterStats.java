@@ -8,7 +8,8 @@ import org.jetbrains.annotations.Nullable;
  * A snapshot of the writer's counters for {@code /hawkeye status}.
  *
  * @param queued          events waiting
- * @param unsaved         events waiting, with those in spool files of an earlier run
+ * @param unsaved         events waiting, with those in spool files
+ * @param onDisk          events waiting in spool files
  * @param written         events written since start
  * @param batches         batches written since start
  * @param dropped         events dropped because the queue was full
@@ -20,6 +21,7 @@ import org.jetbrains.annotations.Nullable;
 public record WriterStats(
         int queued,
         int unsaved,
+        int onDisk,
         long written,
         long batches,
         long dropped,

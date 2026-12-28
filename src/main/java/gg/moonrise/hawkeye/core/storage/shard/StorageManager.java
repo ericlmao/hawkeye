@@ -207,7 +207,7 @@ public final class StorageManager implements Enableable {
      */
     public void writeHeartbeat(@NotNull StorageState.Ready ready) throws SQLException {
         Database database = ready.home().database();
-        database.read(connection -> {
+        database.transaction(connection -> {
             serverRepository.heartbeat(connection, database.sql(), ready.node().name(), clock.millis());
             return null;
         });

@@ -2,7 +2,7 @@ package gg.moonrise.hawkeye.core.queue.event;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.queue.spool.EventSpool;
-import gg.moonrise.hawkeye.core.queue.spool.SpoolReplay;
+import gg.moonrise.hawkeye.core.queue.spool.SpoolBacklog;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
@@ -95,7 +95,7 @@ public class WriterOutageBenchmark {
             throws Exception {
         EventQueue queue = new EventQueue(config);
         EventWriter writer = new EventWriter(queue, storage, TestPlugins.bean(EventStore.class),
-                TestPlugins.bean(EventSpool.class), TestPlugins.bean(SpoolReplay.class),
+                new SpoolBacklog(TestPlugins.bean(EventSpool.class)),
                 TestPlugins.bean(EventClock.class), config);
         Set<Thread> before = writerThreads();
         writer.onEnable();

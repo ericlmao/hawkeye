@@ -107,7 +107,8 @@ public final class StatusService {
         WriterStats stats = writer.stats();
         return new Status(configProvider.get().server().name(), configProvider.get().storage().type().name(), health,
                 new Counters(stats.queued(), stats.written(), stats.batches(), stats.dropped(), stats.spooled(),
-                        stats.failures(), stats.lastFlushMillis(), stats.unsaved(), stats.saveFailure()));
+                        stats.failures(), stats.lastFlushMillis(), stats.unsaved(), stats.onDisk(),
+                        stats.saveFailure()));
     }
 
     private @NotNull Figures figures(@NotNull StorageState.Ready ready) {
@@ -250,11 +251,12 @@ public final class StatusService {
      * @param spooled         events spooled to disk
      * @param failures        failed batch attempts
      * @param lastFlushMillis the last batch's duration
-     * @param unsaved         events waiting, with those an earlier run left in the spool
+     * @param unsaved         events waiting, in memory and in the spool
+     * @param onDisk          events waiting in the spool
      * @param saveFailure     why events cannot be saved now, or {@code null} while they can
      */
     public record Counters(int queued, long written, long batches, long dropped, long spooled, long failures,
-            long lastFlushMillis, int unsaved, @Nullable SaveFailure saveFailure) {
+            long lastFlushMillis, int unsaved, int onDisk, @Nullable SaveFailure saveFailure) {
 
         /**
          * Why events cannot be saved now.

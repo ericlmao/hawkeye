@@ -12,8 +12,8 @@ import java.util.List;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * The spool file format: events that could not be written before shutdown, kept with their names
- * and stamps so the next start writes them exactly as they would have been written.
+ * The spool file format: events that wait for the database (an outage, a shutdown before they were
+ * written), kept with their names and stamps so they are stored exactly as they would have been.
  * {@code "HKS1", count, events...}.
  */
 public final class SpoolCodec {
