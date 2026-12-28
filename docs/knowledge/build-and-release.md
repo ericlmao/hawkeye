@@ -39,6 +39,11 @@
 - Dependabot ignores `io.papermc.paper:paper-api` (owner's call, 2026-11-30). It cannot tell `paper` from
   `paperOldest` (same module) and bumped `paperOldest` 1.21.1 to `26.3.build.263-stable` (ericlmao/hawkeye#32),
   which would drop every server below 26.3. Move both Paper versions by hand.
+- Dependabot ignores MockBukkit too (2026-12-28): `mockbukkit-v26.3` 4.134.1 reads `RegistryKey.WORLD_CLOCK`, which
+  paper-api build 249 does not have, so every MockBukkit test fails (`NoSuchFieldError`; 207 failures in
+  ericlmao/hawkeye#57). Move it by hand together with `paper`, to a paper-api build that has the registry.
+- sqlite-jdbc 3.55.0.0 made `ResultSet.getInt`, `getShort` and `getByte` throw for a value that does not fit; they cut
+  it to its low bits before. Read a column that can hold more than 32 bits with `getLong`.
 - `processResources` expands `${version}` in `paper-plugin.yml`; `release.yml` passes `-Pversion=<tag>`.
 - Test speed (verified 2026-12-10, 6-core host shared with other builds): a test worker JVM peaks at 0.9-1.1 GiB
   resident with the 512 MiB heap (class metadata, code cache, native SQLite and zstd), and pays about 15 s of

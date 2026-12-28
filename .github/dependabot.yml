@@ -25,6 +25,9 @@ updates:
       # oldest supported server). Dependabot cannot tell them apart and bumps paperOldest to 26.3, which drops
       # 1.21.1 to 26.2 support. Both move by hand (docs/knowledge "Build facts").
       - dependency-name: io.papermc.paper:paper-api
+      # MockBukkit is built against one paper-api build: 4.134.1 needs the world clock registry, which build 249
+      # (`paper`) does not have, and every MockBukkit test fails. It moves by hand, together with `paper`.
+      - dependency-name: org.mockbukkit.mockbukkit:*
 
   - package-ecosystem: npm
     directory: /wiki
