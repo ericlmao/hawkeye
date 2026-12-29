@@ -160,6 +160,8 @@ public final class RollbackFlags {
                 writing.unlock();
             }
             if (!stored) {
+                log.warn("Trying to store the rolled-back flags again in {} s",
+                        TimeUnit.MILLISECONDS.toSeconds(pauseMillis));
                 writeLater();
             } else if (last) {
                 end();
@@ -179,8 +181,7 @@ public final class RollbackFlags {
                 store.setRolledBack(home.answeringWithin(answer), unsaved, rolledBack);
             } catch (SQLException | RuntimeException e) {
                 pauseMillis = Math.min(MAX_INTERVAL_MILLIS, pauseMillis * 2);
-                log.warn("Could not store the rolled-back flags of {} event(s); trying again in {} s", unsaved.size(),
-                        TimeUnit.MILLISECONDS.toSeconds(pauseMillis), e);
+                log.warn("Could not store the rolled-back flags of {} event(s)", unsaved.size(), e);
                 return false;
             }
             pauseMillis = Math.clamp(PAUSE_FACTOR * TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),

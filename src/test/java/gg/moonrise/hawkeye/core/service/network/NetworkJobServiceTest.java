@@ -59,15 +59,16 @@ public class NetworkJobServiceTest {
 
         Shard home = ready.home();
         JobRepository jobs = TestPlugins.bean(JobRepository.class);
-        List<NetworkJob> pending = home.database().read(connection -> jobs.pending(connection, home.database().sql(),
-                "creative"));
+        List<NetworkJob> pending = home.database().read(connection -> jobs.open(connection, home.database().sql(),
+                "creative", "creative"));
         assertEquals(1, pending.size());
         NetworkJob job = pending.getFirst();
         assertEquals("server", job.issuerServer());
         // "creative" applies it and records the result.
         home.database().read(connection -> {
-            jobs.claim(connection, home.database().sql(), job.id(), System.currentTimeMillis());
-            jobs.finish(connection, home.database().sql(), job.id(), JobStatus.DONE,
+            jobs.claim(connection, home.database().sql(), job.id(), "creative",
+                    System.currentTimeMillis());
+            jobs.finish(connection, home.database().sql(), job.id(), "creative", JobStatus.DONE,
                     new JobResult.Applied(7, 1, 0, 30, 0).encode(), System.currentTimeMillis());
             return null;
         });

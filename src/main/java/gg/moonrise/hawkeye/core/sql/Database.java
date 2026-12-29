@@ -36,6 +36,8 @@ public final class Database implements AutoCloseable {
     private final ReentrantReadWriteLock gate;
     /** The longest silence of the server before a connection is given up, in milliseconds; 0 for no limit. */
     private final int answerMillis;
+    /** Whether work in auto-commit mode is a transaction on PostgreSQL, where only those can be limited. */
+    private final boolean brief;
 
     /**
      * Wraps a pool.
@@ -48,12 +50,12 @@ public final class Database implements AutoCloseable {
      */
     public Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
             @NotNull HikariDataSource dataSource, @NotNull AutoCloseable closer) {
-        this(name, dialect, tables, dataSource, closer, new ReentrantReadWriteLock(), 0);
+        this(name, dialect, tables, dataSource, closer, new ReentrantReadWriteLock(), 0, false);
     }
 
     private Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
             @NotNull HikariDataSource dataSource, @NotNull AutoCloseable closer, @NotNull ReentrantReadWriteLock gate,
-            int answerMillis) {
+            int answerMillis, boolean brief) {
         this.name = name;
         this.dialect = dialect;
         this.tables = tables;
@@ -61,6 +63,7 @@ public final class Database implements AutoCloseable {
         this.closer = closer;
         this.gate = gate;
         this.answerMillis = answerMillis;
+        this.brief = brief;
     }
 
     /**
@@ -83,17 +86,29 @@ public final class Database implements AutoCloseable {
      * @return the limited view; closing it closes the pool
      */
     public @NotNull Database answeringWithin(@NotNull Duration limit) {
-        return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()));
+        return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()), false);
     }
 
     /**
      * This database for the small statements of the maintenance thread: many jobs share that thread, so none may hold
      * it for as long as a dead connection lasts.
      *
-     * @return {@link #answeringWithin} a minute
+     * @return {@link #housekeeping(Duration)} within a minute
      */
     public @NotNull Database housekeeping() {
-        return answeringWithin(HOUSEKEEPING_ANSWER);
+        return housekeeping(HOUSEKEEPING_ANSWER);
+    }
+
+    /**
+     * {@link #answeringWithin} for a few small statements. A {@link #read} is one transaction on PostgreSQL, so the
+     * server ends its statements there too: given up every minute, they would take all its connections while a table is
+     * locked. Not for work whose statements have to be committed one by one.
+     *
+     * @param limit the longest silence
+     * @return the limited view; closing it closes the pool
+     */
+    public @NotNull Database housekeeping(@NotNull Duration limit) {
+        return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()), true);
     }
 
     /** Whether the other one uses the same pool: a view of a database with a time limit is that database. */
@@ -144,7 +159,7 @@ public final class Database implements AutoCloseable {
     }
 
     /**
-     * Runs work on a connection in auto-commit mode.
+     * Runs work on a connection in auto-commit mode (but see {@link #housekeeping(Duration)}).
      *
      * @param work the work
      * @param <T>  the result type
@@ -155,6 +170,9 @@ public final class Database implements AutoCloseable {
         Lock shared = gate.readLock();
         shared.lock();
         try (Connection connection = connect()) {
+            if (brief && dialect == Dialect.POSTGRESQL) {
+                return jdbc(connection, ends(work));
+            }
             return endsLockWaits() ? endingLockWaits(connection, work) : work.run(connection);
         } finally {
             shared.unlock();

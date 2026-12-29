@@ -24,13 +24,16 @@ import gg.moonrise.hawkeye.support.TestPlugins;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -117,7 +120,7 @@ public class NetworkJobFinishTest {
             long cut = home.database().read(connection -> jobs.insert(connection, home.database().sql(), "server",
                     JobKind.ROLLBACK, "creative", "Alex", "v=1", 1));
             boolean claimed = home.database().read(connection -> jobs.claim(connection, home.database().sql(), cut,
-                    System.currentTimeMillis() - 1));
+                    "before", System.currentTimeMillis() - 1));
             assertTrue(claimed);
             service.onEnable();
             while (status(ready, cut) == JobStatus.RUNNING && System.nanoTime() < deadline) {
@@ -127,6 +130,87 @@ public class NetworkJobFinishTest {
         } finally {
             executors.shutdown();
         }
+    }
+
+    /** A database can take a write and lose the answer. No change may be made twice for it, and no result be lost. */
+    @Test
+    public void aJobRunsOnceAndKeepsItsResultWhenTheDatabaseDoesNotAnswer() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        List<CompletableFuture<JobResult>> runs = new CopyOnWriteArrayList<>();
+        JobRunner runner = (kind, query, issuer) -> {
+            CompletableFuture<JobResult> run = new CompletableFuture<>();
+            runs.add(run);
+            return run;
+        };
+        List<JobResult> told = new CopyOnWriteArrayList<>();
+        HawkeyeExecutors executors = new HawkeyeExecutors();
+        NetworkJobService service = new NetworkJobService(TestPlugins.bean(StorageManager.class),
+                TestPlugins.bean(QueryTargets.class), TestPlugins.bean(JobRepository.class),
+                TestPlugins.bean(SyncBus.class), executors, TestPlugins.bean(HawkeyeConfigProvider.class),
+                TestPlugins.bean(Clock.class),
+                new StaticListableBeanFactory(Map.of("runner", runner)).getBeanProvider(JobRunner.class));
+        LookupQuery query = new LookupQuery(new ServerScope.Named(Set.of("server")), new Area.Everywhere(),
+                new TimeWindow(0, System.currentTimeMillis()), Set.of("alex"), Set.of(), Set.of(), Set.of(), Set.of(),
+                RollbackState.ANY);
+        try {
+            // The claim is stored and fails all the same.
+            onJob(ready, "CREATE TRIGGER lost_claim AFTER UPDATE ON %s WHEN NEW.status = 1 BEGIN "
+                    + "SELECT RAISE(FAIL, 'no answer'); END");
+            service.dispatch(JobKind.ROLLBACK, query, "Alex", (server, result) -> told.add(result))
+                    .get(10, TimeUnit.SECONDS);
+            polled(executors);
+            long job = newestJob(ready);
+            assertEquals(JobStatus.RUNNING, status(ready, job));
+            onJob(ready, "DROP TRIGGER lost_claim");
+            for (int i = 0; i < 3; i++) {
+                service.pollSoon();
+                polled(executors);
+            }
+            assertEquals(1, runs.size());
+
+            // The result cannot be stored for a while.
+            onJob(ready, "CREATE TRIGGER no_result BEFORE UPDATE ON %s WHEN NEW.status > 1 BEGIN "
+                    + "SELECT RAISE(ABORT, 'no answer'); END");
+            runs.getFirst().complete(new JobResult.Applied(1, 0, 0, 5, 0));
+            polled(executors);
+            service.pollSoon();
+            polled(executors);
+            assertEquals(1, service.runningJobs());
+            assertEquals(List.of(), told);
+            assertEquals(1, runs.size());
+            onJob(ready, "DROP TRIGGER no_result");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (told.isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertEquals(List.of(new JobResult.Applied(1, 0, 0, 5, 0)), told);
+            assertEquals(0, service.runningJobs());
+
+            // A run that ends while the server stops: the thread that ended it writes nothing, the last step does.
+            service.dispatch(JobKind.ROLLBACK, query, "Alex", (server, result) -> { }).get(10, TimeUnit.SECONDS);
+            polled(executors);
+            assertEquals(2, runs.size());
+            executors.shutdown();
+            runs.getLast().complete(new JobResult.Applied(2, 0, 0, 5, 0));
+            assertEquals(JobStatus.RUNNING, status(ready, newestJob(ready)));
+            service.close();
+            assertEquals(JobStatus.DONE, status(ready, newestJob(ready)));
+        } finally {
+            executors.shutdown();
+        }
+    }
+
+    /** Waits for what the maintenance thread has to do now. */
+    private static void polled(@NotNull HawkeyeExecutors executors) throws Exception {
+        executors.maintenance().submit(() -> { }).get(10, TimeUnit.SECONDS);
+    }
+
+    private static void onJob(@NotNull StorageState.Ready ready, @NotNull String statementSql) throws SQLException {
+        ready.home().database().read(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                return statement.execute(statementSql.formatted(ready.home().database().sql().tables().job()));
+            }
+        });
     }
 
     @Test

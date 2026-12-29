@@ -162,7 +162,7 @@ public final class AutoPurge implements Enableable, Disableable {
 
     private void release(@NotNull Database database) {
         try {
-            leases.release(database, LEASE, holder());
+            leases.release(database.housekeeping(LeaseRepository.RELEASE_LIMIT), LEASE, holder());
         } catch (SQLException | RuntimeException e) {
             log.debug("Could not release the auto-purge lease; it expires on its own", e);
         }

@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.rollback.apply.ChunkApplier;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
+import gg.moonrise.hawkeye.core.storage.archive.SpaceReclaimer;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
@@ -75,6 +76,7 @@ public final class RollbackService implements Disableable {
     private final @NotNull ChunkApplier applier;
     private final @NotNull RollbackFlags flags;
     private final @NotNull RollbackPreviews previews;
+    private final @NotNull SpaceReclaimer reclaimer;
     private final RollbackTurns turns = new RollbackTurns();
     private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final Map<String, LastOperation> lastOperations = new ConcurrentHashMap<>();
@@ -86,12 +88,14 @@ public final class RollbackService implements Disableable {
 
     /**
      * Ends the running operation: the server cancels the plugin's tasks, so it would never finish. What it changed
-     * so far is flagged before this returns, and so before the server saves the worlds.
+     * so far is flagged before this returns, and so before the server saves the worlds. A compaction of the database
+     * goes first: the flags would wait for all of it.
      */
     @Override
     public void onDisable() {
         stopped = true;
         applier.stop();
+        reclaimer.stop();
         flags.close();
     }
 

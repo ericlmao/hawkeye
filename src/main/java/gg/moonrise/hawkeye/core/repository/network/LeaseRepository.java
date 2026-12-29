@@ -31,7 +31,7 @@ public final class LeaseRepository {
      * Takes or renews a lease: creates it when absent, takes it over when expired, extends it when
      * {@code holder} already has it.
      *
-     * @param connection a connection in auto-commit mode
+     * @param connection a connection in auto-commit mode, or in a transaction that reads what others commit
      * @param sql        the shard's SQL context
      * @param name       the lease name
      * @param holder     who wants it (the server name)

@@ -50,6 +50,7 @@ import gg.moonrise.hawkeye.entity.importer.SkipReason;
 import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
 import gg.moonrise.hawkeye.entity.job.JobKind;
+import gg.moonrise.hawkeye.entity.job.JobStatus;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
@@ -175,20 +176,22 @@ public class ServerDatabaseIntegrationTest {
                             waiting = waiting(database, table);
                         }
                         assertEquals(0, waiting);
-                        if (!postgres) {
-                            // Outside a transaction too: the writer adds new names to the dictionaries like this.
-                            assertThrows(SQLException.class, () -> limited.read(other -> {
-                                try (Statement statement = other.createStatement()) {
-                                    return statement.execute("INSERT INTO " + table + " VALUES (1)");
-                                }
-                            }));
-                            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                            waiting = waiting(database, table);
-                            while (waiting > 0 && System.nanoTime() < deadline) {
-                                Thread.sleep(100);
-                                waiting = waiting(database, table);
+                        // Outside a transaction too: the writer adds new names to the dictionaries like this, and the
+                        // jobs of the maintenance thread come again every minute. PostgreSQL limits only those.
+                        Database outside = postgres ? database.housekeeping(Duration.ofSeconds(1)) : limited;
+                        assertThrows(SQLException.class, () -> outside.read(other -> {
+                            try (Statement statement = other.createStatement()) {
+                                return statement.execute("INSERT INTO " + table + " VALUES (1)");
                             }
-                            assertEquals(0, waiting, "in auto-commit mode");
+                        }));
+                        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                        waiting = waiting(database, table);
+                        while (waiting > 0 && System.nanoTime() < deadline) {
+                            Thread.sleep(100);
+                            waiting = waiting(database, table);
+                        }
+                        assertEquals(0, waiting, "in auto-commit mode");
+                        if (!postgres) {
                             holder.execute("UNLOCK TABLES");
                         }
                     } catch (InterruptedException e) {
@@ -561,15 +564,23 @@ public class ServerDatabaseIntegrationTest {
         JobRepository jobs = new JobRepository();
         long job = database.read(connection -> jobs.insert(connection, database.sql(), "creative", JobKind.ROLLBACK,
                 "survival", "Alex", "v=1", 1));
-        boolean claimed = database.read(connection -> jobs.claim(connection, database.sql(), job, 2));
-        assertTrue(claimed);
+        Database brief = database.housekeeping();
+        assertTrue((boolean) brief.read(connection -> jobs.claim(connection, database.sql(), job, "mine", 2)));
+        assertEquals(1, brief.read(connection -> jobs.open(connection, database.sql(), "creative", "mine")).size());
+        assertEquals(0, brief.read(connection -> jobs.open(connection, database.sql(), "creative", "other")).size());
+        assertFalse((boolean) brief.read(connection -> jobs.finish(connection, database.sql(), job, "other",
+                JobStatus.DONE, "ok|1|0|0|5", 3)));
+        assertTrue((boolean) brief.read(connection -> jobs.finish(connection, database.sql(), job, "mine",
+                JobStatus.DONE, "ok|1|0|0|5", 3)));
+        assertFalse((boolean) brief.read(connection -> jobs.finish(connection, database.sql(), job, "mine",
+                JobStatus.DONE, "ok|1|0|0|5", 3)));
 
         LeaseRepository leases = new LeaseRepository();
-        assertTrue(leases.tryAcquire(database, "archive", "survival", 1_000, 10_000));
-        assertTrue(leases.tryAcquire(database, "archive", "survival", 2_000, 10_000), "the holder renews");
-        assertFalse(leases.tryAcquire(database, "archive", "creative", 3_000, 10_000), "another server waits");
-        assertTrue(leases.tryAcquire(database, "archive", "creative", 13_000, 10_000), "an expired lease moves");
-        assertTrue(leases.release(database, "archive", "creative"));
+        assertTrue(leases.tryAcquire(brief, "archive", "survival", 1_000, 10_000));
+        assertTrue(leases.tryAcquire(brief, "archive", "survival", 2_000, 10_000), "the holder renews");
+        assertFalse(leases.tryAcquire(brief, "archive", "creative", 3_000, 10_000), "another server waits");
+        assertTrue(leases.tryAcquire(brief, "archive", "creative", 13_000, 10_000), "an expired lease moves");
+        assertTrue(leases.release(brief, "archive", "creative"));
 
         SettingRepositoryTest.assertFirstWriterKeepsAndSaveReplaces(database);
         DictionaryRepositoryTest.assertTypesMatchTheirStatesOnly(database);

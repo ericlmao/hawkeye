@@ -15,7 +15,7 @@ import org.jetbrains.annotations.Nullable;
  * @param issuerServer the name of the server that wrote it
  * @param issuer       who asked (player name or {@code #console})
  * @param query        the query, encoded by {@code util.codec.QueryCodec}
- * @param result       the counts when done, the reason when failed, or {@code null} before
+ * @param result       the counts when done, the reason when failed, the claim while it runs, or {@code null} before
  * @param created      when it was written, Unix milliseconds
  * @param updated      when its status last changed
  */

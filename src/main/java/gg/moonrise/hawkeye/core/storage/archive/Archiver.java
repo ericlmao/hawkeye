@@ -198,7 +198,8 @@ public final class Archiver implements Enableable, Disableable {
 
     private void migrateKillVictims(@NotNull Shard home, @NotNull ArchiveSettings settings) {
         try {
-            if (!leases.tryAcquire(home.database(), LEASE, holder(), clock.millis(), leaseMillis(settings))) {
+            if (!leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(),
+                    leaseMillis(settings))) {
                 held = false;
                 return;
             }
@@ -226,7 +227,8 @@ public final class Archiver implements Enableable, Disableable {
 
     private @NotNull Reclaim reclaimSpace(@NotNull Shard home, @NotNull ArchiveSettings settings) {
         try {
-            if (!leases.tryAcquire(home.database(), LEASE, holder(), clock.millis(), leaseMillis(settings))) {
+            if (!leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(),
+                    leaseMillis(settings))) {
                 held = false;
                 return new Reclaim.Nothing();
             }
@@ -238,7 +240,8 @@ public final class Archiver implements Enableable, Disableable {
 
     private @NotNull SegmentIndex.CatchUp catchUpIndex(@NotNull Shard home, @NotNull ArchiveSettings settings) {
         try {
-            if (!leases.tryAcquire(home.database(), LEASE, holder(), clock.millis(), leaseMillis(settings))) {
+            if (!leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(),
+                    leaseMillis(settings))) {
                 held = false;
                 return new SegmentIndex.CatchUp(0, false);
             }
@@ -255,7 +258,8 @@ public final class Archiver implements Enableable, Disableable {
     /** One pass, after renewing the lease: a backlog can take longer than the lease lasts. */
     private int compact(@NotNull Shard home, @NotNull ArchiveSettings settings) {
         try {
-            if (!leases.tryAcquire(home.database(), LEASE, holder(), clock.millis(), leaseMillis(settings))) {
+            if (!leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(),
+                    leaseMillis(settings))) {
                 held = false;
                 return 0;
             }
@@ -287,7 +291,7 @@ public final class Archiver implements Enableable, Disableable {
 
     private void release(@NotNull Database database) {
         try {
-            leases.release(database, LEASE, holder());
+            leases.release(database.housekeeping(LeaseRepository.RELEASE_LIMIT), LEASE, holder());
         } catch (SQLException | RuntimeException e) {
             log.debug("Could not release the archive lease; it expires on its own", e);
         }

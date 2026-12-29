@@ -254,7 +254,7 @@ public final class DiskMonitor implements Enableable, Disableable {
         }
         return lasts -> {
             StorageState.Ready ready = storage.readyNow().orElseThrow(() -> new SQLException("not connected"));
-            return leases.tryAcquire(ready.home().database().answeringWithin(LEASE_ANSWER), LEASE,
+            return leases.tryAcquire(ready.home().database().housekeeping(LEASE_ANSWER), LEASE,
                     configProvider.get().server().name(), now, lasts);
         };
     }

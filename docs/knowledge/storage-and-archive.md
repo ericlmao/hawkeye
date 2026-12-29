@@ -152,7 +152,11 @@
   Both engines apply the opening `SET` as a whole or not at all, and refuse to set a timeout to `NULL`. So when it
   fails, setting the timeouts back fails too and the pool drops the connection; the session was never changed.
   PostgreSQL has a limit in transactions only: a dictionary insert there that waits for a lock keeps its connection
-  until the lock is free.
+  until the lock is free. What comes again every minute or oftener would take all connections that way, so
+  `Database.housekeeping` runs its reads there in a transaction too (leases, network jobs, global settings).
+- A statement that ends with a timeout or a lost connection may have been committed. Look for what it did before
+  repeating it, and make it say who did it: `job.result` holds the claim of the run that applies the job. A trigger with
+  `RAISE(FAIL)` after an update on SQLite reproduces it: the row stays changed and the statement fails.
 - Connector/J and pgJDBC receive the whole result of a statement before the first row (no fetch size is set), so
   stopping early in Java saves nothing. An archiving pass with 96 MiB of payloads waiting and a budget of 4 MiB allocated
   102 MiB on MySQL and MariaDB and 204 MiB on PostgreSQL, against 4 MiB on SQLite. `EventRepository.oldestForArchive`

@@ -1,11 +1,14 @@
 package gg.moonrise.hawkeye.core.service.rollback;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
+import gg.moonrise.hawkeye.core.sql.StatementCancel;
+import gg.moonrise.hawkeye.core.storage.archive.SpaceReclaimer;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
@@ -14,6 +17,9 @@ import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import java.lang.reflect.Field;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -103,12 +109,50 @@ public class RollbackFlagsTest {
         answers.countDown();
         database.join(TimeUnit.SECONDS.toMillis(20));
 
+        // What waited for the database reaches it now, and has to be done before the rest of this test.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!events(home).stream().allMatch(StoredEvent::rolledBack)) {
+            assertTrue(System.nanoTime() < deadline, "the flags that waited are stored");
+            Thread.sleep(5);
+        }
+
         // The other way round, so that nothing stored above counts.
         RollbackFlags.Operation running = flags.open(home, false);
         running.add(ids);
         flags.close();
         assertTrue(events(home).stream().noneMatch(StoredEvent::rolledBack), "a database that answers has them now");
         assertEquals(2, running.finish().get(20, TimeUnit.SECONDS).size());
+    }
+
+    /** A compaction keeps every other use of the database waiting, longer than a stopping server waits for flags. */
+    @Test
+    public void aStoppingServerEndsACompactionBeforeItStoresTheLastFlags() throws Exception {
+        Shard home = TestPlugins.awaitStorage().home();
+        List<Long> ids = twoEvents(home);
+        StatementCancel compaction = new StatementCancel();
+        Field running = SpaceReclaimer.class.getDeclaredField("running");
+        running.setAccessible(true);
+        running.set(TestPlugins.bean(SpaceReclaimer.class), compaction);
+        CountDownLatch exclusive = new CountDownLatch(1);
+        Thread compacting = Thread.ofPlatform().daemon().start(() -> assertThrows(SQLException.class,
+                () -> home.database().exclusive(Duration.ofSeconds(20), connection -> {
+                    try (Statement statement = connection.createStatement()) {
+                        while (true) {
+                            compaction.running(statement);
+                            exclusive.countDown();
+                            statement.executeQuery("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n "
+                                    + "WHERE i < 100000) SELECT COUNT(*) FROM n").close();
+                        }
+                    }
+                })));
+        assertTrue(await(exclusive));
+        CompletableFuture<EventIdSet> flagged = started(TestPlugins.bean(RollbackFlags.class).open(home, true), ids);
+
+        TestPlugins.bean(RollbackService.class).onDisable();
+
+        assertEquals(2, flagged.get(20, TimeUnit.SECONDS).size());
+        compacting.join(TimeUnit.SECONDS.toMillis(20));
+        assertTrue(events(home).stream().allMatch(StoredEvent::rolledBack));
     }
 
     /** Heartbeats, job polls and settings share the maintenance thread, and any of them can wait for a database. */

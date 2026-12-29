@@ -891,8 +891,9 @@ step, in `core.service.rollback`:
 - **Flags follow the world by about a second** (`RollbackFlags`): region threads hand over settled ids, the query
   executor stores them, a failed write is repeated until the database answers. On shutdown the running operation is
   stopped, with a log line that says to run it again for the rest, and its flags are stored before `onDisable`
-  returns, which is before the server saves the worlds. A server that is killed can still lose that last second, on
-  either side. So does one whose database does not answer: `onDisable` waits up to 30 seconds for the last flags, then
+  returns, which is before the server saves the worlds; a compaction of a SQLite database that holds them up is ended
+  first. A server that is killed can still lose that last second, on either side. So does one whose database does not
+  answer: `onDisable` waits up to 30 seconds for the last flags, then
   logs an error with the operation and gives up. Those events count as not rolled back, although the world has them.
 - **An item event is made in full or not at all** (`ItemSelection`): with 57 diamonds in the only free slot, a
   returned 5 goes in and a returned 10 stays for later. Per container, items are taken out before others go in.
@@ -947,9 +948,9 @@ step, in `core.service.rollback`:
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks and about 20 ms per tick (`ChunkApplier.TICK_NANOS`, shared equally by the tasks of one operation, each of which makes at least one change); a chunk that is not loaded is loaded by the server's own threads first, and ahead of its turn |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |
-| Leases, server heartbeat, network jobs, global settings | The `Hawkeye-Maintenance` thread; on a server engine a statement gives up after 60 seconds without an answer (`Database.housekeeping`) |
-| Starting the next write of rollback flags, ending a preview that ran out | One `Hawkeye-Timer` thread that never waits for anything, so a silent database that holds up maintenance does not delay them |
-| The last flags and the leases when the server stops | One `Hawkeye-Last-Flags` and one `Hawkeye-Lease` daemon thread; `onDisable` waits 30 seconds at most for the flags and 3 for each lease. A lease that was not given back expires |
+| Leases, server heartbeat, network jobs, global settings | The `Hawkeye-Maintenance` thread; on a server engine a statement gives up after 60 seconds without an answer, and the server ends it before that (`Database.housekeeping`) |
+| Starting the next write of rollback flags, ending a preview that ran out | One `Hawkeye-Timer` thread that never waits for anything, so a silent database that holds up maintenance does not delay them. The flags are written on `Hawkeye-Query`: while a silent database holds up all four of those threads they wait for one, until the server stops |
+| The last flags, leases and job results when the server stops | A `Hawkeye-Last-Flags`, `Hawkeye-Lease` and `Hawkeye-Last-Results` daemon thread; the server waits 30 seconds at most for the flags, 3 for each lease and 3 for the results. A lease that was not given back expires; a job without a result is reported as failed at the next start |
 | Automatic updates (`core.service.update.AutoUpdater`) | One `Hawkeye-Update` thread, which looks at the settings every minute and only downloads when `auto-update` is on ([Automatic updates](#automatic-updates)) |
 | Replies to a command sender | The sender's own thread |
 | Hawkeye's warnings, errors and crashes (`core.diagnostic`) | Sorted on the logging thread by a log4j filter on the root logger (no I/O, never blocks); one `Hawkeye-ErrorLog` thread writes `errors/` and `crash/`; one `Hawkeye-Webhook` thread posts first times to Discord (50 waiting at most) |
@@ -1172,6 +1173,13 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result (on the
   `Hawkeye-Maintenance` thread, never on the region thread that finished applying it); the issuer
   reports progress and the result to the sender.
+  A write can go through although its answer is lost, so a claim carries a random id of the server's run in `result`,
+  which is unused until the job ends. A poll starts the pending jobs it can claim, and a running one only when it has
+  this id and was not started yet. Running jobs with any other id are never started: another server or an earlier run
+  may have changed the world for them. The end is written only while the job runs under this id, so repeating it is
+  harmless, and it is repeated (after 1 second, doubling up to 60) until the database has it. Until then the job counts
+  as running and the issuer hears nothing. At its start a server marks the jobs of earlier runs as failed, and tries
+  that with every poll until it worked.
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every
   `network.poll-interval-seconds`, so a lost message only costs latency (wake-ups that arrive before a poll begins share it), and `bus: none` works with polling
