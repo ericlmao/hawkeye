@@ -62,10 +62,12 @@ public class LeaseRepositoryTest {
         assertEquals(Optional.of("creative"), holder(1_230));
         assertFalse(leases.tryAcquire(database, PURGE, "survival", 1_230, 100));
 
-        // only the holder releases it
-        assertFalse(leases.release(database, PURGE, "survival"));
+        // only the holder releases it, and only as it took it last: the server may have been restarted since
+        assertFalse(leases.release(database, PURGE, "survival", 1_280));
+        assertTrue(leases.tryAcquire(database, PURGE, "creative", 1_240, 100));
+        assertFalse(leases.release(database, PURGE, "creative", 1_280));
         assertEquals(Optional.of("creative"), holder(1_240));
-        assertTrue(leases.release(database, PURGE, "creative"));
+        assertTrue(leases.release(database, PURGE, "creative", 1_340));
         assertEquals(Optional.empty(), holder(1_240));
         assertTrue(leases.tryAcquire(database, PURGE, "survival", 1_250, 100));
     }

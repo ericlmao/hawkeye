@@ -9,19 +9,19 @@ import java.util.List;
 import java.util.Locale;
 import org.jetbrains.annotations.NotNull;
 
-/** The database servers that the integration tests of this package reach through an environment variable. */
-final class ServerDatabases {
+/** The database servers that integration tests reach through an environment variable. */
+public final class ServerDatabases {
 
     private ServerDatabases() {
     }
 
     /** Makes the tables. */
-    static @NotNull MigrationResult migrate(@NotNull Database database) throws SQLException {
+    public static @NotNull MigrationResult migrate(@NotNull Database database) throws SQLException {
         return database.read(connection -> Migrations.apply(connection, database.dialect(), database.tables()));
     }
 
     /** Settings from {@code scheme://user:password@host:port/database}. */
-    static @NotNull StorageSettings settings(@NotNull URI uri, @NotNull String prefix) {
+    public static @NotNull StorageSettings settings(@NotNull URI uri, @NotNull String prefix) {
         String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
         StorageType type = scheme.startsWith("postgres") ? StorageType.POSTGRESQL
                 : scheme.equals("mariadb") ? StorageType.MARIADB : StorageType.MYSQL;
@@ -31,7 +31,7 @@ final class ServerDatabases {
     }
 
     /** Drops the tables. */
-    static void drop(@NotNull Database database) throws SQLException {
+    public static void drop(@NotNull Database database) throws SQLException {
         Tables t = database.tables();
         database.read(connection -> {
             try (Statement statement = connection.createStatement()) {

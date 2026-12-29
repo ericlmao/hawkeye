@@ -261,7 +261,7 @@ public class EventStoreFindAllTest {
             SegmentRepository segments = new SegmentRepository() {
                 private void purge(int step) throws SQLException {
                     if (at.compareAndSet(step, 0)) {
-                        purging.purge(harness.shard(), EventIds.floor(START + cut.addAndGet(150) * 10L), List.of(), 8);
+                        purging.purge(harness.shard(), EventIds.floor(START + cut.addAndGet(125) * 10L), List.of(), 8);
                     }
                 }
 
@@ -297,7 +297,7 @@ public class EventStoreFindAllTest {
                 assertEquals(events.subList(cut.get(), 600).stream()
                         .map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList(), found, "step " + step);
             }
-            assertEquals(300, cut.get());
+            assertEquals(250, cut.get());
         }
     }
 

@@ -300,7 +300,11 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - A stopping server no longer waits for a compaction of the SQLite database before it marks what a running rollback did.
 - A network rollback or restore whose start or result the database took without answering is neither forgotten nor run
   twice. The server finds out whether it had started the job, and writes the result again until the database has it;
-  the sender is told then. Before, such a job stayed "running" until the next restart, or its result was lost.
+  the sender is told then. Before, such a job stayed "running" until the next restart, or its result was lost. Jobs
+  after it wait, so a restore is not applied before the rollback it follows. A job that a server was applying when it
+  stopped is reported as failed also when the clock was set back since.
+- A server that stops while it is taking its purge or archive lease no longer starts to purge then, and gives the lease
+  back when it gets it after all.
 - Stopping the server right after a FastAsyncWorldEdit edit of millions of blocks no longer loses most of its log, nor
   what players did meanwhile. What the database could not take in time was turned into one huge list before the first
   file was written, which took more memory and time than a stopping server has: with

@@ -153,9 +153,14 @@
   fails, setting the timeouts back fails too and the pool drops the connection; the session was never changed.
   PostgreSQL has a limit in transactions only: a dictionary insert there that waits for a lock keeps its connection
   until the lock is free. What comes again every minute or oftener would take all connections that way, so
-  `Database.housekeeping` runs its reads there in a transaction too (leases, network jobs, global settings).
+  `Database.housekeeping` runs its reads there in a transaction too (leases, network jobs, global settings, rollback
+  flags). `EventStore.setRolledBack` looks its events up in the archive before its transaction, so
+  `Database.answeringWithin` alone left a session waiting at a locked `segment` table with every retry
+  (`RollbackFlagsIntegrationTest`).
 - A statement that ends with a timeout or a lost connection may have been committed. Look for what it did before
-  repeating it, and make it say who did it: `job.result` holds the claim of the run that applies the job. A trigger with
+  repeating it, and make it say who did it: `job.result` holds the claim of the run that applies the job. It may also be
+  committed later, after the server that sent it was restarted under the same name: a cutoff by time or a holder's name
+  does not tell the two apart, the claim and the lease's `expires` do. A trigger with
   `RAISE(FAIL)` after an update on SQLite reproduces it: the row stays changed and the statement fails.
 - Connector/J and pgJDBC receive the whole result of a statement before the first row (no fetch size is set), so
   stopping early in Java saves nothing. An archiving pass with 96 MiB of payloads waiting and a budget of 4 MiB allocated

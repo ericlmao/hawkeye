@@ -67,24 +67,23 @@ public final class JobRepository {
     }
 
     /**
-     * The pending jobs addressed to a server and those running under a claim, oldest first.
+     * The jobs addressed to a server that have not ended, pending or running, oldest first.
      *
      * @param connection a connection to the server's home shard
      * @param sql        the shard's SQL context
      * @param target     the server name
-     * @param claim      the claim
-     * @return the jobs
+     * @return the jobs; {@link NetworkJob#result} of a running one is the claim it runs under, or null when a build
+     *         without claims started it
      * @throws SQLException when the query fails
      */
-    public @NotNull List<NetworkJob> open(@NotNull Connection connection, @NotNull Sql sql, @NotNull String target,
-            @NotNull String claim) throws SQLException {
+    public @NotNull List<NetworkJob> open(@NotNull Connection connection, @NotNull Sql sql, @NotNull String target)
+            throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT " + COLUMNS + " FROM "
                 + sql.tables().job() + " WHERE target = ? AND status IN (?, ?) ORDER BY id")) {
             statement.setString(1, target);
             statement.setInt(2, JobStatus.PENDING.code());
             statement.setInt(3, JobStatus.RUNNING.code());
-            return read(statement).stream()
-                    .filter(job -> job.status() == JobStatus.PENDING || claim.equals(job.result())).toList();
+            return read(statement);
         }
     }
 
@@ -113,25 +112,29 @@ public final class JobRepository {
     }
 
     /**
-     * Claims a pending job.
+     * Claims a pending job. Repeating it changes nothing: a claim that was taken although the answer was lost, even
+     * while this one waited for it, counts as this one.
      *
      * @param connection a connection
      * @param sql        the shard's SQL context
      * @param id         the job id
      * @param claim      what tells this claim from every other server's, and from those before a restart
      * @param now        the current time
-     * @return {@code true} when this call claimed it, {@code false} when it was no longer pending
-     * @throws SQLException when the update fails, or may have failed: {@link #open} tells
+     * @return {@code true} when it runs under this claim, {@code false} when it runs under another one or has ended
+     * @throws SQLException when the update fails, or its answer is lost
      */
     public boolean claim(@NotNull Connection connection, @NotNull Sql sql, long id, @NotNull String claim, long now)
             throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("UPDATE " + sql.tables().job()
-                + " SET status = ?, result = ?, updated = ? WHERE id = ? AND status = ?")) {
+                + " SET status = ?, result = ?, updated = ? WHERE id = ? "
+                + "AND (status = ? OR status = ? AND result = ?)")) {
             statement.setInt(1, JobStatus.RUNNING.code());
             statement.setString(2, claim);
             statement.setLong(3, now);
             statement.setLong(4, id);
             statement.setInt(5, JobStatus.PENDING.code());
+            statement.setInt(6, JobStatus.RUNNING.code());
+            statement.setString(7, claim);
             return statement.executeUpdate() == 1;
         }
     }
@@ -164,31 +167,29 @@ public final class JobRepository {
     }
 
     /**
-     * Marks jobs stuck in {@link JobStatus#RUNNING} since before a time as failed (their server stopped
-     * while applying them).
+     * Marks the jobs of a server that run under any other claim than its own as failed: it stopped while applying
+     * them. When they were claimed does not matter, because a clock can be set back between two runs.
      *
      * @param connection a connection
      * @param sql        the shard's SQL context
      * @param target     the server whose jobs to check
      * @param claim      the claim of the server that asks: what runs under it is not abandoned
-     * @param before     jobs not updated since this time are abandoned
      * @param reason     the result to store
      * @param now        the current time
      * @return the number of jobs marked
      * @throws SQLException when the update fails
      */
     public int abandon(@NotNull Connection connection, @NotNull Sql sql, @NotNull String target,
-            @NotNull String claim, long before, @NotNull String reason, long now) throws SQLException {
+            @NotNull String claim, @NotNull String reason, long now) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("UPDATE " + sql.tables().job()
-                + " SET status = ?, result = ?, updated = ? WHERE target = ? AND status = ? AND updated < ? "
+                + " SET status = ?, result = ?, updated = ? WHERE target = ? AND status = ? "
                 + "AND (result IS NULL OR result <> ?)")) {
             statement.setInt(1, JobStatus.FAILED.code());
             statement.setString(2, reason);
             statement.setLong(3, now);
             statement.setString(4, target);
             statement.setInt(5, JobStatus.RUNNING.code());
-            statement.setLong(6, before);
-            statement.setString(7, claim);
+            statement.setString(6, claim);
             return statement.executeUpdate();
         }
     }

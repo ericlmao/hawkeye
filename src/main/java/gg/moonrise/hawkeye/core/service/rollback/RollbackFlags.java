@@ -78,7 +78,8 @@ public final class RollbackFlags {
         if (left.isEmpty()) {
             return;
         }
-        HawkeyeExecutors.within(limit, "Hawkeye-Last-Flags", () -> left.forEach(Operation::storeLast));
+        Duration answer = limit.compareTo(LAST_ANSWER_LIMIT) < 0 ? limit : LAST_ANSWER_LIMIT;
+        HawkeyeExecutors.within(limit, "Hawkeye-Last-Flags", () -> left.forEach(last -> last.storeLast(answer)));
         left.forEach(Operation::close);
     }
 
@@ -178,7 +179,9 @@ public final class RollbackFlags {
             }
             long start = System.nanoTime();
             try {
-                store.setRolledBack(home.answeringWithin(answer), unsaved, rolledBack);
+                // Looking the events up in the archive is a statement of its own, and tried again it must not leave one
+                // waiting on the server each time.
+                store.setRolledBack(home.housekeeping(answer), unsaved, rolledBack);
             } catch (SQLException | RuntimeException e) {
                 pauseMillis = Math.min(MAX_INTERVAL_MILLIS, pauseMillis * 2);
                 log.warn("Could not store the rolled-back flags of {} event(s)", unsaved.size(), e);
@@ -204,10 +207,10 @@ public final class RollbackFlags {
         }
 
         /** Stores what is left, once a write that runs has ended. */
-        private void storeLast() {
+        private void storeLast(@NotNull Duration answer) {
             writing.lock();
             try {
-                storedLast = store(LAST_ANSWER_LIMIT);
+                storedLast = store(answer);
             } finally {
                 writing.unlock();
             }

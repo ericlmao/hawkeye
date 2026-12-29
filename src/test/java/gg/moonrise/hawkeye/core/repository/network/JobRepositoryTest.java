@@ -38,47 +38,47 @@ public class JobRepositoryTest {
     @Test
     public void aJobIsClaimedOnceFinishedAndPrunedOrAbandonedWhenStuck() throws SQLException {
         long id = insert("creative", 1000);
-        List<NetworkJob> pending = open("mine");
+        List<NetworkJob> pending = open();
         assertEquals(1, pending.size());
         assertEquals(JobKind.ROLLBACK, pending.getFirst().kind());
         boolean first = read(connection -> jobs.claim(connection, harness.database().sql(), id, "mine", 1100));
         boolean second = read(connection -> jobs.claim(connection, harness.database().sql(), id, "other", 1200));
         assertTrue(first);
         assertFalse(second);
-        assertEquals(List.of(id), open("mine").stream().map(NetworkJob::id).toList(), "whoever claimed it finds it");
-        assertEquals(List.of(), open("other"));
-        assertEquals(0, abandon("mine", 2000), "a server does not give up what it runs");
+        assertTrue((boolean) read(connection -> jobs.claim(connection, harness.database().sql(), id, "mine", 1300)),
+                "a claim whose answer was lost can be repeated");
+        assertEquals(List.of("mine"), open().stream().map(NetworkJob::result).toList(), "whoever claimed it finds it");
+        assertEquals(0, abandon("mine"), "a server does not give up what it runs");
 
         // a finished job carries its result, whatever comes later, and is pruned
         assertFalse(finish(id, "other", JobStatus.FAILED, "failed|no"));
         assertTrue(finish(id, "mine", JobStatus.DONE, "ok|1|0|0|5"));
         assertFalse(finish(id, "mine", JobStatus.FAILED, "failed|late"));
+        assertFalse((boolean) read(connection -> jobs.claim(connection, harness.database().sql(), id, "mine", 2500)));
         NetworkJob job = read(connection -> jobs.byIds(connection, harness.database().sql(), List.of(id))).getFirst();
         assertEquals(JobStatus.DONE, job.status());
         assertEquals("ok|1|0|0|5", job.result());
         assertEquals(1, (int) read(connection -> jobs.prune(connection, harness.database().sql(), 3000)));
 
-        // a claimed job that never finishes is abandoned after the cutoff only
+        // a job claimed by an earlier run that never finished it is abandoned, whatever its clock said
         long stuck = insert("creative", 1000);
-        read(connection -> jobs.claim(connection, harness.database().sql(), stuck, "before", 1000));
-        assertEquals(0, abandon("mine", 500));
-        assertEquals(1, abandon("mine", 2000));
+        read(connection -> jobs.claim(connection, harness.database().sql(), stuck, "before", 9000));
+        assertEquals(1, abandon("mine"));
         NetworkJob abandoned = read(connection -> jobs.byIds(connection, harness.database().sql(), List.of(stuck)))
                 .getFirst();
         assertEquals(JobStatus.FAILED, abandoned.status());
     }
 
-    private List<NetworkJob> open(String claim) throws SQLException {
-        return read(connection -> jobs.open(connection, harness.database().sql(), "creative", claim));
+    private List<NetworkJob> open() throws SQLException {
+        return read(connection -> jobs.open(connection, harness.database().sql(), "creative"));
     }
 
     private boolean finish(long id, String claim, JobStatus status, String result) throws SQLException {
         return read(connection -> jobs.finish(connection, harness.database().sql(), id, claim, status, result, 2000));
     }
 
-    private int abandon(String claim, long before) throws SQLException {
-        return read(connection -> jobs.abandon(connection, harness.database().sql(), "creative", claim, before, "gone",
-                5000));
+    private int abandon(String claim) throws SQLException {
+        return read(connection -> jobs.abandon(connection, harness.database().sql(), "creative", claim, "gone", 5000));
     }
 
     private long insert(String target, long now) throws SQLException {

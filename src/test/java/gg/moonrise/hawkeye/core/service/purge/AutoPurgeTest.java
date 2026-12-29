@@ -14,8 +14,10 @@ import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.moss.spring.Disableable;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -82,16 +84,25 @@ public class AutoPurgeTest {
     }
 
     @Test
-    public void aServerThatStopsWhileTheDatabaseDoesNotAnswerLeavesItsLeasesToExpire() throws Exception {
+    public void aServerThatStopsWhileTheDatabaseDoesNotAnswerDoesNotWaitAndStartsNothingOnceItAnswers()
+            throws Exception {
         retention(30);
         Archiver archiver = TestPlugins.bean(Archiver.class);
         archiver.runOnce().get(20, TimeUnit.SECONDS);
         assertInstanceOf(AutoPurgeResult.Ran.class, autoPurge.runOnce().get(20, TimeUnit.SECONDS));
+        PurgeEvents.write(Duration.ofDays(40), "world", 3);
         CountDownLatch silent = new CountDownLatch(1);
         CountDownLatch stopped = new CountDownLatch(2);
+        CompletableFuture<AutoPurgeResult> purge = new CompletableFuture<>();
+        CompletableFuture<Long> archived = new CompletableFuture<>();
+        renewing(silent, () -> purge.complete(autoPurge.runOnce().join()));
+        renewing(silent, () -> archived.complete(archiver.runOnce().join()));
         for (Disableable stopping : List.of(archiver, autoPurge)) {
             Thread.ofPlatform().daemon().start(() -> {
                 await(silent);
+                while (renewals() < 2) {
+                    Thread.onSpinWait();
+                }
                 stopping.onDisable();
                 stopped.countDown();
             });
@@ -101,6 +112,24 @@ public class AutoPurgeTest {
             silent.countDown();
             return await(stopped);
         }), "both stop before the database answers");
+
+        assertEquals(new AutoPurgeResult.NotLeaseHolder(), purge.get(20, TimeUnit.SECONDS));
+        assertEquals(0L, archived.get(20, TimeUnit.SECONDS));
+        assertEquals(3, PurgeEvents.count(new Area.Everywhere()));
+        assertEquals(Optional.empty(), holder(), "the lease it was given too late goes back");
+        assertEquals(Optional.empty(), holder(Archiver.LEASE));
+    }
+
+    private static void renewing(CountDownLatch silent, Runnable run) {
+        Thread.ofPlatform().daemon().start(() -> {
+            await(silent);
+            run.run();
+        });
+    }
+
+    private static long renewals() {
+        return Thread.getAllStackTraces().values().stream().filter(frames -> Arrays.stream(frames)
+                .anyMatch(frame -> frame.getMethodName().equals("tryAcquire"))).count();
     }
 
     private static boolean await(CountDownLatch latch) {
@@ -118,7 +147,11 @@ public class AutoPurgeTest {
     }
 
     private Optional<String> holder() throws SQLException {
-        return database.read(connection -> leases.holder(connection, database.sql(), AutoPurge.LEASE,
+        return holder(AutoPurge.LEASE);
+    }
+
+    private Optional<String> holder(String lease) throws SQLException {
+        return database.read(connection -> leases.holder(connection, database.sql(), lease,
                 System.currentTimeMillis()));
     }
 }

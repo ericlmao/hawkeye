@@ -2,9 +2,9 @@ package gg.moonrise.hawkeye.core.storage.archive;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
+import gg.moonrise.hawkeye.core.repository.network.HeldLease;
 import gg.moonrise.hawkeye.core.repository.network.LeaseRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
-import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Dialect;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
@@ -72,7 +72,7 @@ public final class Archiver implements Enableable, Disableable {
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicLong archived = new AtomicLong();
     private final AtomicReference<ArchiverStatus> status = new AtomicReference<>(ArchiverStatus.NONE);
-    private volatile boolean held;
+    private final HeldLease lease = new HeldLease(LEASE);
     private volatile boolean stopped;
     private volatile boolean migrated;
 
@@ -86,11 +86,7 @@ public final class Archiver implements Enableable, Disableable {
     public void onDisable() {
         stopped = true;
         reclaimer.stop();
-        if (held) {
-            storage.readyNow().ifPresent(ready -> HawkeyeExecutors.within(LeaseRepository.RELEASE_LIMIT,
-                    "Hawkeye-Lease", () -> release(ready.home().database())));
-            held = false;
-        }
+        lease.stop(leases);
     }
 
     /**
@@ -105,9 +101,9 @@ public final class Archiver implements Enableable, Disableable {
             return CompletableFuture.completedFuture(0L);
         }
         Shard home = ready.get().home();
-        long ttl = leaseMillis(settings);
+        boolean held;
         try {
-            held = leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(), ttl);
+            held = takeLease(home, settings);
         } catch (SQLException | RuntimeException e) {
             running.set(false);
             log.debug("Could not take the archive lease", e);
@@ -198,9 +194,7 @@ public final class Archiver implements Enableable, Disableable {
 
     private void migrateKillVictims(@NotNull Shard home, @NotNull ArchiveSettings settings) {
         try {
-            if (!leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(),
-                    leaseMillis(settings))) {
-                held = false;
+            if (!takeLease(home, settings)) {
                 return;
             }
             KillVictimMigration.Step step = killVictims.run(home, clock.millis() + MIGRATION_TIME.toMillis());
@@ -227,9 +221,7 @@ public final class Archiver implements Enableable, Disableable {
 
     private @NotNull Reclaim reclaimSpace(@NotNull Shard home, @NotNull ArchiveSettings settings) {
         try {
-            if (!leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(),
-                    leaseMillis(settings))) {
-                held = false;
+            if (!takeLease(home, settings)) {
                 return new Reclaim.Nothing();
             }
             return reclaimer.reclaim(home.database(), settings);
@@ -240,9 +232,7 @@ public final class Archiver implements Enableable, Disableable {
 
     private @NotNull SegmentIndex.CatchUp catchUpIndex(@NotNull Shard home, @NotNull ArchiveSettings settings) {
         try {
-            if (!leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(),
-                    leaseMillis(settings))) {
-                held = false;
+            if (!takeLease(home, settings)) {
                 return new SegmentIndex.CatchUp(0, false);
             }
             SegmentIndex.CatchUp result = archive.catchUpIndex(home, SegmentIndex.CATCH_UP_BATCH);
@@ -258,9 +248,7 @@ public final class Archiver implements Enableable, Disableable {
     /** One pass, after renewing the lease: a backlog can take longer than the lease lasts. */
     private int compact(@NotNull Shard home, @NotNull ArchiveSettings settings) {
         try {
-            if (!leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(),
-                    leaseMillis(settings))) {
-                held = false;
+            if (!takeLease(home, settings)) {
                 return 0;
             }
             return archive.compact(home, settings, clock.millis());
@@ -277,10 +265,6 @@ public final class Archiver implements Enableable, Disableable {
         return Objects.requireNonNullElse(cause.getMessage(), cause.getClass().getSimpleName());
     }
 
-    private static long leaseMillis(@NotNull ArchiveSettings settings) {
-        return Duration.ofMinutes(settings.intervalMinutes()).multipliedBy(3).toMillis();
-    }
-
     private void tick() {
         try {
             runOnce();
@@ -289,15 +273,9 @@ public final class Archiver implements Enableable, Disableable {
         }
     }
 
-    private void release(@NotNull Database database) {
-        try {
-            leases.release(database.housekeeping(LeaseRepository.RELEASE_LIMIT), LEASE, holder());
-        } catch (SQLException | RuntimeException e) {
-            log.debug("Could not release the archive lease; it expires on its own", e);
-        }
-    }
-
-    private @NotNull String holder() {
-        return configProvider.get().server().name();
+    /** Takes the lease or renews it, for three intervals. Not when the server stops, before or meanwhile. */
+    private boolean takeLease(@NotNull Shard home, @NotNull ArchiveSettings settings) throws SQLException {
+        return lease.take(leases, home.database().housekeeping(), configProvider.get().server().name(), clock.millis(),
+                Duration.ofMinutes(settings.intervalMinutes()).multipliedBy(3).toMillis());
     }
 }

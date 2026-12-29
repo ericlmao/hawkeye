@@ -84,7 +84,8 @@ public final class SegmentReader {
         List<EventRow> found = read(connection, shard, filter, 0, false, null, wanted);
         while (true) {
             Interruption.check();
-            // By id, so that one replaced meanwhile comes again further on.
+            // By id, so that what replaces one of them meanwhile is listed further on. One that is gone when it is read
+            // makes the read fail: its events are never left out.
             List<SegmentRow> stored = segmentRepository.byIdBetween(connection, sql, newest + 1, Long.MAX_VALUE,
                     Archive.SEGMENT_PAGE);
             for (SegmentRow segment : stored) {

@@ -96,8 +96,8 @@ public final class NetworkJobService implements Enableable {
     private final AtomicBoolean polling = new AtomicBoolean();
     /** Whether a poll waits for the maintenance thread; it covers every wake-up until it begins. */
     private final AtomicBoolean pollWaiting = new AtomicBoolean();
-    /** When this server started, until the jobs an earlier run left behind are dealt with; then 0. */
-    private volatile long recoverBefore;
+    /** Whether old jobs are still to be deleted, once per start. */
+    private volatile boolean pruneDue;
 
     @Override
     public void onEnable() {
@@ -106,8 +106,7 @@ public final class NetworkJobService implements Enableable {
         bus.subscribe("done:" + me, message -> pollSoon());
         long interval = configProvider.get().network().pollIntervalSeconds();
         executors.maintenance().scheduleWithFixedDelay(this::poll, interval, interval, TimeUnit.SECONDS);
-        // A job this server claimed before now was cut short when it stopped: this run has none yet.
-        recoverBefore = clock.millis();
+        pruneDue = true;
         storage.ready().thenRunAsync(this::poll, executors.maintenance());
     }
 
@@ -254,8 +253,8 @@ public final class NetworkJobService implements Enableable {
         }
         try {
             storage.readyNow().ifPresent(ready -> {
-                recover(ready);
                 runMine(ready);
+                prune(ready.home());
             });
             checkWatched();
         } catch (RuntimeException e) {
@@ -270,15 +269,30 @@ public final class NetworkJobService implements Enableable {
         List<NetworkJob> open;
         try {
             open = home.database().housekeeping().read(connection -> jobRepository.open(connection,
-                    home.database().sql(), ready.node().name(), claim));
+                    home.database().sql(), ready.node().name()));
         } catch (SQLException e) {
             log.debug("Could not read pending network jobs", e);
             return;
         }
+        if (open.stream().anyMatch(this::leftBehind)) {
+            abandon(ready);
+        }
         for (NetworkJob job : open) {
-            // One that runs under this claim and is not known here was claimed, but the answer was lost.
-            if (running.contains(job.id()) || job.status() == JobStatus.PENDING && !claim(home, job)) {
+            if (running.contains(job.id()) || leftBehind(job)) {
                 continue;
+            }
+            // One that runs under this claim and is not known here was claimed, but the answer was lost.
+            if (job.status() == JobStatus.PENDING) {
+                try {
+                    if (!claim(home, job)) {
+                        continue;
+                    }
+                } catch (SQLException e) {
+                    // It may be claimed all the same. The jobs after it wait until the next poll knows: a restore that
+                    // overtakes the rollback before it leaves the world rolled back.
+                    log.debug("Could not claim network job #{}; the next poll tells whether it was", job.id(), e);
+                    return;
+                }
             }
             running.add(job.id());
             log.info("Applying network {} #{} from {} on {}", job.kind(), job.id(), job.issuer(), job.issuerServer());
@@ -291,13 +305,33 @@ public final class NetworkJobService implements Enableable {
         }
     }
 
-    private boolean claim(@NotNull Shard home, @NotNull NetworkJob job) {
+    private boolean claim(@NotNull Shard home, @NotNull NetworkJob job) throws SQLException {
+        return home.database().housekeeping().read(connection -> jobRepository.claim(connection,
+                home.database().sql(), job.id(), claim, clock.millis()));
+    }
+
+    /**
+     * Whether an earlier run of this server claimed a job and did not end it. No other server claims it: two never run
+     * under one name.
+     */
+    private boolean leftBehind(@NotNull NetworkJob job) {
+        return job.status() == JobStatus.RUNNING && !claim.equals(job.result());
+    }
+
+    /**
+     * Tells the issuers of the jobs an earlier run was applying when it stopped. Its last claim can reach the database
+     * after this run has started, so every poll looks for them.
+     */
+    private void abandon(@NotNull StorageState.Ready ready) {
+        Database database = ready.home().database().housekeeping();
         try {
-            return home.database().housekeeping().read(connection -> jobRepository.claim(connection,
-                    home.database().sql(), job.id(), claim, clock.millis()));
+            int abandoned = database.read(connection -> jobRepository.abandon(connection, database.sql(),
+                    ready.node().name(), claim,
+                    new JobResult.Failed("the server stopped while applying it; run it again for the rest").encode(),
+                    clock.millis()));
+            log.info("Network jobs: {} abandoned job(s) marked failed", abandoned);
         } catch (SQLException e) {
-            log.debug("Could not claim network job #{}; the next poll tells whether it was", job.id(), e);
-            return false;
+            log.debug("Could not mark abandoned network jobs as failed; the next poll tries it again", e);
         }
     }
 
@@ -396,30 +430,21 @@ public final class NetworkJobService implements Enableable {
         }
     }
 
-    /**
-     * Tells the issuers of the jobs this server was applying when it stopped, and deletes old jobs, once per start.
-     * Until that went through every poll tries it.
-     */
-    private void recover(@NotNull StorageState.Ready ready) {
-        long started = recoverBefore;
-        if (started == 0) {
+    /** Deletes old jobs, once per start: every poll tries it until it went through. */
+    private void prune(@NotNull Shard home) {
+        if (!pruneDue) {
             return;
         }
-        Database database = ready.home().database().housekeeping();
-        long now = clock.millis();
+        Database database = home.database().housekeeping();
         try {
-            int abandoned = database.read(connection -> jobRepository.abandon(connection, database.sql(),
-                    ready.node().name(), claim, started,
-                    new JobResult.Failed("the server stopped while applying it; run it again for the rest").encode(),
-                    now));
             int pruned = database.read(connection -> jobRepository.prune(connection, database.sql(),
-                    now - PRUNE_MILLIS));
-            recoverBefore = 0;
-            if (abandoned > 0 || pruned > 0) {
-                log.info("Network jobs: {} abandoned job(s) marked failed, {} old job(s) deleted", abandoned, pruned);
+                    clock.millis() - PRUNE_MILLIS));
+            pruneDue = false;
+            if (pruned > 0) {
+                log.info("Network jobs: {} old job(s) deleted", pruned);
             }
         } catch (SQLException e) {
-            log.debug("Could not clean up network jobs", e);
+            log.debug("Could not delete old network jobs", e);
         }
     }
 

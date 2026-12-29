@@ -65,21 +65,24 @@ public final class LeaseRepository {
     }
 
     /**
-     * Gives a lease up, if {@code holder} has it.
+     * Gives a lease up, if it is still as {@code holder} took it. The name alone does not tell: a server that was
+     * restarted has the same one, and an older statement can be the later one to arrive.
      *
      * @param connection a connection in auto-commit mode
      * @param sql        the shard's SQL context
      * @param name       the lease name
      * @param holder     who gives it up
+     * @param expires    when it would expire, as last taken: {@code now + ttlMillis}
      * @return whether a lease was released
      * @throws SQLException when the statement fails
      */
     public boolean release(@NotNull Connection connection, @NotNull Sql sql, @NotNull String name,
-            @NotNull String holder) throws SQLException {
+            @NotNull String holder, long expires) throws SQLException {
         try (PreparedStatement delete = connection.prepareStatement(
-                "DELETE FROM " + sql.tables().lease() + " WHERE name = ? AND holder = ?")) {
+                "DELETE FROM " + sql.tables().lease() + " WHERE name = ? AND holder = ? AND expires = ?")) {
             delete.setString(1, name);
             delete.setString(2, holder);
+            delete.setLong(3, expires);
             return delete.executeUpdate() > 0;
         }
     }
@@ -123,16 +126,17 @@ public final class LeaseRepository {
     }
 
     /**
-     * {@link #release(Connection, Sql, String, String)} on a borrowed connection.
+     * {@link #release(Connection, Sql, String, String, long)} on a borrowed connection.
      *
      * @param database the shard's database
      * @param name     the lease name
      * @param holder   who gives it up
+     * @param expires  when it would expire, as last taken
      * @return whether a lease was released
      * @throws SQLException when the statement fails
      */
-    public boolean release(@NotNull Database database, @NotNull String name, @NotNull String holder)
+    public boolean release(@NotNull Database database, @NotNull String name, @NotNull String holder, long expires)
             throws SQLException {
-        return database.read(connection -> release(connection, database.sql(), name, holder));
+        return database.read(connection -> release(connection, database.sql(), name, holder, expires));
     }
 }

@@ -950,7 +950,7 @@ step, in `core.service.rollback`:
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |
 | Leases, server heartbeat, network jobs, global settings | The `Hawkeye-Maintenance` thread; on a server engine a statement gives up after 60 seconds without an answer, and the server ends it before that (`Database.housekeeping`) |
 | Starting the next write of rollback flags, ending a preview that ran out | One `Hawkeye-Timer` thread that never waits for anything, so a silent database that holds up maintenance does not delay them. The flags are written on `Hawkeye-Query`: while a silent database holds up all four of those threads they wait for one, until the server stops |
-| The last flags, leases and job results when the server stops | A `Hawkeye-Last-Flags`, `Hawkeye-Lease` and `Hawkeye-Last-Results` daemon thread; the server waits 30 seconds at most for the flags, 3 for each lease and 3 for the results. A lease that was not given back expires; a job without a result is reported as failed at the next start |
+| The last flags, leases and job results when the server stops | A `Hawkeye-Last-Flags`, `Hawkeye-Lease` and `Hawkeye-Last-Results` daemon thread; the server waits 30 seconds at most for the flags, 3 for each lease and 3 for the results. A lease that was not given back expires; a job without a result is reported as failed after the next start |
 | Automatic updates (`core.service.update.AutoUpdater`) | One `Hawkeye-Update` thread, which looks at the settings every minute and only downloads when `auto-update` is on ([Automatic updates](#automatic-updates)) |
 | Replies to a command sender | The sender's own thread |
 | Hawkeye's warnings, errors and crashes (`core.diagnostic`) | Sorted on the logging thread by a log4j filter on the root logger (no I/O, never blocks); one `Hawkeye-ErrorLog` thread writes `errors/` and `crash/`; one `Hawkeye-Webhook` thread posts first times to Discord (50 waiting at most) |
@@ -1175,11 +1175,14 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   reports progress and the result to the sender.
   A write can go through although its answer is lost, so a claim carries a random id of the server's run in `result`,
   which is unused until the job ends. A poll starts the pending jobs it can claim, and a running one only when it has
-  this id and was not started yet. Running jobs with any other id are never started: another server or an earlier run
-  may have changed the world for them. The end is written only while the job runs under this id, so repeating it is
+  this id and was not started yet. When a claim fails without telling whether it was taken, the poll ends there: a
+  restore must not overtake the rollback that was asked for before it. A job that another run claimed is left alone and
+  the next one is started. The end is written only while the job runs under this id, so repeating it is
   harmless, and it is repeated (after 1 second, doubling up to 60) until the database has it. Until then the job counts
-  as running and the issuer hears nothing. At its start a server marks the jobs of earlier runs as failed, and tries
-  that with every poll until it worked.
+  as running and the issuer hears nothing. A running job of this server with any other id was claimed by an earlier run,
+  because two live servers never share a name. It is never started, as the world may have changed for it. A poll that
+  reads one marks it as failed, whatever time is on it: a claim can arrive after the restart, and a clock can be set
+  back. The poll reads the server's open jobs anyway, so looking for them costs no statement.
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every
   `network.poll-interval-seconds`, so a lost message only costs latency (wake-ups that arrive before a poll begins share it), and `bus: none` works with polling
@@ -1212,4 +1215,7 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   from the problems (`GlobalSettingsCodec.names`) and writes their shown values.
 - **Leases.** Maintenance that must run once per shard (auto-purge, archiving) takes the `lease`
   row; the holder renews it, and another server takes over when it expires. A stopping server gives its leases back,
-  but waits only 3 seconds for each (`LeaseRepository.RELEASE_LIMIT`).
+  but waits only 3 seconds for each (`LeaseRepository.RELEASE_LIMIT`). A lease that the database grants only after that
+  goes back as well, and nothing is purged or packed under it (`HeldLease`). A lease is given back only with the
+  `expires` it was taken with, so a statement that arrives late does not delete the lease of the same server after its
+  restart.

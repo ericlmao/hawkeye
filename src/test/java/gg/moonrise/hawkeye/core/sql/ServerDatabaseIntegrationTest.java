@@ -566,8 +566,13 @@ public class ServerDatabaseIntegrationTest {
                 "survival", "Alex", "v=1", 1));
         Database brief = database.housekeeping();
         assertTrue((boolean) brief.read(connection -> jobs.claim(connection, database.sql(), job, "mine", 2)));
-        assertEquals(1, brief.read(connection -> jobs.open(connection, database.sql(), "creative", "mine")).size());
-        assertEquals(0, brief.read(connection -> jobs.open(connection, database.sql(), "creative", "other")).size());
+        assertFalse((boolean) brief.read(connection -> jobs.claim(connection, database.sql(), job, "other", 2)));
+        assertTrue((boolean) brief.read(connection -> jobs.claim(connection, database.sql(), job, "mine", 2)),
+                "repeated because the answer was lost");
+        assertEquals("mine", brief.read(connection -> jobs.open(connection, database.sql(), "creative")).getFirst()
+                .result());
+        assertEquals(0, (int) brief.read(connection -> jobs.abandon(connection, database.sql(), "creative", "mine",
+                "gone", 3)));
         assertFalse((boolean) brief.read(connection -> jobs.finish(connection, database.sql(), job, "other",
                 JobStatus.DONE, "ok|1|0|0|5", 3)));
         assertTrue((boolean) brief.read(connection -> jobs.finish(connection, database.sql(), job, "mine",
@@ -580,7 +585,7 @@ public class ServerDatabaseIntegrationTest {
         assertTrue(leases.tryAcquire(brief, "archive", "survival", 2_000, 10_000), "the holder renews");
         assertFalse(leases.tryAcquire(brief, "archive", "creative", 3_000, 10_000), "another server waits");
         assertTrue(leases.tryAcquire(brief, "archive", "creative", 13_000, 10_000), "an expired lease moves");
-        assertTrue(leases.release(brief, "archive", "creative"));
+        assertTrue(leases.release(brief, "archive", "creative", 23_000));
 
         SettingRepositoryTest.assertFirstWriterKeepsAndSaveReplaces(database);
         DictionaryRepositoryTest.assertTypesMatchTheirStatesOnly(database);
