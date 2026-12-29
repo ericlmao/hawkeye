@@ -538,7 +538,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   another region on Folia meanwhile stayed as well. Real blocks that keep failing no longer hold the last blocks of a
   preview back, and the log has one warning for a tick in which several chunks fail, not one for each.
 - An operation that changes the regions of more than 20 threads at the same time on Folia keeps to about 20 ms per tick
-  in all. Each of its tasks took at least a millisecond before, 64 ms with 64 of them.
+  in all. Each of its tasks took at least a millisecond before, 64 ms with 64 of them. The tasks that are left when
+  others are done get their time, so the last chunk with many changes does not hold up the end of the operation.
 - A hopper that moves items through a chest players have open no longer copies the chest for each of them, again for
   each of the others, at every move. With 50 players at one chest a move cost the server thread about 1 ms; now it is
   about 0.01 ms, and 0.004 ms instead of 0.013 with one. The first move after players opened a chest or clicked in it

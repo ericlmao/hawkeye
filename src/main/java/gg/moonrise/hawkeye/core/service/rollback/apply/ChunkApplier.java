@@ -28,7 +28,8 @@ import org.slf4j.event.Level;
  * Applies a plan chunk by chunk on the region that owns each chunk. At most
  * {@code concurrentChunks} chunk tasks are in flight; each task makes at most {@code changesPerTask}
  * changes, or as many as its share of {@link #TICK_NANOS} allows but at least one, and schedules the rest of its chunk
- * as a new task, so a large rollback spreads over many ticks instead of stalling one. A chunk that is not loaded is
+ * as a new task, so a large rollback spreads over many ticks instead of stalling one. The time is shared by the tasks
+ * that are left, so the last chunks do not wait for ones that are done. A chunk that is not loaded is
  * loaded without holding the server's thread up. Each task ends by reporting the events it settled, so an operation
  * that is cut short is known to the change.
  */
@@ -146,7 +147,6 @@ public final class ChunkApplier {
         private final AtomicInteger taken = new AtomicInteger();
         private final int workers;
         private final int changesPerTask;
-        private final long taskNanos;
         private final Progress progress;
         private final RunState run;
         private final CompletableFuture<Result> future = new CompletableFuture<>();
@@ -165,7 +165,6 @@ public final class ChunkApplier {
             this.chunks = chunks;
             this.workers = workers;
             this.changesPerTask = changesPerTask;
-            this.taskNanos = TICK_NANOS / workers;
             this.progress = progress;
             this.run = run;
         }
@@ -217,10 +216,11 @@ public final class ChunkApplier {
         /** Goes on with a chunk in a task of its own once {@code loading} has ended, well or not. */
         private void schedule(@NotNull World world, @NotNull ChunkPlan chunk, int from,
                 @NotNull Supplier<CompletableFuture<?>> loading) {
+            long nanos = share();
             runAtChunk(world, chunk, () -> {
                 CompletableFuture<?> loaded = failure.get() == null ? loading.get() : LOADED;
                 if (loaded.isDone()) {
-                    step(world, chunk, from);
+                    step(world, chunk, from, nanos);
                 } else {
                     loaded.whenComplete((ignored, error) -> guarded(() -> resume(world, chunk, from)));
                 }
@@ -238,7 +238,18 @@ public final class ChunkApplier {
                 return;
             }
             // Not on the thread that ends the load: the server may be in the middle of something there.
-            runAtChunk(world, chunk, () -> step(world, chunk, from));
+            long nanos = share();
+            runAtChunk(world, chunk, () -> step(world, chunk, from, nanos));
+        }
+
+        /**
+         * The time for a task that is queued now, by a worker that is not retired: the fewer are left, the longer. It
+         * must be asked here and not when the task runs. A worker with a task in the same tick has not retired yet when
+         * this one is queued, so each of those tasks gets no more than its part of {@link #TICK_NANOS}. Asked in the
+         * tick itself, every task would count only the workers that the tasks before it left, and take more than that.
+         */
+        private long share() {
+            return TICK_NANOS / active.get();
         }
 
         private void runAtChunk(@NotNull World world, @NotNull ChunkPlan chunk, @NotNull Runnable task) {
@@ -286,7 +297,7 @@ public final class ChunkApplier {
             }
         }
 
-        private void step(@NotNull World world, @NotNull ChunkPlan chunk, int from) {
+        private void step(@NotNull World world, @NotNull ChunkPlan chunk, int from, long nanos) {
             // Counted before looking at the failure, so fail() either waits for this task or stops it here.
             stepping.incrementAndGet();
             try {
@@ -304,7 +315,7 @@ public final class ChunkApplier {
                 List<Long> settled = new ArrayList<>();
                 long start = System.nanoTime();
                 try {
-                    while (to < most && (to == from || System.nanoTime() - start < taskNanos)) {
+                    while (to < most && (to == from || System.nanoTime() - start < nanos)) {
                         settled.addAll(applyOne(world, changes.get(to++)));
                     }
                 } finally {

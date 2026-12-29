@@ -189,6 +189,17 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   may end in the middle of other work of the server. One that is loaded by then, or was from the start, is changed at
   once. No region waits for the disk, and the operation takes longer: on Folia 26.3 a rollback of 2,893 blocks took a
   median of 5.1 s after this and the other pacing changes and 4.3 s before (three runs each).
+- The 20 ms of a tick (`ChunkApplier.TICK_NANOS`) are divided by the workers that are left, not by the ones the operation
+  started with. With `concurrent-chunks: 64` on Folia 26.3 three runs took 2.7, 5.9 and 5.5 s, against 3.3, 2.6 and
+  2.8 s before there was a time limit. In the slow ones every chunk was taken after 2 s, and at 4 s one or two of 236
+  were left: each could use 0.3 ms of a tick, whatever the others no longer used. Those figures are from before the
+  time was divided anew; no live run with it is recorded here yet. The price is that the region of the last chunk is
+  held up for up to 20 ms a tick, as with `concurrent-chunks: 1`, where it was 0.3 ms.
+- Divide when a task is queued (`Job.share`), never when it runs. A worker with a task in the same tick is still counted
+  then, so the parts add up to 20 ms at most. Divided in the tick, the first of 64 tasks that end their chunks would get
+  a 64th and the last one everything: 20 ms times 1 + 1/2 + ... + 1/64, 95 ms. A worker that waits for a chunk to load
+  counts too, so one slow load leaves its part unused. Regions tick on their own on Folia and a worker can go on in
+  another region at once, so 20 ms is a target there, not a bound.
 - `ChestHalves` looks at the chunk beside the one it changes, loaded or not, and that is safe on Folia. A region also
   owns the chunks around those it ticks, in the bytecode of 1.21.4 and 26.3 (`ThreadedRegionizer`) at least eight to
   each side, so the neighbour of a chunk a region changes is

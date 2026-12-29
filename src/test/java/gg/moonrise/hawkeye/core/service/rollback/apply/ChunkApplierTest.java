@@ -179,6 +179,24 @@ public class ChunkApplierTest {
         assertEquals(64, settled.size());
         server.getScheduler().performOneTick();
         assertEquals(128, many.get(1, TimeUnit.SECONDS).blocks());
+
+        // The chunk that is left when the others are done has their time too, but not before the next tick.
+        settled.clear();
+        chunks[63] = new ChunkPlan("slow", 63, 0, IntStream.range(0, 40).mapToObj(change -> stone((63 << 4)
+                + change % 16)).toList());
+        IntStream.range(0, 63).forEach(x -> chunks[x] = new ChunkPlan("slow", x, 0, List.of(stone(x << 4))));
+        CompletableFuture<ChunkApplier.Result> uneven = applier.apply(plan(chunks), 100, 64, settling(settled),
+                new UndoLimits());
+        server.getScheduler().performOneTick();
+        assertEquals(64, settled.size());
+        int ticks = 0;
+        while (!uneven.isDone() && ticks < 40) {
+            server.getScheduler().performOneTick();
+            ticks++;
+        }
+        assertTrue(uneven.isDone());
+        assertEquals(103, settled.size());
+        assertTrue(ticks < 20, "one change a tick would take 39: " + ticks);
     }
 
     @Test
