@@ -16,10 +16,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -72,6 +75,8 @@ public final class ErrorLog {
     private final Map<String, Tracked> tracked = new ConcurrentHashMap<>();
     private final AtomicInteger numbers = new AtomicInteger();
     private final BlockingQueue<Job> queue = new LinkedBlockingQueue<>(QUEUE_CAPACITY);
+    /** The reviews that found the {@link #queue} full; each runs after what was in it then. */
+    private final Queue<Job.Review> reviews = new ConcurrentLinkedQueue<>();
     private final AtomicLong dropped = new AtomicLong();
     /** Calls between their {@link #open} check and their offer: close() waits for them before its Stop. */
     private final AtomicInteger inFlight = new AtomicInteger();
@@ -223,7 +228,8 @@ public final class ErrorLog {
     }
 
     /**
-     * Queues a job unless the error log is closed, counted in {@link #inFlight} like a {@link #report}.
+     * Queues a job unless the error log is closed, counted in {@link #inFlight} like a {@link #report}. A review
+     * is taken even when the queue is full: done on another thread, it would race the writer.
      *
      * @param job the job
      * @return {@code false} when it is closed or its queue is full
@@ -231,7 +237,7 @@ public final class ErrorLog {
     private boolean offerWhileOpen(@NotNull Job job) {
         inFlight.incrementAndGet();
         try {
-            return open && queue.offer(job);
+            return open && (queue.offer(job) || job instanceof Job.Review review && reviews.add(review));
         } finally {
             inFlight.decrementAndGet();
         }
@@ -276,10 +282,13 @@ public final class ErrorLog {
             while (!stopping) {
                 Job first = queue.poll(1, TimeUnit.SECONDS);
                 List<Job> jobs = new ArrayList<>();
+                // Taken before the queue is drained: what they come after is then in this batch, ahead of them.
+                List<Job> waiting = takeReviews();
                 if (first != null) {
                     jobs.add(first);
                     queue.drainTo(jobs);
                 }
+                jobs.addAll(waiting);
                 stopping = process(jobs, false);
             }
             // close() waits for the calls past their open check before it queues the Stop; one that outlasted
@@ -287,6 +296,7 @@ public final class ErrorLog {
             // line or nothing), so it is written too.
             List<Job> late = new ArrayList<>();
             queue.drainTo(late);
+            late.addAll(takeReviews());
             if (!late.isEmpty()) {
                 process(late, true);
             }
@@ -297,7 +307,7 @@ public final class ErrorLog {
             log.error(LogMarkers.REPORTED, "The error log stopped; problems are logged to the console as before", e);
         } finally {
             open = false;
-            queue.forEach(job -> {
+            Stream.concat(queue.stream(), reviews.stream()).forEach(job -> {
                 if (job instanceof Job.Flush flush) {
                     flush.done().complete(null);
                 } else if (job instanceof Job.Review review) {
@@ -306,6 +316,15 @@ public final class ErrorLog {
             });
             stopped.complete(null);
         }
+    }
+
+    /** The reviews that found the queue full, removed from {@link #reviews}. */
+    private @NotNull List<Job> takeReviews() {
+        List<Job> taken = new ArrayList<>();
+        for (Job job = reviews.poll(); job != null; job = reviews.poll()) {
+            taken.add(job);
+        }
+        return taken;
     }
 
     /**

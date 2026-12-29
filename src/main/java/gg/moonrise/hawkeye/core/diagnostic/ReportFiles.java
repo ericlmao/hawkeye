@@ -59,7 +59,7 @@ public final class ReportFiles {
      * @throws IOException when a folder cannot be listed
      */
     public @NotNull PendingCount waiting() throws IOException {
-        return new PendingCount(files(ProblemKind.CRASH).size(), files(ProblemKind.ERROR).size());
+        return new PendingCount(count(ProblemKind.CRASH), count(ProblemKind.ERROR));
     }
 
     /**
@@ -106,16 +106,25 @@ public final class ReportFiles {
         if (!Files.isDirectory(folder)) {
             return List.of();
         }
-        String prefix = kind.filePrefix() + "-";
         try (Stream<Path> files = Files.list(folder)) {
-            return files.filter(Files::isRegularFile)
-                    .filter(file -> {
-                        String name = file.getFileName().toString();
-                        return name.startsWith(prefix) && name.endsWith(".txt");
-                    })
-                    .sorted()
-                    .toList();
+            return files.filter(file -> reports(kind, file)).sorted().toList();
         }
+    }
+
+    /** How many files {@link #files} lists, without a list of them: thousands may wait. */
+    private int count(@NotNull ProblemKind kind) throws IOException {
+        Path folder = folder(kind);
+        if (!Files.isDirectory(folder)) {
+            return 0;
+        }
+        try (Stream<Path> files = Files.list(folder)) {
+            return (int) files.filter(file -> reports(kind, file)).count();
+        }
+    }
+
+    private static boolean reports(@NotNull ProblemKind kind, @NotNull Path file) {
+        String name = file.getFileName().toString();
+        return name.startsWith(kind.filePrefix() + "-") && name.endsWith(".txt") && Files.isRegularFile(file);
     }
 
     private static @NotNull PendingReport read(@NotNull ProblemKind kind, @NotNull Path file) throws IOException {

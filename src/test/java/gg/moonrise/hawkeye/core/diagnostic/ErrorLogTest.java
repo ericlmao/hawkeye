@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.entity.diagnostic.PendingCount;
 import gg.moonrise.hawkeye.entity.diagnostic.ProblemKind;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -18,6 +19,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -221,6 +223,34 @@ public class ErrorLogTest {
         assertTrue(text.startsWith("Hawkeye error report"), text);
         assertContainsInOrder(text, "#2 ERROR", "Something new");
         assertFalse(text.contains("again"), text);
+    }
+
+    @Test
+    public void aReviewWhileTheQueueIsFullWaitsForTheWriterAndMovesEveryFileOnce() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ErrorLog held = started(heldOnce(entered, release));
+        try {
+            held.report(problem(AT_14_03_05, "Could not write (attempt 1)", null));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            long next = AT_14_03_05 + 60_000;
+            held.report(new Problem(next, ProblemKind.ERROR, "ERROR", "gg.moonrise.hawkeye.Other", "main", "Other",
+                    "Other", null));
+            while (!held.flush().isDone()) {
+                // Queued behind the held writer until the queue is full; a full queue answers at once.
+            }
+
+            CompletableFuture<Integer> reviewed = held.markReviewed(new ReportFiles(folder));
+            release.countDown();
+
+            assertEquals(2, reviewed.get(5, TimeUnit.SECONDS), "also the file that was still queued");
+            held.report(problem(next, "Could not write (attempt 2)", null));
+            held.flush().get(5, TimeUnit.SECONDS);
+            assertEquals(new PendingCount(0, 0), new ReportFiles(folder).waiting(), "no file came back");
+        } finally {
+            release.countDown();
+            held.close(Duration.ofSeconds(5));
+        }
     }
 
     @Test

@@ -575,6 +575,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   other worlds before the purged ones, the reads grew with the square of the archive. Each batch now goes on where the
   one before it stopped, and a last walk finds what came in meanwhile. A segment that something else replaced during the
   purge is no longer counted twice in the number of purged events.
+- `/hawkeye errors reviewed` while more problems wait to be written than the error log's queue holds no longer moves
+  the files on another thread than the one that writes them. A report that was being written then could come back after
+  the move, and those still waiting were missed. The notice on join counts waiting files without sorting them.
 
 ### Tests
 
