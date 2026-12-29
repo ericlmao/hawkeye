@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
@@ -14,6 +15,7 @@ import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.repository.migration.DataMigrationRepository;
 import gg.moonrise.hawkeye.core.sql.Schema;
+import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
@@ -31,6 +33,7 @@ import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
@@ -174,6 +177,37 @@ public class KillVictimMigrationTest {
 
         assertEquals(new KillVictimMigration.Step(true, 10), migration().run(harness.shard(), Long.MAX_VALUE));
         assertTrue(unnamed().isEmpty());
+    }
+
+    @Test
+    public void aSegmentThatARollbackChangesAfterItWasListedIsWhereTheNextRunGoesOn() throws SQLException {
+        for (int i = 0; i < 20; i++) {
+            death(i, T0 + i * 10_000L);
+        }
+        while (archive.compact(harness.shard(), SEGMENTS_OF_30, T0 + 86_400_000L) > 0) {
+            // Pack everything settled.
+        }
+        StoredEvent rolledBack = kills().stream().filter(kill -> kill.x() == 15).findFirst().orElseThrow();
+        SegmentRepository changing = new SegmentRepository() {
+            @Override
+            public List<SegmentRow> byIdBetween(Connection connection, Sql sql, long fromId, long toId, int limit)
+                    throws SQLException {
+                List<SegmentRow> listed = super.byIdBetween(connection, sql, fromId, toId, limit);
+                assertEquals(List.of(1L, 2L), listed.stream().map(SegmentRow::id).toList());
+                store.setRolledBack(harness.shard(), List.of(rolledBack.id()), true);
+                return listed;
+            }
+        };
+        KillVictimMigration disturbed = new KillVictimMigration(archive, new EventRepository(), changing, migrations,
+                Clock.systemUTC());
+
+        assertEquals(new KillVictimMigration.Step(false, 10), disturbed.run(harness.shard(), Long.MAX_VALUE));
+        assertEquals(2, progress().nextSegment(), "behind the first segment, not behind the changed one");
+        assertEquals(10, unnamed().size());
+
+        assertEquals(new KillVictimMigration.Step(true, 10), migration().run(harness.shard(), Long.MAX_VALUE));
+        assertTrue(unnamed().isEmpty());
+        assertEquals(List.of(15), kills().stream().filter(StoredEvent::rolledBack).map(StoredEvent::x).toList());
     }
 
     @Test

@@ -327,7 +327,9 @@ rewrite of one writes format 3.
   ran out): a segment whose header may hold a player kill and a death is read without a
   lock, paired within itself, and, when a kill pairs, encoded again with the payloads and swapped in like a purge
   rewrite (`Archive.replace`: a new segment id, the index moved to it); a rollback that changed the segment's
-  flags meanwhile makes the run stop and read it again next time, a segment deleted meanwhile is skipped.
+  flags meanwhile makes the run stop and read it again next time, a segment deleted meanwhile is skipped. An error (or
+  a crash) saves no position, so the next run looks at up to 15 segments before that one again. That is harmless: the
+  ones it named have new ids above `bound`, and nothing else in them changed.
   Segments above `bound` are newer packs (kills that already name their victim, or the rewrites themselves). A
   fresh database gets the row too and finishes at once.
   A kill whose death landed in another segment or tier, or that has no death snapshot (imported, dev data,

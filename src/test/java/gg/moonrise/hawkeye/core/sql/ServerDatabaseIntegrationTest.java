@@ -24,12 +24,14 @@ import gg.moonrise.hawkeye.core.repository.event.HotPage;
 import gg.moonrise.hawkeye.core.repository.importer.ImportStateRepository;
 import gg.moonrise.hawkeye.core.repository.index.PlaceIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.SegmentIndexRepository;
+import gg.moonrise.hawkeye.core.repository.migration.DataMigrationRepository;
 import gg.moonrise.hawkeye.core.repository.network.JobRepository;
 import gg.moonrise.hawkeye.core.repository.network.LeaseRepository;
 import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
 import gg.moonrise.hawkeye.core.repository.settings.SettingRepositoryTest;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
+import gg.moonrise.hawkeye.core.storage.archive.KillVictimMigration;
 import gg.moonrise.hawkeye.core.storage.archive.PreparedSegment;
 import gg.moonrise.hawkeye.core.storage.disk.DiskProbe;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
@@ -56,6 +58,7 @@ import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
 import gg.moonrise.hawkeye.entity.job.JobKind;
 import gg.moonrise.hawkeye.entity.job.JobStatus;
+import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
@@ -66,6 +69,7 @@ import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.entity.storage.PurgeBatch;
 import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
+import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
@@ -83,6 +87,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -101,6 +106,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.IntStream;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -598,6 +604,7 @@ public class ServerDatabaseIntegrationTest {
         ShardScope scope = new ShardScope.Scopes(Set.of("survival"));
         assertEquals(2_000, store.count(shard, LookupQuery.at(new Area.Everywhere()), scope));
         assertPayloadsReplaced(database);
+        assertKilledPlayersNamed(database, shard, store, survival, archive);
         LookupQuery box = LookupQuery.at(new Area.Box("world", -20, 60, -5, 20, 70, 5));
         long inBox = events.stream().filter(event -> ((Area.Box) box.area()).contains(
                 BlockPositions.x(event.position()), BlockPositions.y(event.position()),
@@ -940,6 +947,81 @@ public class ServerDatabaseIntegrationTest {
             }
             return null;
         });
+    }
+
+    /**
+     * A kill logged before kills kept their victim gets the player whose death is next to it, and every other event
+     * stays as it is: a kill that has a victim, one without a death, and a death with a large inventory.
+     */
+    private static void assertKilledPlayersNamed(@NotNull Database database, @NotNull Shard shard,
+            @NotNull EventStore store, @NotNull ServerNode node, @NotNull Archive archive) throws SQLException {
+        EventRepository repository = new EventRepository();
+        Sql sql = database.sql();
+        Actor alex = Actor.player(new UUID(0, 1), "Alex");
+        Actor steve = Actor.player(new UUID(0, 2), "Steve");
+        String player = KillVictimMigration.PLAYER;
+        byte[] inventory = new byte[300_000];
+        Arrays.fill(inventory, (byte) 7);
+        byte[] victim = PayloadCodec.encode(new Payload.EntityInfo(new UUID(0, 3), "Before", 20));
+        List<PendingEvent> events = List.of(
+                deathEvent(0, 0, alex, Action.SNAPSHOT_DEATH, "", inventory),
+                deathEvent(0, 1, Actor.source("lava"), Action.ENTITY_KILL, player, null),
+                deathEvent(0, 2, alex, Action.BLOCK_BREAK, "minecraft:stone", null),
+                deathEvent(1, 0, alex, Action.SNAPSHOT_DEATH, "", inventory),
+                deathEvent(1, 1, steve, Action.ENTITY_KILL, player, victim),
+                deathEvent(2, 1, steve, Action.ENTITY_KILL, player, null),
+                deathEvent(3, 0, alex, Action.SNAPSHOT_DEATH, "", null),
+                deathEvent(3, 1, steve, Action.ENTITY_KILL, "minecraft:zombie", null),
+                deathEvent(4, 0, steve, Action.SNAPSHOT_DEATH, "", new byte[] {1}),
+                deathEvent(4, 1, alex, Action.ENTITY_KILL, player, null));
+        store.write(shard, node, "survival", events);
+        EventFilter everything = EventFilter.everything(0, Long.MAX_VALUE);
+        List<EventRow> before = database.read(connection -> repository.find(connection, sql, everything, 0, 3_000,
+                false));
+        assertEquals(2_010, before.size());
+        List<Long> ids = before.subList(2_000, 2_010).stream().map(EventRow::id).toList();
+
+        int type = before.get(2_001).subject();
+        List<EventRow> found = new ArrayList<>();
+        List<EventRow> page;
+        do {
+            long after = found.isEmpty() ? 0 : found.getLast().id();
+            page = database.read(connection -> repository.findPlayerKills(connection, sql, Action.ENTITY_KILL.code(),
+                    type, Action.SNAPSHOT_DEATH.code(), after, 3));
+            found.addAll(page);
+        } while (page.size() == 3);
+        assertEquals(IntStream.of(0, 1, 3, 4, 5, 6, 8, 9).mapToObj(i -> before.get(2_000 + i).withData(null)).toList(),
+                found, "deaths and kills of players only, without what they carry");
+        List<Long> asked = List.of(1L, ids.get(1), ids.get(4), ids.get(5), ids.get(3), ids.get(9));
+        assertEquals(Set.of(ids.get(1), ids.get(5), ids.get(9)), database.read(connection -> repository.withoutPayload(
+                connection, sql, asked)), "neither those with a payload nor the one that does not exist");
+
+        KillVictimMigration migration = new KillVictimMigration(archive, repository, new SegmentRepository(),
+                new DataMigrationRepository(), Clock.systemUTC());
+        assertEquals(new KillVictimMigration.Step(true, 2), migration.run(shard, Long.MAX_VALUE));
+
+        List<EventRow> after = database.read(connection -> repository.find(connection, sql, everything, 0, 3_000,
+                false));
+        assertEquals(before.stream().map(row -> row.withData(null)).toList(),
+                after.stream().map(row -> row.withData(null)).toList());
+        Map<Long, Actor> named = Map.of(ids.get(1), alex, ids.get(9), steve);
+        for (int i = 0; i < before.size(); i++) {
+            Actor who = named.get(before.get(i).id());
+            if (who == null) {
+                assertArrayEquals(before.get(i).data(), after.get(i).data(), "event " + i);
+            } else {
+                assertEquals(new Payload.EntityInfo(who.uuid().orElseThrow(), who.name(), 0),
+                        PayloadCodec.decode(after.get(i).data()));
+            }
+        }
+        assertEquals(10, (int) database.read(connection -> repository.deleteIds(connection, sql, ids)));
+    }
+
+    /** An event of one of the deaths of {@link #assertKilledPlayersNamed}, each at a time and a block of its own. */
+    private static @NotNull PendingEvent deathEvent(int death, int sequence, @NotNull Actor actor,
+            @NotNull Action action, @NotNull String subject, byte @Nullable [] data) {
+        return new PendingEvent(EventIds.stamp(T0 + 10_000_000 + death * 10_000L, sequence), "world",
+                BlockPositions.pack(1_000 + death, 64, 0), actor, action, subject, null, 0, data);
     }
 
     /** The archive's size is right too when a segment has the format of earlier builds or a header nobody can read. */
