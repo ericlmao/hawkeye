@@ -3,18 +3,30 @@ package gg.moonrise.hawkeye.listener.entity;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.queue.event.EventQueue;
+import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.capture.CauseTracker;
+import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
+import gg.moonrise.hawkeye.core.service.capture.ItemEncoder;
+import gg.moonrise.hawkeye.core.service.capture.ItemTypes;
+import gg.moonrise.hawkeye.core.service.capture.container.ContainerTypes;
+import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.serialize.EntityBytes;
 import java.util.ArrayList;
+import java.util.List;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Zombie;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -77,6 +89,36 @@ public class KillListenerTest {
         Zombie unrecorded = world.spawn(new Location(world, 45, 64, 0), Zombie.class);
         server.getPluginManager().callEvent(new EntityDeathEvent(unrecorded, source(), new ArrayList<>()));
         assertTrue(Recorded.at(45, Action.ENTITY_KILL).isEmpty(), "kills off");
+    }
+
+    /** Serializing an entity is the most a capture costs the server, and a full queue is when it can afford it least. */
+    @Test
+    public void anEntityIsNotSerializedForAnEventTheFullQueueDrops() {
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        // A queue no writer empties.
+        EventQueue queue = new EventQueue(config);
+        List<Entity> serialized = new ArrayList<>();
+        EventRecorder recorder = new EventRecorder(TestPlugins.bean(EventClock.class), queue, config,
+                TestPlugins.bean(CauseTracker.class), new EntityBytes(entity -> {
+                    serialized.add(entity);
+                    throw new UnsupportedOperationException("not in MockBukkit");
+                }), TestPlugins.bean(ItemTypes.class), TestPlugins.bean(ItemEncoder.class),
+                TestPlugins.bean(ContainerTypes.class));
+        Zombie zombie = world.spawn(new Location(world, 5, 64, 5), Zombie.class);
+        for (int i = 2; i < config.get().writer().queueCapacity(); i++) {
+            recorder.session(Action.JOIN, Actors.of(player), zombie.getLocation());
+        }
+
+        recorder.kill(Actors.of(player), zombie);
+        recorder.entityRemove(Actors.of(player), zombie);
+        assertEquals(List.of(zombie, zombie), serialized, "the last two places");
+        assertEquals(0, queue.dropped());
+
+        recorder.kill(Actors.of(player), zombie);
+        recorder.entityRemove(Actors.of(player), zombie);
+        assertEquals(List.of(zombie, zombie), serialized);
+        assertEquals(2, queue.dropped());
+        assertEquals(config.get().writer().queueCapacity(), queue.size());
     }
 
     private static DamageSource source() {

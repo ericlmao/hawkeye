@@ -197,6 +197,82 @@ public class ContainerViewersTest {
                         .map(event -> event.actor().name() + " " + event.subject() + " " + event.amount()).toList());
     }
 
+    /**
+     * Each viewer of a double chest looks through an inventory of their own, and one may have opened a half before the
+     * other was put beside it. The first move after clicks copies the chest for each such view, not for each viewer.
+     */
+    @Test
+    public void theFirstMoveAfterClicksCopiesADoubleChestOnceForAllWhoSeeTheSameHalves() {
+        LiveChest left = new LiveChest(holder(3, 64, 0, Material.CHEST));
+        LiveChest right = new LiveChest(holder(4, 64, 0, Material.CHEST));
+        Inventory hopper = HeldInventories.hopper(holder(4, 65, 0, Material.HOPPER));
+        PlayerMock half = server.addPlayer("Half");
+        half.openInventory(right);
+        List<PlayerMock> viewers = List.of(player, server.addPlayer("Bob"), server.addPlayer("Carl"),
+                server.addPlayer("Dora"));
+        for (PlayerMock viewer : viewers) {
+            viewer.openInventory(HeldInventories.joined(left, right));
+            left.addViewer(viewer);
+            right.addViewer(viewer);
+        }
+        InventoryMoveItemEvent move = new InventoryMoveItemEvent(hopper, new ItemStack(Material.IRON_INGOT), right,
+                true);
+        for (PlayerMock viewer : viewers) {
+            click(viewer);
+            left.slots[0] = new ItemStack(Material.DIAMOND, viewers.indexOf(viewer) + 1);
+            server.getScheduler().performOneTick();
+        }
+        click(half);
+        right.slots[0] = new ItemStack(Material.EMERALD, 3);
+        int before = left.copies;
+
+        server.getPluginManager().callEvent(move);
+        assertEquals(1, left.copies - before, "one copy for all four");
+        right.slots[1] = new ItemStack(Material.IRON_INGOT);
+        viewers.forEach(HumanEntity::closeInventory);
+        half.closeInventory();
+
+        assertEquals(List.of("Alex minecraft:diamond 1", "Bob minecraft:diamond 1", "Carl minecraft:diamond 1",
+                "Dora minecraft:diamond 1", "Half minecraft:emerald 3"), changes());
+    }
+
+    /** Where nobody shares a slot each answers for their own; a change that two of them see is one player's alone. */
+    @Test
+    public void aMoveIntoADoubleChestLeavesEachChangeWithOneOfThoseWhoSeeAnyHalfOfIt() {
+        LiveChest left = new LiveChest(holder(3, 64, 0, Material.CHEST));
+        LiveChest right = new LiveChest(holder(4, 64, 0, Material.CHEST));
+        Inventory hopper = HeldInventories.hopper(holder(4, 65, 0, Material.HOPPER));
+        server.addPlayer("Left").openInventory(left);
+        server.addPlayer("Right").openInventory(right);
+        left.slots[0] = new ItemStack(Material.DIAMOND, 1);
+        right.slots[0] = new ItemStack(Material.EMERALD, 2);
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(hopper, new ItemStack(Material.IRON_INGOT),
+                HeldInventories.joined(left, right), true));
+        assertEquals(List.of("Left minecraft:diamond 1", "Right minecraft:emerald 2"), changes());
+
+        player.openInventory(HeldInventories.joined(left, right));
+        left.addViewer(player);
+        right.addViewer(player);
+        List<HumanEntity> viewers = List.of(player, server.getPlayerExact("Left"), server.getPlayerExact("Right"));
+        for (HumanEntity viewer : viewers.subList(0, 2)) {
+            click((PlayerMock) viewer);
+            server.getScheduler().performOneTick();
+        }
+        left.slots[0] = new ItemStack(Material.DIAMOND, 4);
+        // Only the half: whoever looks at the other one alone is not asked, and must not record the diamonds again.
+        server.getPluginManager().callEvent(new InventoryMoveItemEvent(hopper, new ItemStack(Material.IRON_INGOT),
+                right, true));
+        viewers.forEach(HumanEntity::closeInventory);
+
+        assertEquals(List.of("Alex minecraft:diamond 3", "Left minecraft:diamond 1", "Right minecraft:emerald 2"),
+                changes());
+    }
+
+    private static List<String> changes() {
+        return Recorded.events(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).stream()
+                .map(event -> event.actor().name() + " " + event.subject() + " " + event.amount()).sorted().toList();
+    }
+
     /** Moves five items in and returns how often the last four of them read the chest. */
     private int movesInto(LiveChest chest, Inventory hopper) {
         int before = 0;
@@ -225,6 +301,7 @@ public class ContainerViewersTest {
 
         private final ItemStack[] slots = new ItemStack[27];
         private int reads;
+        private int copies;
 
         private LiveChest(InventoryHolder holder) {
             super(holder, 27);
@@ -233,6 +310,7 @@ public class ContainerViewersTest {
         @Override
         public ItemStack[] getContents() {
             reads++;
+            copies++;
             return slots;
         }
 

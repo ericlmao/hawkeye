@@ -31,6 +31,7 @@ import gg.moonrise.hawkeye.util.serialize.StackSizes;
 import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -242,10 +243,20 @@ public class HopperListenerTest {
             queue.offer(waiting);
         }
         long accepted = queue.accepted();
-        recorder.transfer(Actors.HOPPER, from, to, sword, 1);
+        AtomicInteger copies = new AtomicInteger();
+        ItemStack counted = new ItemStack(sword) {
+            @Override
+            public @NotNull ItemStack asOne() {
+                copies.incrementAndGet();
+                return super.asOne();
+            }
+        };
+        recorder.transfer(Actors.HOPPER, from, to, counted, 1);
         assertEquals(2, queue.dropped());
+        assertEquals(0, copies.get(), "what is dropped is not copied");
         assertEquals(accepted, queue.accepted());
-        recorder.transfer(Actors.HOPPER, from, null, sword, 1);
+        recorder.transfer(Actors.HOPPER, from, null, counted, 1);
+        assertEquals(1, copies.get());
         assertEquals(accepted + 1, queue.accepted(), "the last place is enough for the one end that is recorded");
         recorder.transfer(Actors.HOPPER, null, to, sword, 1);
         assertEquals(3, queue.dropped());

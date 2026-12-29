@@ -504,7 +504,11 @@ second release in a quarter); a pre-release adds `-rc.1`.
   in all. Each of its tasks took at least a millisecond before, 64 ms with 64 of them.
 - A hopper that moves items through a chest players have open no longer copies the chest for each of them, again for
   each of the others, at every move. With 50 players at one chest a move cost the server thread about 1 ms; now it is
-  about 0.01 ms, and 0.004 ms instead of 0.013 with one.
+  about 0.01 ms, and 0.004 ms instead of 0.013 with one. The first move after players opened a chest or clicked in it
+  still did that, which took 50 players at one double chest more than 30 ms; it takes about 0.5 ms now. What is recorded
+  for whom is the same.
+- While the write queue is full, a killed or removed entity is no longer serialized for an event that is dropped
+  anyway, and a hopper's item no longer copied when there is room for only one end of its transfer.
 - A hopper's transfer is recorded with both of its ends or not at all when the write queue is full. With room for one
   more event, only what left the first container was recorded, and a rollback put the item back there while the second
   one kept it. Other events, from other regions on Folia for one, no longer come between the two ends either, which kept

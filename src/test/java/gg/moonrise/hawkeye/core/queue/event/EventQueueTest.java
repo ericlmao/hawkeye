@@ -201,15 +201,18 @@ public class EventQueueTest {
         assertEquals(batch - 1, queue.size());
         assertFalse(queue.offer(new QueuedPair(new Deferred(-1), new Deferred(-2))), "one place is not enough");
         assertEquals(2, queue.dropped());
+        assertTrue(queue.dropPairWhenFull(), "nor when capture asks first");
+        assertEquals(4, queue.dropped());
         assertEquals(batch - 1, queue.accepted());
         assertTrue(queue.offer(new Deferred(batch - 1)), "it is left to a single event");
         assertFalse(queue.offer(new QueuedPair(new Deferred(-1), new Deferred(-2))), "full");
-        assertEquals(4, queue.dropped());
+        assertEquals(6, queue.dropped());
         writer.join(TimeUnit.SECONDS.toMillis(20));
         assertFalse(writer.isAlive());
 
         assertEquals(List.of(0, 1, 2), xs(queue.drain(2)), "a pair is not taken apart");
         assertEquals(3, queue.taken());
+        assertFalse(queue.dropPairWhenFull(), "three places are enough");
         assertEquals(batch - 3, queue.size());
         assertEquals(IntStream.range(3, batch).boxed().toList(), xs(queue.drain(batch)));
         assertEquals(queue.accepted(), queue.taken());

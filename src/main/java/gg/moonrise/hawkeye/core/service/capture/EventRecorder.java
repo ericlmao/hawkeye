@@ -174,7 +174,7 @@ public final class EventRecorder {
         if (!fromSource && !toDestination) {
             return;
         }
-        if (queue.dropWhenFull((fromSource ? 1 : 0) + (toDestination ? 1 : 0))) {
+        if (fromSource && toDestination ? queue.dropPairWhenFull() : queue.dropWhenFull(1)) {
             return;
         }
         String subject = itemTypes.key(item.getType());
@@ -273,6 +273,11 @@ public final class EventRecorder {
      * @param victim the entity, still in the world (call from the death event)
      */
     public void kill(@NotNull Actor killer, @NotNull Entity victim) {
+        Location location = victim.getLocation();
+        // Before the entity is serialized, which costs more than anything else here.
+        if (!accepts(Action.ENTITY_KILL, location) || queue.dropWhenFull(1)) {
+            return;
+        }
         Payload payload = null;
         if (configProvider.get().rollback().restoreEntities() && !(victim instanceof Player)) {
             try {
@@ -284,7 +289,6 @@ public final class EventRecorder {
         if (payload == null) {
             payload = EntityInfos.of(victim).orElse(null);
         }
-        Location location = victim.getLocation();
         record(Action.ENTITY_KILL, killer, location.getWorld(), location.getBlockX(), location.getBlockY(),
                 location.getBlockZ(), victim.getType().getKey().toString(), null, 0, payload);
     }
@@ -308,6 +312,9 @@ public final class EventRecorder {
      * @param entity the entity, still in the world
      */
     public void entityRemove(@NotNull Actor actor, @NotNull Entity entity) {
+        if (!accepts(Action.ENTITY_REMOVE, entity.getLocation()) || queue.dropWhenFull(1)) {
+            return;
+        }
         Payload payload = null;
         if (configProvider.get().rollback().restoreEntities()) {
             try {

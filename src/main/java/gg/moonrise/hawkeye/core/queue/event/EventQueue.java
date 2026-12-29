@@ -152,8 +152,8 @@ public final class EventQueue {
     /**
      * Drops events when the queue holds {@code writer.queue-capacity} events, counting them as {@link #offer} would:
      * capture checks it before copying a payload that would be thrown away. A full queue drops the whole event,
-     * never a smaller one, even when the writer makes room before the event is offered. It does not refuse a pair for
-     * which only one place is left: {@link #offer(QueuedPair)} does.
+     * never a smaller one, even when the writer makes room before the event is offered. One free place counts as room;
+     * capture asks {@link #dropPairWhenFull} for a pair.
      *
      * @param events how many events capture would offer
      * @return {@code true} when the queue is full and the events were counted as dropped
@@ -163,6 +163,20 @@ public final class EventQueue {
             return false;
         }
         dropped.add(events);
+        return true;
+    }
+
+    /**
+     * Drops a pair of events when there is no room for both, counting them as {@link #offer(QueuedPair)} would: the
+     * same check as {@link #dropWhenFull}, for capture that would copy a payload for a {@link QueuedPair}.
+     *
+     * @return {@code true} when both events were counted as dropped
+     */
+    public boolean dropPairWhenFull() {
+        if (size.get() <= configProvider.get().writer().queueCapacity() - QueuedPair.EVENTS) {
+            return false;
+        }
+        dropped.add(QueuedPair.EVENTS);
         return true;
     }
 

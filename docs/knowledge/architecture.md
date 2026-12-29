@@ -319,9 +319,15 @@
 - `ContainerListener` keeps no snapshot up to date for a viewer while hoppers move items (`automatic`): nothing reads it
   before the viewer's next click, which takes a new one. A hopper settles all viewers of a chest several times a second,
   so whatever it does per viewer must not look at the other viewers: it expands each view once. Snapshots are never
-  changed, so viewers of equal inventories share one. A double chest is a new `Inventory` for everyone who opens it, not
-  equal to the others' (`CraftInventory#equals` compares the server's container); its halves are equal. Measured with
-  50 viewers in MockBukkit: 978 µs a move before, 9 µs after.
+  changed, so viewers of the same slots share one. A double chest is a new `Inventory` for everyone who opens it, not
+  equal to the others' (`CraftInventory#equals` compares the server's container); its halves are equal, so they are what
+  to compare. Measured with 50 viewers in MockBukkit: 978 µs a move before, 9 µs after.
+- The first move after viewers opened a container or clicked in it has their changes to record (`release`). Nothing
+  changes while it does, so one comparison per view is enough: whoever shares a slot with someone compared has no change
+  left. Leaving out more than that loses changes, since viewers of the two halves alone share none. 50 viewers of a
+  double chest in MockBukkit: 32 to 57 ms before, 0.5 ms after. To check a change here, run random clicks, moves and
+  closes against both versions with `-XX:+UnlockExperimentalVMOptions -XX:hashCode=2`: who comes first among the viewers
+  of a place depends on identity hashes otherwise.
 - `World#isUltraWarm()` is deprecated since 1.21.11 with no replacement; fast lava is detected as the
   NETHER environment.
 - More MockBukkit 4.120 gaps: `getPistonMoveReaction`, entity serialization, item default data, the

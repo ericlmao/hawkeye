@@ -948,7 +948,9 @@ past `writer.shutdown-timeout-seconds` (`EventQueue.drainAll`); later events are
 unserialized (a snapshot keeps its detail; a broken container's contents are lost, so its rollback places it
 empty) and a warning counts them, and edited chunks still waiting are left out and counted in an error, so the spool is
 written before `onDisable` gives up. A full queue drops
-the whole event before anything is copied (`EventQueue.dropWhenFull`), both ends of a transfer counted. A transfer whose
+the whole event before anything is copied or an entity is serialized (`EventQueue.dropWhenFull`, for a transfer with
+two recorded ends `dropPairWhenFull`), both ends of a transfer counted. What a broken container holds is copied first:
+its viewers have to be settled in any case. A transfer whose
 two ends are recorded is one entry (`QueuedPair`) that counts as two events: a queue with one free place drops both
 ends, and no other thread's event comes between them, so the merger always sees them as one transfer. Whether a moved
 stack has components at all is asked with

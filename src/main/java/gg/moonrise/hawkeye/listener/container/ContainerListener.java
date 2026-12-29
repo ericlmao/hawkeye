@@ -11,6 +11,8 @@ import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -182,11 +184,7 @@ public final class ContainerListener implements Listener, OpenContainers {
                 .map(viewer -> sessions.get(viewer.getUniqueId()))
                 .filter(session -> session != null && !session.automatic && session.inventory.equals(inventory))
                 .toList();
-        settle(moved);
-        for (Session session : moved) {
-            compare(session.player, session);
-            session.automatic = true;
-        }
+        release(moved);
     }
 
     /** Records what the viewers of a container did so far; what changes from now on is not theirs. */
@@ -200,11 +198,32 @@ public final class ContainerListener implements Listener, OpenContainers {
         Set<Inventory> views = new LinkedHashSet<>();
         open.forEach(session -> views.addAll(parts(session.inventory)));
         views.forEach(view -> addViewers(view, open));
+        release(open);
+    }
+
+    /**
+     * Records what these viewers did so far; what changes from now on is not theirs. Nothing changes meanwhile, so
+     * whoever sees some of the slots that another one was just compared with has no change left, and only the first
+     * viewer of each view is compared.
+     */
+    private void release(@NotNull Collection<Session> open) {
         settle(open);
+        Set<Session> compared = new HashSet<>();
+        Set<View> views = new HashSet<>();
         for (Session session : open) {
-            compare(session.player, session);
-            session.automatic = true;
+            if (session.automatic) {
+                continue;
+            }
+            if (!compared.contains(session)) {
+                record(session.player, session);
+            }
+            if (views.add(View.of(session))) {
+                compared.addAll(sharing(session));
+            }
         }
+        open.forEach(session -> session.automatic = true);
+        // Those who see some of these slots without being asked about; seldom any.
+        renew(compared, new HashMap<>());
     }
 
     @Override
@@ -349,26 +368,42 @@ public final class ContainerListener implements Listener, OpenContainers {
         if (session.automatic) {
             return;
         }
+        // Clicks that cancel out may lie before and after another one opened it.
+        ItemStack[] current = record(player, session);
+        Map<List<Inventory>, ItemStack[]> copies = new HashMap<>();
+        copies.put(parts(session.inventory), current);
+        renew(sharing(session), copies);
+    }
+
+    /**
+     * Makes the current contents the snapshot of sessions whose slots were just compared. Each gets those of its own
+     * view: one of them may see a single chest where the other sees the double one, and has lost what was moved from
+     * half to half. Sessions of the same view share a copy; two viewers of a double chest hold different inventories,
+     * so its halves tell.
+     *
+     * @param copies the copies there are already, by the halves they are of
+     */
+    private static void renew(@NotNull Collection<Session> sessions,
+            @NotNull Map<List<Inventory>, ItemStack[]> copies) {
+        for (Session session : sessions) {
+            if (!session.automatic) {
+                session.snapshot = copies.computeIfAbsent(parts(session.inventory),
+                        view -> InventoryDiff.copy(session.inventory.getContents()));
+            }
+        }
+    }
+
+    /** Records what changed since the snapshot as the player's and returns the new one. */
+    private @Nullable ItemStack @NotNull [] record(@NotNull Player player, @NotNull Session session) {
         ItemStack[] current = InventoryDiff.copy(session.inventory.getContents());
         List<InventoryDiff.Delta> deltas = InventoryDiff.diff(session.snapshot, current);
         session.snapshot = current;
         session.automatic = session.working;
-        // Each from its own view: one of them may see a single chest where the other sees the double one, and has lost
-        // what this one moved from half to half. Clicks that cancel out may lie before and after another one opened it.
-        for (Session other : sharing(session)) {
-            if (!other.automatic) {
-                other.snapshot = other.inventory.equals(session.inventory) ? current
-                        : InventoryDiff.copy(other.inventory.getContents());
-            }
+        World world = session.location.getWorld();
+        if (!deltas.isEmpty() && world != null && recorder.enabled(LogCategory.CONTAINERS, world)) {
+            recorder.containerChanges(Actors.of(player), session.location, deltas);
         }
-        if (deltas.isEmpty()) {
-            return;
-        }
-        if (session.location.getWorld() == null
-                || !recorder.enabled(LogCategory.CONTAINERS, session.location.getWorld())) {
-            return;
-        }
-        recorder.containerChanges(Actors.of(player), session.location, deltas);
+        return current;
     }
 
     /**
@@ -398,6 +433,14 @@ public final class ContainerListener implements Listener, OpenContainers {
             this.snapshot = snapshot;
             this.working = WORKING.contains(inventory.getType());
             this.automatic = working;
+        }
+    }
+
+    /** What decides who shares slots with a session ({@link #sharing}); the same for many viewers of one container. */
+    private record View(@NotNull Location location, @NotNull List<Inventory> halves) {
+
+        private static @NotNull View of(@NotNull Session session) {
+            return new View(session.location, parts(session.inventory));
         }
     }
 
