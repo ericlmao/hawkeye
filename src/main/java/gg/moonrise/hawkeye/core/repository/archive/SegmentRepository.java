@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.StringJoiner;
+import java.util.function.Predicate;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -233,23 +234,12 @@ public class SegmentRepository {
      */
     public @NotNull List<SegmentRange> ranges(@NotNull Connection connection, @NotNull Sql sql, @NotNull IdRuns ids,
             long minId, long maxId) throws SQLException {
-        List<SegmentRange> out = new ArrayList<>();
         if (scattered(ids)) {
-            BoundSql query = everyRangeQuery(sql, minId, maxId);
-            try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
-                query.bind(statement);
-                try (ResultSet rows = statement.executeQuery()) {
-                    while (rows.next()) {
-                        long id = rows.getLong(1);
-                        if (ids.contains(id)) {
-                            out.add(new SegmentRange(id, rows.getLong(2), rows.getLong(3)));
-                        }
-                    }
-                }
-            }
+            List<SegmentRange> out = overlapping(connection, sql, minId, maxId, range -> ids.contains(range.id()));
             out.sort(Comparator.comparingLong(SegmentRange::id));
             return out;
         }
+        List<SegmentRange> out = new ArrayList<>();
         for (int from = 0; from < ids.runCount(); from += RANGE_BATCH) {
             BoundSql query = rangeQuery(sql, ids, from, Math.min(ids.runCount(), from + RANGE_BATCH));
             try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
@@ -265,6 +255,36 @@ public class SegmentRepository {
             }
         }
         out.sort(Comparator.comparingLong(SegmentRange::id));
+        return out;
+    }
+
+    /**
+     * The id ranges of the segments that overlap an id range and pass a test, read once from the covering index: no
+     * header, no flags.
+     *
+     * @param connection a connection
+     * @param sql        the shard's SQL context
+     * @param minId      the smallest event id wanted
+     * @param maxId      the largest event id wanted
+     * @param wanted     the segments to keep
+     * @return the ranges, in no particular order
+     * @throws SQLException when the query fails
+     */
+    public @NotNull List<SegmentRange> overlapping(@NotNull Connection connection, @NotNull Sql sql, long minId,
+            long maxId, @NotNull Predicate<SegmentRange> wanted) throws SQLException {
+        List<SegmentRange> out = new ArrayList<>();
+        BoundSql query = everyRangeQuery(sql, minId, maxId);
+        try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
+            query.bind(statement);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    SegmentRange range = new SegmentRange(rows.getLong(1), rows.getLong(2), rows.getLong(3));
+                    if (wanted.test(range)) {
+                        out.add(range);
+                    }
+                }
+            }
+        }
         return out;
     }
 
@@ -458,7 +478,8 @@ public class SegmentRepository {
      * @param segment    the segment id
      * @param ranges     the ranges, each inside the body
      * @return the bytes of each range, in the order given (read-only: equal ranges may share one array)
-     * @throws SQLException when the query fails, the segment is gone or the body is shorter than a range
+     * @throws SegmentGoneException when the segment does not exist (any more)
+     * @throws SQLException when the query fails or the body is shorter than a range
      */
     public @NotNull List<byte[]> readRanges(@NotNull Connection connection, @NotNull Sql sql, long segment,
             @NotNull List<ByteRange> ranges) throws SQLException {
@@ -479,7 +500,7 @@ public class SegmentRepository {
             statement.setLong(parameter, segment);
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
-                    throw new SQLException("segment " + segment + " does not exist");
+                    throw new SegmentGoneException(segment);
                 }
                 for (int i = 0; i < slices.length; i++) {
                     byte[] bytes = rows.getBytes(i + 1);

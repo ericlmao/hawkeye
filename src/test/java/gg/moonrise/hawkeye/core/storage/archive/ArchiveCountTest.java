@@ -16,10 +16,13 @@ import gg.moonrise.hawkeye.core.storage.index.PlaceIndex;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.EventCount;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
@@ -52,6 +55,9 @@ public class ArchiveCountTest {
     private static final int SEGMENTS = EVENTS / PER_SEGMENT;
     private static final ShardScope ALL = new ShardScope.All();
     private static final LookupQuery EVERYWHERE = LookupQuery.at(new Area.Everywhere());
+    /** Matches every event too, but only the rows tell. */
+    private static final LookupQuery BREAKS = new LookupQuery(EVERYWHERE.servers(), EVERYWHERE.area(),
+            EVERYWHERE.time(), Set.of(), Set.of(), Set.of(Action.BLOCK_BREAK), Set.of(), Set.of(), RollbackState.ANY);
     private static final LookupQuery LONE = LookupQuery.at(new Area.Block("world", 5_000, 64, 5_000));
     private static final Set<Integer> LONE_AT = Set.of(10, 500, 990);
 
@@ -99,16 +105,16 @@ public class ArchiveCountTest {
 
     @Test
     public void aCountIsExactWithinTheBudgetAndALowerBoundBeyondIt() throws SQLException {
-        long unbounded = store.count(harness.shard(), EVERYWHERE, ALL);
+        long unbounded = store.count(harness.shard(), BREAKS, ALL);
         assertEquals(EVENTS, unbounded);
         segments.takeBodyReads();
 
-        assertEquals(EventCount.of(unbounded), store.count(harness.shard(), EVERYWHERE, ALL, SEGMENTS));
-        assertEquals(EventCount.of(unbounded), store.count(harness.shard(), EVERYWHERE, ALL, 64));
+        assertEquals(EventCount.of(unbounded), store.count(harness.shard(), BREAKS, ALL, SEGMENTS));
+        assertEquals(EventCount.of(unbounded), store.count(harness.shard(), BREAKS, ALL, 64));
 
         // beyond the budget the newest segments give a lower bound
         freshReaders();
-        EventCount count = store.count(harness.shard(), EVERYWHERE, ALL, 5);
+        EventCount count = store.count(harness.shard(), BREAKS, ALL, 5);
 
         assertFalse(count.exact());
         assertEquals(EventCount.atLeast(5L * PER_SEGMENT), count, "the five newest segments' events");
@@ -126,6 +132,26 @@ public class ArchiveCountTest {
         assertTrue(new HashSet<>(segments.takeBodyReads()).size() <= 2);
         assertEquals(EventCount.atLeast(0), store.count(harness.shard(), LONE, ALL, 0));
         assertEquals(List.of(), segments.takeBodyReads());
+    }
+
+    @Test
+    public void segmentsAFilterCoversAreCountedFromTheirHeaders() throws SQLException {
+        List<Long> newest = store.find(harness.shard(), EVERYWHERE, ALL, 0, 3, true).stream().map(StoredEvent::id)
+                .toList();
+        assertEquals(3, store.setRolledBack(harness.shard(), newest, true));
+        freshReaders();
+
+        assertEquals(EventCount.of(EVENTS), store.count(harness.shard(), EVERYWHERE, ALL, SEGMENTS));
+        assertEquals(EventCount.atLeast(5L * PER_SEGMENT), store.count(harness.shard(), EVERYWHERE, ALL, 5),
+                "the budget holds for segments that are not read either");
+        assertEquals(3, store.count(harness.shard(), EVERYWHERE.withRollbackState(RollbackState.ROLLED_BACK), ALL));
+        assertEquals(EVENTS - 3, store.count(harness.shard(), EVERYWHERE.withRollbackState(RollbackState.ACTIVE), ALL));
+        assertEquals(List.of(), segments.takeBodyReads(), "headers and flags tell");
+
+        // Only the two segments that a time window cuts have to be read.
+        TimeWindow window = new TimeWindow(T0 + 120 * STEP, T0 + 879 * STEP);
+        assertEquals(760, store.count(harness.shard(), EVERYWHERE.withTime(window), ALL));
+        assertEquals(2, new HashSet<>(segments.takeBodyReads()).size());
     }
 
     @Test

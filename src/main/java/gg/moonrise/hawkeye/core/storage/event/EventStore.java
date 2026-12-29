@@ -8,6 +8,7 @@ import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqlWork;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
+import gg.moonrise.hawkeye.core.storage.archive.FlagTargets;
 import gg.moonrise.hawkeye.core.storage.archive.PreparedSegment;
 import gg.moonrise.hawkeye.core.storage.shard.Dictionaries;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
@@ -292,10 +293,15 @@ public final class EventStore {
         Sql sql = shard.database().sql();
         // A second zone can contend on a flag row or its insertion gap, and the archiver can replace a segment
         // while this waits for it. Repeat only the database transaction, never the already applied world edits.
-        return retryDeadlocks(() -> shard.database().transaction(connection -> {
-            int hot = eventRepository.setRolledBack(connection, sql, ids, rolledBack);
-            return hot < ids.size() ? hot + archive.setRolledBack(connection, shard, ids, rolledBack) : hot;
-        }));
+        FlagTargets targets = new FlagTargets(ids);
+        return retryDeadlocks(() -> {
+            // Before the transaction: other writers wait for it, all of them on SQLite.
+            shard.database().read(connection -> archive.locate(connection, shard, targets));
+            return shard.database().transaction(connection -> {
+                int hot = eventRepository.setRolledBack(connection, sql, ids, rolledBack);
+                return hot < ids.size() ? hot + archive.setRolledBack(connection, shard, targets, rolledBack) : hot;
+            });
+        });
     }
 
     /**

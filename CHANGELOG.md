@@ -454,6 +454,11 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - A lookup page read while its events are being archived is full again. The events came back from both the event table
   and the archive, each copy took a place on the page, and the page ended short: a list could end early, with no next
   page, although more events matched. Both orders and lookups through the API are fixed.
+- Rollbacks of archived events hold up the event writer for much less time. Reading and unpacking the ids of every
+  archive segment concerned happened inside the transaction that stores the rolled-back flags, and on SQLite nothing else
+  can write meanwhile. It happens before now: marking 6,144 events in 24 segments blocked another writer for 68 ms
+  with cold caches and now for 8 to 19 ms. Counting all events, or those of a time window or of the
+  worlds a segment holds, no longer reads the archive segments that match as a whole. The counts are the same.
 
 ### Tests
 

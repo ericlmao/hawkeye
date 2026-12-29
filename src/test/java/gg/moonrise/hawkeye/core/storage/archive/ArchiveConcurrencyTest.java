@@ -230,6 +230,37 @@ public class ArchiveConcurrencyTest {
         }
     }
 
+    @Test
+    public void flagsReachEventsThatMoveWhileTheirRowsAreLookedUp() throws SQLException {
+        ArchiveSettings settings = new ArchiveSettings().withPacking(500, 60, 1);
+        Set<Long> ids = new TreeSet<>();
+        write(oldEvents(500), ids);
+        assertEquals(500, archive.compact(harness.shard(), settings, NOW));
+        write(List.of(event(T0 + 10_000, 0), event(T0 + 10_010, 0)), ids);
+        AtomicInteger listings = new AtomicInteger();
+        EventStore overtaken = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), Archives.create(new SegmentRepository() {
+                    @Override
+                    public List<SegmentRow> rows(Connection connection, Sql sql, List<Long> segments)
+                            throws SQLException {
+                        List<SegmentRow> listed = super.rows(connection, sql, segments);
+                        if (listings.getAndIncrement() == 0) {
+                            // The listed segment is replaced before its ids are read, and the hot events are packed.
+                            SegmentRow old = listed.getFirst();
+                            assertTrue(archive.replace(harness.shard(), old, archive.rows(harness.shard(), old,
+                                    EventFilter.everything(0, Long.MAX_VALUE)).orElseThrow()));
+                            assertEquals(2, archive.compact(harness.shard(), settings, NOW));
+                        }
+                        return listed;
+                    }
+                }, 2));
+
+        assertEquals(502, overtaken.setRolledBack(harness.shard(), ids, true));
+
+        assertTrue(listings.get() > 1, "the new segments were read too");
+        assertEquals(502, store.count(harness.shard(), EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK), ALL));
+    }
+
     private void write(List<PendingEvent> batch, Set<Long> ids) throws SQLException {
         store.write(harness.shard(), node, "survival", batch);
         batch.forEach(event -> ids.add(EventIds.fromStamp(event.stamp(), node.node())));

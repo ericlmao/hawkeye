@@ -174,11 +174,16 @@ public final class SegmentReader {
     private long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
             @NotNull SegmentHeader header, @NotNull EventFilter filter, @NotNull PayloadRule items, int @NotNull [] units)
             throws SQLException {
+        stopWhenCancelled();
+        boolean everyId = idsAllPass(segment, header, filter, 0, false);
+        if (everyId && ColumnRules.keepsEveryRow(header, filter)) {
+            return Segments.count(header, filter, units, segment.rolledBack());
+        }
         SegmentMatch match = match(connection, shard, segment, header, filter, units);
         if (match.count() == 0) {
             return 0;
         }
-        if (idsAllPass(segment, header, filter, 0, false)) {
+        if (everyId) {
             return filter.filtersPayloads() ? match.count(items) : match.count();
         }
         SharedColumns shared = shared(connection, shard, segment, header);
@@ -195,10 +200,7 @@ public final class SegmentReader {
     private @NotNull SegmentMatch match(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull SegmentRow segment, @NotNull SegmentHeader header, @NotNull EventFilter filter,
             int @NotNull [] units) throws SQLException {
-        if (Thread.currentThread().isInterrupted()) {
-            // A lookup past its timeout is cancelled by interrupting its thread: stop before the next segment.
-            throw new SQLException("cancelled: the reading thread was interrupted", "70100");
-        }
+        stopWhenCancelled();
         if (units.length == 0) {
             return Segments.match(header, filter, Optional.empty(), units, List.of(), segment.rolledBack());
         }
@@ -292,6 +294,13 @@ public final class SegmentReader {
      */
     public @NotNull SegmentHeader header(@NotNull Shard shard, @NotNull SegmentRow segment) {
         return cache.header(shard.database(), segment.id(), segment.header());
+    }
+
+    /** A lookup past its timeout is cancelled by interrupting its thread: stop before the next segment. */
+    private static void stopWhenCancelled() throws SQLException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new SQLException("cancelled: the reading thread was interrupted", "70100");
+        }
     }
 
     /** The id rules for a segment's rows: none when every id of the segment passes them. */

@@ -105,6 +105,19 @@ public final class ColumnRules {
     }
 
     /**
+     * Whether every row of a segment passes the column rules but the rolled-back one: the filter has no other rule, or
+     * only names every world the segment holds.
+     *
+     * @param header the segment header
+     * @param filter the filter
+     * @return {@code true} when no column has to be read
+     */
+    public static boolean keepsEveryRow(@NotNull SegmentHeader header, @NotNull EventFilter filter) {
+        return !filter.hasArea() && !needsPalettes(filter) && filter.actions().isEmpty() && !filter.filtersPayloads()
+                && Arrays.stream(header.worldIds()).allMatch(filter::matchesWorld);
+    }
+
+    /**
      * The rows of a unit whose columns pass every column rule.
      *
      * @param scan       the unit

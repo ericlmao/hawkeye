@@ -223,6 +223,35 @@ public final class Segments {
         return shared(header, shared).ids().clone();
     }
 
+    /**
+     * How many rows of some units pass a filter that {@link ColumnRules#keepsEveryRow} holds for, from the header and
+     * the flags alone.
+     *
+     * @param header     the segment header
+     * @param filter     the filter; its id rules are the caller's
+     * @param units      ascending unit numbers
+     * @param rolledBack the segment's ascending rolled-back ordinals
+     * @return the count
+     * @throws IllegalArgumentException when an ordinal is not one of the segment's rows
+     */
+    public static long count(@NotNull SegmentHeader header, @NotNull EventFilter filter, int @NotNull [] units,
+            int @NotNull [] rolledBack) {
+        checkOrdinals(header, rolledBack);
+        long count = 0;
+        for (int unit : units) {
+            int start = header.unitStart(unit);
+            int rows = header.unitInfo(unit).rows();
+            int flagged = UnitDecoder.firstAtOrAfter(rolledBack, start + rows)
+                    - UnitDecoder.firstAtOrAfter(rolledBack, start);
+            count += switch (filter.rollbackState()) {
+                case ANY -> rows;
+                case ACTIVE -> rows - flagged;
+                case ROLLED_BACK -> flagged;
+            };
+        }
+        return count;
+    }
+
     private static void checkOrdinals(@NotNull SegmentHeader header, int @NotNull [] rolledBack) {
         for (int i = 0; i < rolledBack.length; i++) {
             if (rolledBack[i] < 0 || rolledBack[i] >= header.events() || i > 0 && rolledBack[i] <= rolledBack[i - 1]) {

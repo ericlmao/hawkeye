@@ -30,6 +30,11 @@
 
 ## When nothing can be saved (verified 2026-12-23)
 
+- Flagging archived events holds the write lock for the hot `UPDATE`s and one flag row a segment only
+  (`Archive.locate` runs before): 6,144 events in 24 segments of 16,384 take 5 to 6 ms for the 13 updates that find
+  nothing hot and 1 to 5 ms for the flag rows; mapping the ids takes 5 ms with warm caches and 30 ms cold, off the lock.
+  Asking a sorted `long[]` of 256 targets for each of 393,216 rows took 30 ms, more than boxed ids in a `HashSet`
+  (branch misses), a table of primitives 5 ms. `LongStream.distinct()` boxes every value.
 - A full disk still answers reads, `SELECT 1` and `Connection#isValid`: only a write shows it (`[SQLITE_FULL]
   Insertion failed because database is full`). So `EventWriter.save` writes the heartbeat when it has nothing else to
   write, and `/hawkeye status` reports the writer's failure, not the pool's.

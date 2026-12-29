@@ -1,6 +1,8 @@
 package gg.moonrise.hawkeye.core.storage.archive;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentGoneException;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRange;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.event.ArchiveRows;
@@ -401,8 +403,53 @@ public final class Archive {
     }
 
     /**
-     * Sets or clears the rolled-back flag of archived events. Only the segments' flag rows change; a
-     * segment body is never rewritten for a flag.
+     * Finds the rows that hold some events, reading and decoding the ids of every segment that can hold one and was
+     * not looked at yet. It is most of the work of {@link #setRolledBack} and needs no lock, so call it before that
+     * transaction. A segment deleted meanwhile is left out.
+     *
+     * @param connection a connection outside a transaction
+     * @param shard      the shard
+     * @param targets    the events; gets the rows
+     * @return the number of segments looked at
+     * @throws SQLException when reading fails
+     */
+    public int locate(@NotNull Connection connection, @NotNull Shard shard, @NotNull FlagTargets targets)
+            throws SQLException {
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        List<SegmentRange> unknown = segmentRepository.overlapping(connection, shard.database().sql(), targets.first(),
+                targets.last(), range -> targets.mayBeIn(range) && targets.rowsIn(range.id()).isEmpty());
+        locate(connection, shard, unknown, targets);
+        return unknown.size();
+    }
+
+    private void locate(@NotNull Connection connection, @NotNull Shard shard, @NotNull List<SegmentRange> segments,
+            @NotNull FlagTargets targets) throws SQLException {
+        List<Long> unread = new ArrayList<>();
+        for (SegmentRange segment : segments) {
+            Optional<SharedColumns> cached = cache.shared(shard.database(), segment.id());
+            if (cached.isPresent()) {
+                targets.find(segment, cached.get().ids());
+            } else {
+                unread.add(segment.id());
+            }
+        }
+        for (int from = 0; from < unread.size(); from += SEGMENT_PAGE) {
+            for (SegmentRow segment : segmentRepository.rows(connection, shard.database().sql(),
+                    unread.subList(from, Math.min(unread.size(), from + SEGMENT_PAGE)))) {
+                try {
+                    targets.find(new SegmentRange(segment.id(), segment.firstId(), segment.lastId()),
+                            reader.shared(connection, shard, segment, reader.header(shard, segment)).ids());
+                } catch (SegmentGoneException e) {
+                    log.debug("Not flagging in a segment that was replaced meanwhile", e);
+                }
+            }
+        }
+    }
+
+    /**
+     * Sets or clears the rolled-back flag of archived events that {@link #locate} did not look for.
      *
      * @param connection a connection inside a transaction
      * @param shard      the shard
@@ -413,48 +460,63 @@ public final class Archive {
      */
     public int setRolledBack(@NotNull Connection connection, @NotNull Shard shard, @NotNull Collection<Long> ids,
             boolean rolledBack) throws SQLException {
-        if (ids.isEmpty()) {
+        return setRolledBack(connection, shard, new FlagTargets(ids), rolledBack);
+    }
+
+    /**
+     * Sets or clears the rolled-back flag of archived events. Only the segments' flag rows change; a
+     * segment body is never rewritten for a flag. The segments are listed again here, because events may have been
+     * packed or their segments replaced since {@link #locate}; one it did not see is read under the lock.
+     *
+     * @param connection a connection inside a transaction
+     * @param shard      the shard
+     * @param targets    the events (those in the hot tier are ignored)
+     * @param rolledBack the new value
+     * @return the number of archived events whose flag changed
+     * @throws SQLException when reading or writing fails; with SQL state {@code 40001} when a segment was replaced
+     *                      meanwhile and the transaction has to run again
+     */
+    public int setRolledBack(@NotNull Connection connection, @NotNull Shard shard, @NotNull FlagTargets targets,
+            boolean rolledBack) throws SQLException {
+        if (targets.isEmpty()) {
             return 0;
         }
         Sql sql = shard.database().sql();
-        Set<Long> wanted = new HashSet<>(ids);
-        long[] sorted = wanted.stream().mapToLong(Long::longValue).sorted().toArray();
-        EventFilter range = EventFilter.everything(sorted[0], sorted[sorted.length - 1]);
+        List<SegmentRange> segments = segmentRepository.overlapping(connection, sql, targets.first(), targets.last(),
+                targets::mayBeIn);
+        // Every transaction locks segments in this order, so two of them do not deadlock.
+        segments.sort(Comparator.comparingLong(SegmentRange::firstId).thenComparingLong(SegmentRange::id));
         int changed = 0;
-        SegmentRow after = null;
-        while (true) {
-            List<SegmentRow> page = segmentRepository.candidates(connection, sql, range, 0, after, SEGMENT_PAGE, false);
-            for (SegmentRow segment : page) {
-                after = segment;
-                if (!anyWithin(sorted, segment.firstId(), segment.lastId())) {
-                    continue;
-                }
-                Optional<int[]> stored = segmentRepository.flagsForUpdate(connection, sql, segment.id());
-                if (stored.isEmpty()) {
-                    // Compacted, purged or converted since this transaction listed it: its events are in another
-                    // segment now, which only a new transaction is sure to see.
-                    throw new SQLTransactionRollbackException("segment " + segment.id() + " was replaced meanwhile",
-                            RETRY);
-                }
-                long[] rowIds = reader.shared(connection, shard, segment, reader.header(shard, segment)).ids();
-                BitSet flags = new BitSet(rowIds.length);
-                Arrays.stream(stored.get()).forEach(flags::set);
-                int here = 0;
-                for (int ordinal = 0; ordinal < rowIds.length; ordinal++) {
-                    if (flags.get(ordinal) != rolledBack && wanted.contains(rowIds[ordinal])) {
-                        flags.set(ordinal, rolledBack);
-                        here++;
-                    }
-                }
-                if (here > 0) {
-                    segmentRepository.writeFlags(connection, sql, segment.id(), flags.stream().toArray());
-                    changed += here;
-                }
+        for (SegmentRange segment : segments) {
+            if (targets.rowsIn(segment.id()).filter(rows -> rows.length == 0).isPresent()) {
+                continue;
             }
-            if (page.size() < SEGMENT_PAGE) {
-                return changed;
+            int[] stored = segmentRepository.flagsForUpdate(connection, sql, segment.id())
+                    .orElseThrow(() -> replaced(segment));
+            if (targets.rowsIn(segment.id()).isEmpty()) {
+                locate(connection, shard, List.of(segment), targets);
+            }
+            BitSet flags = new BitSet();
+            Arrays.stream(stored).forEach(flags::set);
+            int before = flags.cardinality();
+            for (int row : targets.rowsIn(segment.id()).orElseThrow(() -> replaced(segment))) {
+                flags.set(row, rolledBack);
+            }
+            int here = Math.abs(flags.cardinality() - before);
+            if (here > 0) {
+                segmentRepository.writeFlags(connection, sql, segment.id(), flags.stream().toArray());
+                changed += here;
             }
         }
+        return changed;
+    }
+
+    /**
+     * Compacted, purged or converted since the transaction listed it: its events are in another segment now, which only
+     * a new transaction is sure to see.
+     */
+    private static @NotNull SQLException replaced(@NotNull SegmentRange segment) {
+        return new SQLTransactionRollbackException("segment " + segment.id() + " was replaced meanwhile", RETRY);
     }
 
     /**
@@ -682,11 +744,5 @@ public final class Archive {
 
     private static long oldBound(@NotNull ArchiveSettings settings, long nowMillis) {
         return EventIds.floor(nowMillis - Duration.ofHours(settings.afterHours()).toMillis());
-    }
-
-    private static boolean anyWithin(long @NotNull [] sorted, long from, long to) {
-        int at = Arrays.binarySearch(sorted, from);
-        int index = at >= 0 ? at : -at - 1;
-        return index < sorted.length && sorted[index] <= to;
     }
 }

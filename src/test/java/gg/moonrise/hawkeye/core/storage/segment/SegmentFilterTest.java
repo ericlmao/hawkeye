@@ -51,6 +51,7 @@ public class SegmentFilterTest {
         Palettes palettes = Segments.palettes(header, slice(header.palettes()));
         assertEquals(shared.palettes(), palettes, "the palette frame alone decodes like the shared frames");
         int nonEmpty = 0;
+        int fromHeader = 0;
         for (int i = 0; i < 400; i++) {
             EventFilter filter = withTypes(random, randomFilter(random));
             List<EventRow> want = all.stream().filter(filter::matches).toList();
@@ -74,6 +75,11 @@ public class SegmentFilterTest {
             long columnMatches = all.stream().filter(row -> filter.matchesColumns(row.world(), row.position(),
                     row.actor(), row.action(), row.subject(), row.rolledBack())
                     && filter.matchesContainer(row.secondary())).count();
+            if (ColumnRules.keepsEveryRow(header, filter)) {
+                assertEquals(match.count(), Segments.count(header, filter, units, packed.rolledBack()),
+                        "header count of filter " + filter);
+                fromHeader++;
+            }
             if (filter.minId() == 0 && filter.maxId() == Long.MAX_VALUE && filter.nodes().isEmpty()) {
                 // Without id rules the header drops no unit by its slots: every column match is counted.
                 assertEquals(columnMatches, match.count(), "column matches of filter " + filter);
@@ -81,7 +87,8 @@ public class SegmentFilterTest {
                 assertTrue(match.count() >= want.size() && match.count() <= columnMatches, "filter " + filter);
             }
         }
-        log.info("{} of 400 random filters matched", nonEmpty);
+        log.info("{} of 400 random filters matched, {} counted from the header", nonEmpty, fromHeader);
+        assertTrue(fromHeader >= 5, "the random filters exercise counts from the header: " + fromHeader);
         assertTrue(nonEmpty > 100, "the random filters exercise matches: " + nonEmpty);
     }
 

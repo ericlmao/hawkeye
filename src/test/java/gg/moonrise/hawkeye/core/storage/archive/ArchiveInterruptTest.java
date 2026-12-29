@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
+import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
@@ -31,6 +33,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -81,6 +84,12 @@ public class ArchiveInterruptTest {
         Thread.interrupted();
 
         assertEquals(1, segments.read.size(), "segments read after the interrupt: " + (segments.read.size() - 1));
+
+        // A count that reads no body has to stop too.
+        segments.armed = false;
+        segments.listingInterrupts = true;
+        assertThrows(SQLException.class, () -> store.count(harness.shard(), LookupQuery.at(new Area.Everywhere()),
+                new ShardScope.All()));
     }
 
     /** Interrupts the reading thread at the first body read once armed, like a lookup's timeout does. */
@@ -88,6 +97,18 @@ public class ArchiveInterruptTest {
 
         private final Set<Long> read = new HashSet<>();
         private boolean armed;
+        private boolean listingInterrupts;
+
+        @Override
+        public @NotNull List<SegmentRow> candidates(@NotNull Connection connection, @NotNull Sql sql,
+                @NotNull EventFilter filter, long eventCursor, @Nullable SegmentRow after, int limit,
+                boolean newestFirst) throws SQLException {
+            List<SegmentRow> page = super.candidates(connection, sql, filter, eventCursor, after, limit, newestFirst);
+            if (listingInterrupts) {
+                Thread.currentThread().interrupt();
+            }
+            return page;
+        }
 
         @Override
         public @NotNull List<byte[]> readRanges(@NotNull Connection connection, @NotNull Sql sql, long segment,

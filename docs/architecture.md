@@ -304,9 +304,13 @@ rewrite of one writes format 3.
   both. `BestIds` takes the ids the hot table gave and refuses the archive's copy of each, so a copy never takes a
   place on the page; `EventStore` drops what is left. Packing cannot hide an event: the
   transaction that removes it from the hot table stores its segment, and the archive is read after.
-- **Flags.** A rollback of archived events maps their ids to ordinals (from the shared frames) and
-  rewrites the segment's `segment_flag` row under a lock on the segment row; a body is never rewritten
-  for a flag.
+- **Flags.** A rollback of archived events maps their ids to ordinals and rewrites the segment's `segment_flag` row
+  under a lock on the segment row; a body is never rewritten for a flag. The mapping reads and unpacks the shared
+  frames of every segment concerned, so `Archive.locate` does it before the transaction (`FlagTargets` keeps the
+  ordinals; the rows of a segment never change). Inside it the segments are listed again: one that was packed or
+  rewritten meanwhile is mapped under the lock, and one that vanished after the listing makes the transaction run again.
+- **Counting.** A segment whose rows all match (`ColumnRules.keepsEveryRow`, and an id range inside the filter's) is
+  counted from its header and flags. It still uses the budget of a bounded count, so `Archive.count` answers the same.
 - **Purging.** A segment entirely older than the bound is deleted with its flags. A segment that
   straddles it, or that holds purged worlds next to others, is decoded with its flags, re-encoded
   without the purged rows as a new segment and the old one deleted. At most 8 segments per batch. A

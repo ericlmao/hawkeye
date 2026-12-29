@@ -19,8 +19,10 @@ import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.util.event.EventIds;
@@ -112,6 +114,26 @@ public class ArchiveWriteLockTest {
         assertEquals(0, segments.blocked, segments.blocked + " of " + segments.reads + " reads held the write lock");
         assertEquals(SEGMENTS * SEGMENT / 2, store.count(harness.shard(), LookupQuery.at(new Area.Everywhere()),
                 new ShardScope.All()));
+    }
+
+    @Test
+    public void rollbackFlagsAreSetWithoutHoldingTheWriteLockWhileReading() throws SQLException {
+        LookupQuery everything = LookupQuery.at(new Area.Everywhere());
+        List<Long> flagged = store.find(harness.shard(), everything, new ShardScope.All(), 0, 10_000, true).stream()
+                .map(StoredEvent::id).filter(id -> EventIds.epochMillis(id) % 70 == 0).toList();
+        EventStore cold = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), Archives.create(segments, PlaceIndex.BUSY_SEGMENTS));
+
+        segments.probing = true;
+        int changed = cold.setRolledBack(harness.shard(), flagged, true);
+        segments.probing = false;
+
+        assertTrue(flagged.size() > SEGMENTS, "flagged " + flagged.size());
+        assertEquals(flagged.size(), changed);
+        assertEquals(SEGMENTS, segments.reads, "every segment's ids were read once");
+        assertEquals(0, segments.blocked, segments.blocked + " of " + segments.reads + " reads held the write lock");
+        assertEquals(flagged, store.find(harness.shard(), everything.withRollbackState(RollbackState.ROLLED_BACK),
+                new ShardScope.All(), 0, 10_000, true).stream().map(StoredEvent::id).toList());
     }
 
     @Test
