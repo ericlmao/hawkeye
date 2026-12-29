@@ -34,6 +34,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -194,6 +195,43 @@ public class ArchiveResilienceTest {
         assertEquals(ids, all.stream().map(StoredEvent::id).sorted().toList());
         assertArrayEquals(large, all.stream().filter(event -> event.id() == oversized).findFirst().orElseThrow()
                 .data());
+    }
+
+    /**
+     * Encoding is most of a pass, and an attempt that is too large is thrown away. So after one the passes read less,
+     * and they read more again only when that much would fit: not because the half that was stored in the end is small.
+     */
+    @Test
+    public void aSegmentThatWasTooLargeIsNotTriedAgainInEveryPass() throws SQLException {
+        List<Integer> sizes = new ArrayList<>();
+        archive = Archives.create(new SegmentRepository() {
+            @Override
+            public long maxStatementBytes(@NotNull Connection connection, @NotNull Sql sql) {
+                return 56_000;
+            }
+
+            @Override
+            public long insert(@NotNull Connection connection, @NotNull Sql sql, @NotNull PackedSegment segment)
+                    throws SQLException {
+                sizes.add(segment.events());
+                return super.insert(connection, sql, segment);
+            }
+        }, PlaceIndex.BUSY_SEGMENTS);
+        archive.tune(100_000);
+        // The payloads of 1 KB of the others are random: 50 of them are too large for a segment, 25 are not.
+        Map<Long, byte[]> compressible = new HashMap<>();
+        ids.subList(0, 50).forEach(id -> compressible.put(id, new byte[1_000]));
+        ids.subList(200, EVENTS).forEach(id -> compressible.put(id, new byte[1_000]));
+        harness.database().read(connection -> new EventRepository().setData(connection, harness.database().sql(),
+                compressible));
+        harness.borrowed();
+
+        assertEquals(EVENTS, runUntilIdle(T0 + EVENTS * STEP + 25 * 3_600_000L));
+
+        assertEquals(List.of(50, 25, 25, 25, 25, 25, 25, 25, 50, 25), sizes);
+        // A pass borrows five times, the one that finds nothing once, and one more time for each further attempt.
+        assertEquals(sizes.size() * 5 + 1 + 2, harness.borrowed(), "100 events were tried once, and 50 once");
+        assertEquals(ids, everything().stream().map(StoredEvent::id).sorted().toList());
     }
 
     @Test

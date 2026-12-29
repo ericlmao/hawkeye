@@ -6,6 +6,7 @@ import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.repository.event.HotPage;
 import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
+import gg.moonrise.hawkeye.core.sql.Dialect;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqlWork;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
@@ -89,8 +90,8 @@ public final class EventStore {
 
     /**
      * Writes a batch: dictionary values are interned first in auto-commit mode (so an id never refers
-     * to a rolled-back row), then every event is inserted in one transaction. Idempotent: retrying a
-     * batch inserts nothing twice.
+     * to a rolled-back row), then every event is inserted in one transaction, all of them or none. Idempotent:
+     * retrying a batch inserts nothing twice.
      *
      * @param home   the home shard
      * @param node   this server's registration
@@ -107,6 +108,12 @@ public final class EventStore {
         Database database = home.database();
         Sql sql = database.sql();
         List<EventRow> rows = resolve(home, node, scope, events, true);
+        if (database.dialect() == Dialect.MYSQL && EventRepository.fitsOneStatement(rows)) {
+            // One statement is a transaction by itself. JDBC's own would cost three more round trips: auto-commit off,
+            // the commit, and auto-commit on again. PostgreSQL needs one for its statement timeout, SQLite to begin it
+            // with the write lock.
+            return database.read(connection -> eventRepository.insert(connection, sql, rows));
+        }
         return database.transaction(connection -> eventRepository.insert(connection, sql, rows));
     }
 

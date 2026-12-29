@@ -32,9 +32,9 @@ public final class EventRepository {
 
     /**
      * Payload bytes per multi-row insert, unless one row alone has more. A statement may not be larger than
-     * {@code max_allowed_packet} (16 MiB by default on MariaDB), and the driver writes some bytes as two.
+     * {@code max_allowed_packet} (some servers are set to 4 MiB), and the driver writes some bytes as two.
      */
-    private static final int STATEMENT_BYTES = 4 * 1024 * 1024;
+    static final int STATEMENT_BYTES = 1024 * 1024;
 
     /** Ids per {@code IN} list of a flag update. */
     public static final int IDS_PER_STATEMENT = 500;
@@ -82,6 +82,17 @@ public final class EventRepository {
             }
         }
         return inserted;
+    }
+
+    /**
+     * Whether {@link #insert} stores the rows with one statement. The engines store all rows of a statement or none, so
+     * such an insert needs no transaction around it.
+     *
+     * @param rows the rows
+     * @return {@code false} when it takes several statements
+     */
+    public static boolean fitsOneStatement(@NotNull List<EventRow> rows) {
+        return statementRows(rows, 0) == rows.size();
     }
 
     /** How many rows one statement inserts: {@link #ROWS_PER_STATEMENT}, fewer when their payloads are large. */

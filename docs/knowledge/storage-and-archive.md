@@ -48,9 +48,14 @@
   pass asks for `@@SESSION.max_allowed_packet`, adds the size of the statement up after encoding and before its
   transaction (`SegmentRepository.statementBytes`, an upper bound), and halves the events until it fits, with an eighth
   to spare for a rewrite. It remembers the smaller payload budget for the shard, or every pass would encode 48 MiB to
-  store a part. `Archive.prepareAll` does the same for imports. `EventRepository.insert` ends a statement at 4 MiB of
-  payloads for the same reason. Before (2026-12-29, MariaDB 11.4, also on 28f74bb), 48 MiB of payloads of which half
-  compressed were tried again in every run, and a batch of 450 events of 50 KB was never stored.
+  store a part. The budget grows again only when a pass that read all of it gave a segment of at most three eighths of
+  the limit, so that twice as much fits: until 2026-12-29 the stored half of a segment that was too large counted, and
+  with segments between 7/8 and all of the limit every pass encoded in vain (32,000 events of 5 to 7 KB on MariaDB 11.4:
+  50 s and 2.6 GB allocated before, 26 s and 1.5 GB after). `Archive.prepareAll` does the same for imports.
+  `EventRepository.insert` ends a statement at 1 MiB of payloads for the same reason, which leaves room for escaping on
+  a server set to 4 MiB; at 4 MiB of payloads batches of 1, 3 and 22 MB took the same time within the noise. Before
+  (2026-12-29, MariaDB 11.4, also on 28f74bb), 48 MiB of payloads of which half compressed were tried again in every
+  run, and a batch of 450 events of 50 KB was never stored.
 - An item or text search over a hot area must not page by id: each statement reads and sorts the whole area. 40,000
   events in the area among 240,000 took 3 to 10 s to count on SQLite and 1.2 s on PostgreSQL 16; along the position
   index it is 0.3 to 0.5 s. MySQL 8.4 and MariaDB 11.4 sort faster: 0.35 to 0.43 s before, 0.27 to 0.34 s now. A page
@@ -157,6 +162,13 @@
   flags). `EventStore.setRolledBack` looks its events up in the archive before its transaction, so
   `Database.answeringWithin` alone left a session waiting at a locked `segment` table with every retry
   (`RollbackFlagsIntegrationTest`).
+- One `INSERT` of several rows is atomic in InnoDB without a transaction, so `EventStore.write` stores a batch that fits
+  one statement (`EventRepository.fitsOneStatement`, the rule `insert` itself splits by) in auto-commit mode on MySQL
+  and MariaDB. JDBC's transaction costs three more round trips there, as `setAutoCommit(false)`, `commit()` and
+  `setAutoCommit(true)` are statements. 100 events took 3.5 instead of 4.0 ms on MySQL 8.4 and 2.1 instead of 2.7 ms on
+  MariaDB 11.4 on the same machine (medians of 9 rounds of 200 batches, 2026-12-29); more over a network. A batch of
+  several statements keeps its transaction however few events it has, and so does every batch on PostgreSQL, where its
+  `SET LOCAL statement_timeout` needs one, and on SQLite (`BEGIN IMMEDIATE`).
 - A statement that ends with a timeout or a lost connection may have been committed. Look for what it did before
   repeating it, and make it say who did it: `job.result` holds the claim of the run that applies the job. It may also be
   committed later, after the server that sent it was restarted under the same name: a cutoff by time or a holder's name

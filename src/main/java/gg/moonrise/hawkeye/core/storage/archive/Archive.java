@@ -219,7 +219,8 @@ public final class Archive {
                     && rows.getFirst().id() >= oldBound(settings, nowMillis)) {
                 return Optional.empty();
             }
-            switch (PrefixEncoding.encode(rows, prefix -> prepareFitting(shard, prefix, read.capped(), room))) {
+            switch (PrefixEncoding.encode(rows, prefix -> prepareFitting(shard, prefix,
+                    read.capped() && prefix.size() == rows.size(), room))) {
                 case PrefixEncoding.Result.Encoded encoded -> {
                     return Optional.of(encoded.segment());
                 }
@@ -264,8 +265,12 @@ public final class Archive {
 
     /**
      * {@link #prepare} for a pass. When the segment is too large for the server, the next passes read half as much
-     * payload, so that they do not encode the rest in vain. They read more again once a full pass gives a segment far
-     * below the limit. A quarter of the limit is always enough: escaping doubles it at most.
+     * payload, so that they do not encode the rest in vain. They read twice as much again once a segment of the whole
+     * budget is so small that two of them would fit with room to spare. A quarter of the limit is always enough:
+     * escaping doubles it at most.
+     *
+     * @param full whether the rows are all that a pass read and the budget ended them: a part of them says nothing
+     *             about what the whole budget gives
      */
     private @NotNull PreparedSegment prepareFitting(@NotNull Shard shard, @NotNull List<EventRow> rows, boolean full,
             long room) throws SQLException {
@@ -275,7 +280,8 @@ public final class Archive {
         }
         try {
             long left = requireRoom(prepared, room);
-            if (full && left > room / 2) {
+            // Twice the segment is at most three quarters of the limit; an eighth more would still fit.
+            if (full && left >= room - room / 8 * 3) {
                 smallerBudgets.computeIfPresent(shard.name(), (name, budget) -> budget < payloadBudget / 2 ? budget * 2
                         : null);
             }
