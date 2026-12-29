@@ -31,11 +31,8 @@ public final class TextIndexRepository {
     /** Rows per multi-row upsert. */
     public static final int WRITE_BATCH = 200;
 
-    /**
-     * Body bytes per multi-row upsert, unless one row alone has more: a statement is one packet for MySQL and MariaDB
-     * (whose {@code max_allowed_packet} is 4 MiB at the least common default), with every byte written as up to two.
-     */
-    public static final int WRITE_BYTES = 1024 * 1024;
+    /** Body bytes per multi-row upsert ({@link UpsertBatches}). */
+    static final int WRITE_BYTES = UpsertBatches.BYTES;
 
     /**
      * One row to write.
@@ -122,12 +119,7 @@ public final class TextIndexRepository {
      * @return the index after its last row
      */
     static int batchEnd(@NotNull List<Row> rows, int from) {
-        int to = from + 1;
-        long bytes = rows.get(from).body().length;
-        while (to < rows.size() && to - from < WRITE_BATCH && bytes + rows.get(to).body().length <= WRITE_BYTES) {
-            bytes += rows.get(to++).body().length;
-        }
-        return to;
+        return UpsertBatches.end(rows, from, WRITE_BATCH, row -> row.body().length);
     }
 
     /**

@@ -28,7 +28,7 @@ public final class PlaceIndexRepository {
     /** Keys per {@code IN} list. */
     public static final int READ_BATCH = 500;
 
-    /** Rows per multi-row upsert. */
+    /** Rows per multi-row upsert, as far as their bytes allow ({@link UpsertBatches}). */
     public static final int WRITE_BATCH = 100;
 
     /** Which of the two keyed tables. */
@@ -133,8 +133,10 @@ public final class PlaceIndexRepository {
      */
     public void write(@NotNull Connection connection, @NotNull Sql sql, @NotNull Kind kind, int world,
             @NotNull List<Row> rows) throws SQLException {
-        for (int from = 0; from < rows.size(); from += WRITE_BATCH) {
-            List<Row> batch = rows.subList(from, Math.min(rows.size(), from + WRITE_BATCH));
+        int to;
+        for (int from = 0; from < rows.size(); from = to) {
+            to = UpsertBatches.end(rows, from, WRITE_BATCH, row -> row.body().length);
+            List<Row> batch = rows.subList(from, to);
             String upsert = sql.dialect().upsert(kind.table(sql), List.of("world", kind.keyColumn(), "newest", "body"),
                     "world, " + kind.keyColumn(), List.of("newest", "body"), batch.size());
             try (PreparedStatement statement = connection.prepareStatement(upsert)) {

@@ -27,7 +27,7 @@ public final class ActorIndexRepository {
     /** Keys per {@code IN} list. */
     public static final int READ_BATCH = 500;
 
-    /** Rows per multi-row upsert. */
+    /** Rows per multi-row upsert, as far as their bytes allow ({@link UpsertBatches}). */
     public static final int WRITE_BATCH = 200;
 
     /**
@@ -88,8 +88,10 @@ public final class ActorIndexRepository {
      * @throws SQLException when a statement fails
      */
     public void write(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<Row> rows) throws SQLException {
-        for (int from = 0; from < rows.size(); from += WRITE_BATCH) {
-            List<Row> batch = rows.subList(from, Math.min(rows.size(), from + WRITE_BATCH));
+        int to;
+        for (int from = 0; from < rows.size(); from = to) {
+            to = UpsertBatches.end(rows, from, WRITE_BATCH, row -> row.body().length);
+            List<Row> batch = rows.subList(from, to);
             String upsert = sql.dialect().upsert(sql.tables().actorSegment(), List.of("actor", "newest", "body"),
                     "actor", List.of("newest", "body"), batch.size());
             try (PreparedStatement statement = connection.prepareStatement(upsert)) {

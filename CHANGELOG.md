@@ -597,6 +597,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - The same migration reads only the kills and deaths it needs from the hot table and none of their payloads. Until now it
   held every kill of a mob and the inventories of up to 10,000 events at once.
 - The victim it wrote into an older kill is no longer lost when another server packs that kill at the same moment.
+- Archiving no longer writes up to 100 index rows of busy chunks in one statement whatever their size. MySQL and MariaDB
+  refuse a statement above `max_allowed_packet`, and archiving would then have failed on every run.
 
 ### Tests
 
