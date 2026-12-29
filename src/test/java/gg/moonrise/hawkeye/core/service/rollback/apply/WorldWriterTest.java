@@ -22,7 +22,9 @@ import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import gg.moonrise.hawkeye.util.serialize.PlainEntitySerializer;
 import io.papermc.paper.block.TileStateInventoryHolder;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Spliterator;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
@@ -258,6 +260,40 @@ public class WorldWriterTest {
         assertEquals(0, run.reach(List.of(half), diamond, other).outOfReach(sameSecond));
     }
 
+    /** A shop's chest can have been broken and placed again a thousand times: the server waits for all of it at once. */
+    @Test
+    public void whatHasNoRoomIsTakenOffTheContainersThatCameLastByLookingIntoEachOnce() {
+        Block barrel = block(8, Material.BARREL);
+        RunState run = new RunState(new UndoLimits());
+        List<CountedItems> containers = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            containers.add(new CountedItems(List.of(new ItemStack(Material.DIAMOND, 3),
+                    new ItemStack(Material.EMERALD, 2))));
+            run.movedOn(barrel, false, barrel, containers.get(i), new ContainerSwap.Span(i * 10, i * 10 + 10));
+        }
+        ItemStack named = new ItemStack(Material.DIAMOND, 5);
+        named.editMeta(meta -> meta.displayName(Component.text("Bob's")));
+        List<ItemStack> dropped = new ArrayList<>(List.of(named));
+        // All but four diamonds and two emeralds, in stacks of any size.
+        IntStream.range(0, 149).forEach(i -> dropped.addAll(List.of(new ItemStack(Material.DIAMOND, 4),
+                new ItemStack(Material.EMERALD, i == 0 ? 2 : i % 2 == 0 ? 1 : 4))));
+        assertEquals(596, amount(dropped, Material.DIAMOND) - 5);
+        dropped.add(new ItemStack(Material.EMERALD, 398 - amount(dropped, Material.EMERALD)));
+
+        run.dropped(barrel, dropped);
+
+        RunState.Reach diamonds = run.reach(List.of(barrel), new ItemStack(Material.DIAMOND), barrel);
+        RunState.Reach emeralds = run.reach(List.of(barrel), new ItemStack(Material.EMERALD), barrel);
+        assertEquals(1, diamonds.outOfReach(5), "the second container has one left");
+        assertEquals(3, diamonds.outOfReach(15), "the first all three");
+        assertEquals(4, diamonds.outOfReach(1_995), "the last none");
+        assertEquals(0, emeralds.outOfReach(5));
+        assertEquals(2, emeralds.outOfReach(15));
+        assertEquals(0, run.reach(List.of(barrel), named, barrel).outOfReach(15));
+        assertEquals(1, containers.stream().skip(2).mapToInt(items -> items.looks).max().orElseThrow(),
+                "however many stacks had no room, and nobody asks an empty one again");
+    }
+
     @Test
     public void containerItemsAreTakenOutAndPutBack() {
         Block block = world.getBlockAt(3, 64, 3);
@@ -435,6 +471,10 @@ public class WorldWriterTest {
         return count(((Container) block.getState()).getInventory().getContents(), material);
     }
 
+    private static int amount(List<ItemStack> items, Material material) {
+        return items.stream().filter(item -> item.getType() == material).mapToInt(ItemStack::getAmount).sum();
+    }
+
     private static int count(ItemStack[] contents, Material material) {
         int total = 0;
         for (ItemStack stack : contents) {
@@ -456,5 +496,27 @@ public class WorldWriterTest {
 
     private static long position(int x, int y, int z) {
         return BlockPositions.pack(x, y, z);
+    }
+
+    /** Items that count how often someone goes through them. */
+    private static final class CountedItems extends ArrayList<ItemStack> {
+
+        private int looks;
+
+        private CountedItems(List<ItemStack> items) {
+            super(items);
+        }
+
+        @Override
+        public Iterator<ItemStack> iterator() {
+            looks++;
+            return super.iterator();
+        }
+
+        @Override
+        public Spliterator<ItemStack> spliterator() {
+            looks++;
+            return super.spliterator();
+        }
     }
 }

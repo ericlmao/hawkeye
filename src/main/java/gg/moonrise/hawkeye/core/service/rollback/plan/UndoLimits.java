@@ -102,10 +102,12 @@ public final class UndoLimits {
      *
      * @param world    the world name
      * @param position the packed position of the container they belong to
-     * @param items    the item entity
+     * @param items    the item entities, all of one change together: the list is copied to add to it
      */
-    public void dropped(@NotNull String world, long position, @NotNull ContainerSwap.Dropped items) {
-        drops.computeIfAbsent(new Place(world, position), place -> new CopyOnWriteArrayList<>()).add(items);
+    public void dropped(@NotNull String world, long position, @NotNull List<ContainerSwap.Dropped> items) {
+        if (!items.isEmpty()) {
+            drops.computeIfAbsent(new Place(world, position), place -> new CopyOnWriteArrayList<>()).addAll(items);
+        }
     }
 
     /**

@@ -166,6 +166,14 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - The changes of one position are one step on its thread and cannot be split, because its events share what the
   container holds. So their work must grow with the number of events: ids in sets, items counted once for all events
   (`RunState.Reach`), and history walked through in order.
+- It must grow with the number of containers too: 1,000 chests broken at one place are 27,000 stacks, of which 27 fit.
+  What has no room is taken off the arrivals in one go (`RunState.dropped`), counted per kind by a copy with the amount
+  one, and arrivals with nothing left are forgotten, so no later change asks more of them than the container has slots.
+  Measured on the item classes of Paper 1.21.1: 3.3 s with one kind and 65 s with 27,000 kinds before, 0.06 and 0.1 s
+  now. `isSimilar` costs 60 to 100 ns there. Dropping 27,000 item entities stays a cost of that tick.
+- `ItemStack#hashCode` covers the components on Paper (read in 1.21.1 and 26.3) and agrees with `isSimilar` for equal
+  amounts, so `asOne()` is a good map key. MockBukkit's covers type, damage, lore and enchantments only: named items are
+  equal or not as they should be, but share one hash, and a benchmark with them measures that.
 
 ## Chunks that are not loaded
 

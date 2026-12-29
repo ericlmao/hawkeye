@@ -268,9 +268,10 @@ public final class WorldWriter {
                 : container;
         String world = block.getWorld().getName();
         long position = BlockPositions.pack(block.getX(), block.getY(), block.getZ());
-        drop(block, other, BlockInventories.fill(block, contents, Map.of()), holder, run)
-                .forEach(item -> run.limits().dropped(world, position,
-                        new ContainerSwap.Dropped(item.getUniqueId(), item.getItemStack().getAmount())));
+        run.limits().dropped(world, position,
+                drop(block, other, BlockInventories.fill(block, contents, Map.of()), holder, run).stream()
+                        .map(item -> new ContainerSwap.Dropped(item.getUniqueId(), item.getItemStack().getAmount()))
+                        .toList());
         drop(block, other, BlockInventories.fill(block, List.of(), staying), holder, run);
     }
 
@@ -278,10 +279,16 @@ public final class WorldWriter {
     private static @NotNull List<Item> drop(@NotNull Block block, @NotNull Optional<Block> other,
             @NotNull List<ItemStack> items, @NotNull Block holder, @NotNull RunState run) {
         List<ItemStack> rest = items.isEmpty() || other.isEmpty() ? items : BlockInventories.add(other.get(), items);
-        return rest.stream().map(item -> {
-            run.dropped(holder, item);
-            return block.getWorld().dropItem(block.getLocation().toCenterLocation(), item);
-        }).toList();
+        List<Item> dropped = new ArrayList<>(rest.size());
+        try {
+            for (ItemStack item : rest) {
+                dropped.add(block.getWorld().dropItem(block.getLocation().toCenterLocation(), item));
+            }
+        } finally {
+            // One that could not be dropped is not in the container either.
+            run.dropped(holder, rest.subList(0, Math.min(rest.size(), dropped.size() + 1)));
+        }
+        return dropped;
     }
 
     /**

@@ -492,6 +492,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
   comes back with every other one: 20,000 events took 2 seconds and now 16 ms. Putting the items of a chest back asked
   for each event what the rollback had already put in there: with 20,000 events in one chest, the longest tick went from
   765 to about 50 ms in the test server. What is planned and changed is the same.
+- A rollback of a chest that was broken and placed again very often no longer stops the server. All that its broken
+  chests held comes back at once, most of it drops, and every dropped stack was looked for among everything that had come
+  back. For 1,000 chests full of different items that took more than a minute in one tick, and for 1,000 with the same
+  item about 4 seconds; now it takes about 0.1 second beside the dropping itself. The same items end up in the same places.
 - A hopper that moves items through a chest players have open no longer copies the chest for each of them, again for
   each of the others, at every move. With 50 players at one chest a move cost the server thread about 1 ms; now it is
   about 0.01 ms, and 0.004 ms instead of 0.013 with one.

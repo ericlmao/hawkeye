@@ -8,6 +8,7 @@ import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -126,15 +127,24 @@ public final class RunState {
     }
 
     /**
-     * Notes that items of the last arrivals had no room after all.
+     * Notes that items of the last arrivals had no room after all. All of one change together: a thousand containers
+     * can have stood in one place, and going through all they held once for every stack would hold the server up.
      *
      * @param block the container
      * @param items the items that are not in it
      */
-    void dropped(@NotNull Block block, @NotNull ItemStack items) {
-        int left = items.getAmount();
-        for (Arrival arrival : arrivals(block).toList().reversed()) {
-            left -= arrival.take(items, left);
+    void dropped(@NotNull Block block, @NotNull List<ItemStack> items) {
+        List<Arrival> here = arrivals.get(Place.of(block));
+        if (here == null) {
+            return;
+        }
+        Map<ItemStack, Long> left = new HashMap<>();
+        items.forEach(item -> left.merge(item.asOne(), (long) item.getAmount(), Long::sum));
+        for (int last = here.size() - 1; last >= 0 && !left.isEmpty(); last--) {
+            // What is left of them all fits into the container, so few stay to be asked by later changes.
+            if (here.get(last).takeAll(left)) {
+                here.remove(last);
+            }
         }
     }
 
@@ -209,6 +219,27 @@ public final class RunState {
                 }
             }
             return amount - left;
+        }
+
+        /**
+         * Takes items of several kinds.
+         *
+         * @param wanted how many of each kind, by one such item; counted down, without the kinds that are done
+         * @return whether nothing is left here
+         */
+        private boolean takeAll(@NotNull Map<ItemStack, Long> wanted) {
+            boolean empty = true;
+            for (ItemStack item : items.get()) {
+                if (!item.isEmpty()) {
+                    wanted.computeIfPresent(item.asOne(), (kind, amount) -> {
+                        int part = (int) Math.min(amount, item.getAmount());
+                        item.setAmount(item.getAmount() - part);
+                        return amount > part ? amount - part : null;
+                    });
+                    empty &= item.isEmpty();
+                }
+            }
+            return empty;
         }
 
         private int count(@NotNull ItemStack kind) {

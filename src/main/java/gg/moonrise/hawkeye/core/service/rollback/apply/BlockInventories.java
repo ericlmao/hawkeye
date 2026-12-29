@@ -7,9 +7,11 @@ import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import io.papermc.paper.block.TileStateInventoryHolder;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import lombok.extern.slf4j.Slf4j;
 import org.bukkit.Material;
@@ -153,9 +155,13 @@ final class BlockInventories {
     private static @NotNull List<ItemStack> add(@NotNull Inventory inventory, @NotNull List<ItemStack> items) {
         ItemStore store = new Slots(inventory);
         List<ItemStack> rest = new ArrayList<>();
+        // What did not fit once has no room later either, and what several containers held can be thousands of stacks.
+        Set<ItemStack> full = new HashSet<>();
         for (ItemStack item : items) {
-            int left = item.getAmount() - store.move(item, item.getAmount());
+            ItemStack kind = item.asOne();
+            int left = full.contains(kind) ? item.getAmount() : item.getAmount() - store.move(item, item.getAmount());
             if (left > 0) {
+                full.add(kind);
                 rest.add(item.asQuantity(left));
             }
         }

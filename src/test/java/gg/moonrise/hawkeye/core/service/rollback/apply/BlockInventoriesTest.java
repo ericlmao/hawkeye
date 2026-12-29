@@ -73,6 +73,23 @@ public class BlockInventoriesTest {
                 BlockInventories.fill(stone, List.of(slot(0, Material.BOOK)), Map.of()), "nothing holds it");
     }
 
+    @Test
+    public void whatFindsNoRoomKeepsNoOtherKindFromFindingIt() {
+        Block barrel = block(5, Material.BARREL);
+        for (int slot = 0; slot < 26; slot++) {
+            inventory(barrel).setItem(slot, new ItemStack(Material.STONE, 64));
+        }
+        inventory(barrel).setItem(26, new ItemStack(Material.EMERALD, 60));
+
+        List<ItemStack> rest = BlockInventories.add(barrel, List.of(new ItemStack(Material.EMERALD, 3),
+                new ItemStack(Material.STONE, 10), new ItemStack(Material.EMERALD, 5),
+                new ItemStack(Material.STONE, 4), new ItemStack(Material.EMERALD, 2)));
+
+        assertEquals(List.of(new ItemStack(Material.STONE, 10), new ItemStack(Material.EMERALD, 4),
+                new ItemStack(Material.STONE, 4), new ItemStack(Material.EMERALD, 2)), rest);
+        assertEquals(64, inventory(barrel).getItem(26).getAmount());
+    }
+
     private Block block(int x, Material material) {
         Block block = world.getBlockAt(x, 64, 0);
         block.setType(material);
