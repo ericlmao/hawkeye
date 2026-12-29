@@ -183,6 +183,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Changed
 
+- The console warns when the write queue is full and new events are not logged, and tells how many it were once it is
+  over. Only the `Dropped` line of `/hawkeye status` showed it before, for example after a WorldEdit edit larger than
+  `writer.queue-capacity`.
 - Security updates of the libraries the plugin downloads at server start: PostgreSQL JDBC 42.7.15 and zstd-jni 1.6.0-3
   (both fix published vulnerabilities), and sqlite-jdbc 3.55.0.0. With PostgreSQL and no `sslmode` set, an `ssl`
   value in `storage.parameters` other than `true` or `false` (such as `require` or `1`) now stops the connection with

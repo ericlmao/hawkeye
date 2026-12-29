@@ -679,7 +679,8 @@ anything else: `/he rollback u:Alex t:10m r:#world`. Good to know:
 - What a mask, a region or a limit refuses isn't recorded, except the contents of a container a FastAsyncWorldEdit
   mask keeps: the edit still puts the pasted contents into it, so that is an event like any other.
 - WorldEdit works on the server thread, where Hawkeye never waits. One edit larger than the queue has room for
-  (1,000,000 blocks by default) loses the rest, counted the same way.
+  (1,000,000 blocks by default) loses the rest, counted the same way. The console says when the queue is full, and
+  afterwards how many events weren't logged.
 - Entities and biomes an edit pastes or removes aren't recorded.
 - With `fast-placement: false` in FastAsyncWorldEdit's `config.yml`, its edits aren't recorded; the console says so.
 - Turn it off with `logging.worldedit: false`.

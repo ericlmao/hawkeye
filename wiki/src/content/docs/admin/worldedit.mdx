@@ -68,7 +68,8 @@ Hawkeye keeps changed blocks in memory until the database has them. There is roo
 | WorldEdit | It works on the server thread, where Hawkeye never waits. The blocks that no longer fit are lost to the history. They share the room with all other events, so what players do is lost too until there is room again |
 
 The edit itself is always complete. Only events are missing, so a later rollback leaves these blocks as they are. The
-`Dropped` line of `/he status` counts the missing events.
+`Dropped` line of `/he status` counts the missing events, and the console warns once when the room is used up and says
+later how many events are missing.
 
 For edits of more than a million blocks, use FAWE, or split the edit into parts. A higher `writer.queue-capacity` works
 too, but it needs more memory and a restart.

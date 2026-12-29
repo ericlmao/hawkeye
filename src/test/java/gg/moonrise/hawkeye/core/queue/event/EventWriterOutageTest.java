@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
 import gg.moonrise.hawkeye.core.queue.spool.EventSpool;
 import gg.moonrise.hawkeye.core.queue.spool.SpoolBacklog;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
@@ -318,11 +319,13 @@ public class EventWriterOutageTest {
     public void eventsStayInMemoryOnceTheSpoolHasReachedItsLimit() throws Exception {
         Database database = TestPlugins.awaitStorage().home().database();
         TestPlugins.flush();
-        HawkeyeConfigProvider config = settings("writer:\n  max-spool-megabytes: 1\n");
+        HawkeyeConfigProvider config = settings("writer:\n  max-spool-megabytes: 1\n  batch-size: 10\n"
+                + "  queue-capacity: 20\n");
         EventQueue queue = new EventQueue(config);
         EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        List<Integer> stored = new ArrayList<>(List.of(0, 1));
         writer.onEnable();
-        try {
+        try (ConsoleLines console = ConsoleLines.attach()) {
             try (RefusedWrites refused = RefusedWrites.ofEvents(database)) {
                 for (int x = 0; x < 2; x++) {
                     queue.offer(new PendingEvent(TestPlugins.bean(EventClock.class).next(), "world",
@@ -334,12 +337,27 @@ public class EventWriterOutageTest {
                 long failures = writer.stats().failures();
                 await(() -> writer.stats().failures() > failures);
                 assertEquals(1, writer.stats().onDisk(), writer.stats().toString());
+
+                for (int x = 2; x < 60; x++) {
+                    if (queue.offer(placed(x))) {
+                        stored.add(x);
+                    }
+                }
+                await(() -> !console.of(DropNotice.class.getName()).isEmpty());
             }
             awaitSaved(writer);
+            writer.onDisable();
+            assertEquals(List.of("The write queue is full (writer.queue-capacity). New events are not logged until the"
+                    + " database catches up", (60 - stored.size())
+                    + " event(s) were not logged because the write queue was full"),
+                    console.of(DropNotice.class.getName()).stream()
+                            .map(event -> event.getMessage().getFormattedMessage())
+                            .map(line -> line.replaceFirst(" \\(details in .*", ""))
+                            .toList());
         } finally {
             writer.onDisable();
         }
-        assertEquals(List.of(0, 1), places(database));
+        assertEquals(stored, places(database));
     }
 
     @Test

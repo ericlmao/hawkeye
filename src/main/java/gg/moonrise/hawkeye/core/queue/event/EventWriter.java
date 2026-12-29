@@ -141,6 +141,7 @@ public final class EventWriter implements Enableable, Disableable {
     private final ExecutorService thread = Executors.newSingleThreadExecutor(HawkeyeExecutors.threads("Hawkeye-Writer"));
     private final FlushRequests requests = new FlushRequests();
     private final WriterFailures failures = new WriterFailures();
+    private final DropNotice drops = new DropNotice();
     private final AtomicLong written = new AtomicLong();
     private final AtomicLong batches = new AtomicLong();
     private final AtomicLong spooled = new AtomicLong();
@@ -311,6 +312,8 @@ public final class EventWriter implements Enableable, Disableable {
             // From here on flush() answers at once: nothing would complete a request queued later.
             running = false;
             try {
+                drops.look(queue.dropped(), System.nanoTime());
+                drops.over();
                 shutdownDrain(stopAtNanos);
             } finally {
                 intake.stop();
@@ -387,6 +390,7 @@ public final class EventWriter implements Enableable, Disableable {
         boolean wrote = false;
         while (running) {
             requests.take();
+            drops.look(queue.dropped(), System.nanoTime());
             if (intake.isEmpty()) {
                 takeEvents(clock.millis(), !requests.isEmpty());
             }
@@ -811,6 +815,7 @@ public final class EventWriter implements Enableable, Disableable {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis);
         long left;
         do {
+            drops.look(queue.dropped(), System.nanoTime());
             if (!keep || !keepOnDisk(deadline)) {
                 prepareQueued(deadline);
             }
