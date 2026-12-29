@@ -179,9 +179,9 @@ public final class ChunkApplier {
         /**
          * Takes the next chunk for a worker, or retires the worker when none is left.
          *
-         * @param stepped whether a task that has just finished a chunk calls this, on the thread of that chunk's region.
-         *                The chunk to load ahead is then asked for at once instead of in the next task, a tick later.
-         *                Any other caller can be on a thread that must not ask the server for chunks.
+         * @param stepped whether a task that has just finished a chunk calls this, on the thread of that chunk's
+         *                region. The chunk to load ahead is then asked for at once instead of in the next task, a tick
+         *                later. Any other caller can be on a thread that must not ask the server for chunks.
          */
         private void next(boolean stepped) {
             while (failure.get() == null) {
