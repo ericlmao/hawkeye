@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.env.Environment;
 import gg.moonrise.hawkeye.config.file.NetworkSettings;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.util.redact.RedactedErrors;
 import gg.moonrise.hawkeye.util.redact.Redactor;
 import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
@@ -151,13 +152,14 @@ public final class SyncBus implements Enableable {
     private void failed(@NotNull String uri, @NotNull Throwable error) {
         disconnect();
         if (closed) {
-            log.debug("Not connecting to Redis: shutting down", error);
+            log.debug("Not connecting to Redis, shutting down: {}", failure(uri, error));
             return;
         }
         LinkageError mismatch = mismatch(error);
         if (mismatch != null) {
             log.warn("Not using Redis at {}: Hawkeye's Redis client does not fit the libraries of this server. Jobs "
-                    + "arrive by polling. Please report this with the server's version", redact(uri), mismatch);
+                    + "arrive by polling. Please report this with the server's version", redact(uri),
+                    RedactedErrors.safe(mismatch, redactor(uri)));
             return;
         }
         log.warn("Could not connect to Redis at {} (retrying in {} s; jobs still arrive by polling): {}",
@@ -226,6 +228,10 @@ public final class SyncBus implements Enableable {
      * @return the message, with the URI, its user info, user and password replaced by {@link Redactor#MASK}
      */
     public static @NotNull String failure(@NotNull String uri, @NotNull Throwable error) {
+        return redactor(uri).scrub(Objects.requireNonNullElse(error.getMessage(), error.getClass().getName()));
+    }
+
+    private static @NotNull Redactor redactor(@NotNull String uri) {
         List<String> secrets = new ArrayList<>(List.of(uri));
         int at = uri.lastIndexOf('@');
         int scheme = uri.indexOf("://");
@@ -238,8 +244,7 @@ public final class SyncBus implements Enableable {
                 secrets.add(userInfo.substring(colon + 1));
             }
         }
-        return Redactor.of(secrets, List.of())
-                .scrub(Objects.requireNonNullElse(error.getMessage(), error.getClass().getName()));
+        return Redactor.of(secrets, List.of());
     }
 
     /**

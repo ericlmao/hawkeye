@@ -10,18 +10,24 @@ import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import io.lettuce.core.RedisConnectionException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.config.Configurator;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +40,8 @@ import org.mockbukkit.mockbukkit.MockBukkit;
  * 30 s for as long as Redis stayed down.
  */
 public class SyncBusReconnectTest {
+
+    private static final String CREDENTIALS = "redis://alexander:hunter2@localhost:1";
 
     private TestHawkeyePlugin plugin;
 
@@ -116,25 +124,68 @@ public class SyncBusReconnectTest {
     public void aClientThatDoesNotFitTheServerIsReportedAndNotTriedAgain() throws Exception {
         NoClassDefFoundError missing = new NoClassDefFoundError("io/netty/channel/epoll/EpollIoHandler");
         assertEquals("Not using Redis at redis://***@localhost:1", failedAttempt(missing, 0));
+        // With the URI in it, which no such error is known to have.
         assertEquals("Not using Redis at redis://***@localhost:1",
-                failedAttempt(new RedisConnectionException("Unable to connect", new NoSuchMethodError("read")), 0));
+                failedAttempt(new RedisConnectionException("Unable to connect", new NoSuchMethodError("read of "
+                        + CREDENTIALS)), 0));
         assertEquals("Could not connect to Redis at redis://***@localhost:1",
                 failedAttempt(new RedisConnectionException("Unable to connect"), 1));
+    }
+
+    /** The one line that the console does not show by default: of an attempt that fails because the server stops. */
+    @Test
+    public void anAttemptThatFailsWhileTheServerStopsShowsNoCredentialsEither() throws Exception {
+        String logger = SyncBus.class.getName();
+        Level before = LogManager.getLogger(logger).getLevel();
+        HawkeyeExecutors executors = new HawkeyeExecutors();
+        Configurator.setLevel(logger, Level.DEBUG);
+        try (ConsoleLines console = ConsoleLines.attach()) {
+            for (Throwable failure : List.of(new IllegalArgumentException("Malformed escape pair: " + CREDENTIALS),
+                    new NoSuchMethodError("read of " + CREDENTIALS))) {
+                int lines = console.of(logger).size();
+                SyncBus bus = bus(CREDENTIALS, executors);
+                bus.tune((uri, messages) -> {
+                    bus.close();
+                    return fail(failure);
+                });
+                bus.onEnable();
+                await(() -> console.of(logger).size() > lines, "a line");
+                assertEquals("Not connecting to Redis, shutting down", console.of(logger).getLast().getMessage()
+                        .getFormattedMessage().split(":")[0]);
+                assertNoCredentials(console.of(logger).getLast());
+            }
+        } finally {
+            Configurator.setLevel(logger, before);
+            executors.shutdown();
+        }
+    }
+
+    private static @NotNull RedisLink fail(@NotNull Throwable failure) {
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw (RuntimeException) failure;
+    }
+
+    private static void assertNoCredentials(@NotNull LogEvent line) {
+        StringWriter text = new StringWriter();
+        text.append(line.getMessage().getFormattedMessage());
+        if (line.getThrown() != null) {
+            line.getThrown().printStackTrace(new PrintWriter(text, true));
+        }
+        assertFalse(text.toString().contains("hunter2") || text.toString().contains("alexander"), text.toString());
     }
 
     /** Checks how many attempts follow one that failed, and returns how its line begins. */
     private @NotNull String failedAttempt(@NotNull Throwable failure, int retries) throws Exception {
         HawkeyeExecutors executors = new HawkeyeExecutors();
-        SyncBus bus = bus("redis://alexander:hunter2@localhost:1", executors);
+        SyncBus bus = bus(CREDENTIALS, executors);
         AtomicReference<BiConsumer<String, String>> received = new AtomicReference<>();
         CountDownLatch over = new CountDownLatch(1);
         bus.subscribe("over", message -> over.countDown());
         bus.tune((uri, messages) -> {
             received.set(messages);
-            if (failure instanceof Error error) {
-                throw error;
-            }
-            throw (RuntimeException) failure;
+            return fail(failure);
         });
         try (ConsoleLines console = ConsoleLines.attach()) {
             bus.onEnable();
@@ -147,7 +198,7 @@ public class SyncBusReconnectTest {
             assertEquals(1, lines.size());
             assertEquals(Level.WARN, lines.getFirst().getLevel());
             String text = lines.getFirst().getMessage().getFormattedMessage();
-            assertFalse(text.contains("hunter2") || text.contains("alexander"), text);
+            assertNoCredentials(lines.getFirst());
             return text.substring(0, text.indexOf(":1") + 2);
         } finally {
             bus.close();
@@ -174,6 +225,48 @@ public class SyncBusReconnectTest {
             assertFalse(bus.connected());
         } finally {
             executors.shutdown();
+        }
+    }
+
+    /**
+     * Netty's threads look host names up and wait for the system's answer, which can take minutes. A server that stops
+     * must not wait for that. A handler that does not return holds such a thread up just the same.
+     */
+    @Test
+    public void closingDoesNotWaitForANettyThreadThatIsHeldUp() throws Exception {
+        long before = lettuceThreads();
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch free = new CountDownLatch(1);
+        try (FakeRedis redis = new FakeRedis()) {
+            RedisLink link = RedisLink.open(redis.uri(), (channel, message) -> {
+                held.countDown();
+                try {
+                    free.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            link.subscribe(List.of("jobs"));
+            link.publish("jobs", "1");
+            assertTrue(held.await(20, TimeUnit.SECONDS));
+
+            Thread stopping = Thread.ofPlatform().daemon().start(link::close);
+            assertTrue(stopping.join(Duration.ofSeconds(20)), "still closing");
+            assertTrue(Thread.getAllStackTraces().keySet().stream()
+                    .filter(thread -> thread.getName().startsWith("lettuce-")).allMatch(Thread::isDaemon));
+            AtomicBoolean interrupted = new AtomicBoolean();
+            Thread stopped = Thread.ofPlatform().daemon().start(() -> {
+                Thread.currentThread().interrupt();
+                link.close();
+                interrupted.set(Thread.currentThread().isInterrupted());
+            });
+            assertTrue(stopped.join(Duration.ofSeconds(20)) && interrupted.get(), "the interrupt is kept");
+
+            free.countDown();
+            await(() -> redis.connections() == 0 && lettuceThreads() <= before, "it ends once it is free");
+            assertEquals(2, redis.accepted(), "a closed link does not connect again");
+        } finally {
+            free.countDown();
         }
     }
 

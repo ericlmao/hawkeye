@@ -548,8 +548,12 @@
 - Lettuce 6.9: a `RedisClient` runs on Netty threads (`lettuce-nioEventLoop-*`, `lettuce-epollEventLoop-*`,
   `lettuce-timer-*`) that its `ClientResources` own; a client whose `connectPubSub` threw keeps them until they are shut
   down. `RedisLink` makes the resources itself, because `RedisClient.create(uri)` that throws halfway leaves resources
-  nobody can reach, and gives each shutdown no quiet period and at most 2 s. `SyncBusReconnectTest` connects to port 1
-  and counts those threads (2 left per failed attempt before the fix, 0 after).
+  nobody can reach, and gives each shutdown no quiet period and at most 2 s. That limit is Netty's own and not enough:
+  `RedisClient.shutdown(…)` is `shutdownAsync(…).get()` and a connection's `close()` is `closeAsync().join()`, both
+  without a limit, and the future is done only when the event loop has closed the channel. The JVM's name lookup runs on
+  that loop and can take minutes. So `RedisLink.close` waits for the futures itself, 2 s each. A message listener that
+  blocks holds the loop up in the same way, which is how `SyncBusReconnectTest` shows it. That test also connects to
+  port 1 and counts those threads (2 left per failed attempt before the fix, 0 after).
 - Netty on the plugin's class path (verified 2026-12-29): Paper's own Netty wins over the one that comes with Lettuce,
   while `netty-resolver-dns` and `netty-codec-dns`, which Paper does not have, come from Lettuce's version. Lettuce 7
   asks for Netty 4.2 classes (`EpollIoHandler`, `IoHandlerFactory`), so it threw `NoClassDefFoundError` on Paper 1.21.1

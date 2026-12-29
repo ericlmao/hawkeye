@@ -1188,6 +1188,8 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   `network.poll-interval-seconds`, so a lost message only costs latency (wake-ups that arrive before a poll begins share it), and `bus: none` works with polling
   alone. `core.bus.RedisLink` owns everything a connection needs (Lettuce's client and Netty threads, one connection
   that listens and one that publishes) and closes all of it when any step of opening fails, also with a `LinkageError`.
+  Closing waits 2 seconds for the client and 2 for the threads. A thread that is still in a host name lookup then ends
+  by itself after it.
   `SyncBus` retries every 30 seconds, except after a `LinkageError`: the server's Netty wins over the one Lettuce
   brings, so that means a client that does not fit this server, and it is reported once.
 - **Credentials.** `storage`, each shard's `storage` and `network.redis-uri` may read their secrets

@@ -7,7 +7,10 @@ import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
 import io.lettuce.core.resource.ClientResources;
 import io.netty.resolver.DefaultAddressResolverGroup;
 import java.util.Collection;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -27,7 +30,7 @@ import org.jetbrains.annotations.Nullable;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 final class RedisLink {
 
-    /** Netty threads that do not end sooner are left to themselves. */
+    /** How long {@link #close} waits for the client, and then for the Netty threads. */
     private static final long SHUTDOWN_SECONDS = 2;
 
     private @Nullable ClientResources resources;
@@ -98,20 +101,31 @@ final class RedisLink {
         }
     }
 
-    /** Closes the connections and ends the threads. Each step is tried whatever became of the one before. */
+    /**
+     * Closes the connections for good and ends the threads. Each step is tried whatever became of the one before.
+     *
+     * <p>Returns after twice {@link #SHUTDOWN_SECONDS} at most, and at once on an interrupted thread, whose flag stays
+     * set. Lettuce's own {@code close} and {@code shutdown} wait without a limit, and a Netty thread that looks a host
+     * name up is busy for as long as the system's lookup takes. Such a thread closes its connection and ends as soon
+     * as it is free, and does not keep the JVM alive until then.
+     */
     void close() {
-        if (publisher != null) {
-            quietly(publisher::close);
-        }
-        if (subscriber != null) {
-            quietly(subscriber::close);
-        }
         if (client != null) {
-            quietly(() -> client.shutdown(0, SHUTDOWN_SECONDS, TimeUnit.SECONDS));
+            // Closes both connections first, and what is still connecting.
+            quietly(() -> await(client.shutdownAsync(0, SHUTDOWN_SECONDS, TimeUnit.SECONDS)));
         }
         if (resources != null) {
-            quietly(() -> resources.shutdown(0, SHUTDOWN_SECONDS, TimeUnit.SECONDS)
-                    .awaitUninterruptibly(SHUTDOWN_SECONDS, TimeUnit.SECONDS));
+            quietly(() -> await(resources.shutdown(0, SHUTDOWN_SECONDS, TimeUnit.SECONDS)));
+        }
+    }
+
+    private static void await(@NotNull Future<?> end) {
+        try {
+            end.get(SHUTDOWN_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            log.debug("The Redis connection is not closed yet", e);
         }
     }
 

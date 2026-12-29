@@ -341,6 +341,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
   again every 30 seconds.
 - A listener for network messages that is added while Redis is connecting hears them. It could miss them until a
   restart.
+- A server that stops no longer waits without a limit for its Redis connection to close, for example while the system
+  still looks up the host name of Redis. It waits 4 seconds at most.
+- A Redis connection that fails while the server stops can no longer show the password of `network.redis-uri` in a debug
+  log.
 - Host names of Redis servers are looked up by Java, as those of databases are, and no longer by Netty's own DNS client.
 - A burst of messages about network jobs on the Redis bus costs one read of the job table, not one for each message.
 - A jump to a very deep page (`/hawkeye page 5000`) no longer copies the list of known page starts for every page it
