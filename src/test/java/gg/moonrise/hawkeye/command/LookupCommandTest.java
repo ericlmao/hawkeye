@@ -17,6 +17,7 @@ import java.util.List;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.incendo.cloud.suggestion.Suggestion;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -128,10 +129,30 @@ public class LookupCommandTest {
                 .orElseThrow();
         assertInstanceOf(LookupCommand.class, first);
 
-        List<String> suggestions = commands.suggestionFactory()
-                .suggestImmediately(new TestCommandSource(alex), "hawkeye lookup t:1h u:Al").list().stream()
+        List<String> suggestions = suggestions("t:1h u:Al");
+        assertTrue(suggestions.contains("t:1h u:Alex"), suggestions.toString());
+    }
+
+    @Test
+    public void aNameThatManyOthersContainIsSuggestedBeforeThem() {
+        List<String> stones = suggestions("t:1h i:stone");
+        assertEquals("t:1h i:stone", stones.getFirst());
+        assertEquals(50, stones.size(), stones.toString());
+        assertTrue(stones.indexOf("t:1h i:stone_bricks") < stones.indexOf("t:1h i:blackstone"), stones.toString());
+        assertTrue(stones.contains("t:1h i:blackstone"), "a match inside the name stays: " + stones);
+
+        // The value after the last comma is matched alone, in any case.
+        List<String> excluded = suggestions("t:1h e:Alex,DEEPSLATE_DIAMOND");
+        assertEquals(List.of("t:1h e:Alex,deepslate_diamond_ore"), excluded);
+        assertEquals(List.of("t:1h i:stone,deepslate_diamond_ore"), suggestions("t:1h i:stone,slate_diamond"));
+        assertEquals(List.of("t:1h a:block,!craft"), suggestions("t:1h a:block,!cra"));
+        assertTrue(suggestions("t:1h coun").contains("t:1h #count"));
+    }
+
+    private @NotNull List<String> suggestions(@NotNull String parameters) {
+        return commands.suggestionFactory()
+                .suggestImmediately(new TestCommandSource(alex), "hawkeye lookup " + parameters).list().stream()
                 .map(Suggestion::suggestion)
                 .toList();
-        assertTrue(suggestions.contains("t:1h u:Alex"), suggestions.toString());
     }
 }

@@ -18,8 +18,10 @@ import gg.moonrise.hawkeye.core.service.query.catalog.TypeCatalog;
 import gg.moonrise.hawkeye.util.text.Completions;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
@@ -44,7 +46,11 @@ public final class QueryInput {
     /** The {@code @Suggestions} name of every parameter-list argument. */
     public static final String SUGGESTIONS = "hawkeye-parameters";
 
-    private static final int MAX_TYPE_SUGGESTIONS = 50;
+    private static final int MAX_SUGGESTIONS = 50;
+    private static final List<String> PARAMETERS = Stream.concat(QuerySyntax.PREFIXES.stream(),
+            Arrays.stream(QueryFlag.values()).map(QueryFlag::token)).toList();
+    private static final List<String> ACTIONS = Stream.concat(ActionAliases.names().stream(),
+            ActionAliases.names().stream().map(alias -> "!" + alias)).toList();
 
     private final @NotNull JavaPlugin plugin;
     private final @NotNull HawkeyeConfigProvider configProvider;
@@ -120,28 +126,14 @@ public final class QueryInput {
      * @return the suggestions
      */
     public @NotNull List<String> suggest(@NotNull CommandSender sender, @NotNull String input) {
-        int split = input.lastIndexOf(' ') + 1;
-        String head = input.substring(0, split);
-        String last = input.substring(split);
-        int colon = last.indexOf(':');
-        List<String> completions = new ArrayList<>();
-        if (colon < 0) {
-            QuerySyntax.PREFIXES.forEach(completions::add);
-            for (QueryFlag flag : QueryFlag.values()) {
-                completions.add(flag.token());
-            }
-            return Completions.containing(completions, last).stream().map(token -> head + token).toList();
-        }
-        String prefix = last.substring(0, colon + 1);
-        String values = last.substring(colon + 1);
-        int comma = values.lastIndexOf(',') + 1;
-        String done = prefix + values.substring(0, comma);
-        String partial = values.substring(comma);
-        List<String> candidates = QueryPrefix.of(prefix.substring(0, prefix.length() - 1))
+        int start = Completions.start(input);
+        String done = input.substring(0, start);
+        int word = input.lastIndexOf(' ') + 1;
+        int colon = input.indexOf(':', word);
+        List<String> candidates = colon < 0 ? PARAMETERS : QueryPrefix.of(input.substring(word, colon))
                 .map(known -> candidates(sender, known)).orElse(List.of());
-        return Completions.containing(candidates, partial).stream()
-                .limit(MAX_TYPE_SUGGESTIONS)
-                .map(candidate -> head + done + candidate)
+        return Completions.containing(candidates, input.substring(start), MAX_SUGGESTIONS).stream()
+                .map(candidate -> done + candidate)
                 .toList();
     }
 
@@ -153,11 +145,7 @@ public final class QueryInput {
                 both.addAll(types.names());
                 yield both;
             }
-            case ACTION -> {
-                List<String> both = new ArrayList<>(ActionAliases.names());
-                ActionAliases.names().forEach(alias -> both.add("!" + alias));
-                yield both;
-            }
+            case ACTION -> ACTIONS;
             case TIME -> List.of("30m", "1h", "6h", "1d", "3d", "1w");
             case RADIUS -> radii();
             case WORLD -> worlds();

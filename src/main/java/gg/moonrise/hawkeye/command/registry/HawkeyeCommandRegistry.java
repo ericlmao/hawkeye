@@ -4,6 +4,7 @@ import gg.moonrise.engine.command.CloudArgument;
 import gg.moonrise.engine.paper.command.PaperCommand;
 import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.util.text.Completions;
 import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
@@ -102,9 +103,10 @@ public final class HawkeyeCommandRegistry implements Enableable {
      */
     public int register(@NotNull CommandManager<CommandSourceStack> target) {
         manager.set(target);
-        // Cloud filters suggestions by prefix by default; every provider here matches with contains.
+        // Cloud filters suggestions by prefix by default; every provider here matches with contains. In a parameter list
+        // that is the last value: "t:1h i:blackstone" completes "t:1h i:stone" without containing it.
         target.suggestionProcessor(new FilteringSuggestionProcessor<>(
-                FilteringSuggestionProcessor.Filter.<CommandSourceStack>contains(true)));
+                FilteringSuggestionProcessor.Filter.Simple.<CommandSourceStack>contextFree(Completions::completes)));
         registerArguments(target.parserRegistry());
         AnnotationParser<CommandSourceStack> parser = new AnnotationParser<>(target, CommandSourceStack.class);
         List<PaperCommand> beans = commands.orderedStream().toList();

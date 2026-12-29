@@ -251,6 +251,10 @@ public class LookupDialogsTest {
         assertEquals(4, chat.size(), chat.toString());
         assertEquals("----- Hawkeye results -----", chat.getFirst());
         assertTrue(chat.subList(1, 4).stream().allMatch(line -> line.contains("Alex broke stone")), chat.toString());
+
+        dialogs.open(alex, assertInstanceOf(BuildResult.Built.class,
+                TestPlugins.bean(QueryInput.class).build(alex, "u:alex #count", 0, 250)), LookupFilters.of("u:alex"));
+        assertEquals(List.of("Matching events: 3"), AwaitReplies.reply(server, alex));
         assertEquals(0, alex.dialogCount());
     }
 
