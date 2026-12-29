@@ -34,7 +34,10 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
 
 /**
  * Opt-in benchmark of what planning a rollback reads (the work of {@code RollbackService.plan}): the exact count,
@@ -50,6 +53,17 @@ public class RollbackPlanBenchmark {
 
     private static final ShardScope SCOPE = new ShardScope.All();
     private static final long START = EventIds.EPOCH_MILLIS + Duration.ofDays(600).toMillis();
+
+    /** {@link HolderBlocks} creates block data, which needs a server. */
+    @BeforeEach
+    public void setUp() {
+        MockBukkit.mock();
+    }
+
+    @AfterEach
+    public void tearDown() {
+        MockBukkit.unmock();
+    }
 
     @Test
     public void planRollbacksOfArchivedEvents() throws Exception {
