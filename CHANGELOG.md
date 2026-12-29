@@ -579,7 +579,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
   three attempts at all that is left the purge fails and says so.
 - `/hawkeye errors reviewed` while more problems wait to be written than the error log's queue holds no longer moves
   the files on another thread than the one that writes them. A report that was being written then could come back after
-  the move, and those still waiting were missed. The notice on join counts waiting files without sorting them.
+  the move, and those still waiting were missed. The notice on join counts waiting files without sorting them. A new
+  problem of the same minute that waited behind the review no longer has its repeats written to the reviewed file.
+- The line that says how many problems the error log had to leave out is no longer lost when nothing else is written
+  before a review or before the server stops.
 - Opening a section of `/hawkeye settings` no longer writes every shared setting out as YAML again on the player's
   thread (about 3 ms each time), and neither does the check of the settings table every few seconds.
 - `/hawkeye status` no longer reads the whole archive on MySQL and MariaDB to show its size. With 280 MB of it that took

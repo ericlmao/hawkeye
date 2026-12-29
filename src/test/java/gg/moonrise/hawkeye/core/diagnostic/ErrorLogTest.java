@@ -254,6 +254,65 @@ public class ErrorLogTest {
     }
 
     @Test
+    public void aProblemQueuedBehindAReviewKeepsItsRepeatsInItsOwnWaitingFile() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ErrorLog held = started(heldOnce(entered, release));
+        try {
+            held.report(problem(AT_14_03_05, "Could not write (attempt 1)", null));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            CompletableFuture<Integer> reviewed = held.markReviewed(new ReportFiles(folder));
+            held.report(other(AT_14_03_05 + 1000, "Other"));
+            held.report(other(AT_14_03_05 + 1000, "Other"));
+            release.countDown();
+            assertEquals(1, reviewed.get(5, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            held.close(Duration.ofSeconds(5));
+        }
+
+        String waiting = Files.readString(folder.resolve("errors").resolve("Error-2026-11-25-14-03.txt"));
+        assertContainsInOrder(waiting, "#2 ERROR", "#2 again (2 times)");
+    }
+
+    @Test
+    public void whatDidNotFitIsCountedBeforeAReviewAndEvenWhenNothingElseIsWrittenBeforeTheEnd() throws Exception {
+        for (boolean review : List.of(true, false)) {
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            // Held after its first batch is written, so what is left out from now on is for a later one.
+            ErrorLog held = new ErrorLog(folder, Clock.fixed(Instant.ofEpochMilli(AT_14_03_05), ZoneOffset.UTC),
+                    () -> SERVER, report -> {
+                        entered.countDown();
+                        await(release);
+                    });
+            held.start();
+            try {
+                held.report(problem(AT_14_03_05 - 60_000, "Could not write (attempt 1)", null));
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                if (review) {
+                    held.report(other(AT_14_03_05, "Other"));
+                }
+                while (!held.flush().isDone()) {
+                    // until the queue is full
+                }
+                assertInstanceOf(ReportResult.Untracked.class, held.report(other(AT_14_03_05, "No room")));
+                CompletableFuture<Integer> reviewed = review ? held.markReviewed(new ReportFiles(folder))
+                        : CompletableFuture.completedFuture(0);
+                release.countDown();
+                assertEquals(review ? 2 : 0, reviewed.get(5, TimeUnit.SECONDS));
+            } finally {
+                release.countDown();
+                held.close(Duration.ofSeconds(5));
+            }
+
+            Path errors = folder.resolve("errors");
+            assertEquals(1, count(Files.readString((review ? errors.resolve(ReportFiles.REVIEWED) : errors)
+                    .resolve("Error-2026-11-25-14-03.txt")), "1 logged problem(s) were not written"));
+        }
+    }
+
+    @Test
     public void theLogTracksALimitedNumberOfDifferentProblems() {
         for (int i = 0; i < ErrorLog.MAX_TRACKED; i++) {
             assertInstanceOf(ReportResult.First.class, errorLog.report(new Problem(AT_14_03_05, ProblemKind.ERROR,
@@ -439,6 +498,11 @@ public class ErrorLogTest {
     private static @NotNull Problem problem(long timeMillis, @NotNull String message, @Nullable Throwable thrown) {
         return new Problem(timeMillis, ProblemKind.ERROR, "WARN", "gg.moonrise.hawkeye.core.queue.event.EventWriter",
                 "Hawkeye-Writer", "Could not write {} event(s) (attempt {})", message, thrown);
+    }
+
+    private static @NotNull Problem other(long timeMillis, @NotNull String message) {
+        return new Problem(timeMillis, ProblemKind.ERROR, "ERROR", "gg.moonrise.hawkeye.Other", "main", message,
+                message, null);
     }
 
     private static int count(@NotNull String text, @NotNull String part) {

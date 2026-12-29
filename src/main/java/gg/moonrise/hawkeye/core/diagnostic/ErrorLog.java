@@ -345,6 +345,7 @@ public final class ErrorLog {
                 case Job.Repeat repeat -> writeRepeat(writes, repeat);
                 case Job.Flush flush -> flushed.add(flush.done());
                 case Job.Review review -> {
+                    writeDropped(writes, false);
                     tell(firsts, write(writes));
                     writes.clear();
                     firsts.clear();
@@ -354,7 +355,7 @@ public final class ErrorLog {
             }
         }
         writeCounted(writes, stop);
-        writeDropped(writes);
+        writeDropped(writes, stop);
         tell(firsts, write(writes));
         flushed.forEach(done -> done.complete(null));
         return stop;
@@ -362,6 +363,7 @@ public final class ErrorLog {
 
     private @NotNull WrittenReport writeFirst(@NotNull Map<Path, StringBuilder> writes, @NotNull Job.First job) {
         Tracked problem = job.tracked();
+        problem.filed = true;
         StringBuilder text = text(writes, problem.file, problem.kind, job.problem().timeMillis());
         text.append(format.entry(problem.number, job.problem()));
         return new WrittenReport(problem.number, problem.kind, job.problem().level(), job.problem().headline(),
@@ -386,7 +388,8 @@ public final class ErrorLog {
             for (ReportFiles.Moved file : moved) {
                 headed.add(file.to());
                 for (Tracked problem : tracked.values()) {
-                    if (problem.target().equals(file.from())) {
+                    // One that waits in the queue starts a new file of the same name.
+                    if (problem.filed && problem.target().equals(file.from())) {
                         problem.reviewed = file.to();
                     }
                 }
@@ -430,16 +433,20 @@ public final class ErrorLog {
         }
     }
 
-    private void writeDropped(@NotNull Map<Path, StringBuilder> writes) {
+    /** Adds how many problems were left out to a file that is written anyway, and to one of its own at the end. */
+    private void writeDropped(@NotNull Map<Path, StringBuilder> writes, boolean stopping) {
+        if (writes.isEmpty() && !stopping) {
+            return;
+        }
         long count = dropped.getAndSet(0);
         if (count == 0) {
             return;
         }
-        if (writes.isEmpty()) {
-            dropped.addAndGet(count);
-            return;
-        }
-        writes.values().iterator().next().append(format.dropped(count, clock.millis()));
+        long now = clock.millis();
+        StringBuilder text = writes.isEmpty()
+                ? text(writes, format.file(dataFolder, ProblemKind.ERROR, now), ProblemKind.ERROR, now)
+                : writes.values().iterator().next();
+        text.append(format.dropped(count, now));
     }
 
     private @NotNull StringBuilder text(@NotNull Map<Path, StringBuilder> writes, @NotNull Path file,
@@ -501,6 +508,8 @@ public final class ErrorLog {
         private final @NotNull ProblemKind kind;
         private final int number;
         private final AtomicLong occurrences = new AtomicLong(1);
+        /** Whether its first time is written (or could not be). */
+        private boolean filed;
         private int written;
         private long counted;
         private long countedFrom;
