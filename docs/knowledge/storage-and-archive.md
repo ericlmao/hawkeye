@@ -79,7 +79,9 @@
 - A disk is full without root rights through an `LD_PRELOAD` library that makes `pwrite64`, `write` and `fallocate`
   fail with `ENOSPC` for files that would grow under one folder while a flag file exists. A `tmpfs` needs `unshare`,
   which this host refuses.
-- With a full disk at shutdown the spool file cannot be written either. Those events are lost, and the log says so.
+- With a full disk at shutdown, or a spool folder that takes no files, the database gets the events until
+  `writer.shutdown-timeout-seconds` is over. What is left then can be kept nowhere: it is lost, and the log says how many
+  events that were. Checked on Paper with the folder set to read-only, a timeout of 1 s and four million edited blocks.
 - What waits at shutdown is spooled file by file (`ShutdownSpool`, 2026-12-29). It was taken from the queue at once
   before: four million edited blocks became as many events (1.5 GB of heap, sorted as one list, G1 humongous
   allocations). Seen on Paper 1.21.1 with FastAsyncWorldEdit, 2 GB of heap and an edit of 4,194,304 blocks: with a
@@ -93,6 +95,11 @@
   busy while the next file is numbered. A queue entry of an edit takes a few bytes a block, an event over 100.
 - A slow disk counts by the file, not by the event: with half a second a file, a marker behind an edit waits for the two
   files that are being written and for the one begun before it. Dividing the time by the events so far hides that.
+- With two processors shared with two busy loops the same edit is too much for 1 s + 5 s: 0.3 to 2.5 million blocks were
+  left out, counted exactly, and no other event. A stopping server runs this code for the first time, so most of its
+  1 µs of processor time an event is not the code itself. Tried without a gain that stands out of the noise: sorting by
+  numbers instead of comparing events, copying the repeated fields of a spool file, and compressing it with zstd (a
+  fiftieth of the bytes). More of `writer.shutdown-timeout-seconds` is what helps such a host.
 - The tests run with 512 MB of heap. A test that keeps a million events fails there; look at the spool a file at a time.
 - Events of an outage go to spool files, not to a second database (2026-12-28; design in `docs/architecture.md`,
   "Database outages"). Measured in batches of 2,000 events, 200,000 in all, three runs, ext4: the real `EventStore` on a

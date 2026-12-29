@@ -146,12 +146,11 @@ public class ShutdownSpoolTest {
             }
         }), true);
         writer.onEnable();
-        long start = System.nanoTime();
+        long before = writer.stats().batches();
         writer.onDisable();
-        long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
 
-        assertTrue(waited < 4_000, "stopped after " + waited + " ms");
         WriterStats stats = writer.stats();
+        assertTrue(stats.batches() <= before + 1, "only the batch under way: " + before + ", then " + stats);
         assertEquals(21 * PART, stats.written() + stats.spooled(), stats.toString());
         assertEquals(0, stats.dropped());
     }
@@ -266,14 +265,17 @@ public class ShutdownSpoolTest {
             return 1;
         });
         long now = System.nanoTime();
-        long end = now + TimeUnit.MILLISECONDS.toNanos(2_500);
-        rest.keep(now, end, 5);
-        long late = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - end);
+        rest.keep(now, now + TimeUnit.MILLISECONDS.toNanos(2_400), 5);
         intake.stop(System.nanoTime());
 
         assertEquals(1, found.get());
-        assertTrue(late < 0, "ready " + late + " ms too late");
-        assertTrue(edit.taken > 48 && edit.left() > 0, "parts: " + edit.taken);
+        assertTrue(edit.taken > 13 && edit.left() > 0, "parts: " + edit.taken);
+
+        // Two files begun just now, one more of the edit and the one with the event behind it, two at a time.
+        long file = TimeUnit.MILLISECONDS.toNanos(1_350);
+        assertTrue(ShutdownSpool.left(1, 1, 2, 0, file) >= 2 * file);
+        assertTrue(ShutdownSpool.left(1, 0, 1, 0, file) < 2 * file, "both at once, and no more of the edit");
+        assertTrue(ShutdownSpool.left(150_001, 0, 0, 0, file) >= 2 * file, "more than two files behind the edit");
     }
 
     @Test

@@ -152,25 +152,33 @@ final class ShutdownSpool {
         }
     }
 
-    /**
-     * How long it takes to keep the events that belong to no edit, those before them in files that are still being
-     * written included.
-     *
-     * @param single how many such events wait
-     * @param edited how many files with parts of edits are to be written before them
-     * @param each   what an event takes this thread
-     */
+    /** {@link #left(int, int, int, long, long)} with the files that are being written now. */
     private long left(int single, int edited, long each) {
         long now = System.nanoTime();
         long slowest = fileNanos;
-        int before = edited + Math.ceilDiv(single, FILE_EVENTS);
+        int before = 0;
         for (Writing file : files) {
             if (!file.task().isDone()) {
                 slowest = Math.max(slowest, now - file.startedNanos());
                 before++;
             }
         }
-        return LAST_NANOS + Math.ceilDiv(before, THREADS) * slowest + single * each;
+        return left(single, edited, before, each, slowest);
+    }
+
+    /**
+     * How long it takes to keep the events that belong to no edit, with every file that is written before theirs.
+     *
+     * @param single how many such events wait
+     * @param edited how many files with parts of edits are still to be begun before them
+     * @param before how many files are being written
+     * @param each   what an event takes this thread, in nanoseconds
+     * @param file   what a file takes, in nanoseconds
+     * @return the nanoseconds, with some to spare
+     */
+    static long left(int single, int edited, int before, long each, long file) {
+        int files = before + edited + Math.ceilDiv(single, FILE_EVENTS);
+        return LAST_NANOS + Math.ceilDiv(files, THREADS) * file + single * each;
     }
 
     /**
