@@ -91,7 +91,7 @@ public class KillListenerTest {
         assertTrue(Recorded.at(45, Action.ENTITY_KILL).isEmpty(), "kills off");
     }
 
-    /** Serializing an entity is the most a capture costs the server, and a full queue is when it can afford it least. */
+    /** Serializing an entity is the most a capture costs, and a full queue is when the server can afford it least. */
     @Test
     public void anEntityIsNotSerializedForAnEventTheFullQueueDrops() {
         HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
