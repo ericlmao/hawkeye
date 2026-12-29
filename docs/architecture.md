@@ -167,10 +167,11 @@ rewrite of one writes format 3.
   encodes them with no connection borrowed (`Archive.prepareCompaction`, `Archive.prepare`), and then
   runs one short transaction (`Archive.commitCompaction`): it locks the hot rows in the packed id range
   (`FOR UPDATE` on MySQL and PostgreSQL) and checks that every packed row is still there with the same
-  `flags`, then stores the segment and deletes the rows. A row written into the range after the read
+  `flags`, then deletes the rows and stores the segment. A row written into the range after the read
   is not in the segment and stays hot. Without such a row one statement deletes the whole id range,
   otherwise the rows go by id; if PostgreSQL let one in after the check, more rows go than were packed and
-  the transaction is undone. When a packed row was deleted or flagged meanwhile (a purge, a
+  the transaction is undone. The rows go before the segment is stored, so that such an event has little time to come
+  between and the segment index is locked for less of the transaction. When a packed row was deleted or flagged meanwhile (a purge, a
   rollback), the transaction writes nothing and the pass reads again; after `COMPACT_ATTEMPTS` (3) such
   passes the run stops and the next one tries. So the event writer waits only for the short write of a
   pass, never for its compression. Packing compresses on the calling thread; a bulk import
@@ -260,7 +261,7 @@ rewrite of one writes format 3.
   sort the whole area again.
 - **Counting.** `Archive.count` takes a segment budget: it reads candidates newest first and counts
   at most that many segment bodies (a candidate whose header selects no unit costs nothing); when the
-  budget is spent with a candidate left that needs its body, the count stops and is a lower bound
+  budget is spent with a candidate left that has units to count, the count stops and is a lower bound
   (`EventCount.exact` false). The hot table's SQL count is always exact, and a total summed over shards
   is exact only when every shard's is. Opening a lookup or an inspection (`LookupPager.open`) runs the
   first page and a count with a budget of `LookupPager.COUNT_SEGMENTS` (16) side by side, so the reply

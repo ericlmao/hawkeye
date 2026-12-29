@@ -41,7 +41,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -254,11 +253,12 @@ public final class Archive {
 
     /**
      * The second step of a packing pass, in one short transaction: locks the hot rows in the prepared id
-     * range and checks every prepared row is still there with the same flags, then stores the segment and
-     * deletes the rows. A row written into the range after the read is not in the segment and stays hot. While
+     * range and checks every prepared row is still there with the same flags, then deletes the rows and
+     * stores the segment. A row written into the range after the read is not in the segment and stays hot. While
      * there is none, one statement deletes the whole range, which is much faster than naming every row. On a server
      * engine such a row can still arrive between the check and that statement; it is then deleted too, the numbers
-     * differ and the transaction is undone.
+     * differ and the transaction is undone. The rows go first, so that this gap stays short, and the segment index is
+     * locked only after them.
      *
      * @param shard    the shard
      * @param prepared what {@link #prepareCompaction} returned
@@ -268,23 +268,26 @@ public final class Archive {
      */
     public boolean commitCompaction(@NotNull Shard shard, @NotNull PreparedSegment prepared) throws SQLException {
         Sql sql = shard.database().sql();
-        List<Long> ids = prepared.rows().stream().map(EventRow::id).toList();
+        PackedSegment segment = prepared.segment();
+        int packed = prepared.rows().size();
         try {
             return shard.database().transaction(connection -> {
                 LockedRange locked = eventRepository.lockUnchanged(connection, sql, prepared.rows());
                 if (locked == LockedRange.CHANGED) {
                     return false;
                 }
-                store(connection, shard, prepared);
                 boolean alone = locked == LockedRange.ALONE;
-                int deleted = alone ? eventRepository.deleteRange(connection, sql, Collections.min(ids),
-                        Collections.max(ids)) : eventRepository.deleteIds(connection, sql, ids);
-                if (alone && deleted > ids.size()) {
+                int deleted = alone
+                        ? eventRepository.deleteRange(connection, sql, segment.firstId(), segment.lastId())
+                        : eventRepository.deleteIds(connection, sql,
+                                prepared.rows().stream().map(EventRow::id).toList());
+                if (alone && deleted > packed) {
                     throw new LateRowException();
                 }
-                if (deleted != ids.size()) {
-                    throw new SQLException("archiving deleted " + deleted + " of " + ids.size() + " locked hot rows");
+                if (deleted != packed) {
+                    throw new SQLException("archiving deleted " + deleted + " of " + packed + " locked hot rows");
                 }
+                store(connection, shard, prepared);
                 return true;
             });
         } catch (LateRowException e) {
@@ -403,13 +406,14 @@ public final class Archive {
     /**
      * Counts archived events matching a filter, newest segments first, reading the bodies of at most
      * {@code maxSegments} segments. A candidate whose header selects no unit costs no body read and
-     * does not use the budget; once the budget is spent and another candidate would need its body, the
-     * count stops and is a lower bound.
+     * does not use the budget. One whose rows all match is counted from its header, without a body read, and uses the
+     * budget all the same. Once the budget is spent and another candidate has units to count, the count stops and is a
+     * lower bound.
      *
      * @param connection  a connection
      * @param shard       the shard
      * @param filter      the filter
-     * @param maxSegments the most segment bodies to read; {@link #ALL_SEGMENTS} for an exact count
+     * @param maxSegments the most segments to count; {@link #ALL_SEGMENTS} for an exact count
      * @return the count, exact when every candidate was counted
      * @throws SQLException when reading fails
      */

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRange;
 import java.util.List;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
 
 /** Finding the rows of some events: segments keep theirs by place, and ids reach up to the largest number. */
@@ -25,6 +26,11 @@ public class FlagTargetsTest {
         assertTrue(targets.mayBeIn(around));
         targets.find(around, new long[] {21, 19});
         assertArrayEquals(new int[0], targets.rowsIn(2).orElseThrow());
+
+        // A few rows that span a great many targets.
+        FlagTargets many = new FlagTargets(LongStream.range(0, 1_000).mapToObj(i -> 2 * i).toList());
+        many.find(new SegmentRange(4, 1, 1_999), new long[] {1_998, 1, 500, 1_999, 2});
+        assertArrayEquals(new int[] {0, 2, 4}, many.rowsIn(4).orElseThrow());
 
         assertFalse(targets.mayBeIn(new SegmentRange(3, 8, 19)));
         assertTrue(targets.rowsIn(3).isEmpty());

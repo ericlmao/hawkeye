@@ -76,6 +76,7 @@ import java.net.Socket;
 import java.net.URI;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -91,6 +92,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -467,7 +469,8 @@ public class ServerDatabaseIntegrationTest {
 
     /**
      * An archiving pass deletes the range of the rows it packed. PostgreSQL lets an event into that range after the
-     * pass looked; MySQL makes it wait.
+     * pass looked, before the rows go and after; MySQL makes it wait. A lock on the last row holds the pass up while it
+     * looks, when PostgreSQL has already decided what it sees.
      */
     @ParameterizedTest
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
@@ -477,7 +480,8 @@ public class ServerDatabaseIntegrationTest {
         String prefix = "late" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
                 settings(URI.create(url), prefix), folder);
-                ExecutorService writer = Executors.newSingleThreadExecutor()) {
+                ExecutorService writer = Executors.newSingleThreadExecutor();
+                ExecutorService archiver = Executors.newSingleThreadExecutor()) {
             try {
                 migrate(database);
                 ServerRepository servers = new ServerRepository();
@@ -486,27 +490,27 @@ public class ServerDatabaseIntegrationTest {
                 Shard shard = new Shard("it", database, new Dictionaries(new DictionaryRepository(),
                         new ActorRepository(), servers), true);
                 List<PendingEvent> events = new ArrayList<>();
-                for (int i = 0; i <= 100; i++) {
+                for (int i = 0; i <= 101; i++) {
                     events.add(new PendingEvent(EventIds.stamp(T0 + i * 1000L, 0), "world",
                             BlockPositions.pack(i, 64, 0), Actor.source("tnt"), Action.BLOCK_BREAK, "minecraft:stone",
                             "minecraft:air", 0, null));
                 }
+                PendingEvent later = events.remove(60);
                 PendingEvent late = events.remove(50);
+                String table = database.sql().tables().event();
                 List<Future<?>> arrivals = new ArrayList<>();
                 EventStore[] store = new EventStore[1];
                 Archive archive = Archives.create(new SegmentRepository() {
                     @Override
                     public long insert(@NotNull Connection connection, @NotNull Sql sql, @NotNull PackedSegment segment)
                             throws SQLException {
-                        if (arrivals.isEmpty()) {
-                            Future<?> arrival = writer.submit(() -> {
-                                store[0].write(shard, node, "survival", List.of(late));
-                                return null;
-                            });
-                            arrivals.add(arrival);
-                            if (database.dialect() == Dialect.POSTGRESQL) {
-                                finish(arrival);
-                            }
+                        Future<?> arrival = writer.submit(() -> {
+                            store[0].write(shard, node, "survival", List.of(later));
+                            return null;
+                        });
+                        arrivals.add(arrival);
+                        if (database.dialect() == Dialect.POSTGRESQL) {
+                            finish(arrival);
                         }
                         return super.insert(connection, sql, segment);
                     }
@@ -515,14 +519,34 @@ public class ServerDatabaseIntegrationTest {
                         new ActorRepository()), archive);
                 store[0].write(shard, node, "survival", events);
 
-                assertEquals(100, archive.compact(shard, new ArchiveSettings().withPacking(100, 60, 1),
-                        T0 + 3_600_000));
-                finish(arrivals.getFirst());
+                Future<Integer> pass = database.transaction(connection -> {
+                    try (PreparedStatement last = connection.prepareStatement("SELECT id FROM " + table
+                            + " WHERE id = ? FOR UPDATE")) {
+                        last.setLong(1, EventIds.fromStamp(events.getLast().stamp(), node.node()));
+                        assertTrue(last.executeQuery().next());
+                    }
+                    Future<Integer> started = archiver.submit(() -> archive.compact(shard,
+                            new ArchiveSettings().withPacking(100, 60, 1), T0 + 3_600_000));
+                    until(() -> blocked(database, "SELECT id, flags FROM " + table) == 1);
+                    Future<?> arrival = writer.submit(() -> {
+                        store[0].write(shard, node, "survival", List.of(late));
+                        return null;
+                    });
+                    until(() -> arrival.isDone() || blocked(database, "INSERT INTO " + table) == 1);
+                    arrivals.add(arrival);
+                    return started;
+                });
+                assertEquals(100, pass.get(30, TimeUnit.SECONDS));
+                for (Future<?> arrival : arrivals) {
+                    finish(arrival);
+                }
+                assertEquals(2, arrivals.size(), "the segment is stored once, after the late event was noticed");
 
                 List<Long> stored = ids(store[0].find(shard, LookupQuery.at(new Area.Everywhere()),
                         new ShardScope.All(), 0, 1_000, false));
-                assertEquals(101, stored.size(), "every event once");
+                assertEquals(102, stored.size(), "every event once");
                 assertEquals(EventIds.fromStamp(late.stamp(), node.node()), stored.get(50));
+                assertEquals(EventIds.fromStamp(later.stamp(), node.node()), stored.get(60));
                 assertEquals(100, archive.totals(shard).events());
             } finally {
                 drop(database);
@@ -536,6 +560,39 @@ public class ServerDatabaseIntegrationTest {
         } catch (InterruptedException | ExecutionException | TimeoutException e) {
             throw new SQLException(e);
         }
+    }
+
+    private static void until(@NotNull Callable<Boolean> condition) throws SQLException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        try {
+            while (!condition.call()) {
+                assertTrue(System.nanoTime() < deadline, "waited too long");
+                Thread.sleep(10);
+            }
+        } catch (SQLException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new SQLException(e);
+        }
+    }
+
+    /**
+     * How many sessions of the server are at a statement that something else holds up. MySQL only tells that they are
+     * at it.
+     */
+    private static int blocked(@NotNull Database database, @NotNull String statement) throws SQLException {
+        String sessions = database.dialect() == Dialect.POSTGRESQL
+                ? "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE ?"
+                : "SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE ?";
+        return database.read(connection -> {
+            try (PreparedStatement asked = connection.prepareStatement(sessions)) {
+                asked.setString(1, statement + "%");
+                try (ResultSet rows = asked.executeQuery()) {
+                    rows.next();
+                    return rows.getInt(1);
+                }
+            }
+        });
     }
 
     /** How many sessions of the server still run the insert into a table. */

@@ -64,7 +64,19 @@ public final class BestIds {
      * @param last  the largest id it holds
      */
     public void expect(long first, long last) {
-        known = Arrays.stream(heap, 0, size).map(this::id).filter(id -> id >= first && id <= last).sorted().toArray();
+        int inside = 0;
+        for (int i = 0; i < size; i++) {
+            if (id(heap[i]) >= first && id(heap[i]) <= last) {
+                inside++;
+            }
+        }
+        known = inside == 0 ? NONE : new long[inside];
+        for (int i = 0; inside > 0; i++) {
+            if (id(heap[i]) >= first && id(heap[i]) <= last) {
+                known[--inside] = id(heap[i]);
+            }
+        }
+        Arrays.sort(known);
     }
 
     /**

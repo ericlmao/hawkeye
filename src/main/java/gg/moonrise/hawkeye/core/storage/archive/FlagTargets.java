@@ -20,6 +20,8 @@ public final class FlagTargets {
     private static final long EMPTY = -1;
     /** Spreads ids, which differ mostly in their middle bits, over the upper bits. */
     private static final long SPREAD = 0x9E3779B97F4A7C15L;
+    /** From this many targets per row on, searching for every row costs less than building a table of the targets. */
+    private static final int SEARCH_FROM = 16;
 
     private final long[] ids;
     /** Segment id to the ascending ordinals of its targets; none for a segment that only spans one. */
@@ -103,7 +105,14 @@ public final class FlagTargets {
         int to = last >= 0 ? last + 1 : -last - 1;
         int[] found = new int[Math.min(to - from, rowIds.length)];
         int size = 0;
-        if (found.length > 0) {
+        if (to - from >= (long) SEARCH_FROM * rowIds.length) {
+            // A small segment that spans many targets.
+            for (int ordinal = 0; ordinal < rowIds.length; ordinal++) {
+                if (Arrays.binarySearch(ids, from, to, rowIds[ordinal]) >= 0) {
+                    found[size++] = ordinal;
+                }
+            }
+        } else if (found.length > 0) {
             // Every row asks, and few are targets: a table answers in one step, where a search among the sorted ids
             // costs more than all the rest of the lookup.
             long[] table = table(from, to);

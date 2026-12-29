@@ -34,10 +34,14 @@
   SQLite, 940 to 1,208 on MariaDB, 887 and more on MySQL, 673 to 1,110 on PostgreSQL; 5,000 a statement helps
   PostgreSQL only (175 to 415); `id BETWEEN` 122 to 148, 610 to 678, 631 to 880 and 40 to 60. So
   `Archive.commitCompaction` deletes the range when `lockUnchanged` saw nothing else in it. PostgreSQL's `FOR UPDATE`
-  does not keep new rows out of a range (InnoDB's does): the count of deleted rows tells, and the pass is undone.
+  does not keep new rows out of a range (InnoDB's does): the count of deleted rows tells, and the pass is undone. A
+  test can bring such a row in between without a hook: lock the last row of the range, wait until the pass waits for it
+  (its statement then has its snapshot), insert, and let go.
 - Flagging archived events holds the write lock for the hot `UPDATE`s and one flag row a segment only
   (`Archive.locate` runs before): 6,144 events in 24 segments of 16,384 take 5 to 6 ms for the 13 updates that find
   nothing hot and 1 to 5 ms for the flag rows; mapping the ids takes 5 ms with warm caches and 30 ms cold, off the lock.
+  `FlagTargets` puts the targets a segment spans in a table, but searches for each row when there are 16 or more per
+  row: a segment of 100 rows that spanned 2,000,000 targets took 97 ms and 34 MB for its table, and takes 0.007 ms.
   Asking a sorted `long[]` of 256 targets for each of 393,216 rows took 30 ms, more than boxed ids in a `HashSet`
   (branch misses), a table of primitives 5 ms. `LongStream.distinct()` boxes every value.
 - A full disk still answers reads, `SELECT 1` and `Connection#isValid`: only a write shows it (`[SQLITE_FULL]

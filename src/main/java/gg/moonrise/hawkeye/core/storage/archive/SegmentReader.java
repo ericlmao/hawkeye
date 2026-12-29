@@ -113,13 +113,13 @@ public final class SegmentReader {
     }
 
     /**
-     * Counts matching events, newest segments first, reading the bodies of at most {@code maxSegments}
-     * segments (see {@link Archive#count(Connection, Shard, EventFilter, int)}).
+     * Counts matching events, newest segments first, in at most {@code maxSegments} segments, whether their
+     * bodies are read or their headers are enough (see {@link Archive#count(Connection, Shard, EventFilter, int)}).
      *
      * @param connection  a connection
      * @param shard       the shard
      * @param filter      the filter
-     * @param maxSegments the most segment bodies to read
+     * @param maxSegments the most segments to count
      * @return the count, exact when every candidate was counted
      * @throws SQLException when reading fails
      */
@@ -172,8 +172,8 @@ public final class SegmentReader {
     }
 
     private long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull SegmentHeader header, @NotNull EventFilter filter, @NotNull PayloadRule items, int @NotNull [] units)
-            throws SQLException {
+            @NotNull SegmentHeader header, @NotNull EventFilter filter, @NotNull PayloadRule items,
+            int @NotNull [] units) throws SQLException {
         stopWhenCancelled();
         boolean everyId = idsAllPass(segment, header, filter, 0, false);
         if (everyId && ColumnRules.keepsEveryRow(header, filter)) {
