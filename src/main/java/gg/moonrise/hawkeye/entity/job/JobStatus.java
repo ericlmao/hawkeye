@@ -31,15 +31,6 @@ public enum JobStatus {
     }
 
     /**
-     * Whether the job has ended.
-     *
-     * @return {@code true} for done and failed jobs
-     */
-    public boolean finished() {
-        return this == DONE || this == FAILED;
-    }
-
-    /**
      * The status stored under a code.
      *
      * @param code a stored code

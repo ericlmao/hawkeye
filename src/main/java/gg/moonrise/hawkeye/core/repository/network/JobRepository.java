@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.repository.network;
 
 import gg.moonrise.hawkeye.core.sql.Dialect;
 import gg.moonrise.hawkeye.core.sql.Sql;
+import gg.moonrise.hawkeye.entity.job.EndedJob;
 import gg.moonrise.hawkeye.entity.job.JobKind;
 import gg.moonrise.hawkeye.entity.job.JobStatus;
 import gg.moonrise.hawkeye.entity.job.NetworkJob;
@@ -28,6 +29,9 @@ public final class JobRepository {
 
     private static final String COLUMNS = "id, target, kind, status, issuer_server, issuer, payload, result, created, "
             + "updated";
+
+    /** Ids per {@code IN} list. */
+    private static final int IDS_PER_STATEMENT = 500;
 
     /**
      * Writes a pending job.
@@ -88,27 +92,37 @@ public final class JobRepository {
     }
 
     /**
-     * Jobs by id.
+     * The results of those of some jobs that have ended. What the others were asked to do stays in the database: an
+     * issuer waits for hours for a server that is off, and asks every few seconds.
      *
      * @param connection a connection to the jobs' shard
      * @param sql        the shard's SQL context
      * @param ids        job ids
-     * @return the jobs that exist
-     * @throws SQLException when the query fails
+     * @return the jobs that ended, done or failed
+     * @throws SQLException when a query fails
      */
-    public @NotNull List<NetworkJob> byIds(@NotNull Connection connection, @NotNull Sql sql,
+    public @NotNull List<EndedJob> ended(@NotNull Connection connection, @NotNull Sql sql,
             @NotNull Collection<Long> ids) throws SQLException {
-        if (ids.isEmpty()) {
-            return List.of();
-        }
-        List<Long> values = List.copyOf(ids);
-        try (PreparedStatement statement = connection.prepareStatement("SELECT " + COLUMNS + " FROM "
-                + sql.tables().job() + " WHERE id IN (" + Dialect.placeholders(values.size()) + ")")) {
-            for (int i = 0; i < values.size(); i++) {
-                statement.setLong(i + 1, values.get(i));
+        List<Long> all = List.copyOf(ids);
+        List<EndedJob> ended = new ArrayList<>();
+        for (int from = 0; from < all.size(); from += IDS_PER_STATEMENT) {
+            List<Long> some = all.subList(from, Math.min(all.size(), from + IDS_PER_STATEMENT));
+            try (PreparedStatement statement = connection.prepareStatement("SELECT id, result FROM "
+                    + sql.tables().job() + " WHERE id IN (" + Dialect.placeholders(some.size())
+                    + ") AND status IN (?, ?)")) {
+                for (int i = 0; i < some.size(); i++) {
+                    statement.setLong(i + 1, some.get(i));
+                }
+                statement.setInt(some.size() + 1, JobStatus.DONE.code());
+                statement.setInt(some.size() + 2, JobStatus.FAILED.code());
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        ended.add(new EndedJob(rows.getLong(1), rows.getString(2)));
+                    }
+                }
             }
-            return read(statement);
         }
+        return ended;
     }
 
     /**

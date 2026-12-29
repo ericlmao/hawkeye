@@ -610,6 +610,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   when a count timed out. In between it subtracts the rows it has read.
 - `/he import status` no longer says "No import is running" while an import opens its source, and says that an import is
   stopping once it was cancelled. A cancelled import no longer counts rows first.
+- A server that waits for the results of rollbacks on other servers no longer fetches every waiting request in full with
+  each poll, only the results that are there.
 
 ### Tests
 

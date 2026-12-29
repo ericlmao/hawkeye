@@ -11,6 +11,7 @@ import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
+import gg.moonrise.hawkeye.entity.job.EndedJob;
 import gg.moonrise.hawkeye.entity.job.JobKind;
 import gg.moonrise.hawkeye.entity.job.JobResult;
 import gg.moonrise.hawkeye.entity.job.JobStatus;
@@ -400,18 +401,15 @@ public final class NetworkJobService implements Enableable {
             if (ids == null) {
                 continue;
             }
-            List<NetworkJob> jobs;
+            List<EndedJob> jobs;
             try {
-                jobs = shard.database().housekeeping().read(connection -> jobRepository.byIds(connection,
+                jobs = shard.database().housekeeping().read(connection -> jobRepository.ended(connection,
                         shard.database().sql(), ids));
             } catch (SQLException e) {
                 log.debug("Could not read network job results from shard {}", shard.name(), e);
                 continue;
             }
-            for (NetworkJob job : jobs) {
-                if (!job.status().finished()) {
-                    continue;
-                }
+            for (EndedJob job : jobs) {
                 Watched watch = watched.remove(new WatchKey(shard.name(), job.id()));
                 if (watch != null) {
                     JobResult result = Optional.ofNullable(job.result()).flatMap(JobResult::decode)
