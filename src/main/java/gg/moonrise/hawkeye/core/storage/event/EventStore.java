@@ -367,7 +367,7 @@ public final class EventStore {
             throws SQLException {
         long belowId = EventIds.floor(beforeMillis);
         Sql sql = shard.database().sql();
-        int hot = shard.database().read(connection -> eventRepository.deleteBatch(connection, sql, belowId, worlds,
+        int hot = shard.database().read(connection -> eventRepository.deleteBatch(connection, sql, 0, belowId, worlds,
                 limit));
         if (hot >= limit) {
             return hot;
@@ -395,20 +395,25 @@ public final class EventStore {
         // Every walk of the archive begins with the hot tier, and the last one finds nothing in either.
         int hot = 0;
         if (from.atStart() && worlds.isEmpty()) {
-            hot = shard.database().read(connection -> eventRepository.deleteBatch(connection, sql, belowId, worlds,
+            hot = shard.database().read(connection -> eventRepository.deleteBatch(connection, sql, 0, belowId, worlds,
                     limit));
             if (hot >= limit) {
                 return new PurgeBatch(hot, PurgeCursor.START);
             }
         } else if (from.atStart()) {
-            // How many are deleted does not tell whether more are left: another server may delete the same ones.
             OptionalLong last = shard.database().read(connection -> eventRepository.lastOfBatch(connection, sql,
                     from.hotId(), belowId, worlds, limit));
             long end = last.isPresent() ? last.getAsLong() + 1 : belowId;
-            hot = shard.database().read(connection -> eventRepository.deleteRange(connection, sql, from.hotId(), end,
-                    worlds));
+            // Events can come in between the two statements, so this one has the limit too. What it leaves behind the
+            // cursor is for the next walk.
+            hot = shard.database().read(connection -> eventRepository.deleteBatch(connection, sql, from.hotId(), end,
+                    worlds, limit));
             if (last.isPresent()) {
-                return new PurgeBatch(hot, from.found(hot > 0, false).fromHot(end));
+                // Counts as deleted even if another server was faster: only a walk that sees nothing is the last one.
+                return new PurgeBatch(hot, from.found(true, false).fromHot(end));
+            }
+            if (hot >= limit) {
+                return new PurgeBatch(hot, from.found(true, false));
             }
         }
         PurgeBatch archived = archive.purge(shard, belowId, worlds, PURGE_SEGMENTS, PURGE_LOOKS,

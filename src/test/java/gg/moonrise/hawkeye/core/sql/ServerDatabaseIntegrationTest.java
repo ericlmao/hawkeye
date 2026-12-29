@@ -464,8 +464,8 @@ public class ServerDatabaseIntegrationTest {
             }
             store.write(shard, node, "survival", events);
             Future<Integer> second = database.transaction(connection -> {
-                assertEquals(2, new EventRepository().deleteBatch(connection, database.sql(), Long.MAX_VALUE, List.of(),
-                        2));
+                assertEquals(2, new EventRepository().deleteBatch(connection, database.sql(), 0, Long.MAX_VALUE,
+                        List.of(), 2));
                 Future<Integer> purge = other.submit(() -> store.purgeBatch(shard, T0 + 3_600_000, List.of(), 2));
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                 while (waiting(database, "DELETE FROM " + database.tables().event()) == 0
@@ -486,8 +486,8 @@ public class ServerDatabaseIntegrationTest {
             Set<Integer> nether = Set.of(store.worlds(shard, Set.of("survival")).entrySet().stream()
                     .filter(world -> world.getValue().name().equals("nether")).findFirst().orElseThrow().getKey());
             Future<Integer> ofOneWorld = database.transaction(connection -> {
-                assertEquals(2, new EventRepository().deleteRange(connection, database.sql(), 0,
-                        EventIds.floor(T0 + 4_000), nether));
+                assertEquals(2, new EventRepository().deleteBatch(connection, database.sql(), 0,
+                        EventIds.floor(T0 + 4_000), nether, 2));
                 Future<Integer> purge = other.submit(() -> {
                     int deleted = 0;
                     for (PurgeCursor cursor = PurgeCursor.START; !cursor.done();) {
@@ -506,7 +506,7 @@ public class ServerDatabaseIntegrationTest {
             });
             assertEquals(4, ofOneWorld.get(10, TimeUnit.SECONDS), "goes on after a batch another server deleted");
             assertEquals(6, (int) database.read(connection -> new EventRepository().deleteBatch(connection,
-                    database.sql(), Long.MAX_VALUE, List.of(), 100)), "the events of the other world are all there");
+                    database.sql(), 0, Long.MAX_VALUE, List.of(), 100)), "the events of the other world are all there");
 
             store.writeArchived(shard, node, "survival", events, Archive.CALLING_THREAD);
             String segment = database.tables().segment();

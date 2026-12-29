@@ -172,20 +172,25 @@ public final class EventSql {
     }
 
     /**
-     * Deletes up to {@code limit} of the oldest events below an id, optionally only in some worlds.
+     * Deletes up to {@code limit} of the oldest events between two ids, optionally only in some worlds.
      *
      * @param dialect the engine
      * @param tables  the table names
+     * @param fromId  the inclusive lower id bound, 0 for none
      * @param belowId the exclusive upper id bound
      * @param worlds  world ids to purge, or empty for all
      * @param limit   the most rows
      * @return the statement
      */
-    public static @NotNull BoundSql deleteBatch(@NotNull Dialect dialect, @NotNull Tables tables, long belowId,
-            @NotNull Collection<Integer> worlds, int limit) {
+    public static @NotNull BoundSql deleteBatch(@NotNull Dialect dialect, @NotNull Tables tables, long fromId,
+            long belowId, @NotNull Collection<Integer> worlds, int limit) {
         List<Object> parameters = new ArrayList<>();
+        if (fromId > 0) {
+            parameters.add(fromId);
+        }
         parameters.add(belowId);
-        String condition = "id < ?" + (worlds.isEmpty() ? "" : " AND world IN (" + list(worlds, parameters) + ")");
+        String condition = (fromId > 0 ? "id >= ? AND " : "") + "id < ?"
+                + (worlds.isEmpty() ? "" : " AND world IN (" + list(worlds, parameters) + ")");
         parameters.add(limit);
         String sql = switch (dialect) {
             case MYSQL -> "DELETE FROM " + tables.event() + " WHERE " + condition + " ORDER BY id LIMIT ?";
@@ -215,22 +220,6 @@ public final class EventSql {
                 + list(worlds, parameters) + ") ORDER BY id LIMIT 1 OFFSET ?";
         parameters.add(limit - 1);
         return new BoundSql(sql, parameters);
-    }
-
-    /**
-     * Deletes the events of some worlds between two ids.
-     *
-     * @param tables  the table names
-     * @param fromId  the inclusive lower id bound
-     * @param belowId the exclusive upper id bound
-     * @param worlds  world ids to purge, at least one
-     * @return the statement
-     */
-    public static @NotNull BoundSql deleteRange(@NotNull Tables tables, long fromId, long belowId,
-            @NotNull Collection<Integer> worlds) {
-        List<Object> parameters = new ArrayList<>(List.of(fromId, belowId));
-        return new BoundSql("DELETE FROM " + tables.event() + " WHERE id >= ? AND id < ? AND world IN ("
-                + list(worlds, parameters) + ")", parameters);
     }
 
     /**

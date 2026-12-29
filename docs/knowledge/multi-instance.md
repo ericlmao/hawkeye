@@ -19,6 +19,13 @@
   still there. MySQL and MariaDB do that by themselves in `DELETE ... ORDER BY id LIMIT n`. Verified 2026-12-29 with two
   connections, in `ServerDatabaseIntegrationTest`. Locking first costs 5 ms for 10,000 events
   (41 to 46 ms, medians of 22).
+- A purge by world finds the last id of a batch and deletes up to it, on two connections. A replayed spool can store
+  thousands of old events in between, so the bounds alone do not keep to `purge.batch-size`, and another server can have
+  deleted the whole batch: 0 deleted is not the end of a walk that saw a full batch. `WorldPurgeIntegrationTest` puts
+  both in between by counting borrowed connections. The limit has a price where it needs `id IN (SELECT ...)`: a batch
+  of 10,000 took 120 instead of 58 ms on PostgreSQL 16 and 85 instead of 60 ms on SQLite; MySQL and MariaDB no more
+  than before (2026-12-29). Comparing with the 10,000th id in a scalar subquery takes PostgreSQL half as long as the
+  locking form, but then counts events that another server is deleting, so the end of a walk proves nothing.
 - InnoDB's repeatable-read snapshot survives a locking read on the parent segment. A plain read of
   `segment_flag` can then return pre-lock flags. Both queries in `SegmentRepository.flagsForUpdate`
   must be locking reads. The MariaDB regression uses two pooled connections and one segment.

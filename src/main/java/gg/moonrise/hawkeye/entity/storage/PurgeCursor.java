@@ -11,7 +11,7 @@ import org.jetbrains.annotations.NotNull;
  * @param hotId     the first hot event id not looked at yet
  * @param firstId   the first event id of the last segment looked at
  * @param segment   that segment's id, 0 at the start of a walk
- * @param deleted   whether this walk deleted something
+ * @param deleted   whether this walk deleted something, or saw a full batch of hot events that is deleted by now
  * @param missed    whether something else changed a segment of this walk before its events could be deleted
  * @param fruitless how many whole walks in a row missed segments and deleted nothing
  * @param done      whether the purge is complete: a whole walk found nothing

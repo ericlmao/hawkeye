@@ -356,8 +356,10 @@ rewrite of one writes format 3.
   at no more than 64 (`EventStore.PURGE_LOOKS`). Batches walk the archive by (`first_id`, `id`), and a `PurgeCursor`
   carries the place from one to the next, so segments that stay are looked at once a walk. The same goes for the hot
   events of other worlds in a purge by world: each batch finds the id of its last event and deletes from the end of
-  the batch before it up to there. An event or a segment can come in behind the cursor (late events, a rewrite): the
-  purge is done when a whole walk, hot table included, deleted nothing. A segment that something else replaced after
+  the batch before it up to there. Those are two statements, and a replayed spool or an import can add old events in
+  between, so the second is limited to `purge.batch-size` too. An event or a segment can come in behind the cursor (late
+  events, a rewrite): the purge is done when a whole walk, hot table included, deleted nothing and saw no full batch
+  that another server deleted first. A segment that something else replaced after
   it was listed, or whose flags changed three times while it was rewritten,
   counts as missed: the purge walks again, and fails after three walks in a row that missed some and deleted nothing. A
   rewrite reads and encodes without a lock and is swapped in like `Archive.replace` (a short transaction
@@ -615,7 +617,7 @@ The hot table costs about 3 us a row for an item search (JDBC and the payload); 
 | Radius / rollback area | one `(world = ? AND pos BETWEEN ? AND ?)` term per chunk column, OR-ed; rows outside the exact radius are filtered in Java |
 | User | `actor IN (...)` on `(actor)` plus the id range |
 | Time only | primary key range |
-| Purge | primary key range delete, in batches (by world: `id >= ? AND id < ? AND world IN (...)`, each from where the last one ended); archive segments by `first_id`, deleted or rewritten whole |
+| Purge | primary key range delete, in batches (by world: `id >= ? AND id < ? AND world IN (...)`, each from where the last one ended and limited as well); archive segments by `first_id`, deleted or rewritten whole |
 | Segment index | `world = ? AND region IN (...)` / `world = ? AND chunk IN (...)` / `actor IN (...)` on the primary keys; trimming `newest < ?` on `(newest)` of all three tables; candidates `id = ? OR id BETWEEN ? AND ? ...` on the segment primary key, or, for a set of more than 16 runs or 64 ids, `last_id >= ? AND first_id <= ?` answered by the covering index alone (newest first: in index order with `ORDER BY last_id DESC, id DESC LIMIT ?`, page by page), then `id IN (...)` on the primary key |
 | Item search | Hot: the rest of the filter plus `data IS NOT NULL`, the search applied in Java to pages of 1,000 rows (up to 16,000 of an area); archive: `gram IN (...)` on the `text_segment` primary key, then the planned segments and units |
 | Archive candidates | `last_id >= ? AND first_id <= ?` on `(last_id)` (newest first) or `(first_id)` (oldest first); a later page adds `last_id <= ?` so it seeks to where the previous one ended; the flag row by its primary key; the body by `substr` byte ranges |

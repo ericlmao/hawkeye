@@ -469,19 +469,20 @@ public final class EventRepository {
     }
 
     /**
-     * Deletes up to {@code limit} of the oldest events below an id.
+     * Deletes up to {@code limit} of the oldest events between two ids.
      *
      * @param connection the connection
      * @param sql        the shard's SQL context
+     * @param fromId     the inclusive lower id bound, 0 for none
      * @param belowId    the exclusive upper id bound
      * @param worlds     world ids to purge, or empty for every world
      * @param limit      the most rows
      * @return the number of rows deleted
      * @throws SQLException when the statement fails
      */
-    public int deleteBatch(@NotNull Connection connection, @NotNull Sql sql, long belowId,
+    public int deleteBatch(@NotNull Connection connection, @NotNull Sql sql, long fromId, long belowId,
             @NotNull Collection<Integer> worlds, int limit) throws SQLException {
-        BoundSql delete = EventSql.deleteBatch(sql.dialect(), sql.tables(), belowId, worlds, limit);
+        BoundSql delete = EventSql.deleteBatch(sql.dialect(), sql.tables(), fromId, belowId, worlds, limit);
         try (PreparedStatement statement = connection.prepareStatement(delete.sql())) {
             delete.bind(statement);
             return statement.executeUpdate();
@@ -508,26 +509,6 @@ public final class EventRepository {
             try (ResultSet row = statement.executeQuery()) {
                 return row.next() ? OptionalLong.of(row.getLong(1)) : OptionalLong.empty();
             }
-        }
-    }
-
-    /**
-     * Deletes the events of some worlds between two ids.
-     *
-     * @param connection the connection
-     * @param sql        the shard's SQL context
-     * @param fromId     the inclusive lower id bound
-     * @param belowId    the exclusive upper id bound
-     * @param worlds     world ids to purge, at least one
-     * @return the number of rows deleted
-     * @throws SQLException when the statement fails
-     */
-    public int deleteRange(@NotNull Connection connection, @NotNull Sql sql, long fromId, long belowId,
-            @NotNull Collection<Integer> worlds) throws SQLException {
-        BoundSql delete = EventSql.deleteRange(sql.tables(), fromId, belowId, worlds);
-        try (PreparedStatement statement = connection.prepareStatement(delete.sql())) {
-            delete.bind(statement);
-            return statement.executeUpdate();
         }
     }
 
