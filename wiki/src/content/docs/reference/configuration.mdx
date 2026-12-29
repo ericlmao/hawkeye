@@ -104,7 +104,7 @@ The queue between the game and the database. The defaults fit most servers.
 | `batch-size` | `2000` | 1 to 50000 | Events per write. A full batch is written at once, without waiting for the interval. SQLite takes up to 10,000 at a time while more are waiting <NewerThan release="26.4" /> |
 | `queue-capacity` | `1000000` | At least `batch-size` | Events kept in memory while the database is slow, or while it is down and they cannot be kept on disk. When it is full, new events are dropped and counted in `/he status`. The game never waits for it. |
 | `max-spool-megabytes` <NewerThan release="26.4" /> | `10240` | 0 to 1000000 | How much space the files in `plugins/Hawkeye/spool/` may take, where events wait [while the database is down](/admin/storage/#when-the-database-is-down). 1,000 MB hold about 5 million events. The last 512 MB of the disk are never used. `0` keeps the events in memory only |
-| `shutdown-timeout-seconds` | `15` | 1 or more | How long Hawkeye writes the queue when the server stops. The rest is saved in `plugins/Hawkeye/spool/` and written on the next start. |
+| `shutdown-timeout-seconds` | `15` | 1 or more | How long Hawkeye writes the queue when the server stops. The rest is saved in `plugins/Hawkeye/spool/`, which takes up to five seconds more, and written on the next start. |
 | `max-retry-delay-seconds` | `30` | 1 or more | The longest pause between two tries while the database does not take writes. |
 
 ## logging

@@ -80,6 +80,19 @@
   fail with `ENOSPC` for files that would grow under one folder while a flag file exists. A `tmpfs` needs `unshare`,
   which this host refuses.
 - With a full disk at shutdown the spool file cannot be written either. Those events are lost, and the log says so.
+- What waits at shutdown is spooled file by file (`ShutdownSpool`, 2026-12-29). It was taken from the queue at once
+  before: four million edited blocks became as many events (1.5 GB of heap, sorted as one list, G1 humongous
+  allocations). Seen on Paper 1.21.1 with FastAsyncWorldEdit, 2 GB of heap and an edit of 4,194,304 blocks: with a
+  timeout of 1 s only 193,840 were stored and no file was written. With the default of 15 s `onDisable` gave up after
+  20 s and the last file was done after 24 s, so everything was there after a restart, but only because the process
+  lived that long.
+  Synthetic, the real `EventWriter` on SQLite, 2 GB of heap, 4,194,304 edited blocks and 1,000 other events, a timeout of
+  1 s: 2,400,326 of them missing after 6.0 s before, none missing after 3 to 4 s now (78 files, 396 MB). With 999,000
+  other events behind the edit, 4.8 s and exactly 1,011,712 blocks left out, none of the other events; before, all
+  4,968,153 that waited were missing.
+- What a spool file costs is mostly its `fsync`, so few large files beat many small ones, and two threads keep the disk
+  busy while the next file is numbered. A queue entry of an edit takes a few bytes a block, an event over 100.
+- The tests run with 512 MB of heap. A test that keeps a million events fails there; look at the spool a file at a time.
 - Events of an outage go to spool files, not to a second database (2026-12-28; design in `docs/architecture.md`,
   "Database outages"). Measured in batches of 2,000 events, 200,000 in all, three runs, ext4: the real `EventStore` on a
   SQLite file 44,642, 51,358 and 54,471 events/s at 345 B an event, the spool codec with an `fsync` a file 232,250,

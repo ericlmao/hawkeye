@@ -915,7 +915,7 @@ step, in `core.service.rollback`:
 | Capturing an event (block state strings, sign text, block data, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
 | Capturing a FastAsyncWorldEdit edit | FastAsyncWorldEdit's threads, which wait while edited blocks fill more than half of the queue's capacity ([WorldEdit edits](#worldedit-edits)) |
 | Queueing | Lock-free `EventQueue` of single events, the two ends of a transfer as one entry (`QueuedPair`) and whole edited chunks (bounded; overflow is counted and reported, never blocks the game) |
-| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`) that no `Hawkeye-Encoder` thread has yet, makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch (on SQLite up to 10,000 events while more wait), retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) and moves waiting events to spool files once a second ([Database outages](#database-outages)) |
+| Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`) that no `Hawkeye-Encoder` thread has yet, makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch (on SQLite up to 10,000 events while more wait), retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) and moves waiting events to spool files once a second ([Database outages](#database-outages)). At shutdown up to two `Hawkeye-Spool` threads write the files for it ([The shutdown spool](#the-shutdown-spool)) |
 | The writer's statements (`core.queue.event.DatabaseCalls`) | One `Hawkeye-Database` thread, one statement at a time. The writer waits for the answer, but not forever |
 | Serializing items ahead of the writer (`core.queue.event.AheadEncoder`) | `Hawkeye-Encoder` threads (one or two), only while at least 1,000 events with items wait; they end after 30 s without work. The events stay in the queue: the writer takes them in order and waits for one that is being serialized |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; a read stops before its next segment or its next page of the hot table (`core.sql.Interruption`), never inside a statement |
@@ -943,11 +943,9 @@ the codec refuses an item, and for good once one of the first 64 items differs b
 A stack that cannot be serialized there is left out (a container slot, a snapshot slot and its items) or the event
 is written without the item's data; the writer goes on. While the writer can neither write nor keep events on disk it
 serializes queued copies ahead (`EventQueue.prepare`), so an outage holds bytes, not copies, and the shutdown spool
-has little left to serialize. At shutdown the queue's rest is serialized for at most two seconds
-past `writer.shutdown-timeout-seconds` (`EventQueue.drainAll`); later events are spooled without the items still
-unserialized (a snapshot keeps its detail; a broken container's contents are lost, so its rollback places it
-empty) and a warning counts them, and edited chunks still waiting are left out and counted in an error, so the spool is
-written before `onDisable` gives up. A full queue drops
+has little left to serialize. When the time for the [shutdown spool](#the-shutdown-spool) runs out, events are spooled
+without the items still unserialized (a snapshot keeps its detail; a broken container's contents are lost, so its
+rollback places it empty) and a warning counts them. A full queue drops
 the whole event before anything is copied or an entity is serialized (`EventQueue.dropWhenFull`, for a transfer with
 two recorded ends `dropPairWhenFull`), both ends of a transfer counted. What a broken container holds is copied first:
 its viewers have to be settled in any case. A transfer whose
@@ -966,6 +964,24 @@ opens it before the Spring context (so a context that fails to start is a crash 
 `onDisable`, after the context. Shutdown flushes the queue
 (bounded by `shutdown-timeout`, counted from `onDisable` and checked between batches) and spools what could not be
 written. A spool file still being written back stops there too and is stored at the next start.
+
+### The shutdown spool
+
+`onDisable` waits for the writer until five seconds after `writer.shutdown-timeout-seconds`, never longer: a host that
+kills a server after a time of its own must find the events on disk. `ShutdownSpool` makes the most of it:
+
+- **A file at a time.** The writer takes about 50,000 events from the queue (`EventQueue.drainLast`), merges and numbers
+  them, and hands them to one of two `Hawkeye-Spool` threads, which turn them into bytes and sync the file. At most two
+  files are being written. An edit of four million blocks is never in memory as events, and what is in a file is safe
+  whatever happens next. Only the writer's thread numbers events, so ids and order are those of a normal batch.
+- **Begin in time.** The writer stops writing to the database when the timeout is over, or sooner when so much waits that
+  the seconds left would not do at 2 µs an event. The files are stored at the next start in any case.
+- **Edits make way.** Before each event and each part of an edit it looks at the time that the single events still
+  waiting (players, hoppers, everything that is no edited chunk) need, at the speed of the disk so far. When only that is
+  left, the rest of the edits is left out, and an error says how many blocks are not logged. They also count as dropped.
+- **An edit that goes on** is recorded until the timeout is over or nothing waits any more. Then the queue is closed, and
+  what the edit changes after that is not recorded; it counts as dropped.
+- **A file that cannot be written** (a full disk) ends it. An error says how many events are lost.
 
 ## Automatic updates
 

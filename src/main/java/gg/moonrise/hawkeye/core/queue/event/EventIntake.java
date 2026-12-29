@@ -44,16 +44,27 @@ final class EventIntake {
     }
 
     /**
-     * Numbers the last events of the queue, and all that waits.
+     * Takes some of the last events from the queue, for the shutdown spool, and numbers them. What hoppers move is
+     * still added up until nothing is left in the queue.
      *
-     * @param rest         the events
+     * @param queue        the queue
      * @param now          the time
+     * @param most         how many events are enough
      * @param mergeSeconds how long what hoppers move is added up
+     * @param itemsBy      when to stop encoding items, in {@link System#nanoTime()}
+     * @param editsBy      when to stop taking edits, in {@link System#nanoTime()}
+     * @return what was taken
      */
-    void takeRest(@NotNull List<PendingEvent> rest, long now, int mergeSeconds) {
-        assigner.add(merger.add(rest, mergeSeconds));
-        assigner.add(merger.all());
+    @NotNull EventQueue.Remaining takeLast(@NotNull EventQueue queue, long now, int most, int mergeSeconds,
+            long itemsBy, long editsBy) {
+        ahead.start(queue, 2 * most);
+        EventQueue.Remaining last = queue.drainLast(most, itemsBy, editsBy);
+        assigner.add(merger.add(last.events(), mergeSeconds));
+        if (!last.more()) {
+            assigner.add(merger.all());
+        }
         number(assigner.take(now, true));
+        return last;
     }
 
     /**
@@ -121,11 +132,25 @@ final class EventIntake {
      * @return the events
      */
     @NotNull List<PendingEvent> head(int most) {
+        return head(most, Long.MAX_VALUE);
+    }
+
+    /**
+     * The oldest numbered events, but no more than some payloads: at least one, however large it is.
+     *
+     * @param most      how many at most
+     * @param mostBytes how many bytes of payloads are enough
+     * @return the events
+     */
+    @NotNull List<PendingEvent> head(int most, long mostBytes) {
         int size = Math.min(most, numbered.size());
         List<PendingEvent> head = new ArrayList<>(size);
         Iterator<PendingEvent> events = numbered.iterator();
-        while (head.size() < size) {
-            head.add(events.next());
+        long bytes = 0;
+        while (head.size() < size && bytes < mostBytes) {
+            PendingEvent event = events.next();
+            head.add(event);
+            bytes += event.data() == null ? 0 : event.data().length;
         }
         return head;
     }

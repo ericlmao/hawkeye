@@ -97,14 +97,14 @@ public class EventQueueTest {
         assertTrue(first.encoded() && second.encoded());
 
         queue.offer(new Deferred(3));
-        EventQueue.Remaining inTime = queue.drainAll(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
+        EventQueue.Remaining inTime = last(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
         assertEquals(0, inTime.withoutItems());
         assertNotNull(inTime.events().get(2).data(), "before the deadline, the shutdown still encodes");
 
         Deferred late = new Deferred(4);
         queue.offer(first);
         queue.offer(late);
-        EventQueue.Remaining rest = queue.drainAll(System.nanoTime());
+        EventQueue.Remaining rest = last(System.nanoTime());
         assertEquals(1, rest.withoutItems());
         List<PendingEvent> events = rest.events();
         assertNotNull(events.get(0).data(), "an encoded payload is kept");
@@ -163,16 +163,29 @@ public class EventQueueTest {
 
         queue.offer(new Edit(2, 7), true);
         queue.drain(1);
-        assertEquals(List.of(1), xs(queue.drainAll(System.nanoTime() + TimeUnit.MINUTES.toNanos(1)).events()),
+        assertEquals(List.of(1), xs(last(System.nanoTime() + TimeUnit.MINUTES.toNanos(1)).events()),
                 "the shutdown takes the rest of an edit begun before");
         queue.offer(new Edit(2, 7), true);
         queue.offer(new Deferred(3));
         queue.drain(1);
-        EventQueue.Remaining late = queue.drainAll(System.nanoTime());
+        EventQueue.Remaining late = last(System.nanoTime());
         assertEquals(6, late.editedLeft(), "one of the seven was written");
         assertEquals(List.of(3), xs(late.events()), "a huge edit does not cost the events after it");
 
+        // A little at a time, so that no more than that is in memory as events; and what is given up is counted.
+        queue.offer(new Edit(3, 3), true);
+        queue.offer(new Deferred(4));
+        queue.offer(new QueuedPair(new Deferred(5), new Deferred(6)));
+        EventQueue.Remaining some = queue.drainLast(2, System.nanoTime() + TimeUnit.MINUTES.toNanos(1),
+                System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
+        assertEquals(List.of(0, 1), xs(some.events()));
+        assertTrue(some.more());
         long before = queue.dropped();
+        assertEquals(4, queue.abandon(), "one block, an event and both ends of a transfer");
+        assertEquals(before + 4, queue.dropped());
+        assertEquals(0, queue.size());
+
+        before = queue.dropped();
         queue.close();
         assertFalse(queue.offer(new Edit(1, 5), true), "nobody takes it any more");
         assertEquals(before + 5, queue.dropped());
@@ -240,7 +253,7 @@ public class EventQueueTest {
         assertEquals(List.of(), queue.unencoded(4));
 
         queue.offer(new QueuedPair(new Deferred(4), new Deferred(5)));
-        EventQueue.Remaining late = queue.drainAll(System.nanoTime());
+        EventQueue.Remaining late = last(System.nanoTime());
         assertEquals(List.of(0, 1, 2, 3, 4, 5), xs(late.events()));
         assertEquals(2, late.withoutItems());
         assertNotNull(late.events().get(3).data());
@@ -309,6 +322,13 @@ public class EventQueueTest {
 
     private static @NotNull List<Integer> xs(@NotNull List<PendingEvent> events) {
         return events.stream().map(event -> BlockPositions.x(event.position())).toList();
+    }
+
+    /** Everything that is left, with one deadline for items and edits. */
+    private EventQueue.Remaining last(long deadline) {
+        EventQueue.Remaining last = queue.drainLast(Integer.MAX_VALUE, deadline, deadline);
+        assertFalse(last.more());
+        return last;
     }
 
     /** An edit whose parts are one event each, at x 0, 1, 2, ... */

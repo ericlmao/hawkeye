@@ -34,6 +34,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -57,7 +58,8 @@ import org.jetbrains.annotations.Nullable;
  * of the server during an outage costs the newest few only and a long outage does not fill the queue. The files are
  * stored once the database works again. When the disk takes no more either, or
  * {@code writer.max-spool-megabytes} is reached, events stay in memory up to the queue's capacity. On disable the
- * writer drains the queue for up to {@code writer.shutdown-timeout-seconds} and spools the rest; the next start
+ * writer drains the queue for up to {@code writer.shutdown-timeout-seconds} and spools the rest file by file
+ * ({@link ShutdownSpool}), sooner when so much waits that the few seconds after that would not do; the next start
  * stores it.
  *
  * <p>The database is asked on a thread of its own ({@link DatabaseCalls}): a statement without an answer holds up
@@ -102,9 +104,6 @@ public final class EventWriter implements Enableable, Disableable {
     /** How often waiting events are moved to the disk while the database takes none. */
     private static final long KEEP_MILLIS = 1_000;
 
-    /** The most events in one spool file at shutdown, when there is little time to sync many. */
-    private static final int SHUTDOWN_FILE_EVENTS = 10_000;
-
     /** A database that has not answered the writer for this long counts as not saving: a locked one fails only later. */
     public static final long UNANSWERED_MILLIS = 5_000;
 
@@ -126,11 +125,11 @@ public final class EventWriter implements Enableable, Disableable {
     private static final String UNANSWERED = "the database does not answer";
     private static final String CATCHING_UP = "events that waited on disk are still being written to the database";
 
-    /**
-     * How long past the shutdown deadline the queued items may still be serialized; the rest of the five seconds
-     * onDisable waits beyond it is left for numbering and writing the spool.
-     */
-    private static final long ENCODE_GRACE_NANOS = TimeUnit.SECONDS.toNanos(2);
+    /** How long past {@code writer.shutdown-timeout-seconds} onDisable waits for the spool files. */
+    private static final int SPOOL_SECONDS = 5;
+
+    /** When they should be done, counted from the same moment. */
+    private static final long SPOOL_NANOS = TimeUnit.MILLISECONDS.toNanos(SPOOL_SECONDS * 1_000L - 500);
 
     private final @NotNull EventQueue queue;
     private final @NotNull StorageManager storage;
@@ -145,6 +144,8 @@ public final class EventWriter implements Enableable, Disableable {
     private final AtomicLong written = new AtomicLong();
     private final AtomicLong batches = new AtomicLong();
     private final AtomicLong spooled = new AtomicLong();
+    /** Events in the last spool files that are still being written, at shutdown. */
+    private final AtomicInteger spooling = new AtomicInteger();
     private final AtomicLong lastFlushMillis = new AtomicLong();
     private final CompletableFuture<Void> stopped = new CompletableFuture<>();
     private final DatabaseCalls calls = new DatabaseCalls();
@@ -199,9 +200,9 @@ public final class EventWriter implements Enableable, Disableable {
         running = false;
         queue.wake();
         try {
-            stopped.get(timeout + 5L, TimeUnit.SECONDS);
+            stopped.get(timeout + (long) SPOOL_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
-            log.error("The writer did not stop in time; queued events may be lost", e);
+            log.error("The writer did not stop in time; up to {} queued event(s) may be lost", queued(), e);
             intake.stop();
         }
         thread.shutdownNow();
@@ -258,7 +259,7 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     private int queued() {
-        return queue.size() + intake.size();
+        return queue.size() + intake.size() + spooling.get();
     }
 
     /**
@@ -827,62 +828,49 @@ public final class EventWriter implements Enableable, Disableable {
     }
 
     /**
-     * Writes what is left until the deadline and spools the rest.
+     * Writes what is left and spools the rest, all of it before {@link #onDisable} stops waiting.
      *
-     * @param deadline when to stop writing, in {@link System#nanoTime()}
+     * @param deadline when to stop writing at the latest, in {@link System#nanoTime()}
      */
     private void shutdownDrain(long deadline) {
+        long end = deadline + SPOOL_NANOS;
+        ShutdownSpool rest = new ShutdownSpool(queue, intake, backlog, clock, spooled, spooling);
         try {
-            writeUntil(deadline);
+            writeUntil(() -> System.nanoTime() - deadline < 0
+                    && System.nanoTime() + ShutdownSpool.nanos(queued()) - end < 0);
         } catch (RuntimeException | Error e) {
             log.error("Could not write the last events to the database", e);
         }
-        if (!floorSet) {
-            // What this run spools must come after what an earlier one did, also when the database (and with it the
-            // newest stored id) was never reached.
-            floorWithoutDatabase();
-        }
-        // Encoding the rest gets a short grace past the deadline; onDisable waits five seconds more, for the spool.
-        intake.stop();
-        queue.close();
-        EventQueue.Remaining rest = queue.drainAll(deadline + ENCODE_GRACE_NANOS);
-        if (rest.withoutItems() > 0) {
-            log.warn("Shutdown ran out of time to serialize items; {} event(s) are kept without them",
-                    rest.withoutItems());
-        }
-        if (rest.editedLeft() > 0) {
-            log.error("Shutdown ran out of time to record a large edit; {} changed block(s) are not logged",
-                    rest.editedLeft());
-        }
-        intake.takeRest(rest.events(), clock.millis(), configProvider.get().logging().hopperMergeSeconds());
-        int kept = 0;
-        while (!intake.isEmpty()) {
-            List<PendingEvent> events = intake.head(SHUTDOWN_FILE_EVENTS);
-            try {
-                backlog.addFile(events);
-            } catch (IOException e) {
-                log.error("Could not spool {} unwritten event(s); they are lost", intake.size(), e);
-                break;
+        try {
+            if (!floorSet) {
+                // What this run spools must come after what an earlier one did, also when the database (and with it the
+                // newest stored id) was never reached.
+                floorWithoutDatabase();
             }
-            intake.remove(events.size());
-            kept += events.size();
-        }
-        spooled.addAndGet(kept);
-        if (kept > 0) {
-            log.warn("Spooled {} unwritten event(s); they are written on the next start", kept);
+            rest.keep(deadline, end, configProvider.get().logging().hopperMergeSeconds());
+        } catch (IOException e) {
+            log.error("Could not spool {} unwritten event(s); they are lost", rest.abandon(), e);
+        } catch (RuntimeException | Error e) {
+            // Short of memory, most likely. What was on its way between the queue and a file is not counted.
+            log.error("Could not spool {} unwritten event(s) or more; they are lost", rest.abandon(), e);
         }
     }
 
-    private void writeUntil(long deadline) {
+    /**
+     * Writes what waits to the database.
+     *
+     * @param goOn asked before every batch
+     */
+    private void writeUntil(@NotNull BooleanSupplier goOn) {
         Optional<StorageState.Ready> ready = ready();
         if (!answered() || ready.isEmpty() || !floorSet && !establishFloor(ready.get())) {
             return;
         }
-        while (System.nanoTime() - deadline < 0) {
+        while (goOn.getAsBoolean()) {
             if (intake.isEmpty()) {
                 takeEvents(clock.millis(), true);
             }
-            if (intake.isEmpty() || !writeNumbered(ready.get(), () -> System.nanoTime() - deadline < 0)) {
+            if (intake.isEmpty() || !writeNumbered(ready.get(), goOn)) {
                 return;
             }
         }

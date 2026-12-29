@@ -13,6 +13,7 @@ import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
@@ -180,9 +181,30 @@ public final class SpoolBacklog {
      * @throws IOException when it cannot be written; none of the events is kept then
      */
     public @NotNull Path addFile(@NotNull List<PendingEvent> events) throws IOException {
-        Path file = spool.next();
-        put(new SpoolFile(file, events.size(), spool.write(file, events)));
-        return file;
+        Addition file = begin(events);
+        added(file, file.write());
+        return file.path;
+    }
+
+    /**
+     * Begins a file of its own that another thread writes, at shutdown: {@link Addition#write()} there, then
+     * {@link #added} here.
+     *
+     * @param events the events, any number
+     * @return the file, named after all that were begun before
+     */
+    public @NotNull Addition begin(@NotNull List<PendingEvent> events) {
+        return new Addition(spool, spool.next(), events);
+    }
+
+    /**
+     * Counts a file that was written.
+     *
+     * @param file the file
+     * @param size its bytes, from {@link Addition#write()}
+     */
+    public void added(@NotNull Addition file, int size) {
+        put(new SpoolFile(file.path, file.events.size(), size));
     }
 
     /**
@@ -318,6 +340,34 @@ public final class SpoolBacklog {
             spool.quarantine(file);
         } catch (IOException e) {
             log.error("Could not move spool file {} aside", file.getFileName(), e);
+        }
+    }
+
+    /** A file that is about to be written. */
+    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
+    public static final class Addition {
+
+        private final @NotNull EventSpool spool;
+        private final @NotNull Path path;
+        private final @NotNull List<PendingEvent> events;
+
+        /**
+         * Writes the file. May be called from any thread. When it returns the events survive a crash of the server.
+         *
+         * @return the size of the file
+         * @throws IOException when it cannot be written; none of the events is kept then
+         */
+        public int write() throws IOException {
+            return spool.write(path, events);
+        }
+
+        /**
+         * How many events the file holds.
+         *
+         * @return the count
+         */
+        public int size() {
+            return events.size();
         }
     }
 

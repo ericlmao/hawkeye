@@ -359,63 +359,102 @@ public final class EventQueue {
     }
 
     /**
-     * Takes every event, for the shutdown spool. Payloads are encoded until the deadline; after it, an event whose
-     * payload is not encoded yet is taken without its items ({@link QueuedEvent#resolveWithoutItems}) and edits are
-     * left out, so neither a long queue of item copies nor a huge edit holds the shutdown past its timeout and
-     * costs everything else that waits.
+     * Takes the next events for the shutdown spool, oldest first. It is called until nothing is left, so that only
+     * these are in memory as events, however large the edits that wait are.
      *
-     * @param encodeByNanos when to stop encoding, in {@link System#nanoTime()}
-     * @return the events, and what was lost
+     * <p>Little time is left then. Past {@code itemsBy}, an event whose payload is not encoded yet is taken without its
+     * items ({@link QueuedEvent#resolveWithoutItems}). Past {@code editsBy}, what is left of the edits is left out,
+     * also of one begun before, so a huge edit does not cost everything else that waits. Both are looked at before
+     * each event and each part of an edit.
+     *
+     * @param max     how many are enough; the last part of an edit may go over it, and the second event of a pair
+     * @param itemsBy when to stop encoding, in {@link System#nanoTime()}
+     * @param editsBy when to stop taking edits, in {@link System#nanoTime()}
+     * @return the events, what was lost, and whether more wait
      */
-    public @NotNull Remaining drainAll(long encodeByNanos) {
-        List<PendingEvent> all = new ArrayList<>(Math.max(16, size()));
+    public @NotNull Remaining drainLast(int max, long itemsBy, long editsBy) {
+        List<PendingEvent> last = new ArrayList<>(Math.min(max, Math.max(16, size())));
         int withoutItems = 0;
         int editedLeft = 0;
-        for (Queued next = taking != null ? taking : events.poll(); next != null; next = events.poll()) {
-            boolean late = System.nanoTime() - encodeByNanos >= 0;
+        while (last.size() < max) {
+            if (taking != null) {
+                if (System.nanoTime() - editsBy >= 0) {
+                    editedLeft += taking.left();
+                    editedBlocks.addAndGet(-taking.blocks());
+                    taking = null;
+                } else {
+                    takePart(taking, last);
+                }
+                continue;
+            }
+            Queued next = events.poll();
+            if (next == null) {
+                break;
+            }
+            boolean late = System.nanoTime() - itemsBy >= 0;
             switch (next) {
                 case QueuedEvent event -> {
                     size.decrementAndGet();
-                    withoutItems += addLast(event, late, all);
+                    withoutItems += addLast(event, late, last);
                 }
                 case QueuedPair pair -> {
                     size.addAndGet(-QueuedPair.EVENTS);
-                    withoutItems += addLast(pair.first(), late, all);
-                    withoutItems += addLast(pair.second(), late, all);
+                    withoutItems += addLast(pair.first(), late, last);
+                    withoutItems += addLast(pair.second(), late, last);
                 }
-                case QueuedEdit edit -> {
-                    editedBlocks.addAndGet(-edit.blocks());
-                    if (late) {
-                        editedLeft += edit.left();
-                    } else {
-                        while (edit.take(all)) {
-                            // Part by part.
-                        }
-                    }
-                }
+                case QueuedEdit edit -> taking = edit;
             }
         }
-        taking = null;
         dropped.add(editedLeft);
         signalRoom();
-        return new Remaining(all, withoutItems, editedLeft);
+        return new Remaining(last, withoutItems, editedLeft, taking != null || !events.isEmpty());
     }
 
     /** Adds an event, without its items when it is late and they are not encoded; returns how many that were. */
-    private static int addLast(@NotNull QueuedEvent event, boolean late, @NotNull List<PendingEvent> all) {
+    private static int addLast(@NotNull QueuedEvent event, boolean late, @NotNull List<PendingEvent> last) {
         boolean bare = late && !event.encoded();
-        all.add(bare ? event.resolveWithoutItems() : event.resolve());
+        last.add(bare ? event.resolveWithoutItems() : event.resolve());
         return bare ? 1 : 0;
     }
 
     /**
-     * What {@link #drainAll} took.
+     * What {@link #drainLast} took.
      *
      * @param events       the events, oldest first
-     * @param withoutItems how many were taken without their items, the deadline having passed
-     * @param editedLeft   how many blocks of edits were left out, the deadline having passed
+     * @param withoutItems how many were taken without their items, their deadline having passed
+     * @param editedLeft   how many blocks of edits were left out, their deadline having passed
+     * @param more         whether anything is left to take
      */
-    public record Remaining(@NotNull List<PendingEvent> events, int withoutItems, int editedLeft) {
+    public record Remaining(@NotNull List<PendingEvent> events, int withoutItems, int editedLeft, boolean more) {
+    }
+
+    /**
+     * Gives up everything that waits, because it can be kept nowhere.
+     *
+     * @return how many events and blocks of edits that were; they count as dropped
+     */
+    int abandon() {
+        int lost = 0;
+        for (Queued next = taking != null ? taking : events.poll(); next != null; next = events.poll()) {
+            switch (next) {
+                case QueuedEvent ignored -> {
+                    size.decrementAndGet();
+                    lost++;
+                }
+                case QueuedPair ignored -> {
+                    size.addAndGet(-QueuedPair.EVENTS);
+                    lost += QueuedPair.EVENTS;
+                }
+                case QueuedEdit edit -> {
+                    editedBlocks.addAndGet(-edit.blocks());
+                    lost += edit.left();
+                }
+            }
+        }
+        taking = null;
+        dropped.add(lost);
+        signalRoom();
+        return lost;
     }
 
     /**
@@ -531,6 +570,15 @@ public final class EventQueue {
      */
     public int size() {
         return size.get() + editedBlocks.get();
+    }
+
+    /**
+     * Events waiting that belong to no edit.
+     *
+     * @return the count
+     */
+    int single() {
+        return size.get();
     }
 
     /**

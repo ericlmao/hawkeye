@@ -7,8 +7,11 @@ import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.util.codec.binary.ByteReader;
 import gg.moonrise.hawkeye.util.codec.binary.ByteWriter;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -32,19 +35,21 @@ public final class SpoolCodec {
     public static byte @NotNull [] encode(@NotNull List<PendingEvent> events) {
         ByteWriter out = new ByteWriter(64 * events.size() + 16);
         out.writeRaw(MAGIC).writeVarLong(events.size());
+        // The same few names and block states again and again: turned into bytes once.
+        Map<String, byte[]> texts = new HashMap<>();
         for (PendingEvent event : events) {
             out.writeLong(event.stamp())
-                    .writeString(event.world())
+                    .writeBytes(bytes(event.world(), texts))
                     .writeLong(event.position())
                     .writeByte(event.actor().kind().code())
-                    .writeString(event.actor().key())
-                    .writeString(event.actor().name())
+                    .writeBytes(bytes(event.actor().key(), texts))
+                    .writeBytes(bytes(event.actor().name(), texts))
                     .writeVarLong(event.action().code())
-                    .writeString(event.subject());
+                    .writeBytes(bytes(event.subject(), texts));
             if (event.secondary() == null) {
                 out.writeByte(0);
             } else {
-                out.writeByte(1).writeString(event.secondary());
+                out.writeByte(1).writeBytes(bytes(event.secondary(), texts));
             }
             out.writeVarLong(Math.max(0, event.amount()));
             if (event.data() == null) {
@@ -54,6 +59,10 @@ public final class SpoolCodec {
             }
         }
         return out.toByteArray();
+    }
+
+    private static byte @NotNull [] bytes(@NotNull String text, @NotNull Map<String, byte[]> texts) {
+        return texts.computeIfAbsent(text, unknown -> unknown.getBytes(StandardCharsets.UTF_8));
     }
 
     /**

@@ -12,6 +12,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +41,8 @@ public final class EventSpool {
 
     private final @NotNull JavaPlugin plugin;
     private final @NotNull Clock clock;
+    /** No two files get the same name, however coarse the timer is: the second would replace the first. */
+    private final AtomicLong lastName = new AtomicLong(Long.MIN_VALUE);
 
     /**
      * Writes events to a new spool file.
@@ -60,7 +63,8 @@ public final class EventSpool {
      * @return the file, not written yet
      */
     public @NotNull Path next() {
-        return folder().resolve("events-" + clock.millis() + "-" + System.nanoTime() + SUFFIX);
+        long name = lastName.updateAndGet(last -> Math.max(last + 1, System.nanoTime()));
+        return folder().resolve("events-" + clock.millis() + "-" + name + SUFFIX);
     }
 
     /**
