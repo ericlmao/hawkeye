@@ -2,21 +2,27 @@ package gg.moonrise.hawkeye.core.repository.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import gg.moonrise.hawkeye.core.sql.Dialect;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 public class EventRepositoryTest {
+
+    private Dialect dialect;
 
     /**
      * What fits one statement is stored without a transaction around it on MySQL and MariaDB. A batch that is said to
      * fit and does not would be stored in part when its second statement fails.
      */
-    @Test
-    public void aBatchFitsOneStatementUpToItsRowsAndPayloadBytes() {
-        int most = EventRepository.STATEMENT_BYTES;
+    @ParameterizedTest
+    @EnumSource(Dialect.class)
+    public void aBatchFitsOneStatementUpToItsRowsAndPayloadBytes(@NotNull Dialect dialect) {
+        this.dialect = dialect;
+        int most = dialect == Dialect.MYSQL ? EventRepository.MYSQL_STATEMENT_BYTES : EventRepository.STATEMENT_BYTES;
         int rows = EventRepository.ROWS_PER_STATEMENT;
         assertEquals(List.of(true, true, false), List.of(fits(new int[1]), fits(new int[rows]),
                 fits(new int[rows + 1])));
@@ -25,11 +31,11 @@ public class EventRepositoryTest {
         assertEquals(List.of(true, false), List.of(fits(most + 1), fits(most + 1, 0)));
     }
 
-    private static boolean fits(@NotNull int... payloads) {
+    private boolean fits(@NotNull int... payloads) {
         List<EventRow> rows = new ArrayList<>(Collections.nCopies(payloads.length, null));
         for (int i = 0; i < payloads.length; i++) {
             rows.set(i, new EventRow(i + 1, 1, 0, 1, 1, 1, 0, 0, 0, new byte[payloads[i]]));
         }
-        return EventRepository.fitsOneStatement(rows);
+        return EventRepository.fitsOneStatement(dialect, rows);
     }
 }

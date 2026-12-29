@@ -52,8 +52,12 @@
   the limit, so that twice as much fits: until 2026-12-29 the stored half of a segment that was too large counted, and
   with segments between 7/8 and all of the limit every pass encoded in vain (32,000 events of 5 to 7 KB on MariaDB 11.4:
   50 s and 2.6 GB allocated before, 26 s and 1.5 GB after). `Archive.prepareAll` does the same for imports.
-  `EventRepository.insert` ends a statement at 1 MiB of payloads for the same reason, which leaves room for escaping on
-  a server set to 4 MiB; at 4 MiB of payloads batches of 1, 3 and 22 MB took the same time within the noise. Before
+  `EventRepository.insert` ends a statement at 1 MiB of payloads there for the same reason, which leaves room for
+  escaping on a server set to 4 MiB (a batch of 22 MB was never stored on such a MariaDB with statements of 4 MiB).
+  Batches of 1, 3 and 22 MB took as long as with 4 MiB, within the noise. PostgreSQL needed 270 instead of 231 ms for
+  the 22 MB, so it and SQLite keep 4 MiB. A single event above the limit cannot be stored at all. The writer keeps it in
+  a spool file, tries that again every 30 seconds and stores everything else; the up to 2,000 events of that file wait
+  with it. Before
   (2026-12-29, MariaDB 11.4, also on 28f74bb), 48 MiB of payloads of which half compressed were tried again in every
   run, and a batch of 450 events of 50 KB was never stored.
 - An item or text search over a hot area must not page by id: each statement reads and sorts the whole area. 40,000

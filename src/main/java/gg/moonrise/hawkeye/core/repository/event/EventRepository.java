@@ -30,11 +30,14 @@ public final class EventRepository {
     /** Rows per multi-row insert (10 columns each, well inside every engine's parameter limit). */
     public static final int ROWS_PER_STATEMENT = 500;
 
+    /** Payload bytes per multi-row insert, unless one row alone has more. */
+    static final int STATEMENT_BYTES = 4 * 1024 * 1024;
+
     /**
-     * Payload bytes per multi-row insert, unless one row alone has more. A statement may not be larger than
-     * {@code max_allowed_packet} (some servers are set to 4 MiB), and the driver writes some bytes as two.
+     * {@link #STATEMENT_BYTES} for MySQL and MariaDB. A statement may not be larger than {@code max_allowed_packet}
+     * there (some servers are set to 4 MiB), and the driver writes some bytes as two.
      */
-    static final int STATEMENT_BYTES = 1024 * 1024;
+    static final int MYSQL_STATEMENT_BYTES = 1024 * 1024;
 
     /** Ids per {@code IN} list of a flag update. */
     public static final int IDS_PER_STATEMENT = 500;
@@ -67,7 +70,7 @@ public final class EventRepository {
         int from = 0;
         while (from < rows.size()) {
             // As many statements of the same size in a row as there are, so that the text is made once.
-            int size = statementRows(rows, from);
+            int size = statementRows(sql.dialect(), rows, from);
             String statementSql = sql.dialect().insertIgnoringDuplicates(sql.tables().event(), EventSql.COLUMNS,
                     size);
             try (PreparedStatement statement = connection.prepareStatement(statementSql)) {
@@ -78,7 +81,7 @@ public final class EventRepository {
                     }
                     inserted += statement.executeUpdate();
                     from += size;
-                } while (from < rows.size() && statementRows(rows, from) == size);
+                } while (from < rows.size() && statementRows(sql.dialect(), rows, from) == size);
             }
         }
         return inserted;
@@ -88,21 +91,23 @@ public final class EventRepository {
      * Whether {@link #insert} stores the rows with one statement. The engines store all rows of a statement or none, so
      * such an insert needs no transaction around it.
      *
-     * @param rows the rows
+     * @param dialect the engine
+     * @param rows    the rows
      * @return {@code false} when it takes several statements
      */
-    public static boolean fitsOneStatement(@NotNull List<EventRow> rows) {
-        return statementRows(rows, 0) == rows.size();
+    public static boolean fitsOneStatement(@NotNull Dialect dialect, @NotNull List<EventRow> rows) {
+        return statementRows(dialect, rows, 0) == rows.size();
     }
 
     /** How many rows one statement inserts: {@link #ROWS_PER_STATEMENT}, fewer when their payloads are large. */
-    private static int statementRows(@NotNull List<EventRow> rows, int from) {
+    private static int statementRows(@NotNull Dialect dialect, @NotNull List<EventRow> rows, int from) {
+        int mostBytes = dialect == Dialect.MYSQL ? MYSQL_STATEMENT_BYTES : STATEMENT_BYTES;
         int most = Math.min(rows.size() - from, ROWS_PER_STATEMENT);
         long bytes = 0;
         for (int i = 0; i < most; i++) {
             byte[] data = rows.get(from + i).data();
             bytes += data == null ? 0 : data.length;
-            if (bytes > STATEMENT_BYTES && i > 0) {
+            if (bytes > mostBytes && i > 0) {
                 return i;
             }
         }

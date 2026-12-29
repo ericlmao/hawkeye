@@ -374,8 +374,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
   the next events to archive compressed to more than that, every run failed at the same place and the event table grew
   without end; a pass now packs fewer of them into one segment, and an import stores several. When 500 events in a row
   had more than that in items, they could not be saved at all; they are now sent about 1 MiB at a time, so that a server
-  whose limit was set to 4 MiB takes them too. No server setting has to change. An event that alone is too large stays
-  in the event table, with a warning that names it.
+  whose limit was set to 4 MiB takes them too. No server setting has to change. An event that is stored already but
+  whose segment would be too large stays in the event table, with a warning that names it. A new event that is itself
+  above the limit cannot be stored while the limit is that low: it waits in the spool folder, in a file with up to 2,000
+  other events, and all others are stored.
 - Archiving large items and inventories on MariaDB and MySQL takes about half the time when a full segment is just above
   what the server takes in a statement. Every pass built such a segment first, threw it away and built half of it.
 - Saving events on MySQL and MariaDB takes less time again: a batch that one statement stores needs three fewer round

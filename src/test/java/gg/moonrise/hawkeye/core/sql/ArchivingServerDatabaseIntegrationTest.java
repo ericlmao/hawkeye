@@ -19,6 +19,7 @@ import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
+import gg.moonrise.hawkeye.core.storage.index.PlaceIndex;
 import gg.moonrise.hawkeye.core.storage.segment.PackedSegment;
 import gg.moonrise.hawkeye.core.storage.shard.Dictionaries;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
@@ -129,21 +130,25 @@ public class ArchivingServerDatabaseIntegrationTest {
                 assertRows(rows.subList(0, small), small4);
                 assertFalse(small4.capped());
 
-                // 8 MiB commit among the rows of a page after it was measured, before its large rows are read.
+                // 8 MiB commit among the rows of a page after it was measured, before its large rows are read. A server
+                // that takes less than that in a statement cannot have such a row.
                 byte[] late = new byte[8 * 1024 * 1024];
-                Arrays.fill(late, (byte) 'a');
-                EventRow large8 = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, late);
-                before = allocated();
-                ArchiveRows raced = racing(database, repository, (small - 100) * 10L, 5L * payload, attempt -> {
-                    if (attempt == 1) {
-                        store(database, repository, large8);
-                    }
-                });
-                received = allocated() - before;
-                assertTrue(received < 8L * 1024 * 1024, "the late row was received: allocated " + received);
-                assertRows(rows.subList(small - 100, small + 4), raced);
-                assertTrue(raced.capped());
-                database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(large8.id())));
+                if (database.read(connection -> new SegmentRepository().maxStatementBytes(connection, database.sql()))
+                        > late.length + 1_024) {
+                    Arrays.fill(late, (byte) 'a');
+                    EventRow large8 = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, late);
+                    before = allocated();
+                    ArchiveRows raced = racing(database, repository, (small - 100) * 10L, 5L * payload, attempt -> {
+                        if (attempt == 1) {
+                            store(database, repository, large8);
+                        }
+                    });
+                    received = allocated() - before;
+                    assertTrue(received < 8L * 1024 * 1024, "the late row was received: allocated " + received);
+                    assertRows(rows.subList(small - 100, small + 4), raced);
+                    assertTrue(raced.capped());
+                    database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(large8.id())));
+                }
 
                 // A late row without a payload waits for the next pass too, and takes no measured row's place.
                 EventRow empty = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, null);
@@ -297,8 +302,8 @@ public class ArchivingServerDatabaseIntegrationTest {
     }
 
     /**
-     * With the limits a server has by default: 16 MiB a statement on MariaDB, where neither the events of one insert
-     * nor the segment of one pass fit, and 64 MiB on MySQL. PostgreSQL has none.
+     * With the limit the server has. By default that is 16 MiB a statement on MariaDB, where neither the events of one
+     * insert nor the segment of one pass fit, and 64 MiB on MySQL. PostgreSQL has none. Some servers are set to 4 MiB.
      */
     @ParameterizedTest
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
@@ -316,7 +321,17 @@ public class ArchivingServerDatabaseIntegrationTest {
                         "survival", T0));
                 Shard shard = new Shard("it", database, new Dictionaries(new DictionaryRepository(),
                         new ActorRepository(), servers), true);
-                Archive archive = Archives.create();
+                long limit = database.read(connection -> new SegmentRepository().maxStatementBytes(connection,
+                        database.sql()));
+                List<Long> sizes = new ArrayList<>();
+                Archive archive = Archives.create(new SegmentRepository() {
+                    @Override
+                    public long insert(@NotNull Connection connection, @NotNull Sql sql,
+                            @NotNull PackedSegment segment) throws SQLException {
+                        sizes.add(statementBytes(segment));
+                        return super.insert(connection, sql, segment);
+                    }
+                }, PlaceIndex.BUSY_SEGMENTS);
                 EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
                         new ActorRepository()), archive);
                 Random random = new Random(11);
@@ -337,25 +352,39 @@ public class ArchivingServerDatabaseIntegrationTest {
                 }
 
                 int packed = 0;
-                for (int pass = 0; pass < 10; pass++) {
-                    packed += archive.compact(shard, new ArchiveSettings().withPacking(10_000, 60, 1),
+                for (int pass = 1; pass > 0;) {
+                    pass = archive.compact(shard, new ArchiveSettings().withPacking(10_000, 60, 1),
                             T0 + 3 * 3_600_000);
+                    packed += pass;
                 }
                 assertEquals(450, packed);
-                long limit = database.read(connection -> new SegmentRepository().maxStatementBytes(connection,
-                        database.sql()));
-                assertEquals(limit < 22_500_000 ? 2 : 1, archive.totals(shard).segments(), "limit " + limit);
+                assertEquals(sizes.size(), archive.totals(shard).segments());
+                // An eighth stays free. Halving what is too large gives segments of more than half of the rest.
+                long usable = limit - limit / 8;
+                assertTrue(sizes.stream().allMatch(size -> size <= usable), limit + ": " + sizes);
+                long fewest = Math.ceilDiv(22_500_000, usable);
+                assertTrue(sizes.size() >= fewest && sizes.size() <= Math.max(1, fewest * 2), limit + ": " + sizes);
+                if (limit >= 16 * 1024 * 1024) {
+                    assertEquals(limit < 22_500_000 ? 2 : 1, sizes.size(), "limit " + limit);
+                }
                 List<StoredEvent> stored = store.find(shard, LookupQuery.at(new Area.Everywhere()),
                         new ShardScope.All(), 0, 1_000, false);
                 assertEquals(450, stored.size());
                 for (int i = 0; i < 450; i++) {
                     assertArrayEquals(events.get(i).data(), stored.get(i).data());
+                    assertEquals(withoutData(hot.get(i)), withoutData(stored.get(i)));
                 }
                 assertEquals(0L, archive.oldestWaitingId(shard), "nothing is left in the hot table");
             } finally {
                 ServerDatabases.drop(database);
             }
         }
+    }
+
+    /** Everything but the payload, whose array only equals itself. */
+    private static @NotNull StoredEvent withoutData(@NotNull StoredEvent event) {
+        return new StoredEvent(event.id(), event.server(), event.world(), event.position(), event.actor(),
+                event.action(), event.subject(), event.secondary(), event.amount(), event.rolledBack(), null);
     }
 
     /**
