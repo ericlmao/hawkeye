@@ -44,7 +44,7 @@ public final class ChunkApplier {
     private static final long LEAST_TASK_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
 
     /** A load that has not ended by then, as in a world that was unloaded meanwhile, is not waited for any longer. */
-    private static final long LOAD_SECONDS = 30;
+    private static final long LOAD_MILLIS = TimeUnit.SECONDS.toMillis(30);
 
     private static final CompletableFuture<?> LOADED = CompletableFuture.completedFuture(null);
 
@@ -53,6 +53,7 @@ public final class ChunkApplier {
     private final @NotNull WorldWriter writer;
     private final Set<Job> jobs = ConcurrentHashMap.newKeySet();
     private volatile boolean stopped;
+    private volatile long loadMillis = LOAD_MILLIS;
 
     /** Hears what a running operation does. Called on region threads, several at once on Folia. */
     public interface Progress {
@@ -82,6 +83,15 @@ public final class ChunkApplier {
      * @param unapplied what did not fit the world any more, or failed
      */
     public record Result(int blocks, int items, int entities, @NotNull Unapplied.Report unapplied) {
+    }
+
+    /**
+     * Shortens the wait for a load without an answer for tests.
+     *
+     * @param load how long to wait, in milliseconds
+     */
+    void tune(long load) {
+        loadMillis = load;
     }
 
     /**
@@ -258,7 +268,8 @@ public final class ChunkApplier {
         /**
          * Has a chunk that is not loaded read (or generated) by the server's own threads: the first change in it would
          * make this thread wait for that. When it cannot be loaded this way, the change loads it, or says why not.
-         * On Folia any region may ask this for any chunk: the server hands the load to the chunk's region itself.
+         * No more than two chunks per worker are on their way at once: its own and the one it takes next. On Folia any
+         * region may ask this for any chunk: the server hands the load to the chunk's region itself.
          *
          * @return ends once the chunk is there, or cannot be loaded ahead
          */
@@ -269,7 +280,7 @@ public final class ChunkApplier {
                 }
                 // The time limit ends a future of our own, not the one the server gave out.
                 return world.getChunkAtAsync(chunk.chunkX(), chunk.chunkZ()).thenApply(loaded -> null)
-                        .completeOnTimeout(null, LOAD_SECONDS, TimeUnit.SECONDS);
+                        .completeOnTimeout(null, loadMillis, TimeUnit.MILLISECONDS);
             } catch (RuntimeException e) {
                 log.debug("Could not load chunk {} {} of {} ahead", chunk.chunkX(), chunk.chunkZ(), chunk.world(), e);
                 return LOADED;

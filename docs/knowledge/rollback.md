@@ -167,6 +167,19 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   container holds. So their work must grow with the number of events: ids in sets, items counted once for all events
   (`RunState.Reach`), and history walked through in order.
 
+## Chunks that are not loaded
+
+- `Block#getType` in a chunk that is not loaded makes the server thread wait for the disk. On Paper 26.4.1 that was 286
+  of 457 profiler samples of a rollback of 10,388 blocks. `ChunkApplier` asks for the chunk with `getChunkAtAsync`
+  first. Median of three runs: 18.4 s to 15.7 s, and the 95th percentile of a tick from 141 ms to 30 ms. What is left
+  of the time is one chunk per worker and tick.
+- Read in the bytecode of Paper 26.4.1 and Folia 1.21.4 and 26.3: `getChunkAtAsync` and `isChunkLoaded` may be called
+  from any region (the server hands the load to the region of the chunk), and the entities of a chunk are read before
+  the load ends, so a rollback finds the ones it has to remove. The load's ticket is gone when it ends. The chunk then
+  stays for `delay-chunk-unloads-by` (10 s by default), so with 0 there the change can still have to wait for it.
+- A few waits remain on purpose: the other half of a double chest across a chunk border (`ChestHalves`), and the
+  server's own look for comparators beside a container whose contents change.
+
 ## MockBukkit
 
 - Blocks can be set and read in chunks that `World#isChunkLoaded` calls unloaded. Previews skip such chunks: call

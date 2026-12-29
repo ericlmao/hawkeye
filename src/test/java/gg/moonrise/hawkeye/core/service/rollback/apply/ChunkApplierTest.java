@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -197,6 +198,22 @@ public class ChunkApplierTest {
         server.getScheduler().performOneTick();
         assertEquals(new ChunkApplier.Result(4, 0, 0, Unapplied.Report.NONE), result.get(1, TimeUnit.SECONDS));
 
+        // However many chunks there are, two workers wait for theirs and have the next two loaded, in the plan's order.
+        loading.clear();
+        CompletableFuture<ChunkApplier.Result> many = applier.apply(plan(IntStream.range(10, 20)
+                .mapToObj(x -> new ChunkPlan("far", x, 0, List.of(stone(x << 4)))).toArray(ChunkPlan[]::new)), 1, 2,
+                NOTHING, new UndoLimits());
+        server.getScheduler().performTicks(5);
+        assertEquals(Set.of(10, 11, 12, 13), loading.keySet());
+        loading.get(11).complete(null);
+        server.getScheduler().performTicks(5);
+        assertEquals(Set.of(10, 11, 12, 13, 14), loading.keySet(), "one done, one more on its way");
+        for (int x = 10; x < 20; x++) {
+            loading.get(x).complete(null);
+            server.getScheduler().performTicks(3);
+        }
+        assertEquals(10, many.get(1, TimeUnit.SECONDS).blocks());
+
         // The shutdown ends an operation whose chunk never comes.
         CompletableFuture<ChunkApplier.Result> cut = applier.apply(plan(new ChunkPlan("far", 5, 0,
                 List.of(stone(81)))), 1, 1, settling(settled), new UndoLimits());
@@ -228,6 +245,13 @@ public class ChunkApplierTest {
             }
         };
         broken.setName("broken");
+        WorldMock silent = new WorldMock(Material.AIR, 4) {
+            @Override
+            public CompletableFuture<Chunk> getChunkAtAsync(int x, int z, boolean gen, boolean urgent) {
+                return new CompletableFuture<>();
+            }
+        };
+        silent.setName("silent");
         server.addWorld(broken);
         List<Long> settled = new ArrayList<>();
 
@@ -249,6 +273,29 @@ public class ChunkApplierTest {
         assertEquals(1, left.get(1, TimeUnit.SECONDS).blocks());
         assertEquals(2, left.get().unapplied().events());
         assertEquals(List.of(1L, 17L, 3L), settled);
+
+        // A load that is never answered is not waited for for ever, whether its world is there or not.
+        server.addWorld(silent);
+        applier.tune(20);
+        CompletableFuture<ChunkApplier.Result> unanswered = applier.apply(plan(
+                new ChunkPlan("silent", 0, 0, List.of(stone(4)))), 10, 1, settling(settled), new UndoLimits());
+        assertEquals(1, tickUntilDone(unanswered).blocks());
+        CompletableFuture<ChunkApplier.Result> gone = applier.apply(plan(
+                new ChunkPlan("silent", 1, 0, List.of(stone(20)))), 10, 1, settling(settled), new UndoLimits());
+        server.getScheduler().performOneTick();
+        server.removeWorld(silent);
+        assertEquals(1, tickUntilDone(gone).unapplied().events());
+        assertEquals(List.of(1L, 17L, 3L, 4L), settled);
+    }
+
+    /** Ticks as a server does while something else, a time limit, has to happen first. */
+    private ChunkApplier.Result tickUntilDone(CompletableFuture<ChunkApplier.Result> result) throws Exception {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!result.isDone() && System.nanoTime() < until) {
+            server.getScheduler().performOneTick();
+            Thread.onSpinWait();
+        }
+        return result.get(1, TimeUnit.SECONDS);
     }
 
     private static ChunkApplier.Progress settling(List<Long> settled) {
