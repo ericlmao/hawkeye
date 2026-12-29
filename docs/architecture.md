@@ -253,7 +253,9 @@ rewrite of one writes format 3.
   (`EventFilterTest` checks they agree); both steps use its rule methods. A page stops reading segments
   once none can beat its worst event (by `first_id`/`last_id`). Planning a rollback reads every matching
   event in one pass (`EventStore.findAll`: the hot rows, then each candidate segment once, oldest
-  first), not page by page.
+  first), not page by page. The hot rows of an area come in statements of 5,000: the first by id, and when there are
+  more, the rest along the index on the position (`EventRepository.scanArea`), because a page by id has to read and
+  sort the whole area again.
 - **Counting.** `Archive.count` takes a segment budget: it reads candidates newest first and counts
   at most that many segment bodies (a candidate whose header selects no unit costs nothing); when the
   budget is spent with a candidate left that needs its body, the count stops and is a lower bound

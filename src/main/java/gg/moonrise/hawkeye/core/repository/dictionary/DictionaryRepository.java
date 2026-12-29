@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.repository.dictionary;
 
+import gg.moonrise.hawkeye.core.repository.event.BoundSql;
 import gg.moonrise.hawkeye.core.sql.Dialect;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.entity.server.WorldKey;
@@ -27,6 +28,12 @@ public final class DictionaryRepository {
 
     /** Values per statement. */
     public static final int VALUES_PER_STATEMENT = 500;
+
+    /** Types per statement of {@link #typeIdsOf}, three parameters each. */
+    private static final int KEYS_PER_STATEMENT = 100;
+
+    /** What follows the name of a type in the name of one of its block states. */
+    private static final char STATE_START = '[';
 
     /**
      * The ids of type names, creating the missing ones. Existing names are selected first and only the
@@ -122,29 +129,54 @@ public final class DictionaryRepository {
     }
 
     /**
-     * Every type id of a material or entity type: the plain name and every block state of it
+     * Every type id of some material or entity types: the plain names and every block state of them
      * ({@code minecraft:oak_stairs} matches {@code minecraft:oak_stairs[facing=east,...]}).
+     *
+     * <p>The states of a type are the names from {@code key[} up to, not including, {@code key} and the character after
+     * the bracket. Every engine compares names by code point (SQLite's {@code BINARY}, {@code utf8mb4_bin},
+     * {@code "C"}), so that range is exactly the prefix, and the index on the name answers it. SQLite has no index for
+     * {@code LIKE}: it ignores case.
      *
      * @param connection a connection
      * @param sql        the shard's SQL context
-     * @param key        a namespaced key without properties
+     * @param keys       namespaced keys without properties
      * @return the matching ids
-     * @throws SQLException when the query fails
+     * @throws SQLException when a query fails
      */
-    public @NotNull Set<Integer> typeIdsOf(@NotNull Connection connection, @NotNull Sql sql, @NotNull String key)
-            throws SQLException {
+    public @NotNull Set<Integer> typeIdsOf(@NotNull Connection connection, @NotNull Sql sql,
+            @NotNull Collection<String> keys) throws SQLException {
         Set<Integer> ids = new HashSet<>();
-        String select = "SELECT id FROM " + sql.tables().type() + " WHERE name = ? OR name LIKE ? ESCAPE '!'";
-        try (PreparedStatement statement = connection.prepareStatement(select)) {
-            statement.setString(1, key);
-            statement.setString(2, key.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "[%");
-            try (ResultSet rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    ids.add(rows.getInt(1));
+        List<String> values = List.copyOf(keys);
+        for (int from = 0; from < values.size(); from += KEYS_PER_STATEMENT) {
+            BoundSql query = typesQuery(sql, values.subList(from, Math.min(values.size(), from + KEYS_PER_STATEMENT)));
+            try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
+                query.bind(statement);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        ids.add(rows.getInt(1));
+                    }
                 }
             }
         }
         return ids;
+    }
+
+    /**
+     * The statement of {@link #typeIdsOf}.
+     *
+     * @param sql  the shard's SQL context
+     * @param keys namespaced keys without properties, at least one
+     * @return the statement, selecting {@code id}
+     */
+    public static @NotNull BoundSql typesQuery(@NotNull Sql sql, @NotNull List<String> keys) {
+        List<Object> parameters = new ArrayList<>(keys);
+        for (String key : keys) {
+            parameters.add(key + STATE_START);
+            parameters.add(key + (char) (STATE_START + 1));
+        }
+        return new BoundSql("SELECT id FROM " + sql.tables().type() + " WHERE name IN ("
+                + Dialect.placeholders(keys.size()) + ")" + " OR (name >= ? AND name < ?)".repeat(keys.size()),
+                parameters);
     }
 
     /**

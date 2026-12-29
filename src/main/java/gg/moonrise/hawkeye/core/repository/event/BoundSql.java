@@ -9,7 +9,7 @@ import org.jetbrains.annotations.NotNull;
  * A statement and its parameters, built by {@link EventSql}.
  *
  * @param sql        the SQL with {@code ?} placeholders
- * @param parameters the values, {@link Integer} or {@link Long}, in placeholder order
+ * @param parameters the values, {@link Integer}, {@link Long} or {@link String}, in placeholder order
  */
 public record BoundSql(@NotNull String sql, @NotNull List<Object> parameters) {
 
@@ -36,6 +36,7 @@ public record BoundSql(@NotNull String sql, @NotNull List<Object> parameters) {
             switch (parameter) {
                 case Integer value -> statement.setInt(index, value);
                 case Long value -> statement.setLong(index, value);
+                case String value -> statement.setString(index, value);
                 default -> throw new IllegalStateException("unsupported parameter " + parameter.getClass());
             }
             index++;

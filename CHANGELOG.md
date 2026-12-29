@@ -289,6 +289,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Fixed
 
+- Planning a rollback, restore or preview of a large area with many recent events is faster: 140,000 events within 250
+  blocks are read from SQLite in half a second instead of five. Lookups by block, item or entity type no longer read the
+  whole list of known types for each type, which showed on servers with many modded or data pack blocks.
 - Archiving on MySQL, MariaDB and PostgreSQL no longer loads every waiting item and inventory into memory. A pass packs
   at most 48 MiB of them, but the database sent all that were among the next 262,144 events, which could be gigabytes.
   The check every minute whether there is enough to pack also takes less time, on every engine.

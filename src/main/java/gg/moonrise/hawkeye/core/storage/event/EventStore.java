@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
@@ -215,16 +216,7 @@ public final class EventStore {
                 return List.of();
             }
             Sql sql = shard.database().sql();
-            List<EventRow> rows = new ArrayList<>();
-            long at = 0;
-            while (true) {
-                List<EventRow> page = hot(connection, sql, filter.get(), at, HOT_PAGE, false);
-                page.stream().filter(row -> wanted.test(row.id())).forEach(rows::add);
-                if (page.size() < HOT_PAGE) {
-                    break;
-                }
-                at = page.getLast().id();
-            }
+            List<EventRow> rows = hotAll(connection, sql, filter.get(), wanted);
             rows.addAll(archive.findAll(connection, shard, filter.get(), wanted));
             rows.sort(Comparator.comparingLong(EventRow::id));
             dropDuplicates(rows);
@@ -381,6 +373,35 @@ public final class EventStore {
                 return out;
             }
             at = page.getLast().id();
+        }
+    }
+
+    /**
+     * Every hot event matching a filter whose id is wanted. The first page is read by id. When an area holds more, the
+     * rest of it is read by position, once; everything else is paged on by id, along the primary key or an actor.
+     */
+    private @NotNull List<EventRow> hotAll(@NotNull Connection connection, @NotNull Sql sql,
+            @NotNull EventFilter filter, @NotNull LongPredicate wanted) throws SQLException {
+        int size = filter.filtersPayloads() ? HOT_SCAN : HOT_PAGE;
+        PayloadRule rule = filter.payloadRule();
+        List<EventRow> out = new ArrayList<>();
+        Consumer<EventRow> keep = row -> {
+            if (wanted.test(row.id()) && rule.test(row.data())) {
+                out.add(row);
+            }
+        };
+        long at = 0;
+        while (true) {
+            List<EventRow> page = eventRepository.find(connection, sql, filter, at, size, false);
+            page.forEach(keep);
+            if (page.size() < size) {
+                return out;
+            }
+            at = page.getLast().id();
+            if (filter.hasArea()) {
+                eventRepository.scanArea(connection, sql, filter, at, size, keep);
+                return out;
+            }
         }
     }
 

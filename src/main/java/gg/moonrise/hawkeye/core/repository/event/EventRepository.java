@@ -13,6 +13,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -86,7 +87,52 @@ public final class EventRepository {
      */
     public @NotNull List<EventRow> find(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter,
             long cursor, int limit, boolean newestFirst) throws SQLException {
-        BoundSql query = EventSql.select(sql.tables(), filter, cursor, limit, newestFirst);
+        return rows(connection, EventSql.select(sql.tables(), filter, cursor, limit, newestFirst), limit);
+    }
+
+    /**
+     * Reads every event of a filter's area, in no useful order, in pages along the index on the position. Paging
+     * {@link #find} through a large area reads and sorts all of it for every page; this reads it once.
+     *
+     * @param connection the connection
+     * @param sql        the shard's SQL context
+     * @param filter     a filter with an area
+     * @param afterId    the exclusive lower id bound
+     * @param pageSize   the most rows held at once
+     * @param sink       receives each row; one that is stored while this reads may be missing
+     * @throws SQLException when a query fails
+     */
+    public void scanArea(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter, long afterId,
+            int pageSize, @NotNull Consumer<EventRow> sink) throws SQLException {
+        long minId = Math.max(filter.minId(), afterId + 1);
+        for (EventFilter.WorldRange range : filter.positions()) {
+            long from = range.from();
+            while (from <= range.to()) {
+                List<EventRow> page = scan(connection, sql, filter.within(range.between(from, range.to()), minId),
+                        pageSize, sink);
+                if (page.size() < pageSize) {
+                    break;
+                }
+                // The page can end within a position, which may hold more events than a page of its own.
+                long position = page.getLast().position();
+                while (page.size() == pageSize) {
+                    page = scan(connection, sql, filter.within(range.between(position, position),
+                            page.getLast().id() + 1), pageSize, sink);
+                }
+                from = position + 1;
+            }
+        }
+    }
+
+    private static @NotNull List<EventRow> scan(@NotNull Connection connection, @NotNull Sql sql,
+            @NotNull EventFilter filter, int limit, @NotNull Consumer<EventRow> sink) throws SQLException {
+        List<EventRow> page = rows(connection, EventSql.selectByPosition(sql.tables(), filter, limit), limit);
+        page.forEach(sink);
+        return page;
+    }
+
+    private static @NotNull List<EventRow> rows(@NotNull Connection connection, @NotNull BoundSql query, int limit)
+            throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
             query.bind(statement);
             try (ResultSet rows = statement.executeQuery()) {

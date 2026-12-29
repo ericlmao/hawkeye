@@ -18,6 +18,7 @@ import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
+import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepositoryTest;
 import gg.moonrise.hawkeye.core.repository.event.ArchiveRows;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
@@ -667,6 +668,7 @@ public class ServerDatabaseIntegrationTest {
         assertTrue(leases.release(database, "archive", "creative"));
 
         SettingRepositoryTest.assertFirstWriterKeepsAndSaveReplaces(database);
+        DictionaryRepositoryTest.assertTypesMatchTheirStatesOnly(database);
 
         assertImport(database, shard, store, creative);
     }

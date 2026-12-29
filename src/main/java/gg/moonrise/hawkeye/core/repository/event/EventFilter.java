@@ -146,6 +146,18 @@ public record EventFilter(
     }
 
     /**
+     * This filter for a part of its area.
+     *
+     * @param range one of {@link #positions()}, or a part of one
+     * @param minId the smallest id
+     * @return the narrower filter
+     */
+    public @NotNull EventFilter within(@NotNull WorldRange range, long minId) {
+        return new EventFilter(minId, maxId, worlds, List.of(range), bounds, nodes, actors, excludedActors, actions,
+                types, excludedTypes, rollbackState, items, text, containers);
+    }
+
+    /**
      * Whether a row passes this filter: the same predicate {@link EventSql} writes as SQL, for events
      * read from archive segments. {@code EventFilterTest} checks that both agree. It is
      * {@link #matchesId} and {@link #matchesColumns}; an archive read applies the two separately, the
@@ -372,6 +384,17 @@ public record EventFilter(
          */
         public static @NotNull WorldRange of(int world, long from, long to) {
             return new WorldRange(world, from, to, 0, 15);
+        }
+
+        /**
+         * The same column between two other positions.
+         *
+         * @param first the first packed position
+         * @param last  the last packed position
+         * @return the range
+         */
+        public @NotNull WorldRange between(long first, long last) {
+            return new WorldRange(world, first, last, minLocalX, maxLocalX);
         }
 
         /**

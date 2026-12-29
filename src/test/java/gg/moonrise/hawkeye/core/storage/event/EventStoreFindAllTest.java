@@ -12,16 +12,22 @@ import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
 import gg.moonrise.hawkeye.core.storage.benchmark.SyntheticServer;
 import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.actor.ActorKind;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.ItemSearch;
+import gg.moonrise.hawkeye.entity.query.LookupOrder;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.entity.query.TextSearch;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
+import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.nio.file.Path;
@@ -109,6 +115,60 @@ public class EventStoreFindAllTest {
             assertEquals(once, ids(store.findAll(harness.shard(), everything, ALL, id -> true)), "each event once");
             assertEquals(once.subList(0, 7_200), ids(store.find(harness.shard(), everything, ALL, 0, 7_200, false)));
         }
+    }
+
+    /**
+     * The hot table holds more events in the area than one statement returns, and more at one block (a hopper's
+     * container), so a page ends inside a position, inside a chunk column and between them.
+     */
+    @Test
+    public void aHotAreaOfManyPagesReturnsEachEventOnce() throws SQLException {
+        try (SqliteHarness harness = SqliteHarness.open(folder)) {
+            EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                    new ActorRepository()), Archives.create());
+            ServerNode node = harness.register("survival", "survival");
+            Actor actor = Actor.source("hopper");
+            byte[] text = PayloadCodec.encode(new Payload.Text("needle"));
+            byte[] other = PayloadCodec.encode(new Payload.Text("hay"));
+            List<PendingEvent> events = new ArrayList<>();
+            for (int i = 0; i < 3 * EventStore.HOT_PAGE; i++) {
+                boolean container = i % 5 < 2;
+                long position = container ? BlockPositions.pack(5, 64, 5)
+                        : BlockPositions.pack(i * 7 % 90 - 45, i % 100, i * 13 % 90 - 45);
+                events.add(new PendingEvent(EventIds.stamp(START + i * 10L, 0), i % 50 == 1 ? "nether" : "world",
+                        position, actor, Action.CONTAINER_DEPOSIT, "minecraft:stone", null, 1,
+                        i % 3 == 0 ? text : i % 3 == 1 ? other : null));
+            }
+            store.write(harness.shard(), node, "survival", events);
+
+            Map<String, Area> areas = new LinkedHashMap<>();
+            areas.put("a box", new Area.Box("world", -30, 0, -30, 30, 90, 30));
+            areas.put("the container", new Area.Block("world", 5, 64, 5));
+            for (Map.Entry<String, Area> area : areas.entrySet()) {
+                for (TextSearch search : List.of(TextSearch.NONE, new TextSearch(Set.of("needle"), ""))) {
+                    LookupQuery query = new LookupQuery(new ServerScope.Local(), area.getValue(), TimeWindow.ALL,
+                            Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY, ItemSearch.NONE, search,
+                            Set.of(), LookupOrder.NEWEST_FIRST);
+                    List<Long> expected = events.stream().filter(event -> event.world().equals("world")
+                                    && inside(area.getValue(), event.position())
+                                    && (search.isEmpty() || event.data() == text))
+                            .map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList();
+                    String name = area.getKey() + " " + search;
+                    assertTrue(expected.size() > EventStore.HOT_SCAN + 500, name + ": " + expected.size());
+                    assertEquals(expected, ids(store.findAll(harness.shard(), query, ALL, id -> true)), name);
+                    Set<Long> some = Set.copyOf(expected.subList(700, expected.size() - 700));
+                    assertEquals(expected.subList(700, expected.size() - 700),
+                            ids(store.findAll(harness.shard(), query, ALL, some::contains)), name + ", some ids");
+                }
+            }
+        }
+    }
+
+    private static boolean inside(Area area, long position) {
+        int x = BlockPositions.x(position);
+        int y = BlockPositions.y(position);
+        int z = BlockPositions.z(position);
+        return area instanceof Area.Box box ? box.contains(x, y, z) : x == 5 && y == 64 && z == 5;
     }
 
     private static Map<String, LookupQuery> queries(PendingEvent sample) {

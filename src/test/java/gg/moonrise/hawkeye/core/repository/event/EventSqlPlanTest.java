@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRange;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
+import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.index.ActorIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.PlaceIndexRepository;
 import gg.moonrise.hawkeye.core.sql.Sql;
@@ -50,6 +51,8 @@ public class EventSqlPlanTest {
         aSingleBlockIsOneIndexSeek();
         wholeWorldsScanThePrimaryKeyNewestFirst();
         anActorUsesTheActorIndex();
+        theRestOfALargeAreaIsReadInTheOrderOfItsIndex();
+        blockStatesOfATypeSeekTheNameIndex();
     }
 
     @Test
@@ -88,6 +91,23 @@ public class EventSqlPlanTest {
     private void anActorUsesTheActorIndex() throws SQLException {
         String plan = plan(filter(Set.of(), List.of(), EventFilter.Bounds.NONE, Set.of(7, 8)));
         assertTrue(plan.contains("hawkeye_event_actor"), plan);
+    }
+
+    private void theRestOfALargeAreaIsReadInTheOrderOfItsIndex() throws SQLException {
+        BlockPositions.Range column = BlockPositions.blockRanges(0, -20, 15, 20).getFirst();
+        String plan = explain(EventSql.selectByPosition(harness.database().tables(), filter(Set.of(), List.of(
+                new EventFilter.WorldRange(1, column.from(), column.to(), 3, 12)),
+                new EventFilter.Bounds(0, 100, -20, 20), Set.of()).within(new EventFilter.WorldRange(1, column.from(),
+                        column.to(), 3, 12), 4_000), 5_000));
+        assertTrue(plan.contains("USING INDEX hawkeye_event_pos (world=? AND pos>? AND pos<?)"), plan);
+        assertTrue(!plan.contains("TEMP B-TREE"), "no sort: " + plan);
+    }
+
+    private void blockStatesOfATypeSeekTheNameIndex() throws SQLException {
+        String plan = explain(DictionaryRepository.typesQuery(harness.database().sql(), List.of("minecraft:stone",
+                "minecraft:oak_stairs")));
+        assertTrue(plan.contains("(name>? AND name<?)"), plan);
+        assertTrue(!plan.contains("SCAN"), plan);
     }
 
     private void archiveCandidatesWalkTheLastIdIndexAndSeekTheirFlags() throws SQLException {

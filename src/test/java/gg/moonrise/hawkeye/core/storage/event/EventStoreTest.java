@@ -211,6 +211,11 @@ public class EventStoreTest {
         assertEquals(Set.of("survival", "creative"), Set.copyOf(network.stream().map(StoredEvent::server).toList()));
         assertTrue(creative.node() != survival.node());
         assertEquals(0, store.count(harness.shard(), everywhere, new ShardScope.Scopes(Set.of())));
+
+        // The other server creates a world after this one has read the others.
+        writeAs(harness.otherServerView(), creative, "creative", List.of(
+                event(T0 + 2, "late", 0, 64, 0, STEVE, Action.BLOCK_BREAK, STONE, AIR, 0, null)));
+        assertEquals("late", find(everywhere).getFirst().world());
     }
 
     @Test

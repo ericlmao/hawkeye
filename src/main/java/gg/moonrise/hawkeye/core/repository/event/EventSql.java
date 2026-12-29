@@ -59,6 +59,23 @@ public final class EventSql {
     }
 
     /**
+     * The first events of one position range by position, then id: the order of the index on {@code (world, pos)}, so
+     * nothing is sorted. {@link #select} orders by id and has to read and sort the whole area for every page.
+     *
+     * @param tables the table names
+     * @param filter a filter with a single position range
+     * @param limit  the most rows
+     * @return the statement
+     */
+    public static @NotNull BoundSql selectByPosition(@NotNull Tables tables, @NotNull EventFilter filter, int limit) {
+        List<Object> parameters = new ArrayList<>();
+        String where = where(filter, 0, false, parameters);
+        parameters.add(limit);
+        return new BoundSql("SELECT " + SELECT + " FROM " + tables.event() + " WHERE " + where
+                + " ORDER BY pos, id LIMIT ?", parameters);
+    }
+
+    /**
      * The ids and payloads of a page of events, nothing else: what an item search reads to test the hot rows.
      *
      * @param tables      the table names

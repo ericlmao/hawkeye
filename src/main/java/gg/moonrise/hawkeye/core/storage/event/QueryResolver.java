@@ -61,7 +61,9 @@ public final class QueryResolver {
         if (scope instanceof ShardScope.Scopes scopeSet && scopeSet.scopes().isEmpty()) {
             return Optional.empty();
         }
-        Map<Integer, WorldKey> worlds = shard.dictionaries().worlds(connection, sql, scopes);
+        // Without an area or a scope no world is asked for; the ones of the events found are named by their ids.
+        boolean anyWorld = scope instanceof ShardScope.All && query.area() instanceof Area.Everywhere;
+        Map<Integer, WorldKey> worlds = anyWorld ? Map.of() : shard.dictionaries().worlds(connection, sql, scopes);
 
         Set<Integer> worldIds = new HashSet<>();
         List<EventFilter.WorldRange> positions = new ArrayList<>();
@@ -199,10 +201,6 @@ public final class QueryResolver {
 
     private @NotNull Set<Integer> typeIds(@NotNull Connection connection, @NotNull Sql sql,
             @NotNull Set<String> keys) throws SQLException {
-        Set<Integer> ids = new HashSet<>();
-        for (String key : keys) {
-            ids.addAll(dictionaryRepository.typeIdsOf(connection, sql, key));
-        }
-        return ids;
+        return dictionaryRepository.typeIdsOf(connection, sql, keys);
     }
 }
