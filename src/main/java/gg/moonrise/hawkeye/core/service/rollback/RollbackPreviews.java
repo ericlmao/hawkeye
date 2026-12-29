@@ -111,7 +111,7 @@ public final class RollbackPreviews implements Disableable {
         if (expire(player, preview -> preview.expiresAtMillis() <= now)) {
             return Optional.empty();
         }
-        return view(player).map(PreviewView::take);
+        return view(player).flatMap(PreviewView::take);
     }
 
     /**
@@ -211,7 +211,7 @@ public final class RollbackPreviews implements Disableable {
     }
 
     private @NotNull Optional<Preview> end(@NotNull UUID player, @NotNull Predicate<Preview> which) {
-        Optional<Preview> ended = view(player).map(view -> view.endIf(which));
+        Optional<Preview> ended = view(player).flatMap(view -> view.endIf(which));
         dropWhenOver(player);
         return ended;
     }

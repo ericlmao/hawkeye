@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,9 @@ import org.jetbrains.annotations.Nullable;
  * not the player's, they arrive with a task of their own, whose blocks count towards the limit of the tick too. Nothing
  * is taken back while a preview is being applied: what was read before would hide what it changes.
  *
+ * <p>Sending and reading can fail, for example in a plugin that looks at packets. What failed is tried again in a later
+ * tick, after everything else, and given up when a few ticks in a row got nothing through.
+ *
  * <p>Everything here holds the view's lock, for no longer than one such task.
  */
 @Slf4j
@@ -48,6 +52,9 @@ final class PreviewView {
 
     /** Changes that are no blocks passed over per block that may be sent; looking at one costs next to nothing. */
     private static final int PASSED_OVER_PER_BLOCK = 10;
+
+    /** How many ticks in a row may fail before what is left is given up. */
+    private static final int MOST_FAILURES = 3;
 
     private final @NotNull Player player;
     private final @NotNull ServerThreads threads;
@@ -73,6 +80,9 @@ final class PreviewView {
     private int sentSince;
     /** Counts the previews taken: a block read before the last one may have been changed by it. */
     private int taken;
+    /** Ticks that failed since something was last sent, and whether the current one is among them. */
+    private int failures;
+    private boolean failed;
     private boolean scheduled;
     private boolean closed;
 
@@ -97,15 +107,15 @@ final class PreviewView {
         return onShow != null;
     }
 
-    /** Takes the preview to apply it, or returns {@code null} when there is none. */
-    synchronized RollbackPreviews.@Nullable Preview take() {
-        if (onShow != null) {
-            applying = onShow;
+    /** Takes the preview to apply it, if there is one. */
+    synchronized @NotNull Optional<RollbackPreviews.Preview> take() {
+        Optional<RollbackPreviews.Preview> preview = Optional.ofNullable(onShow);
+        preview.ifPresent(shownNow -> {
+            applying = shownNow;
             onShow = null;
             taken++;
-            return applying;
-        }
-        return null;
+        });
+        return preview;
     }
 
     /** Puts a preview that was taken on show again and goes on sending it, unless something came between. */
@@ -140,15 +150,14 @@ final class PreviewView {
      * Ends the preview on show and sends the real blocks back.
      *
      * @param which whether to end it
-     * @return the preview, or {@code null} when there is none to end
+     * @return the preview, or empty when there is none to end
      */
-    synchronized RollbackPreviews.@Nullable Preview endIf(@NotNull Predicate<RollbackPreviews.Preview> which) {
-        RollbackPreviews.Preview preview = onShow;
-        if (preview == null || !which.test(preview)) {
-            return null;
+    synchronized @NotNull Optional<RollbackPreviews.Preview> endIf(@NotNull Predicate<RollbackPreviews.Preview> which) {
+        Optional<RollbackPreviews.Preview> preview = Optional.ofNullable(onShow).filter(which);
+        if (preview.isPresent()) {
+            end();
+            schedule();
         }
-        end();
-        schedule();
         return preview;
     }
 
@@ -171,11 +180,12 @@ final class PreviewView {
         chunks = List.of();
         nextChunk = 0;
         nextChange = 0;
+        failures = 0;
         leftOver.takeAll(shown);
     }
 
     private void schedule() {
-        boolean unsent = onShow != null && nextChunk < chunks.size();
+        boolean unsent = hasUnsent();
         boolean untaken = applying == null && reading == 0 && !leftOver.isEmpty();
         if (closed || scheduled || !unsent && !untaken) {
             return;
@@ -189,20 +199,18 @@ final class PreviewView {
         }
     }
 
+    private boolean hasUnsent() {
+        return onShow != null && nextChunk < chunks.size();
+    }
+
     private void sendNext() {
         synchronized (this) {
             scheduled = false;
             if (closed) {
                 return;
             }
-            try {
-                send();
-            } catch (RuntimeException e) {
-                // Trying again every tick would fail every tick. The preview itself can still be applied.
-                log.warn("Could not send the blocks of a preview to {}", player.getName(), e);
-                nextChunk = chunks.size();
-                leftOver.clear();
-            }
+            failed = false;
+            send();
             schedule();
         }
         tellWhenOver();
@@ -211,15 +219,59 @@ final class PreviewView {
     private void send() {
         World world = player.getWorld();
         int most = Math.clamp(blocksPerTick.getAsInt(), 1, MOST_BLOCKS_PER_TICK);
-        Map<BlockPosition, BlockData> blocks = new HashMap<>();
-        // What is being read may arrive in this very tick.
-        int left = addPlanned(world, most - sentSince - reading, blocks);
-        sentSince = 0;
-        if (left > 0 && reading == 0 && applying == null) {
-            addReal(world, left, Math.max(1, most / 2), blocks);
+        int chunkBefore = nextChunk;
+        int changeBefore = nextChange;
+        Map<Column, List<Long>> real = new LinkedHashMap<>();
+        try {
+            Map<BlockPosition, BlockData> blocks = new HashMap<>();
+            // What is being read may arrive in this very tick.
+            int left = addPlanned(world, most - sentSince - reading, blocks);
+            sentSince = 0;
+            if (left > 0 && reading == 0 && applying == null) {
+                takeReal(world, left, Math.max(1, most / 2), real);
+            }
+            real.forEach((column, positions) -> blocks.putAll(writer.current(world, positions)));
+            sendBlocks(blocks);
+        } catch (RuntimeException e) {
+            nextChunk = chunkBefore;
+            nextChange = changeBefore;
+            real.forEach(this::putBack);
+            fail(e);
         }
+    }
+
+    private void sendBlocks(@NotNull Map<BlockPosition, BlockData> blocks) {
         if (!blocks.isEmpty()) {
             player.sendMultiBlockChange(blocks);
+            failures = 0;
+        }
+    }
+
+    /** Has real blocks taken back later after all, except where the preview shows its own block by now. */
+    private void putBack(@NotNull Column column, @NotNull List<Long> positions) {
+        leftOver.addLast(column, positions.stream().filter(position -> !shown.contains(column, position)).toList());
+    }
+
+    /**
+     * Counts a failure once per tick. After too many in a row the rest of the preview is not sent, which can still be
+     * applied; when only real blocks are left, or they fail as often again, those are given up.
+     */
+    private void fail(@NotNull RuntimeException e) {
+        if (!failed) {
+            failed = true;
+            failures++;
+        }
+        if (failures < MOST_FAILURES) {
+            log.debug("Could not send blocks of a preview to {}, trying again", player.getName(), e);
+            return;
+        }
+        log.warn("Could not send the blocks of a preview to {}", player.getName(), e);
+        if (hasUnsent()) {
+            nextChunk = chunks.size();
+            nextChange = 0;
+            failures = 0;
+        } else {
+            leftOver.clear();
         }
     }
 
@@ -259,23 +311,25 @@ final class PreviewView {
     }
 
     /**
-     * Adds the real blocks where a block is left over, and has those of other threads' chunks read there.
+     * Takes positions where a block is left over, and has the real blocks of other threads' chunks read there.
      *
-     * @param most      how many to add or have read, together
+     * @param most      how many to take, together
      * @param elsewhere how many of them may be read elsewhere. Until they arrive, that much less is sent.
+     * @param here      receives those the current thread can read
      */
-    private void addReal(@NotNull World world, int most, int elsewhere, @NotNull Map<BlockPosition, BlockData> blocks) {
+    private void takeReal(@NotNull World world, int most, int elsewhere, @NotNull Map<Column, List<Long>> here) {
         Map<Column, List<Long>> remote = new LinkedHashMap<>();
         int left = most;
         int away = 0;
-        while (left > 0 && away < elsewhere && !leftOver.isEmpty()) {
+        // After a failure one chunk at a time, so that a chunk that always fails keeps no other from being sent.
+        while (left > 0 && away < elsewhere && !leftOver.isEmpty() && (failures == 0 || here.isEmpty())) {
             Column column = leftOver.first().orElseThrow();
             if (!isLoaded(world, column)) {
                 leftOver.remove(column);
                 left--;
             } else if (threads.ownsChunk(world, column.chunkX(), column.chunkZ())) {
                 List<Long> positions = leftOver.take(column, left);
-                blocks.putAll(writer.current(world, positions));
+                here.put(column, positions);
                 left -= positions.size();
             } else {
                 List<Long> positions = leftOver.take(column, Math.min(left, elsewhere - away));
@@ -292,19 +346,27 @@ final class PreviewView {
         int before = taken;
         try {
             threads.runAtChunk(world, column.chunkX(), column.chunkZ(), () -> {
-                Map<BlockPosition, BlockData> real = Map.of();
                 try {
-                    if (isLoaded(world, column)) {
-                        real = writer.current(world, positions);
-                    }
-                } finally {
-                    Map<BlockPosition, BlockData> read = real;
-                    threads.runFor(player, () -> sendRead(world, column, positions, read, before));
+                    Map<BlockPosition, BlockData> real = isLoaded(world, column)
+                            ? writer.current(world, positions) : Map.of();
+                    threads.runFor(player, () -> sendRead(world, column, positions, real, before));
+                } catch (RuntimeException e) {
+                    notRead(column, positions, e);
+                    tellWhenOver();
                 }
             });
         } catch (RuntimeException e) {
-            reading -= positions.size();
-            log.debug("Could not read the real blocks of a preview for {}", player.getName(), e);
+            notRead(column, positions, e);
+        }
+    }
+
+    private synchronized void notRead(@NotNull Column column, @NotNull List<Long> positions,
+            @NotNull RuntimeException e) {
+        reading -= positions.size();
+        if (!closed) {
+            putBack(column, positions);
+            fail(e);
+            schedule();
         }
     }
 
@@ -315,18 +377,20 @@ final class PreviewView {
             if (closed) {
                 return;
             }
-            // A preview that came meanwhile may show its own block there by now.
-            List<Long> free = positions.stream().filter(position -> !shown.contains(column, position)).toList();
             if (before != taken) {
                 // A preview was applied meanwhile, perhaps to these blocks: they are read again after it.
-                free.forEach(position -> leftOver.add(column, position));
+                putBack(column, positions);
             } else if (player.getWorld().equals(world)) {
+                // A preview that came meanwhile may show its own block there by now.
                 Map<BlockPosition, BlockData> blocks = new HashMap<>(real);
                 blocks.keySet().removeIf(at -> shown.contains(column, BlockPositions.pack(at.blockX(), at.blockY(),
                         at.blockZ())));
-                if (!blocks.isEmpty()) {
-                    player.sendMultiBlockChange(blocks);
-                    sentSince += blocks.size();
+                sentSince += blocks.size();
+                try {
+                    sendBlocks(blocks);
+                } catch (RuntimeException e) {
+                    putBack(column, positions);
+                    fail(e);
                 }
             }
             schedule();

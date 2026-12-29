@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.UUID;
+import java.util.function.IntPredicate;
 import java.util.stream.IntStream;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -232,6 +233,64 @@ public class RollbackPreviewsTest {
         assertEquals(Map.of(Material.STONE, CHUNK, Material.SAND, CHUNK), alex.sees());
     }
 
+    @Test
+    public void whatCouldNotBeSentIsTriedAgainAFewTimesAndKeepsNothingElseFromBeingSent() {
+        ChunkPlan[] plan = {chunk(0, Material.STONE), chunk(1, Material.STONE), chunk(2, Material.STONE)};
+        show(plan);
+        tick();
+        alex.broken = chunkX -> true;
+        tick();
+        alex.broken = chunkX -> false;
+        sendAll();
+        assertEquals(Map.of(Material.STONE, 3 * CHUNK), alex.sees());
+
+        // One chunk never gets through: the others do, and it is given up in the end.
+        alex.broken = chunkX -> chunkX == 0;
+        previews.cancel(alex.getUniqueId());
+        assertEquals(2 * CHUNK, sendAll());
+        assertEquals(Map.of(Material.STONE, CHUNK, Material.GLASS, 2 * CHUNK), alex.sees());
+        alex.attempts = 0;
+        sendAll();
+        assertEquals(0, alex.attempts);
+
+        // Nothing gets through: the preview stays, to be applied or cancelled.
+        alex.broken = chunkX -> true;
+        show(plan);
+        sendAll();
+        sendAll();
+        assertEquals(3, alex.attempts);
+        assertTrue(previews.has(alex.getUniqueId()));
+        alex.broken = chunkX -> false;
+        previews.cancel(alex.getUniqueId());
+        assertEquals(PER_TICK, sendAll(), "only what may have arrived is taken back");
+    }
+
+    @Test
+    public void realBlocksOfAnotherRegionThatCouldNotBeReadOrSentAreReadAgain() {
+        Regions regions = new Regions();
+        previews = new RollbackPreviews(regions, TestPlugins.bean(WorldWriter.class),
+                TestPlugins.bean(HawkeyeExecutors.class), TestPlugins.bean(HawkeyeConfigProvider.class),
+                Clock.systemUTC());
+        show(chunk(0, Material.STONE), chunk(1, Material.STONE));
+        regions.runAll();
+        previews.cancel(alex.getUniqueId());
+        regions.runPlayer(1);
+        regions.runChunk();
+        alex.broken = chunkX -> true;
+        regions.runPlayer(1);
+        alex.broken = chunkX -> false;
+        regions.failing = 1;
+        regions.runAll();
+        assertEquals(Map.of(Material.GLASS, 2 * CHUNK), alex.sees());
+
+        show(chunk(0, Material.STONE));
+        regions.runAll();
+        previews.cancel(alex.getUniqueId());
+        regions.failing = Integer.MAX_VALUE;
+        regions.runAll();
+        assertEquals(3, Integer.MAX_VALUE - regions.failing, "it is given up in the end");
+    }
+
     private void show(@NotNull ChunkPlan... chunks) {
         show(alex, chunks);
     }
@@ -286,6 +345,9 @@ public class RollbackPreviewsTest {
 
         private final Map<Position, Material> blocks = new HashMap<>();
         private int received;
+        private int attempts;
+        /** Chunks whose blocks do not get through, as when a plugin that looks at packets fails. */
+        private IntPredicate broken = chunkX -> false;
 
         private Client(@NotNull ServerMock server) {
             super(server, "Alex", new UUID(0, 1));
@@ -298,6 +360,10 @@ public class RollbackPreviewsTest {
 
         @Override
         public void sendMultiBlockChange(@NotNull Map<? extends Position, BlockData> changes) {
+            attempts++;
+            if (changes.keySet().stream().anyMatch(position -> broken.test(position.blockX() >> 4))) {
+                throw new IllegalStateException("A packet listener failed");
+            }
             changes.forEach(this::receive);
         }
 
@@ -325,9 +391,15 @@ public class RollbackPreviewsTest {
         private final Queue<Runnable> chunk = new ArrayDeque<>();
         private final Queue<Runnable> player = new ArrayDeque<>();
         private boolean onChunk;
+        /** How many of the next tasks for a chunk are refused. */
+        private int failing;
 
         @Override
         public void runAtChunk(@NotNull World world, int chunkX, int chunkZ, @NotNull Runnable task) {
+            if (failing > 0) {
+                failing--;
+                throw new IllegalStateException("The region takes no tasks");
+            }
             chunk.add(task);
         }
 

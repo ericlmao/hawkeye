@@ -43,6 +43,15 @@ final class ShownBlocks {
                 .set(index(position));
     }
 
+    /** Adds positions of one chunk and makes it the last one that {@link #first} returns. */
+    void addLast(@NotNull Column column, @NotNull List<Long> positions) {
+        positions.forEach(position -> add(column, position));
+        Map<Integer, BitSet> sections = columns.remove(column);
+        if (sections != null) {
+            columns.put(column, sections);
+        }
+    }
+
     /** Moves everything another set holds into this one. */
     void takeAll(@NotNull ShownBlocks other) {
         other.columns.forEach((column, sections) -> {

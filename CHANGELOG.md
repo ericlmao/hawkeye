@@ -290,9 +290,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
 ### Fixed
 
 - A preview of many blocks no longer sends all of them in one tick. At most `rollback.blocks-per-tick` blocks go out per
-  tick (never more than 2,000), packed by chunk section, and the same holds when a preview is cancelled or expires.
-  Cancelling while blocks are still being sent takes back only those the player has seen, and no longer loads chunks to
-  do so.
+  tick to each player (never more than 2,000), packed by chunk section, and the same holds when a preview is cancelled
+  or expires. The limit is per player: previews of several players at once add up. Cancelling while blocks are still
+  being sent takes back only those the player has seen, and no longer loads chunks to do so. Blocks that could not be
+  sent, for example because another plugin failed on the packet, are tried up to three times.
 - A preview that replaces another one shows completely. The real blocks of the earlier preview arrived after the new
   one and hid it wherever the two overlapped.
 - Planning a rollback, restore or preview of a large area with many recent events is faster: 140,000 events within 250
