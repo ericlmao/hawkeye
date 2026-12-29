@@ -240,7 +240,9 @@
   `remainingInput()` is the whole greedy argument.
 - Cloud filters what a suggestion provider returns against the whole greedy argument, also with `contains`: for
   `t:1h i:stone` it dropped `t:1h i:blackstone`. `HawkeyeCommandRegistry` filters with `Completions.completes`, which
-  matches the last value alone. A provider that limits its answer (50 in `QueryInput`) ranks first and limits after:
+  matches one part alone: the value, or what follows a comma or an `@` in it. Only `QueryInput` knows which of them the
+  parameter means (the last value of a list, the whole of `at:`, one corner of `box:`), so the filter takes any. A
+  provider that limits its answer (50 in `QueryInput`) ranks first and limits after:
   names that begin with the typed text come first, or the alphabet decides and `stone` is never offered.
 - Cloud annotations 2.0.0 runs every annotation string (command, description, permission, argument and
   suggestion names) through the parser's `StringProcessor`, before it parses a command string, so

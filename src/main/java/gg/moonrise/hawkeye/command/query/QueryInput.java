@@ -118,26 +118,57 @@ public final class QueryInput {
     }
 
     /**
-     * Suggestions for a parameter list: each suggestion is the whole input with its last token
-     * completed, so they work for a greedy argument.
+     * Suggestions for a parameter list: each suggestion is the whole input with its last token (the last value of a
+     * list, a whole position) completed, so they work for a greedy argument.
      *
      * @param sender who is typing
      * @param input  the parameter list typed so far
      * @return the suggestions
      */
     public @NotNull List<String> suggest(@NotNull CommandSender sender, @NotNull String input) {
-        int start = Completions.start(input);
-        String done = input.substring(0, start);
         int word = input.lastIndexOf(' ') + 1;
         int colon = input.indexOf(':', word);
-        List<String> candidates = colon < 0 ? PARAMETERS : QueryPrefix.of(input.substring(word, colon))
-                .map(known -> candidates(sender, known)).orElse(List.of());
+        if (colon < 0) {
+            return complete(input, word, PARAMETERS);
+        }
+        String value = input.substring(colon + 1);
+        return QueryPrefix.of(input.substring(word, colon))
+                .map(prefix -> complete(input, colon + 1 + part(prefix, value), candidates(sender, prefix, value)))
+                .orElse(List.of());
+    }
+
+    private static @NotNull List<String> complete(@NotNull String input, int start, @NotNull List<String> candidates) {
+        String done = input.substring(0, start);
         return Completions.containing(candidates, input.substring(start), MAX_SUGGESTIONS).stream()
                 .map(candidate -> done + candidate)
                 .toList();
     }
 
-    private @NotNull List<String> candidates(@NotNull CommandSender sender, @NotNull QueryPrefix prefix) {
+    /** Where the part of a value that is being completed begins: not every comma separates values of a list. */
+    private static int part(@NotNull QueryPrefix prefix, @NotNull String value) {
+        return switch (prefix) {
+            case TIME, CUSTOM, CHUNKS, AT -> 0;
+            case RADIUS -> value.indexOf('@') + 1;
+            case BOX -> secondCorner(value);
+            case USER, ACTION, INCLUDE, EXCLUDE, SERVER, NAME, LORE, WORLD, TEXT, ENCHANT, DATA, CONTAINER ->
+                    value.lastIndexOf(',') + 1;
+        };
+    }
+
+    /** Where the second corner of a {@code box:} begins, 0 while the first is being typed. */
+    private static int secondCorner(@NotNull String value) {
+        int comma = -1;
+        for (int axis = 0; axis < 3; axis++) {
+            comma = value.indexOf(',', comma + 1);
+            if (comma < 0) {
+                return 0;
+            }
+        }
+        return comma + 1;
+    }
+
+    private @NotNull List<String> candidates(@NotNull CommandSender sender, @NotNull QueryPrefix prefix,
+            @NotNull String value) {
         return switch (prefix) {
             case USER -> onlinePlayers();
             case EXCLUDE -> {
@@ -147,7 +178,7 @@ public final class QueryInput {
             }
             case ACTION -> ACTIONS;
             case TIME -> List.of("30m", "1h", "6h", "1d", "3d", "1w");
-            case RADIUS -> radii();
+            case RADIUS -> value.indexOf('@') < 0 ? radii() : here(sender);
             case WORLD -> worlds();
             case INCLUDE, CONTAINER -> types.names();
             case SERVER -> sender.hasPermission(Permissions.NETWORK) ? List.of("#network") : List.of();

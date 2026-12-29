@@ -20,6 +20,7 @@ import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.ui.lookup.AwaitReplies;
 import gg.moonrise.moss.paper.MossPaper;
 import java.util.List;
+import java.util.Optional;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.incendo.cloud.suggestion.Suggestion;
@@ -27,6 +28,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.command.ConsoleCommandSenderMock;
@@ -159,6 +162,22 @@ public class LookupCommandTest {
         assertEquals(List.of("t:1h i:stone,deepslate_diamond_ore"), suggestions("t:1h i:stone,slate_diamond"));
         assertEquals(List.of("t:1h a:block,!craft"), suggestions("t:1h a:block,!cra"));
         assertTrue(suggestions("t:1h coun").contains("t:1h #count"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "at:12,6               | at:12,64,5",
+            "u:Alex,Bo at:4,5      | u:Alex,Bo at:12,64,5",
+            "at:12,64,5,           | ",
+            "box:12,6              | box:12,64,5",
+            "box:0,60,0,           | box:0,60,0,12,64,5",
+            "box:12,64,5,4,5       | box:12,64,5,12,64,5",
+            "r:25@12,6             | r:25@12,64,5",
+            "t:1h,3                | "})
+    public void aPositionIsCompletedAsAWholeAndASingleValueIsNoList(String typed, String suggested) {
+        alex.teleport(new Location(world, 12.5, 64, 5.5));
+
+        assertEquals(Optional.ofNullable(suggested).stream().toList(), suggestions(typed));
     }
 
     private @NotNull List<String> suggestions(@NotNull String parameters) {

@@ -9,6 +9,9 @@ import org.jetbrains.annotations.NotNull;
 /** Tab-completion helpers for {@code @Suggestions} providers. */
 public final class Completions {
 
+    /** What separates the parts of a value: those of a list or a box, and a radius from its centre. */
+    private static final String PART_ENDS = ",@";
+
     private Completions() {
     }
 
@@ -57,21 +60,10 @@ public final class Completions {
     }
 
     /**
-     * Where the part of a parameter list that is being completed begins: its last word, or the last value of it
-     * ({@code i:stone,dia} completes {@code dia}).
-     *
-     * @param input the parameter list typed so far
-     * @return the index, the length of {@code input} when nothing of the part is typed yet
-     */
-    public static int start(@NotNull String input) {
-        int word = input.lastIndexOf(' ') + 1;
-        int colon = input.indexOf(':', word);
-        return colon < 0 ? word : Math.max(colon, input.lastIndexOf(',')) + 1;
-    }
-
-    /**
      * Whether a suggestion completes an argument: it contains what was typed, or it is the argument with its last part
-     * ({@link #start}) replaced by something that contains that part. Case is ignored.
+     * replaced by something that contains that part. The part is the last word, or in {@code prefix:value} the value or
+     * what follows a comma or an {@code @} in it: which of them, only the provider knows ({@code i:stone,dia} completes
+     * {@code dia}, {@code at:12,6} the whole {@code 12,6}). Case is ignored.
      *
      * @param suggestion the suggestion, which replaces the whole argument
      * @param input      the argument typed so far
@@ -80,8 +72,17 @@ public final class Completions {
     public static boolean completes(@NotNull String suggestion, @NotNull String input) {
         String offered = suggestion.toLowerCase(Locale.ROOT);
         String typed = input.toLowerCase(Locale.ROOT);
-        int start = start(typed);
-        return offered.contains(typed)
-                || offered.startsWith(typed.substring(0, start)) && offered.indexOf(typed.substring(start), start) >= 0;
+        if (offered.contains(typed)) {
+            return true;
+        }
+        int word = typed.lastIndexOf(' ') + 1;
+        int first = Math.max(word, typed.indexOf(':', word) + 1);
+        for (int start = first; start <= typed.length() && offered.startsWith(typed.substring(0, start)); start++) {
+            if ((start == first || PART_ENDS.indexOf(typed.charAt(start - 1)) >= 0)
+                    && offered.indexOf(typed.substring(start), start) >= 0) {
+                return true;
+            }
+        }
+        return false;
     }
 }

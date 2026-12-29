@@ -355,7 +355,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   until the database ends one of them with a deadlock error.
 - Tab completion of a parameter list offers names with the typed text in the middle (`t:1h i:diamond` offers
   `t:1h i:deepslate_diamond_ore`), and a name that more than 50 others contain is no longer lost among them: `i:stone`
-  offered nothing. Names that begin with the typed text come first.
+  offered nothing. Names that begin with the typed text come first. A position is completed as a whole: `at:12,6` offers
+  `at:12,64,5` where you stand, and so do both corners of `box:` and the centre in `r:25@12,64,5`.
 - A preview of many blocks no longer sends all of them in one tick. At most `rollback.blocks-per-tick` blocks go out per
   tick to each player (never more than 2,000), packed by chunk section, and the same holds when a preview is cancelled
   or expires. The limit is per player: previews of several players at once add up. Cancelling while blocks are still
