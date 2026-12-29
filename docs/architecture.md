@@ -319,11 +319,12 @@ rewrite of one writes format 3.
   the player death at its block nearest in time within a second that no earlier kill took
   (`util.event.DeathPairs`) and gets an `EntityInfo` without a health (never kept). The `Archiver` runs it on the
   archive lease holder after packing and the index catch-up, for up to `Archiver.MIGRATION_TIME` (20 s) a run, and
-  stops running it once the row says done. Phase 0 reads the hot table's kills without a victim and its deaths,
-  neither with a payload (a death's is a whole inventory), and updates the paired kills' `data` in place in one
-  transaction; the largest segment id then becomes `bound`. Phase 1 walks the segments from `next_segment` up to
-  `bound` by id, 16 at a time, saving the position after those (or where the time ran out): a segment whose
-  header may hold a player kill and a death is read without a
+  stops running it once the row says done. Phase 0 reads the hot table's kills of players and its deaths
+  without a payload (a death's is a whole inventory; InnoDB reads the payload of every row a scan passes as soon as a
+  condition names it), asks by id which of those kills have none, and updates the `data` of the paired ones in
+  place, 100 per statement, in one transaction; the largest segment id then becomes `bound`. Phase 1 walks the
+  segments from `next_segment` up to `bound` by id, 16 at a time, saving the position after those (or where the time
+  ran out): a segment whose header may hold a player kill and a death is read without a
   lock, paired within itself, and, when a kill pairs, encoded again with the payloads and swapped in like a purge
   rewrite (`Archive.replace`: a new segment id, the index moved to it); a rollback that changed the segment's
   flags meanwhile makes the run stop and read it again next time, a segment deleted meanwhile is skipped.

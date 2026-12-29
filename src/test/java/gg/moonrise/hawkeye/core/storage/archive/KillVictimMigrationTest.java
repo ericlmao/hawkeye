@@ -114,6 +114,13 @@ public class KillVictimMigrationTest {
         // A kill whose victim is unknown: imported history, or death snapshots turned off.
         write(new PendingEvent(EventIds.stamp(late + 20_000, sequence++), "world", BlockPositions.pack(5, 64, 5), LAVA,
                 Action.ENTITY_KILL, KillVictimMigration.PLAYER, null, 0, null));
+        // A kill of today, which says who died and with what health.
+        long today = late + 30_000;
+        death(102, today);
+        PendingEvent nameless = events.remove(events.size() - 2);
+        write(new PendingEvent(nameless.stamp(), "world", nameless.position(), nameless.actor(), Action.ENTITY_KILL,
+                KillVictimMigration.PLAYER, null, 0, PayloadCodec.encode(new Payload.EntityInfo(
+                        victims.get(102).uuid().orElseThrow(), victims.get(102).name(), 20))));
         store.write(harness.shard(), node, "survival", events);
         assertEquals(23, unnamed().size());
 
@@ -125,11 +132,11 @@ public class KillVictimMigrationTest {
             if (kill.data() != null) {
                 Payload.EntityInfo info = (Payload.EntityInfo) kill.payload().orElseThrow();
                 assertEquals(victims.get(kill.x()), Actor.player(info.uuid(), info.name()), "kill at " + kill.x());
-                assertEquals(0, info.maxHealth());
+                assertEquals(kill.x() == 102 ? 20 : 0, info.maxHealth(), "only older kills are written");
             }
         }
         assertEquals(segments, archive.totals(harness.shard()).segments(), "each segment replaced by one");
-        assertEquals(67, archive.totals(harness.shard()).events() + hotCount(), "no event lost or added");
+        assertEquals(70, archive.totals(harness.shard()).events() + hotCount(), "no event lost or added");
         assertEquals(new KillVictimMigration.Step(true, 0), migration().run(harness.shard(), Long.MAX_VALUE));
 
         // The killer still finds their kills (odd x) through the index of the rewritten segments.

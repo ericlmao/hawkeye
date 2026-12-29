@@ -114,8 +114,8 @@ public final class EventSql {
     }
 
     /**
-     * A page of the kills of players that do not say who died, and of the deaths they are paired with, oldest first.
-     * Without the payloads: the kills have none, and a death's is a whole inventory.
+     * A page of the kills of players and of all deaths, oldest first, without their payloads. The payload may not even
+     * be in a condition: MySQL and MariaDB would then read that of every event they pass, and large ones lie apart.
      *
      * @param tables  the table names
      * @param kill    the action code of a kill
@@ -125,10 +125,10 @@ public final class EventSql {
      * @param limit   the most rows
      * @return the statement, with every column but the last of {@link #COLUMNS}
      */
-    public static @NotNull BoundSql selectUnnamedKills(@NotNull Tables tables, int kill, int victim, int death,
+    public static @NotNull BoundSql selectPlayerKills(@NotNull Tables tables, int kill, int victim, int death,
             long afterId, int limit) {
         return new BoundSql("SELECT " + String.join(", ", COLUMNS.subList(0, COLUMNS.size() - 1)) + " FROM "
-                + tables.event() + " WHERE id > ? AND (action = ? OR action = ? AND subject = ? AND data IS NULL)"
+                + tables.event() + " WHERE id > ? AND (action = ? OR action = ? AND subject = ?)"
                 + " ORDER BY id LIMIT ?", List.of(afterId, death, kill, victim, limit));
     }
 
@@ -143,6 +143,19 @@ public final class EventSql {
         List<Object> parameters = new ArrayList<>();
         return new BoundSql("SELECT id, data FROM " + tables.event() + " WHERE id IN (" + list(ids, parameters) + ")",
                 parameters);
+    }
+
+    /**
+     * The ids of those of some events that have no payload.
+     *
+     * @param tables the table names
+     * @param ids    the event ids
+     * @return the statement
+     */
+    static @NotNull BoundSql selectWithoutPayload(@NotNull Tables tables, @NotNull Collection<Long> ids) {
+        List<Object> parameters = new ArrayList<>();
+        return new BoundSql("SELECT id FROM " + tables.event() + " WHERE id IN (" + list(ids, parameters)
+                + ") AND data IS NULL", parameters);
     }
 
     /**

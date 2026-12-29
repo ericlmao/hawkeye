@@ -19,6 +19,7 @@ import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepositoryTest;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.repository.event.HotPage;
 import gg.moonrise.hawkeye.core.repository.importer.ImportStateRepository;
 import gg.moonrise.hawkeye.core.repository.index.PlaceIndexRepository;
@@ -83,6 +84,7 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -561,6 +563,7 @@ public class ServerDatabaseIntegrationTest {
 
         ShardScope scope = new ShardScope.Scopes(Set.of("survival"));
         assertEquals(2_000, store.count(shard, LookupQuery.at(new Area.Everywhere()), scope));
+        assertPayloadsReplaced(database);
         LookupQuery box = LookupQuery.at(new Area.Box("world", -20, 60, -5, 20, 70, 5));
         long inBox = events.stream().filter(event -> ((Area.Box) box.area()).contains(
                 BlockPositions.x(event.position()), BlockPositions.y(event.position()),
@@ -869,6 +872,40 @@ public class ServerDatabaseIntegrationTest {
             }
             cursor = page.getLast().id();
         }
+    }
+
+    /** Any byte arrives as given, in the events it was given for and no other; an event that is gone stays gone. */
+    private static void assertPayloadsReplaced(@NotNull Database database) throws SQLException {
+        EventRepository repository = new EventRepository();
+        Sql sql = database.sql();
+        List<EventRow> before = database.read(connection -> repository.find(connection, sql,
+                EventFilter.everything(0, Long.MAX_VALUE), 0, 2_000, false));
+        Map<Long, byte[]> payloads = new HashMap<>(Map.of(1L, new byte[] {1}));
+        for (int i = 0; i < 1_100; i++) {
+            byte[] payload = new byte[i % 3 * 128];
+            for (int at = 0; at < payload.length; at++) {
+                payload[at] = (byte) (i + at);
+            }
+            payloads.put(before.get(i).id(), payload);
+        }
+        database.read(connection -> {
+            connection.setAutoCommit(false);
+            try {
+                assertEquals(1_100, repository.setData(connection, sql, payloads));
+                List<EventRow> after = repository.find(connection, sql, EventFilter.everything(0, Long.MAX_VALUE), 0,
+                        2_000, false);
+                assertEquals(2_000, after.size());
+                for (int i = 0; i < 2_000; i++) {
+                    EventRow row = before.get(i);
+                    assertArrayEquals(payloads.getOrDefault(row.id(), row.data()), after.get(i).data(), "event " + i);
+                    assertEquals(row.withData(null), after.get(i).withData(null));
+                }
+            } finally {
+                connection.rollback();
+                connection.setAutoCommit(true);
+            }
+            return null;
+        });
     }
 
     /** The archive's size is right too when a segment has the format of earlier builds or a header nobody can read. */

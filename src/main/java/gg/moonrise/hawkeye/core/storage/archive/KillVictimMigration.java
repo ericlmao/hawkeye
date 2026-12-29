@@ -195,9 +195,11 @@ public final class KillVictimMigration {
         long cursor = 0;
         while (true) {
             long after = cursor;
-            List<EventRow> page = database.read(connection -> eventRepository.findUnnamedKills(connection, sql,
+            List<EventRow> page = database.read(connection -> eventRepository.findPlayerKills(connection, sql,
                     codes.kill(), codes.playerType(), codes.death(), after, HOT_PAGE));
-            rows.addAll(page);
+            List<Long> kills = page.stream().filter(row -> row.action() == codes.kill()).map(EventRow::id).toList();
+            Set<Long> unnamed = database.read(connection -> eventRepository.withoutPayload(connection, sql, kills));
+            page.stream().filter(row -> row.action() != codes.kill() || unnamed.contains(row.id())).forEach(rows::add);
             if (page.size() < HOT_PAGE) {
                 break;
             }

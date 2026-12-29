@@ -6,11 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
+import gg.moonrise.hawkeye.core.sql.StatementSizes;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,7 +34,7 @@ public class UpsertSizeTest {
             PlaceIndexRepository places = new PlaceIndexRepository();
             ActorIndexRepository actors = new ActorIndexRepository();
             harness.database().transaction(connection -> {
-                Connection measured = measured(connection, statements);
+                Connection measured = StatementSizes.measured(connection, statements);
                 places.write(measured, sql, PlaceIndexRepository.Kind.CHUNK, 1, IntStream.range(0, 25)
                         .mapToObj(key -> new PlaceIndexRepository.Row(key, 7, body(key))).toList());
                 actors.write(measured, sql, IntStream.range(0, 25)
@@ -57,42 +55,5 @@ public class UpsertSizeTest {
         byte[] body = new byte[BODY];
         body[key] = 1;
         return body;
-    }
-
-    /** The connection, noting the bytes bound to each statement it executes. */
-    private static Connection measured(Connection connection, List<Long> statements) {
-        return proxy(Connection.class, connection, (method, arguments, result) ->
-                !(result instanceof PreparedStatement statement) ? result : proxy(PreparedStatement.class, statement,
-                        new Watch() {
-                            private long bytes;
-
-                            @Override
-                            public Object after(String called, Object[] given, Object answer) {
-                                if (called.equals("setBytes")) {
-                                    bytes += ((byte[]) given[1]).length;
-                                } else if (called.equals("executeUpdate")) {
-                                    statements.add(bytes);
-                                }
-                                return answer;
-                            }
-                        }));
-    }
-
-    private static <T> T proxy(Class<T> type, T target, Watch watch) {
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
-                (proxy, method, arguments) -> {
-                    try {
-                        return watch.after(method.getName(), arguments, method.invoke(target, arguments));
-                    } catch (InvocationTargetException e) {
-                        throw e.getCause();
-                    }
-                }));
-    }
-
-    /** Sees each call after it returned. */
-    @FunctionalInterface
-    private interface Watch {
-
-        Object after(String method, Object[] arguments, Object result);
     }
 }

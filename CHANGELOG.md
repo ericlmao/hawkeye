@@ -594,8 +594,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - Naming the victims of older player kills, which runs once in the background after an update, goes through the archive
   faster. It no longer reads segments without a death, which an import leaves many of, and no longer stores its position
   after every segment: 1,000 segments without a kill take 0.4 s instead of 2.9 s on MySQL.
-- The same migration reads only the kills and deaths it needs from the hot table and none of their payloads. Until now
-  it held every kill of a mob and the inventories of up to 10,000 events at once.
+- The same migration reads only the kills and deaths it needs from the hot table, without the inventories of the dead.
+  Until now it held every kill of a mob and the inventories of up to 10,000 events at once. It also writes 100 victims
+  per statement instead of one: 5,000 victims among 210,000 events take 0.6 s instead of 3.4 s on MySQL.
 - The victim it wrote into an older kill is no longer lost when another server packs that kill at the same moment.
 - Archiving no longer writes up to 100 index rows of busy chunks in one statement whatever their size. MySQL and MariaDB
   refuse a statement above `max_allowed_packet`, and archiving would then have failed on every run.

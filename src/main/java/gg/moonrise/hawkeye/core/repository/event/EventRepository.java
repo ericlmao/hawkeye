@@ -11,11 +11,14 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -41,6 +44,9 @@ public final class EventRepository {
 
     /** Ids per {@code IN} list of a flag update. */
     public static final int IDS_PER_STATEMENT = 500;
+
+    /** Payloads per statement of {@link #setData}: each row is looked for among all of them. */
+    static final int PAYLOADS_PER_STATEMENT = 100;
 
     /** Rows an archiving pass reads first from a server engine; each later page is four times as large. */
     private static final int FIRST_ARCHIVE_PAGE = 1_024;
@@ -70,7 +76,7 @@ public final class EventRepository {
         int from = 0;
         while (from < rows.size()) {
             // As many statements of the same size in a row as there are, so that the text is made once.
-            int size = statementRows(sql.dialect(), rows, from);
+            int size = insertRows(sql.dialect(), rows, from);
             String statementSql = sql.dialect().insertIgnoringDuplicates(sql.tables().event(), EventSql.COLUMNS,
                     size);
             try (PreparedStatement statement = connection.prepareStatement(statementSql)) {
@@ -81,7 +87,7 @@ public final class EventRepository {
                     }
                     inserted += statement.executeUpdate();
                     from += size;
-                } while (from < rows.size() && statementRows(sql.dialect(), rows, from) == size);
+                } while (from < rows.size() && insertRows(sql.dialect(), rows, from) == size);
             }
         }
         return inserted;
@@ -96,16 +102,21 @@ public final class EventRepository {
      * @return {@code false} when it takes several statements
      */
     public static boolean fitsOneStatement(@NotNull Dialect dialect, @NotNull List<EventRow> rows) {
-        return statementRows(dialect, rows, 0) == rows.size();
+        return insertRows(dialect, rows, 0) == rows.size();
     }
 
-    /** How many rows one statement inserts: {@link #ROWS_PER_STATEMENT}, fewer when their payloads are large. */
-    private static int statementRows(@NotNull Dialect dialect, @NotNull List<EventRow> rows, int from) {
+    private static int insertRows(@NotNull Dialect dialect, @NotNull List<EventRow> rows, int from) {
+        return statementRows(dialect, rows, from, ROWS_PER_STATEMENT, EventRow::data);
+    }
+
+    /** How many of the rows from one on a statement writes: up to a number, fewer when their payloads are large. */
+    private static <R> int statementRows(@NotNull Dialect dialect, @NotNull List<R> rows, int from, int limit,
+            @NotNull Function<R, byte[]> payload) {
         int mostBytes = dialect == Dialect.MYSQL ? MYSQL_STATEMENT_BYTES : STATEMENT_BYTES;
-        int most = Math.min(rows.size() - from, ROWS_PER_STATEMENT);
+        int most = Math.min(rows.size() - from, limit);
         long bytes = 0;
         for (int i = 0; i < most; i++) {
-            byte[] data = rows.get(from + i).data();
+            byte[] data = payload.apply(rows.get(from + i));
             bytes += data == null ? 0 : data.length;
             if (bytes > mostBytes && i > 0) {
                 return i;
@@ -132,7 +143,8 @@ public final class EventRepository {
     }
 
     /**
-     * The kills of players that do not say who died, and the deaths ({@link EventSql#selectUnnamedKills}).
+     * A page of the kills of players and of all deaths, for pairing them ({@link EventSql#selectPlayerKills}). Which of
+     * the kills already say who died, {@link #withoutPayload} tells.
      *
      * @param connection the connection
      * @param sql        the shard's SQL context
@@ -141,12 +153,12 @@ public final class EventRepository {
      * @param death      the action code of a death
      * @param afterId    the exclusive lower id bound
      * @param limit      the most rows
-     * @return the rows, oldest first, all without a payload
+     * @return the rows, oldest first, all without their payload
      * @throws SQLException when the query fails
      */
-    public @NotNull List<EventRow> findUnnamedKills(@NotNull Connection connection, @NotNull Sql sql, int kill,
+    public @NotNull List<EventRow> findPlayerKills(@NotNull Connection connection, @NotNull Sql sql, int kill,
             int victim, int death, long afterId, int limit) throws SQLException {
-        BoundSql query = EventSql.selectUnnamedKills(sql.tables(), kill, victim, death, afterId, limit);
+        BoundSql query = EventSql.selectPlayerKills(sql.tables(), kill, victim, death, afterId, limit);
         try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
             query.bind(statement);
             try (ResultSet rows = statement.executeQuery()) {
@@ -158,6 +170,33 @@ public final class EventRepository {
                 return out;
             }
         }
+    }
+
+    /**
+     * Which of some events are there and have no payload.
+     *
+     * @param connection the connection
+     * @param sql        the shard's SQL context
+     * @param ids        the event ids
+     * @return the ids of those events; not that of an event that is gone, whose payload nobody knows
+     * @throws SQLException when a query fails
+     */
+    public @NotNull Set<Long> withoutPayload(@NotNull Connection connection, @NotNull Sql sql,
+            @NotNull List<Long> ids) throws SQLException {
+        Set<Long> without = new HashSet<>();
+        for (int from = 0; from < ids.size(); from += IDS_PER_STATEMENT) {
+            BoundSql query = EventSql.selectWithoutPayload(sql.tables(),
+                    ids.subList(from, Math.min(ids.size(), from + IDS_PER_STATEMENT)));
+            try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
+                query.bind(statement);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        without.add(rows.getLong(1));
+                    }
+                }
+            }
+        }
+        return without;
     }
 
     /**
@@ -395,30 +434,35 @@ public final class EventRepository {
     }
 
     /**
-     * Replaces the payload of events (a data migration filling in what older builds did not keep).
+     * Replaces the payload of events (a data migration filling in what older builds did not keep), many per
+     * statement: MySQL and MariaDB answer each statement of a batch by itself. The ids go in ascending order, the
+     * order in which {@link #lockUnchanged} locks the rows.
      *
      * @param connection the connection
      * @param sql        the shard's SQL context
      * @param data       event id to its new encoded payload
      * @return the number of rows updated (an event packed into the archive meanwhile is not)
-     * @throws SQLException when the statement fails
+     * @throws SQLException when a statement fails
      */
     public int setData(@NotNull Connection connection, @NotNull Sql sql, @NotNull Map<Long, byte[]> data)
             throws SQLException {
-        if (data.isEmpty()) {
-            return 0;
-        }
+        List<Long> ids = data.keySet().stream().sorted().toList();
+        List<byte[]> payloads = ids.stream().map(data::get).toList();
         int updated = 0;
-        try (PreparedStatement statement = connection.prepareStatement("UPDATE " + sql.tables().event()
-                + " SET data = ? WHERE id = ?")) {
-            for (Map.Entry<Long, byte[]> entry : data.entrySet()) {
-                statement.setBytes(1, entry.getValue());
-                statement.setLong(2, entry.getKey());
-                statement.addBatch();
+        int from = 0;
+        while (from < ids.size()) {
+            int size = statementRows(sql.dialect(), payloads, from, PAYLOADS_PER_STATEMENT, Function.identity());
+            try (PreparedStatement statement = connection.prepareStatement("UPDATE " + sql.tables().event()
+                    + " SET data = CASE id" + " WHEN ? THEN ?".repeat(size) + " END WHERE id IN ("
+                    + Dialect.placeholders(size) + ")")) {
+                for (int i = 0; i < size; i++) {
+                    statement.setLong(2 * i + 1, ids.get(from + i));
+                    statement.setBytes(2 * i + 2, payloads.get(from + i));
+                    statement.setLong(2 * size + i + 1, ids.get(from + i));
+                }
+                updated += statement.executeUpdate();
             }
-            for (int count : statement.executeBatch()) {
-                updated += Math.max(0, count);
-            }
+            from += size;
         }
         return updated;
     }
