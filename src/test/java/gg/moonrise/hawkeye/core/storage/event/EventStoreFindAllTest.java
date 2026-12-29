@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.storage.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.queue.id.IdAssigner;
@@ -11,6 +12,7 @@ import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
 import gg.moonrise.hawkeye.core.storage.benchmark.SyntheticServer;
+import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.actor.ActorKind;
@@ -39,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -170,7 +173,38 @@ public class EventStoreFindAllTest {
                             ids(store.findAll(harness.shard(), query, ALL, some::contains)), name + ", some ids");
                 }
             }
+
+            // A lookup past its timeout interrupts its thread: no page is read after the one it was reading.
+            LookupQuery needles = new LookupQuery(new ServerScope.Local(), container, TimeWindow.ALL, Set.of(),
+                    Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY, ItemSearch.NONE,
+                    new TextSearch(Set.of("needle"), ""), Set.of(), LookupOrder.NEWEST_FIRST);
+            assertEquals(EventStore.HOT_SCAN, readWhenInterruptedAt(1, store, harness.shard(), needles), "by id");
+            assertEquals(2 * EventStore.HOT_SCAN, readWhenInterruptedAt(EventStore.HOT_SCAN + 1, store, harness.shard(),
+                    needles), "by position");
+            try {
+                Thread.currentThread().interrupt();
+                assertThrows(SQLException.class, () -> store.count(harness.shard(), needles, ALL));
+                assertThrows(SQLException.class, () -> store.find(harness.shard(), needles, ALL, 0, 5_000, true));
+            } finally {
+                Thread.interrupted();
+            }
         }
+    }
+
+    /** How many rows a read goes through when its thread is interrupted at the {@code at}th. */
+    private static int readWhenInterruptedAt(int at, EventStore store, Shard shard, LookupQuery query) {
+        AtomicInteger read = new AtomicInteger();
+        try {
+            assertThrows(SQLException.class, () -> store.findAll(shard, query, ALL, id -> {
+                if (read.incrementAndGet() == at) {
+                    Thread.currentThread().interrupt();
+                }
+                return true;
+            }));
+        } finally {
+            Thread.interrupted();
+        }
+        return read.get();
     }
 
     private static boolean inside(Area area, long position) {

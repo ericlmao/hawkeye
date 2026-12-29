@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.repository.event;
 
 import gg.moonrise.hawkeye.core.sql.Dialect;
+import gg.moonrise.hawkeye.core.sql.Interruption;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.Connection;
@@ -136,6 +137,7 @@ public final class EventRepository {
 
     private static @NotNull List<EventRow> scan(@NotNull Connection connection, @NotNull Sql sql,
             @NotNull EventFilter filter, int limit, @NotNull Consumer<EventRow> sink) throws SQLException {
+        Interruption.check();
         List<EventRow> page = rows(connection, EventSql.selectByPosition(sql.tables(), filter, limit), limit);
         page.forEach(sink);
         return page;

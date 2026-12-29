@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.bus.SyncBus;
 import gg.moonrise.hawkeye.core.repository.network.JobRepository;
+import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.query.QueryTargets;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
@@ -24,11 +25,15 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
@@ -120,6 +125,68 @@ public class NetworkJobFinishTest {
             }
             assertEquals(JobStatus.FAILED, status(ready, cut));
         } finally {
+            executors.shutdown();
+        }
+    }
+
+    @Test
+    public void wakesShareThePollThatWaitsAndOneDuringAPollIsNotLost() throws Exception {
+        Shard home = TestPlugins.awaitStorage().home();
+        home.database().read(connection -> new ServerRepository().register(connection, home.database().sql(),
+                "creative", "creative", System.currentTimeMillis()));
+        HawkeyeExecutors executors = new HawkeyeExecutors();
+        AtomicInteger polls = new AtomicInteger();
+        AtomicReference<Runnable> duringPoll = new AtomicReference<>(() -> { });
+        // A poll with a result to wait for asks the clock once.
+        Clock clock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                polls.incrementAndGet();
+                duringPoll.get().run();
+                return Instant.now();
+            }
+        };
+        NetworkJobService service = new NetworkJobService(TestPlugins.bean(StorageManager.class),
+                TestPlugins.bean(QueryTargets.class), TestPlugins.bean(JobRepository.class),
+                TestPlugins.bean(SyncBus.class), executors, TestPlugins.bean(HawkeyeConfigProvider.class), clock,
+                new StaticListableBeanFactory(Map.of()).getBeanProvider(JobRunner.class));
+        CountDownLatch maintenance = new CountDownLatch(1);
+        try {
+            service.dispatch(JobKind.ROLLBACK, new LookupQuery(new ServerScope.Named(Set.of("creative")),
+                    new Area.Everywhere(), new TimeWindow(0, System.currentTimeMillis()), Set.of("alex"), Set.of(),
+                    Set.of(), Set.of(), Set.of(), RollbackState.ANY), "Alex", (server, result) -> { })
+                    .get(10, TimeUnit.SECONDS);
+            assertEquals(1, service.watchedJobs());
+            executors.maintenance().execute(() -> await(maintenance));
+            polls.set(0);
+            for (int i = 0; i < 50; i++) {
+                service.pollSoon();
+            }
+            maintenance.countDown();
+            executors.maintenance().submit(() -> { }).get(10, TimeUnit.SECONDS);
+            assertEquals(1, polls.get());
+
+            duringPoll.set(() -> {
+                if (polls.get() == 2) {
+                    service.pollSoon();
+                }
+            });
+            service.pollSoon();
+            executors.maintenance().submit(() -> { }).get(10, TimeUnit.SECONDS);
+            executors.maintenance().submit(() -> { }).get(10, TimeUnit.SECONDS);
+            assertEquals(3, polls.get(), "a wake during a poll starts another");
+        } finally {
+            maintenance.countDown();
             executors.shutdown();
         }
     }

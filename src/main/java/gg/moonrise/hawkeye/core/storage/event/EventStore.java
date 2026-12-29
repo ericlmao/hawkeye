@@ -5,6 +5,7 @@ import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
+import gg.moonrise.hawkeye.core.sql.Interruption;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqlWork;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
@@ -366,6 +367,7 @@ public final class EventStore {
         List<EventRow> out = new ArrayList<>();
         long at = cursor;
         while (true) {
+            Interruption.check();
             List<EventRow> page = eventRepository.find(connection, sql, filter, at, HOT_SCAN, newestFirst);
             for (EventRow row : page) {
                 if (rule.test(row.data())) {
@@ -398,6 +400,7 @@ public final class EventStore {
         };
         long at = 0;
         while (true) {
+            Interruption.check();
             List<EventRow> page = eventRepository.find(connection, sql, filter, at, size, false);
             page.forEach(keep);
             if (page.size() < size) {
@@ -425,6 +428,7 @@ public final class EventStore {
         long[] last = new long[1];
         long at = 0;
         while (true) {
+            Interruption.check();
             int read = eventRepository.scanData(connection, sql, filter, at, HOT_SCAN, true, (id, data) -> {
                 last[0] = id;
                 if (rule.test(data)) {

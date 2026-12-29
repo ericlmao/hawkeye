@@ -45,8 +45,8 @@ import org.jetbrains.annotations.Nullable;
  * every page start it passes; past a lower bound it keeps walking until the rows end, and once they do
  * the session's total becomes exact. A walk reads up to {@link #WALK_ROWS} rows per query, so a long
  * jump costs a few queries rather than one per page, and it ends between two of them once its page is known not to
- * exist (the exact count landed) or the sender opened another lookup. A shown page's player kills from before kills kept their
- * victim are named from the death snapshots next to them ({@link KillVictims}).
+ * exist (the exact count landed) or the sender opened another lookup. A shown page's player kills from before kills
+ * kept their victim are named from the death snapshots next to them ({@link KillVictims}).
  */
 @Slf4j
 @SpringComponent

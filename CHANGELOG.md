@@ -289,6 +289,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Fixed
 
+- An item or text search over events not archived yet stops soon after `lookup.timeout-seconds`. It used to read every
+  one of them after its answer had been given up, with one of the four query threads and a database connection.
+- A burst of messages about network jobs on the Redis bus costs one read of the job table, not one for each message.
 - A jump to a very deep page (`/hawkeye page 5000`) no longer copies the list of known page starts for every page it
   passes: for page 40,000 that took 3.5 seconds of processor time and is 20 ms now. The jump also ends early when the
   exact count shows the page does not exist, and when its sender has opened another lookup: only the newer one answers.

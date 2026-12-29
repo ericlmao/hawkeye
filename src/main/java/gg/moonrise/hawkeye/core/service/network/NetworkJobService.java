@@ -73,6 +73,8 @@ public final class NetworkJobService implements Enableable {
     private final Map<WatchKey, Watched> watched = new ConcurrentHashMap<>();
     private final Set<Long> running = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean polling = new AtomicBoolean();
+    /** Whether a poll waits for the maintenance thread; it covers every wake-up until it begins. */
+    private final AtomicBoolean pollWaiting = new AtomicBoolean();
 
     @Override
     public void onEnable() {
@@ -122,10 +124,20 @@ public final class NetworkJobService implements Enableable {
         return watched.size();
     }
 
-    /** Polls now, on the maintenance thread (the bus calls this on a wake-up). */
+    /**
+     * Polls now, on the maintenance thread (the bus calls this on a wake-up). Wake-ups that arrive before the poll
+     * begins share it: a poll reads everything that is due, so a burst of them costs one.
+     */
     public void pollSoon() {
+        if (!pollWaiting.compareAndSet(false, true)) {
+            return;
+        }
         try {
-            executors.maintenance().execute(this::poll);
+            executors.maintenance().execute(() -> {
+                // Before reading: what is written after this wakes another poll.
+                pollWaiting.set(false);
+                poll();
+            });
         } catch (RejectedExecutionException e) {
             log.debug("Not polling network jobs: shutting down");
         }

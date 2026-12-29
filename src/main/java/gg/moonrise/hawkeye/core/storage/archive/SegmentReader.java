@@ -6,6 +6,7 @@ import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
+import gg.moonrise.hawkeye.core.sql.Interruption;
 import gg.moonrise.hawkeye.core.storage.index.ReadPlan;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.index.TextGrams;
@@ -86,6 +87,8 @@ public final class SegmentReader {
         SegmentPages pages = SegmentPages.of(segmentRepository, connection, shard.database().sql(), filter, plan,
                 cursor, newestFirst);
         while (true) {
+            // A read whose segments all turn out to hold nothing never reaches the check of a segment.
+            Interruption.check();
             List<SegmentRow> page = pages.next();
             if (page.isEmpty()) {
                 return found;
@@ -132,6 +135,7 @@ public final class SegmentReader {
         SegmentPages pages = SegmentPages.of(segmentRepository, connection, shard.database().sql(), filter, plan,
                 0, true);
         while (true) {
+            Interruption.check();
             List<SegmentRow> page = pages.next();
             if (page.isEmpty()) {
                 return EventCount.of(count);
@@ -174,7 +178,7 @@ public final class SegmentReader {
     private long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull SegmentRow segment,
             @NotNull SegmentHeader header, @NotNull EventFilter filter, @NotNull PayloadRule items,
             int @NotNull [] units) throws SQLException {
-        stopWhenCancelled();
+        Interruption.check();
         boolean everyId = idsAllPass(segment, header, filter, 0, false);
         if (everyId && ColumnRules.keepsEveryRow(header, filter)) {
             return Segments.count(header, filter, units, segment.rolledBack());
@@ -200,7 +204,7 @@ public final class SegmentReader {
     private @NotNull SegmentMatch match(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull SegmentRow segment, @NotNull SegmentHeader header, @NotNull EventFilter filter,
             int @NotNull [] units) throws SQLException {
-        stopWhenCancelled();
+        Interruption.check();
         if (units.length == 0) {
             return Segments.match(header, filter, Optional.empty(), units, List.of(), segment.rolledBack());
         }
@@ -294,13 +298,6 @@ public final class SegmentReader {
      */
     public @NotNull SegmentHeader header(@NotNull Shard shard, @NotNull SegmentRow segment) {
         return cache.header(shard.database(), segment.id(), segment.header());
-    }
-
-    /** A lookup past its timeout is cancelled by interrupting its thread: stop before the next segment. */
-    private static void stopWhenCancelled() throws SQLException {
-        if (Thread.currentThread().isInterrupted()) {
-            throw new SQLException("cancelled: the reading thread was interrupted", "70100");
-        }
     }
 
     /** The id rules for a segment's rows: none when every id of the segment passes them. */

@@ -915,7 +915,7 @@ step, in `core.service.rollback`:
 | Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`) that no `Hawkeye-Encoder` thread has yet, makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch (on SQLite up to 10,000 events while more wait), retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) and moves waiting events to spool files once a second ([Database outages](#database-outages)) |
 | The writer's statements (`core.queue.event.DatabaseCalls`) | One `Hawkeye-Database` thread, one statement at a time. The writer waits for the answer, but not forever |
 | Serializing items ahead of the writer (`core.queue.event.AheadEncoder`) | `Hawkeye-Encoder` threads (one or two), only while at least 1,000 events with items wait; they end after 30 s without work. The events stay in the queue: the writer takes them in order and waits for one that is being serialized |
-| Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
+| Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; a read stops before its next segment or its next page of the hot table (`core.sql.Interruption`), never inside a statement |
 | Sending a preview or the real blocks after it | The player's thread, a bounded number of blocks per tick and player; real blocks of a chunk in another region are read there |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
@@ -1119,7 +1119,7 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   reports progress and the result to the sender.
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every
-  `network.poll-interval-seconds`, so a lost message only costs latency, and `bus: none` works with polling
+  `network.poll-interval-seconds`, so a lost message only costs latency (wake-ups that arrive before a poll begins share it), and `bus: none` works with polling
   alone.
 - **Credentials.** `storage`, each shard's `storage` and `network.redis-uri` may read their secrets
   from environment variables (`${NAME}`, `config.env.EnvReferences`); the configuration object keeps

@@ -87,7 +87,8 @@ public record LookupSession(@NotNull LookupQuery query, int pageSize, @NotNull L
     }
 
     /**
-     * This session with the starts of pages that follow each other, added in one copy: a walk finds them by the hundred.
+     * This session with the starts of pages that follow each other, added in one copy: a walk finds them by the
+     * hundred.
      *
      * @param page    the page the first of them starts
      * @param cursors where that page and the ones after it start
