@@ -1,12 +1,14 @@
 package gg.moonrise.hawkeye.core.service.rollback.apply;
 
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
+import java.util.ArrayDeque;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
+import java.util.NavigableMap;
 import java.util.Set;
-import java.util.TreeSet;
+import java.util.TreeMap;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
@@ -22,10 +24,6 @@ import org.jetbrains.annotations.NotNull;
  */
 record ItemSelection(@NotNull List<PlannedChange.ItemEvent> applied, @NotNull List<PlannedChange.ItemEvent> left,
         int delta) {
-
-    private static final Comparator<PlannedChange.ItemEvent> BY_SIZE = Comparator
-            .<PlannedChange.ItemEvent>comparingInt(event -> Math.abs(event.delta()))
-            .thenComparingLong(PlannedChange.ItemEvent::event);
 
     /**
      * Selects the events, leaving out as few items as it can: the smallest event that makes the rest fit, or
@@ -43,18 +41,16 @@ record ItemSelection(@NotNull List<PlannedChange.ItemEvent> applied, @NotNull Li
             return new ItemSelection(events, List.of(), (int) delta);
         }
         int room = delta < 0 ? 0 : space;
-        TreeSet<PlannedChange.ItemEvent> in = new TreeSet<>(BY_SIZE);
-        TreeSet<PlannedChange.ItemEvent> out = new TreeSet<>(BY_SIZE);
-        events.forEach(event -> (event.delta() > 0 ? in : out).add(event));
+        BySize in = new BySize();
+        BySize out = new BySize();
+        events.stream().sorted(Comparator.comparingLong(PlannedChange.ItemEvent::event))
+                .forEach(event -> (event.delta() > 0 ? in : out).add(event));
         Set<Long> left = new HashSet<>();
         while (delta > room || delta < -(long) held) {
             boolean tooMany = delta > room;
-            TreeSet<PlannedChange.ItemEvent> candidates = tooMany ? in : out;
             int excess = (int) Math.min(Integer.MAX_VALUE, tooMany ? delta - room : -(long) held - delta);
-            PlannedChange.ItemEvent enough = candidates.ceiling(new PlannedChange.ItemEvent(Long.MIN_VALUE, excess));
-            // Never empty here: without any event left on this side the sum could not be out of range.
-            PlannedChange.ItemEvent next = Objects.requireNonNullElseGet(enough, candidates::last);
-            candidates.remove(next);
+            // There is always one: without any event left on this side the sum could not be out of range.
+            PlannedChange.ItemEvent next = (tooMany ? in : out).take(excess);
             left.add(next.event());
             delta -= next.delta();
         }
@@ -93,5 +89,30 @@ record ItemSelection(@NotNull List<PlannedChange.ItemEvent> applied, @NotNull Li
             @NotNull Set<Long> left, int delta) {
         return new ItemSelection(events.stream().filter(event -> !left.contains(event.event())).toList(),
                 events.stream().filter(event -> left.contains(event.event())).toList(), delta);
+    }
+
+    /**
+     * Events by how many items they move. A change can have hundreds of thousands of events, but they come in few
+     * sizes, and the server waits meanwhile.
+     */
+    private static final class BySize {
+
+        private final NavigableMap<Integer, Deque<PlannedChange.ItemEvent>> sizes = new TreeMap<>();
+
+        /** Adds an event; of each size the oldest has to come first. */
+        private void add(@NotNull PlannedChange.ItemEvent event) {
+            sizes.computeIfAbsent(Math.abs(event.delta()), size -> new ArrayDeque<>()).add(event);
+        }
+
+        /** Takes the oldest of the smallest events that are large enough, or else the newest of the largest ones. */
+        private @NotNull PlannedChange.ItemEvent take(int enough) {
+            Integer size = sizes.ceilingKey(enough);
+            Deque<PlannedChange.ItemEvent> events = sizes.get(size != null ? size : sizes.lastKey());
+            PlannedChange.ItemEvent event = size != null ? events.removeFirst() : events.removeLast();
+            if (events.isEmpty()) {
+                sizes.remove(Math.abs(event.delta()));
+            }
+            return event;
+        }
     }
 }

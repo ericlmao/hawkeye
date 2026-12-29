@@ -6,7 +6,9 @@ import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -141,10 +143,16 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Held> 
         }
     }
 
+    /** What a container was and held when it broke. */
+    private record Broken(@NotNull String type, @NotNull List<Payload.Slot> contents) {
+    }
+
     /** Walks the history oldest first and collects the containers. */
     private static final class Walk {
 
         private final List<Lifetime> all = new ArrayList<>();
+        /** The first container that broke with these contents. */
+        private final Map<Broken, Lifetime> byContents = new HashMap<>();
         private final @Nullable Lifetime first;
         private @Nullable Lifetime standing;
         private @Nullable Lifetime gone;
@@ -186,15 +194,17 @@ record ContainerHistory(@NotNull List<StoredEvent> current, @NotNull List<Held> 
          * that one: a rollback had put it back, which leaves no event, and its contents exist once.
          */
         private void forgetTwin(@NotNull Lifetime broken) {
-            if (!broken.robbed()) {
+            if (broken.brokenWith.isEmpty()) {
                 return;
             }
-            all.stream().filter(earlier -> earlier != broken && earlier.brokenAs.equals(broken.brokenAs)
-                    && earlier.brokenWith.equals(broken.brokenWith)).findFirst().ifPresent(earlier -> {
-                        earlier.items.addAll(broken.items);
-                        earlier.until = broken.until;
-                        all.remove(broken);
-                    });
+            // Looked up rather than searched for: the containers of one place can be very many.
+            Lifetime earlier = byContents.putIfAbsent(new Broken(broken.brokenAs, broken.brokenWith), broken);
+            if (earlier != null && broken.robbed()) {
+                earlier.items.addAll(broken.items);
+                earlier.until = broken.until;
+                // The one that just broke is always the newest.
+                all.removeLast();
+            }
         }
 
         private void item(@NotNull StoredEvent item) {

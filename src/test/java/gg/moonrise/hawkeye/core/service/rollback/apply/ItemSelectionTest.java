@@ -16,6 +16,7 @@ public class ItemSelectionTest {
         assertEquals(List.of(1L), applied(List.of(10, 5), 0, 12), "the five make room for the ten");
         assertEquals(List.of(2L), applied(List.of(64, 5), 0, 12), "one too large leaves the rest");
         assertEquals(List.of(3L), applied(List.of(40, 30, 2), 0, 3), "one after the other");
+        assertEquals(List.of(2L), applied(List.of(5, 5), 0, 5), "of two alike the older one stays behind");
         assertEquals(List.of(1L), applied(List.of(-4, -6), 5, 64), "only what is there comes out");
         assertEquals(List.of(1L), applied(List.of(-4, 64), 4, 0), "a full container still gives up its items");
         assertEquals(List.of(), applied(List.of(-4, 64), 0, 0), "neither side can be made");

@@ -315,6 +315,24 @@ public class RollbackPlannerTest {
     }
 
     @Test
+    public void aPlaceWhereManyContainersBrokeIsPlannedInTimeThatGrowsWithThem() {
+        int breaks = 15_000;
+        List<StoredEvent> events = new ArrayList<>();
+        for (int i = 1; i <= breaks; i++) {
+            List<Payload.Slot> slots = new ArrayList<>(Collections.nCopies(26, new Payload.Slot(0, new byte[60])));
+            slots.add(new Payload.Slot(26, new byte[] {(byte) i, (byte) (i >> 8)}));
+            events.add(block(i, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR, new Payload.Inventory(slots)));
+        }
+
+        // Well under a second, where comparing the contents of every container with all others takes about a minute.
+        RollbackPlan plan = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> planner.plan(RollbackMode.ROLLBACK, events, ALL));
+
+        PlannedChange.SetBlock set = (PlannedChange.SetBlock) plan.changes().findFirst().orElseThrow();
+        assertEquals(breaks, set.swap().arriving().size());
+    }
+
+    @Test
     public void aBrokenSignGetsItsTextAndStyleBack() {
         SignSides text = new SignSides(List.of(json("hello"), json("there")), List.of(json("back")));
         SignStyle style = new SignStyle("red", true, "black", false, true);

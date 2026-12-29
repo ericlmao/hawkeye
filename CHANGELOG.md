@@ -292,6 +292,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - A large rollback or restore holds the server up less. It spends about 20 ms of a tick at most, also when
   `rollback.blocks-per-tick` allows more blocks than fit into that, and chunks that are not loaded are read in the
   background before they are changed, no longer by the thread that runs the server.
+- A rollback of a place where thousands of containers with items in them were broken is planned in milliseconds. The
+  time used to grow with the square of their number (6 seconds for 5,000). A container with very many item changes that
+  no longer fit into it takes about half as long to put right.
 - An item or text search that many recent events match reads the contents of a few dozen of them for its first page
   instead of 1,000. With large contents (inventories) a page takes about an eighth of the time and memory.
 - An item or text search over events not archived yet stops soon after `lookup.timeout-seconds`. It used to read every
