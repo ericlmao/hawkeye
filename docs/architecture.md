@@ -320,12 +320,13 @@ rewrite of one writes format 3.
   archive lease holder after packing and the index catch-up, for up to `Archiver.MIGRATION_TIME` (20 s) a run, and
   stops running it once the row says done. Phase 0 reads the hot table's kills and deaths (deaths without their
   inventory) and updates the paired kills' `data` in place in one transaction; the largest segment id then becomes
-  `bound`. Phase 1 walks the segments from `next_segment` up to `bound` by id, saving the position after each:
-  a segment whose header may hold a player kill is read without a lock, paired within itself, and, when a kill
-  pairs, encoded again with the payloads and swapped in like a purge rewrite (`Archive.replace`: a new segment id,
-  the index moved to it); a rollback that changed the segment's flags meanwhile makes the run stop and read it
-  again next time, a segment deleted meanwhile is skipped. Segments above `bound` are newer packs (kills that
-  already name their victim, or the rewrites themselves). A fresh database gets the row too and finishes at once.
+  `bound`. Phase 1 walks the segments from `next_segment` up to `bound` by id, 16 at a time, saving the position after
+  those (or where the time ran out): a segment whose header may hold a player kill and a death is read without a
+  lock, paired within itself, and, when a kill pairs, encoded again with the payloads and swapped in like a purge
+  rewrite (`Archive.replace`: a new segment id, the index moved to it); a rollback that changed the segment's
+  flags meanwhile makes the run stop and read it again next time, a segment deleted meanwhile is skipped.
+  Segments above `bound` are newer packs (kills that already name their victim, or the rewrites themselves). A
+  fresh database gets the row too and finishes at once.
   A kill whose death landed in another segment or tier, or that has no death snapshot (imported, dev data,
   `logging.death-snapshots` off), keeps no payload; when a page shows such a kill, `LookupPager` still looks for
   the snapshot (`core.service.lookup.KillVictims`: one lookup per kill at its block within the second, the page's

@@ -32,8 +32,10 @@ import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -41,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -153,8 +156,32 @@ public class KillVictimMigrationTest {
         assertEquals(MigrationProgress.Phase.SEGMENTS, progress().phase());
         assertEquals(20, unnamed().size());
 
-        assertEquals(new KillVictimMigration.Step(true, 20), migration().run(harness.shard(), Long.MAX_VALUE));
+        // The time is up after the first of the two segments, which are listed together: the next run starts behind it.
+        AtomicLong time = new AtomicLong();
+        InstantSource ticking = () -> Instant.ofEpochMilli(time.incrementAndGet());
+        KillVictimMigration slow = new KillVictimMigration(archive, new EventRepository(), new SegmentRepository(),
+                migrations, ticking.withZone(ZoneOffset.UTC));
+        assertEquals(new KillVictimMigration.Step(false, 10), slow.run(harness.shard(), 3));
+        assertEquals(2, progress().nextSegment());
+        assertEquals(10, unnamed().size());
+
+        assertEquals(new KillVictimMigration.Step(true, 10), migration().run(harness.shard(), Long.MAX_VALUE));
         assertTrue(unnamed().isEmpty());
+    }
+
+    @Test
+    public void aSegmentWithoutADeathIsNotRead() throws SQLException {
+        // Imported kills have no snapshot next to them. The body is damaged, so reading it would end the run.
+        store.writeArchived(harness.shard(), node, "survival", List.of(new PendingEvent(EventIds.stamp(T0, 0), "world",
+                BlockPositions.pack(1, 64, 0), LAVA, Action.ENTITY_KILL, KillVictimMigration.PLAYER, null, 0, null)),
+                Archive.CALLING_THREAD);
+        harness.database().transaction(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                return statement.executeUpdate("UPDATE " + harness.database().tables().segment() + " SET body = x'00'");
+            }
+        });
+
+        assertEquals(new KillVictimMigration.Step(true, 0), migration().run(harness.shard(), Long.MAX_VALUE));
     }
 
     @Test

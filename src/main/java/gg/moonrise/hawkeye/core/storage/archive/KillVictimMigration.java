@@ -31,7 +31,6 @@ import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 /**
  * Writes the victims of player kills logged before kills kept them (schema version 7, {@code data_migration}
@@ -43,10 +42,10 @@ import org.jetbrains.annotations.Nullable;
  * <p>The {@link Archiver} runs it on the server holding the archive lease, after packing, for a bounded time
  * per run, so the work spreads over as many runs as it needs and resumes after a restart. First the hot table:
  * its rows are updated in place in one step, and the largest segment id then becomes the bound. Then every
- * segment up to the bound whose header may hold a player kill, oldest id first: its rows are read without a
- * lock, the kills paired with the deaths in the same segment, and a segment with any pair is encoded again with
- * the payloads filled in and replaces the old one ({@link Archive#replace}); a segment a rollback changed
- * meanwhile is read again on the next run. A kill whose death landed in another segment or tier keeps no
+ * segment up to the bound whose header may hold a player kill and a death, oldest id first: its rows are read
+ * without a lock, the kills paired with the deaths in the same segment, and a segment with any pair is encoded
+ * again with the payloads filled in and replaces the old one ({@link Archive#replace}); a segment a rollback
+ * changed meanwhile is read again on the next run. A kill whose death landed in another segment or tier keeps no
  * victim; lookups still name it from the snapshot when they show it.
  */
 @Slf4j
@@ -112,17 +111,26 @@ public final class KillVictimMigration {
                 log.info("Finished naming the victims of player kills logged before kills kept them");
                 break;
             }
+            long next = from;
+            boolean retry = false;
             for (SegmentRow segment : page) {
                 if (clock.millis() >= untilMillis) {
                     break;
                 }
                 Visit visit = segment(shard, segment, codes);
                 if (visit.retry()) {
-                    return new Step(false, named);
+                    retry = true;
+                    break;
                 }
                 named += visit.named();
-                progress = save(database, new MigrationProgress(MigrationProgress.Phase.SEGMENTS, bound,
-                        segment.id() + 1));
+                next = segment.id() + 1;
+            }
+            // Once a page: most segments are only looked at, and looking again after a crash changes nothing.
+            if (next > from) {
+                progress = save(database, new MigrationProgress(MigrationProgress.Phase.SEGMENTS, bound, next));
+            }
+            if (retry) {
+                return new Step(false, named);
             }
         }
         return new Step(progress.done(), named);
@@ -142,7 +150,7 @@ public final class KillVictimMigration {
         List<DeathPairs.Moment<Place>> kills = new ArrayList<>();
         List<EventRow> deathRows = new ArrayList<>();
         for (EventRow row : rows) {
-            if (row.action() == codes.kill() && row.subject() == codes.playerType() && row.data() == null) {
+            if (unnamed(row, codes)) {
                 kills.add(new DeathPairs.Moment<>(row.id(), Place.of(row)));
             } else if (row.action() == codes.death()) {
                 deathRows.add(row);
@@ -179,6 +187,11 @@ public final class KillVictimMigration {
     public record Codes(int kill, int death, int playerType) {
     }
 
+    /** Whether a row is a kill of a player that does not say which. */
+    private static boolean unnamed(@NotNull EventRow row, @NotNull Codes codes) {
+        return row.action() == codes.kill() && row.subject() == codes.playerType() && row.data() == null;
+    }
+
     /** The hot table's kills, named in place; returns how many. */
     private int hot(@NotNull Shard shard, @NotNull Codes codes) throws SQLException {
         Database database = shard.database();
@@ -190,8 +203,14 @@ public final class KillVictimMigration {
             long after = cursor;
             List<EventRow> page = database.read(connection -> eventRepository.find(connection, sql, filter, after,
                     HOT_PAGE, false));
-            // Only what pairing needs: a death snapshot's inventory is dropped right away.
-            page.forEach(row -> rows.add(row.action() == codes.death() ? withData(row, null) : row));
+            // Only what pairing needs is kept: the kills of mobs are many, and a death snapshot is a whole inventory.
+            for (EventRow row : page) {
+                if (row.action() == codes.death()) {
+                    rows.add(row.withData(null));
+                } else if (unnamed(row, codes)) {
+                    rows.add(row);
+                }
+            }
             if (page.size() < HOT_PAGE) {
                 break;
             }
@@ -209,7 +228,8 @@ public final class KillVictimMigration {
             throws SQLException {
         Optional<List<EventRow>> rows;
         try {
-            rows = archive.rows(shard, segment, filter(Set.of(codes.kill()), Set.of(codes.playerType())));
+            rows = archive.rows(shard, segment, filter(Set.of(codes.kill()), Set.of(codes.playerType())),
+                    filter(Set.of(codes.death()), Set.of()));
         } catch (SQLException e) {
             if (gone(shard, segment)) {
                 return new Visit(false, 0);
@@ -224,7 +244,7 @@ public final class KillVictimMigration {
             return new Visit(false, 0);
         }
         List<EventRow> named = rows.get().stream()
-                .map(row -> data.containsKey(row.id()) ? withData(row, data.get(row.id())) : row).toList();
+                .map(row -> data.containsKey(row.id()) ? row.withData(data.get(row.id())) : row).toList();
         if (archive.replace(shard, segment, named)) {
             return new Visit(false, data.size());
         }
@@ -265,11 +285,6 @@ public final class KillVictimMigration {
     private static @NotNull EventFilter filter(@NotNull Set<Integer> actions, @NotNull Set<Integer> types) {
         return new EventFilter(0, Long.MAX_VALUE, Set.of(), List.of(), EventFilter.Bounds.NONE, Set.of(), Set.of(),
                 Set.of(), actions, types, Set.of(), RollbackState.ANY);
-    }
-
-    private static @NotNull EventRow withData(@NotNull EventRow row, byte @Nullable [] data) {
-        return new EventRow(row.id(), row.world(), row.position(), row.actor(), row.action(), row.subject(),
-                row.secondary(), row.amount(), row.flags(), data);
     }
 
     /** Where a row happened, as far as pairing goes (a shard's world ids are its own). */

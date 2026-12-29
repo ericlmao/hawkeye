@@ -591,6 +591,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   3 to 4 seconds of disk reads and pushed other data out of the database's memory; it takes under 50 ms now.
 - A rollback in chunks that are not loaded asks the server for the next chunk a tick earlier. On Folia one of 2,893
   blocks took 6.0 s instead of 9.4 s.
+- Naming the victims of older player kills, which runs once in the background after an update, goes through the archive
+  faster. It no longer reads segments without a death, which an import leaves many of, and no longer stores its position
+  after every segment: 1,000 segments without a kill take 0.4 s instead of 2.9 s on MySQL.
 
 ### Tests
 

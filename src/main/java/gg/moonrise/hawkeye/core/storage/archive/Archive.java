@@ -812,19 +812,19 @@ public final class Archive {
     }
 
     /**
-     * Every row of a segment, with its flags as listed, when its header says a row may match a filter. Reads
-     * without a lock.
+     * Every row of a segment, with its flags as listed, when its header says that each of some filters may match a
+     * row. Reads without a lock.
      *
      * @param shard    the shard
      * @param segment  the segment, as listed
-     * @param mayMatch the rows of interest
-     * @return the rows in stored order, or empty when no row can match
+     * @param mayMatch the rows of interest: the segment must be able to hold one for each filter
+     * @return the rows in stored order, or empty when no row can match one of the filters
      * @throws SQLException when reading fails (the segment may have been deleted meanwhile)
      */
     public @NotNull Optional<List<EventRow>> rows(@NotNull Shard shard, @NotNull SegmentRow segment,
-            @NotNull EventFilter mayMatch) throws SQLException {
+            @NotNull EventFilter @NotNull ... mayMatch) throws SQLException {
         SegmentHeader header = reader.header(shard, segment);
-        if (!header.mayMatch(mayMatch)) {
+        if (!Arrays.stream(mayMatch).allMatch(header::mayMatch)) {
             return Optional.empty();
         }
         int[] units = IntStream.range(0, header.unitCount()).toArray();
