@@ -690,7 +690,9 @@ one `server` row and one `import_state` row per source.
 - **Mapping.** `RowMapper` turns each row into one event stamped at its second, or a skip counted by
   reason (older than 2025-01-01 or stamped in the far future, no equivalent action, folded into
   another event, unknown world/material/entity/position). When a row names an id missing from its
-  snapshot of the source's dictionaries, the snapshot is re-read, at most once per batch. Block states
+  snapshot of the source's dictionaries, the snapshot is re-read, at most once per batch. An id that is still missing
+  when it was re-read 120 s or more after the horizon has no name (`SourceNameResolver.giveUp`): later rows with it do
+  not cause another re-read, rows with other ids do. Block states
   are rebuilt from `blockdata_map` tokens and normalised through `Bukkit.createBlockData` (cached), so
   imported and captured events share `type` rows. Sign rows carry no material: the mapper remembers
   each sign block's state per position, folds the "before" snapshot into the next edit and a broken
@@ -741,11 +743,13 @@ one `server` row and one `import_state` row per source.
   except for rows of the cursor's own second that were stored out of order. Time-order cursors
   (ClickHouse) do not depend on row ids alone and are kept.
 - **Cancel and shutdown.** `/hawkeye import cancel` closes the current batch at the next second and
-  writes it; shutdown cancels and waits up to 10 s. Progress is published as a snapshot after every
-  checkpoint and every 4,096 rows, and sent to the command about every 30 s (with a fresh estimate
-  of the rows left, from `CoreProtectSource.remaining`; on ClickHouse a count that can time out, so a
-  failed estimate keeps the previous one and is logged once at DEBUG, never failing the import:
-  `RowEstimate`).
+  writes it; shutdown cancels and waits up to 10 s. While the source is opened there is no progress yet, and
+  `/hawkeye import status` says so; after a cancel it says that the import is stopping. Progress is published as a
+  snapshot after every checkpoint and every 4,096 rows, and sent to the command about every 30 s, with an estimate of
+  the rows left (`RowEstimate`): those counted last (`CoreProtectSource.remaining`), less those read since. In rowid
+  order they are counted for every report, on ClickHouse, where it is a full count that can time out, every 10 minutes
+  at most, a failed count included. A failed one keeps the estimate and is logged once at DEBUG, never failing the
+  import.
 
 ### Dev mode
 

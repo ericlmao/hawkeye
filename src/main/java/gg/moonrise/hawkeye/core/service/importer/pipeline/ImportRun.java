@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.importer.pipeline;
 
+import gg.moonrise.hawkeye.core.repository.coreprotect.schema.SourceDialect;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectSource;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectSources;
 import gg.moonrise.hawkeye.core.service.importer.ImportListener;
@@ -116,6 +117,15 @@ public final class ImportRun {
     }
 
     /**
+     * Whether the run was asked to stop.
+     *
+     * @return {@code true} from {@link #cancel()} on
+     */
+    public boolean cancelled() {
+        return cancelled;
+    }
+
+    /**
      * Where the run stands.
      *
      * @return the latest snapshot, or empty before the source is open
@@ -179,7 +189,10 @@ public final class ImportRun {
                 Math.max(source.settleSeconds(), settings.settleSeconds()), source.timeOrder());
         RowMapper mapper = new RowMapper(source.names(), blockStates, items, blockData, horizon.lastMillis());
         SourceMerge merge = new SourceMerge(source::read, tables, tally::cursor, settings.pageRows(), horizon);
-        RowEstimate estimate = new RowEstimate(source::remaining, description);
+        // Any later, and CoreProtect has written the names of every row up to the horizon.
+        long namesComplete = horizon.lastMillis() + SourceDialect.SERVER_SETTLE_SECONDS * 1000;
+        RowEstimate estimate = new RowEstimate(source::remaining, description,
+                source.timeOrder() ? RowEstimate.TIME_ORDER_MILLIS : 0);
         if (resumed) {
             log.info("Resuming the CoreProtect import from {} into node {}: {} event(s) imported before",
                     description, node.name(), start.imported());
@@ -187,13 +200,16 @@ public final class ImportRun {
             log.info("Importing CoreProtect history from {} into node {} ({} tables)", description, node.name(),
                     tables.size());
         }
-        estimate.refresh(tables, tally::cursor);
         lastReport = clock.millis();
-        ImportProgress first = publish(tally, description, resumed, estimate.last());
-        notify(() -> listener.started(first));
+        if (!cancelled) {
+            ImportProgress first = publish(tally, description, resumed,
+                    estimate.count(tables, tally::cursor, tally.rowsRead(), lastReport));
+            lastReport = clock.millis();
+            notify(() -> listener.started(first));
+        }
         while (true) {
-            Batch batch = fill(source, merge, mapper, tally, () -> report(estimate, tables, tally, description,
-                    resumed));
+            Batch batch = fill(source, merge, mapper, namesComplete, tally, () -> report(estimate, tables, tally,
+                    description, resumed));
             if (writer.write(batch.events(), tally, batch.exhausted(), clock.millis())
                     instanceof CheckpointResult.Superseded) {
                 log.warn("The CoreProtect import from {} stopped: another run moved its checkpoint", description);
@@ -201,17 +217,18 @@ public final class ImportRun {
             }
             if (batch.exhausted()) {
                 // Rows past the horizon stay for the next run: say how many, rather than nothing.
-                long left = merge.held() ? estimate.refresh(tables, tally::cursor) : 0;
-                ImportProgress totals = publish(tally, description, resumed, left);
+                long later = merge.held() ? estimate.count(tables, tally::cursor, tally.rowsRead(), clock.millis())
+                        : 0;
+                ImportProgress totals = publish(tally, description, resumed, later);
                 logEnd("finished", description, totals);
-                if (left > 0) {
-                    log.info("About {} row(s) of {} were logged after {} and are left for the next run", left,
+                if (later > 0) {
+                    log.info("About {} row(s) of {} were logged after {} and are left for the next run", later,
                             description, Instant.ofEpochSecond(horizon.seconds()));
                 }
                 return new ImportOutcome.Finished(totals);
             }
             if (cancelled) {
-                ImportProgress totals = publish(tally, description, resumed, estimate.last());
+                ImportProgress totals = publish(tally, description, resumed, estimate.left(tally.rowsRead()));
                 logEnd("cancelled", description, totals);
                 return new ImportOutcome.Cancelled(totals);
             }
@@ -238,9 +255,14 @@ public final class ImportRun {
         }
     }
 
-    /** Consumes rows until the batch closes (see the class comment). */
+    /**
+     * Consumes rows until the batch closes (see the class comment). The dictionaries are re-read at most once, for the
+     * first row that names an id they lack. An id that is missing even after CoreProtect had the time to write it
+     * ({@code namesComplete}) has no name: other rows with it do not have all dictionaries read again.
+     */
     private @NotNull Batch fill(@NotNull CoreProtectSource source, @NotNull SourceMerge merge,
-            @NotNull RowMapper mapper, @NotNull RunTally tally, @NotNull Reporter reporter) throws SQLException {
+            @NotNull RowMapper mapper, long namesComplete, @NotNull RunTally tally, @NotNull Reporter reporter)
+            throws SQLException {
         List<PendingEvent> events = new ArrayList<>();
         long bytes = 0;
         boolean refreshed = false;
@@ -256,7 +278,11 @@ public final class ImportRun {
             }
             SourceRow row = merge.next();
             if (!refreshed && !mapper.knows(row)) {
+                boolean complete = clock.millis() >= namesComplete;
                 mapper.names(source.names());
+                if (complete) {
+                    mapper.giveUp(row);
+                }
                 refreshed = true;
             }
             switch (mapper.map(row)) {
@@ -290,11 +316,12 @@ public final class ImportRun {
             @NotNull String description, boolean resumed) {
         long now = clock.millis();
         if (now - lastReport < settings.progressMillis()) {
-            publish(tally, description, resumed, estimate.last());
+            publish(tally, description, resumed, estimate.left(tally.rowsRead()));
             return;
         }
         lastReport = now;
-        ImportProgress progress = publish(tally, description, resumed, estimate.refresh(tables, tally::cursor));
+        ImportProgress progress = publish(tally, description, resumed, cancelled ? estimate.left(tally.rowsRead())
+                : estimate.refresh(tables, tally::cursor, tally.rowsRead(), now));
         notify(() -> listener.progress(progress));
     }
 

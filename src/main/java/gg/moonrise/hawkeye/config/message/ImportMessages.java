@@ -53,7 +53,11 @@ public final class ImportMessages {
     private String cancelled = "<yellow>Import stopped after <white><events></white> event(s).</yellow> <gray>Run "
             + "<white>/he import coreprotect</white> again to continue where it stopped.";
 
-    @Comment("Reply to /hawkeye import cancel while an import runs.")
+    @Comment("Reply to /hawkeye import status while an import opens its source and counts the rows.")
+    private String opening = "<gray>An import is starting: it is still opening its source.";
+
+    @Comment({"Reply to /hawkeye import cancel while an import runs, and to /hawkeye import status until it has",
+            "stopped."})
     private String cancelling = "<gray>Stopping the import after the current batch...";
 
     @Comment("Reply when an import is started while another runs.")

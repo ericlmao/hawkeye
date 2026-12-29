@@ -151,6 +151,16 @@ public final class ImportService {
     }
 
     /**
+     * Whether the running import was asked to stop and has not yet.
+     *
+     * @return {@code true} from {@link #cancel()} until the import ends
+     */
+    public boolean cancelling() {
+        ImportRun run = current;
+        return run != null && run.cancelled();
+    }
+
+    /**
      * Whether an import is running.
      *
      * @return {@code true} while one runs

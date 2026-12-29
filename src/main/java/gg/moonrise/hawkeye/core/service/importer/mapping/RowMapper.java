@@ -84,6 +84,15 @@ public final class RowMapper {
     }
 
     /**
+     * Takes the ids of a row that the dictionaries lack for ones that have no name.
+     *
+     * @param row the row the dictionaries were re-read for
+     */
+    public void giveUp(@NotNull SourceRow row) {
+        names.giveUp(row);
+    }
+
+    /**
      * Maps one row.
      *
      * @param row the next row in source order

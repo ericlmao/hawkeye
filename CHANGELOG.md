@@ -604,6 +604,12 @@ second release in a quarter); a pre-release adds `-rc.1`.
   stopped at 16 MiB, but the server went on to send all 4,096 rows it was asked for, and the next page asked for most of
   them again. Reading 4,000 shulker boxes with 128 MB takes 4.6 s instead of 17 s on MySQL, and more is saved the larger
   the table is.
+- A CoreProtect user, material or block state without a name no longer makes the import read all of CoreProtect's names
+  again for every segment. With 100,000 users and segments of 16,384 events, 400,000 rows take 5.6 s instead of 13 s.
+- An import from ClickHouse counts the rows that are left every 10 minutes at most, no longer every 30 seconds, also
+  when a count timed out. In between it subtracts the rows it has read.
+- `/he import status` no longer says "No import is running" while an import opens its source, and says that an import is
+  stopping once it was cancelled. A cancelled import no longer counts rows first.
 
 ### Tests
 

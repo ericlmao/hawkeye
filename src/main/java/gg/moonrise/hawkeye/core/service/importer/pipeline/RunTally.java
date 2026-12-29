@@ -78,6 +78,15 @@ public final class RunTally {
     }
 
     /**
+     * Rows consumed by the run.
+     *
+     * @return the count
+     */
+    public long rowsRead() {
+        return rowsRead;
+    }
+
+    /**
      * Rows consumed since the last checkpoint.
      *
      * @return the count

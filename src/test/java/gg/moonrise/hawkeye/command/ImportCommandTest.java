@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.command;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,11 +17,15 @@ import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.NotNull;
+import org.sqlite.JDBC;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -138,6 +143,36 @@ public class ImportCommandTest {
         ImportOutcome.Cancelled cancelled = assertInstanceOf(ImportOutcome.Cancelled.class,
                 running.get(20, TimeUnit.SECONDS));
         assertEquals(0, cancelled.totals().imported());
+    }
+
+    /** Opening can take minutes: a driver is downloaded, a large database is counted. Nothing may say it is over. */
+    @Test
+    public void anImportThatStillOpensItsSourceIsShownAsRunningAndThenAsStopping() throws Exception {
+        Path source = scenario();
+        ImportService service = TestPlugins.bean(ImportService.class);
+        CompletableFuture<ImportOutcome> running;
+        try (Connection lock = new JDBC().connect("jdbc:sqlite:" + source.resolve("database.db"), new Properties());
+                Statement statement = lock.createStatement()) {
+            // The import waits for the lock as soon as it reads the file.
+            statement.execute("BEGIN EXCLUSIVE");
+            running = service.start(source.toString(), ImportListener.NONE);
+            commands.run(console, "hawkeye import status");
+            assertEquals(List.of("An import is starting: it is still opening its source."),
+                    RollbackTestSupport.tickUntilReply(server, console, "import is"));
+
+            commands.run(console, "hawkeye import cancel");
+            RollbackTestSupport.tickUntilReply(server, console, "Stopping");
+            commands.run(console, "hawkeye import status");
+            assertEquals(List.of("Stopping the import after the current batch..."),
+                    RollbackTestSupport.tickUntilReply(server, console, "import"));
+            assertFalse(running.isDone(), "it was still opening");
+            statement.execute("ROLLBACK");
+        }
+        ImportOutcome.Cancelled cancelled = assertInstanceOf(ImportOutcome.Cancelled.class,
+                running.get(20, TimeUnit.SECONDS));
+        assertEquals(0, cancelled.totals().imported());
+        commands.run(console, "hawkeye import status");
+        RollbackTestSupport.tickUntilReply(server, console, "No import is running.");
     }
 
     private @NotNull Path scenario() throws Exception {

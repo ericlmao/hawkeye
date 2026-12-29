@@ -398,6 +398,16 @@ public class RowMapperTest {
         mapper.names(new SourceNames(NAMES.users(), Map.of(WORLD, "world", 9, "world_nether"), NAMES.materials(),
                 NAMES.blockData(), NAMES.entities()));
         assertTrue(mapper.knows(new SourceRow.Session(1, T, USER, 9, 0, 0, 0, 1)));
+
+        // A user CoreProtect has no name for: known to be missing, but no other id is.
+        SourceRow unknown = new SourceRow.Session(1, T, 77, WORLD, 0, 0, 0, 1);
+        mapper.giveUp(unknown);
+        assertTrue(mapper.knows(unknown));
+        assertFalse(mapper.knows(new SourceRow.Session(1, T, 78, WORLD, 0, 0, 0, 1)));
+        assertFalse(mapper.knows(block(77, new int[0], 0, 0)), "a material with the number of that user");
+        SourceRow two = block(99, new int[] {EAST, 98}, 0, 0);
+        mapper.giveUp(two);
+        assertTrue(mapper.knows(two), "the material and the block data");
         assertEquals("world_nether", event(new SourceRow.Session(1, T, USER, 9, 0, 0, 0, 1)).world());
     }
 

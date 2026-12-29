@@ -16,6 +16,8 @@ import gg.moonrise.hawkeye.util.text.Durations;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -64,10 +66,19 @@ public final class ImportCommand implements PaperCommand {
     @Permission(Permissions.IMPORT)
     public void status(@NotNull CommandSourceStack source) {
         CommandSender sender = source.getSender();
+        List<String> templates = new ArrayList<>();
         Optional<ImportProgress> progress = importService.progress();
-        String template = progress.isPresent() ? messages().getStatus() : messages().getNotRunning();
+        boolean cancelling = importService.cancelling();
+        if (progress.isPresent()) {
+            templates.add(messages().getStatus());
+        } else if (!cancelling) {
+            templates.add(importService.running() ? messages().getOpening() : messages().getNotRunning());
+        }
+        if (cancelling) {
+            templates.add(messages().getCancelling());
+        }
         TagResolver.Single[] placeholders = progress.map(ImportCommand::placeholders).orElse(new TagResolver.Single[0]);
-        threads.runFor(sender, () -> Message.of(template).send(sender, placeholders));
+        threads.runFor(sender, () -> templates.forEach(template -> Message.of(template).send(sender, placeholders)));
     }
 
     @Command(Permissions.ROOT + " import cancel")

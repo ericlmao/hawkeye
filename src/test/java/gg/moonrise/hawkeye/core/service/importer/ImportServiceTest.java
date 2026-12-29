@@ -39,6 +39,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
@@ -47,6 +48,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.sqlite.JDBC;
 
@@ -432,6 +435,42 @@ public class ImportServiceTest {
         assertEquals(0, count("SELECT COUNT(*) FROM " + ready.home().database().tables().server()
                 + " WHERE name LIKE '%" + ImportStore.NODE_SUFFIX + "%'"));
         assertTrue(ImportScenario.all().isEmpty());
+    }
+
+    /**
+     * CoreProtect may write a name a moment after the rows that use it, and goes on writing while the import reads. But
+     * a user it has no name for must not have all its dictionaries read again for each segment of a long import.
+     */
+    @ParameterizedTest
+    @ValueSource(longs = {0, 1_000})
+    public void aNameWrittenWhileTheImportRunsIsFoundUnlessItWasMissingLongAfterItsRows(long settle)
+            throws Exception {
+        Path file = folder.resolve("cp").resolve("database.db");
+        Files.createDirectories(file.getParent());
+        service.settle(settle);
+        service.tune(4, ImportService.BATCH_BYTES, 0);
+        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
+            int world = minimal(db);
+            for (int i = 0; i < 12; i++) {
+                db.chat(ImportScenario.T + 10 + i, i < 8 ? 77 : 78, at(world, 0, 64, 0), "row " + i);
+            }
+            AtomicBoolean written = new AtomicBoolean();
+            assertInstanceOf(ImportOutcome.Finished.class, run(file.toString(), new ImportListener() {
+                @Override
+                public void progress(@NotNull ImportProgress progress) {
+                    if (progress.imported() >= 4 && written.compareAndSet(false, true)) {
+                        try {
+                            db.execute("INSERT INTO co_user (rowid, time, user) VALUES (77, 1, '#late'), "
+                                    + "(78, 1, '#later')");
+                        } catch (SQLException e) {
+                            throw new IllegalStateException(e);
+                        }
+                    }
+                }
+            }));
+        }
+        List<String> actors = ImportScenario.of(NODE).stream().map(event -> event.actor().name()).distinct().toList();
+        assertEquals(settle == 0 ? List.of("#unknown", "#late", "#later") : List.of("#unknown", "#later"), actors);
     }
 
     /** A folder holding the scenario as {@code database.db}. */
