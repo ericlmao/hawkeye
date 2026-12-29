@@ -32,9 +32,11 @@ final class AheadEncoder {
     /** More than two only wait for each other: the server's codecs share a cache with one lock. */
     private static final int THREADS = Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 1, 2);
 
+    private static final long FOREVER_NANOS = TimeUnit.DAYS.toNanos(365);
+
     private final ThreadPoolExecutor threads = new ThreadPoolExecutor(THREADS, THREADS, 30, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(), HawkeyeExecutors.threads("Hawkeye-Encoder"));
-    private volatile Round current = new Round(List.of());
+    private volatile Round current = new Round(List.of(), 0);
     /** Whether a round could not be begun, so that this is logged once. Only the writer reads and sets it. */
     private boolean refused;
     /** Until when {@link #stop} waits, set by its first call. */
@@ -52,12 +54,25 @@ final class AheadEncoder {
      * @param events how many of its entries to look at
      */
     void start(@NotNull EventQueue queue, int events) {
+        start(queue, events, System.nanoTime() + FOREVER_NANOS);
+    }
+
+    /**
+     * {@link #start(EventQueue, int)} with an end: the writer waits for an event that is being encoded, which must not
+     * happen once it takes them without their items.
+     *
+     * @param queue      the queue
+     * @param events     how many of its entries to look at
+     * @param untilNanos when to begin no more of them, in {@link System#nanoTime()}
+     */
+    void start(@NotNull EventQueue queue, int events, long untilNanos) {
         if (threads.isShutdown()) {
             return;
         }
         try {
-            List<QueuedEvent> waiting = queue.size() < MIN_EVENTS ? List.of() : queue.unencoded(events);
-            begin(new Round(waiting.size() < MIN_EVENTS ? List.of() : waiting));
+            List<QueuedEvent> waiting = queue.size() < MIN_EVENTS || System.nanoTime() - untilNanos >= 0 ? List.of()
+                    : queue.unencoded(events);
+            begin(new Round(waiting.size() < MIN_EVENTS ? List.of() : waiting, untilNanos));
         } catch (RuntimeException | Error e) {
             if (!refused) {
                 refused = true;
@@ -85,16 +100,26 @@ final class AheadEncoder {
      * after it. An interrupted thread waits too, or the items would outlive the plugin.
      */
     void stop() {
+        stop(System.nanoTime() + TimeUnit.SECONDS.toNanos(1));
+    }
+
+    /**
+     * {@link #stop()} for a caller with less time.
+     *
+     * @param latestNanos when to wait no longer, in {@link System#nanoTime()}, also when that is sooner
+     */
+    void stop(long latestNanos) {
         long until;
         synchronized (this) {
+            long now = System.nanoTime();
             if (!threads.isShutdown()) {
-                waitUntilNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
-                current = new Round(List.of());
+                waitUntilNanos = now + TimeUnit.SECONDS.toNanos(1);
+                current = new Round(List.of(), 0);
                 // In this order: a pool that still has tasks but no thread for them would never count as ended.
                 threads.getQueue().clear();
                 threads.shutdown();
             }
-            until = waitUntilNanos;
+            until = now + Math.min(waitUntilNanos - now, latestNanos - now);
         }
         boolean interrupted = false;
         try {
@@ -120,7 +145,8 @@ final class AheadEncoder {
                 return;
             }
             for (QueuedEvent event : round.events.subList(from, Math.min(round.events.size(), from + STEP))) {
-                if (current != round || round.bytes.get() >= MAX_BYTES) {
+                if (current != round || round.bytes.get() >= MAX_BYTES
+                        || System.nanoTime() - round.untilNanos >= 0) {
                     return;
                 }
                 try {
@@ -139,11 +165,13 @@ final class AheadEncoder {
     private static final class Round {
 
         private final List<QueuedEvent> events;
+        private final long untilNanos;
         private final AtomicInteger next = new AtomicInteger();
         private final AtomicLong bytes = new AtomicLong();
 
-        private Round(@NotNull List<QueuedEvent> events) {
+        private Round(@NotNull List<QueuedEvent> events, long untilNanos) {
             this.events = events;
+            this.untilNanos = untilNanos;
         }
     }
 }

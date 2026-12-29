@@ -977,11 +977,16 @@ kills a server after a time of its own must find the events on disk. `ShutdownSp
 - **Begin in time.** The writer stops writing to the database when the timeout is over, or sooner when so much waits that
   the seconds left would not do at 2 µs an event. The files are stored at the next start in any case.
 - **Edits make way.** Before each event and each part of an edit it looks at the time that the single events still
-  waiting (players, hoppers, everything that is no edited chunk) need, at the speed of the disk so far. When only that is
-  left, the rest of the edits is left out, and an error says how many blocks are not logged. They also count as dropped.
+  waiting (players, hoppers, everything that is no edited chunk) need, with the files that are being written before them
+  and as long as the last few files took. When only that is left, the rest of the edits is left out, and an error says
+  how many blocks are not logged. They also count as dropped. Then no item is encoded ahead any more either, since the
+  writer would wait for it.
 - **An edit that goes on** is recorded until the timeout is over or nothing waits any more. Then the queue is closed, and
   what the edit changes after that is not recorded; it counts as dropped.
-- **A file that cannot be written** (a full disk) ends it. An error says how many events are lost.
+- **A file that cannot be written** (a full disk) costs nothing by itself. The other file is finished, the events of the
+  failed one go back to the head of the numbered ones with the ids they have, and the database gets everything until the
+  timeout: the spool may have begun long before that. What is left then is tried once more in files. Only when that fails
+  too it is lost; an error says how many events, and they count as dropped.
 
 ## Automatic updates
 

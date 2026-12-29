@@ -172,6 +172,13 @@ public final class IdAssigner {
         return pending;
     }
 
+    /** Forgets the buffered events. The ranks issued so far stay taken. */
+    public void clear() {
+        lastList = null;
+        buffered.clear();
+        pending = 0;
+    }
+
     /**
      * Whether a slot can be numbered now: its second is over and the grace has passed, or it lies more
      * than a second ahead of the clock. Only the floor puts events that far ahead (a database whose

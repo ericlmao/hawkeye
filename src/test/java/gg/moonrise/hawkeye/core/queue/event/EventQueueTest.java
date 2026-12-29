@@ -181,8 +181,8 @@ public class EventQueueTest {
         assertEquals(List.of(0, 1), xs(some.events()));
         assertTrue(some.more());
         long before = queue.dropped();
-        assertEquals(4, queue.abandon(), "one block, an event and both ends of a transfer");
-        assertEquals(before + 4, queue.dropped());
+        assertEquals(6, queue.abandon(2), "one block, an event, both ends of a transfer and two taken before");
+        assertEquals(before + 6, queue.dropped());
         assertEquals(0, queue.size());
 
         before = queue.dropped();

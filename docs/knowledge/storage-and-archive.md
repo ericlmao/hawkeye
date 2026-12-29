@@ -87,11 +87,12 @@
   20 s and the last file was done after 24 s, so everything was there after a restart, but only because the process
   lived that long.
   Synthetic, the real `EventWriter` on SQLite, 2 GB of heap, 4,194,304 edited blocks and 1,000 other events, a timeout of
-  1 s: 2,400,326 of them missing after 6.0 s before, none missing after 3 to 4 s now (78 files, 396 MB). With 999,000
-  other events behind the edit, 4.8 s and exactly 1,011,712 blocks left out, none of the other events; before, all
-  4,968,153 that waited were missing.
+  1 s: 2,400,326 of them missing after 6.0 s before, none missing after 3 to 4 s now (79 files, 397 MB). With 999,000
+  other events behind the edit 4,968,153 were missing before, none now after 4.2 s.
 - What a spool file costs is mostly its `fsync`, so few large files beat many small ones, and two threads keep the disk
   busy while the next file is numbered. A queue entry of an edit takes a few bytes a block, an event over 100.
+- A slow disk counts by the file, not by the event: with half a second a file, a marker behind an edit waits for the two
+  files that are being written and for the one begun before it. Dividing the time by the events so far hides that.
 - The tests run with 512 MB of heap. A test that keeps a million events fails there; look at the spool a file at a time.
 - Events of an outage go to spool files, not to a second database (2026-12-28; design in `docs/architecture.md`,
   "Database outages"). Measured in batches of 2,000 events, 200,000 in all, three runs, ext4: the real `EventStore` on a

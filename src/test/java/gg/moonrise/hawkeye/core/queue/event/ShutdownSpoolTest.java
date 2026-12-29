@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.queue.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
@@ -32,6 +33,7 @@ import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
@@ -39,8 +41,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntConsumer;
+import java.util.stream.IntStream;
+import lombok.RequiredArgsConstructor;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
@@ -154,18 +161,147 @@ public class ShutdownSpoolTest {
         // A file in the place of the folder.
         Files.writeString(plugin.getDataPath().resolve(EventSpool.FOLDER), "");
         EventWriter writer = writer(neverReady());
-        queue.offer(new Item(stamp(), 1));
-        queue.offer(new Edit(40, 40 * PART, part -> {
+        // Held back to be added up when the first file fails.
+        queue.offer(new QueuedPair(moved(Action.CONTAINER_WITHDRAW, -9), moved(Action.CONTAINER_DEPOSIT, -8)));
+        queue.offer(new Edit(100, 100 * PART, part -> {
         }), true);
         queue.offer(new Item(stamp(), 2));
+        queue.offer(new Item(stamp(), 3));
+        int all = 100 * PART + 4;
 
         try (ConsoleLines console = ConsoleLines.attach()) {
             writer.onEnable();
             writer.onDisable();
-            assertEquals(1, said(console, "Could not spool " + (40 * PART + 2) + " unwritten event(s)"));
+            assertEquals(1, said(console, "Could not spool " + all + " unwritten event(s)"));
         }
+        assertEquals(all, writer.stats().dropped());
         assertEquals(0, writer.stats().spooled());
         assertEquals(0, writer.stats().queued());
+    }
+
+    /** The spool is begun early for what seems to be ten million events, but only the database can take them. */
+    @Test
+    public void theDatabaseGetsTheRestWhenTheSpoolCannotBeWritten() throws Exception {
+        configure(10);
+        Database database = TestPlugins.awaitStorage().home().database();
+        Files.writeString(plugin.getDataPath().resolve(EventSpool.FOLDER), "");
+        EventWriter writer = writer(TestPlugins.bean(StorageManager.class));
+        queue.offer(new Edit(20, 10_000_000, part -> {
+        }), true);
+        queue.offer(new Item(stamp(), 1));
+        writer.onEnable();
+        writer.onDisable();
+
+        int all = 20 * PART + 1;
+        assertEquals(all, writer.stats().written(), writer.stats().toString());
+        assertEquals(0, writer.stats().dropped());
+        assertEquals(all, database.<Integer>read(connection -> {
+            try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(
+                    "SELECT count(*) FROM " + database.sql().tables().event())) {
+                rows.next();
+                return rows.getInt(1);
+            }
+        }));
+    }
+
+    @Test
+    public void aFileThatFailsCostsNeitherItsEventsNorTheFilesBesideIt() throws Exception {
+        EventIntake intake = new EventIntake();
+        int all = 200_000;
+        // Numbered already, as after a long outage.
+        intake.putBack(IntStream.range(0, all).mapToObj(i -> placed(i, i)).toList());
+        AtomicInteger begun = new AtomicInteger();
+        CountDownLatch failed = new CountDownLatch(1);
+        AtomicLong spooled = new AtomicLong();
+        AtomicInteger writing = new AtomicInteger();
+        ShutdownSpool rest = spool(intake, spooled, writing, file -> {
+            int number = begun.getAndIncrement();
+            if (number == 0) {
+                failed.countDown();
+                throw new IOException("the first file");
+            }
+            await(failed);
+            return file.write();
+        });
+        long far = System.nanoTime() + TimeUnit.MINUTES.toNanos(1);
+
+        assertThrows(IOException.class, () -> rest.keep(far, far, 5));
+        assertEquals(1, begun.get() - 1, "files beside the one that failed");
+        assertEquals(0, writing.get());
+        assertEquals(all, spooled.get() + intake.size());
+        assertEquals(0, intake.head(1).getFirst().stamp(), "the oldest first again");
+
+        rest.keep(far, far, 5);
+        intake.stop(System.nanoTime());
+        Set<Long> stamps = new HashSet<>();
+        EventSpool files = TestPlugins.bean(EventSpool.class);
+        for (Path file : files.files()) {
+            List<PendingEvent> events = files.read(file);
+            assertTrue(events.size() <= 65_536, "events in one file: " + events.size());
+            events.forEach(event -> assertTrue(stamps.add(event.stamp()), "an event twice"));
+        }
+        assertEquals(all, stamps.size());
+        assertEquals(all, spooled.get());
+        try (ConsoleLines console = ConsoleLines.attach()) {
+            rest.report();
+            assertEquals(1, said(console, "Spooled " + all + " unwritten"));
+        }
+    }
+
+    /** Half a second a file: what lies behind an edit has to wait for the files that are being written. */
+    @Test
+    public void onASlowDiskTheEditStopsInTimeForWhatLiesBehindIt() throws Exception {
+        Edit edit = new Edit(400, 400 * PART, part -> {
+        });
+        queue.offer(edit, true);
+        PendingEvent behind = placed(stamp(), -5);
+        queue.offer(behind);
+        EventIntake intake = new EventIntake();
+        AtomicInteger found = new AtomicInteger();
+        ShutdownSpool rest = spool(intake, new AtomicLong(), new AtomicInteger(), file -> {
+            pause(500);
+            if (file.events().stream().anyMatch(event -> event.position() == behind.position())) {
+                found.incrementAndGet();
+            }
+            return 1;
+        });
+        long now = System.nanoTime();
+        long end = now + TimeUnit.MILLISECONDS.toNanos(2_500);
+        rest.keep(now, end, 5);
+        long late = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - end);
+        intake.stop(System.nanoTime());
+
+        assertEquals(1, found.get());
+        assertTrue(late < 0, "ready " + late + " ms too late");
+        assertTrue(edit.taken > 48 && edit.left() > 0, "parts: " + edit.taken);
+    }
+
+    @Test
+    public void noItemIsEncodedAheadOnceTheyAreLeftOut() {
+        AtomicInteger begun = new AtomicInteger();
+        long[] until = new long[1];
+        Runnable fill = () -> IntStream.range(0, 2_000).forEach(i -> queue.offer(new Item(stamp(), i) {
+            @Override
+            public int prepare() {
+                begun.incrementAndGet();
+                while (System.nanoTime() - until[0] < 0) {
+                    Thread.onSpinWait();
+                }
+                return 1;
+            }
+        }));
+        EventIntake intake = new EventIntake();
+        until[0] = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(200);
+        fill.run();
+        intake.takeLast(queue, 0, 1_000, 5, until[0], until[0]);
+        pause(400);
+        int before = begun.get();
+        assertTrue(before <= 2, "each thread ends with the item it was at: " + before);
+
+        fill.run();
+        assertEquals(1_000, intake.takeLast(queue, 0, 1_000, 5, until[0], until[0]).withoutItems());
+        intake.stop(System.nanoTime() + TimeUnit.SECONDS.toNanos(5));
+        assertEquals(before, begun.get(), "begun although the items are left out");
     }
 
     @Test
@@ -179,7 +315,7 @@ public class ShutdownSpoolTest {
         while (intake.takeLast(queue, TestPlugins.bean(EventClock.class).millis(), 2, 5, far, far).more()) {
             assertTrue(intake.head(9).size() <= 1, "held back while more may come");
         }
-        intake.stop();
+        intake.stop(System.nanoTime());
         assertEquals(List.of("BLOCK_PLACE 0", "CONTAINER_DEPOSIT 2", "CONTAINER_WITHDRAW 2"), intake.head(9).stream()
                 .map(event -> event.action() + " " + event.amount()).sorted().toList());
     }
@@ -197,6 +333,20 @@ public class ShutdownSpoolTest {
     private @NotNull EventWriter writer(@NotNull StorageManager storage) {
         return new EventWriter(queue, storage, TestPlugins.bean(EventStore.class),
                 new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
+    }
+
+    private @NotNull ShutdownSpool spool(@NotNull EventIntake intake, @NotNull AtomicLong spooled,
+            @NotNull AtomicInteger writing, @NotNull ShutdownSpool.FileWriter disk) {
+        return new ShutdownSpool(queue, intake, new SpoolBacklog(TestPlugins.bean(EventSpool.class)),
+                TestPlugins.bean(EventClock.class), spooled, writing, disk);
+    }
+
+    private static void await(@NotNull CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(20, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
     }
 
     /** A database that is still connecting. */
@@ -281,13 +431,12 @@ public class ShutdownSpoolTest {
         }
     }
 
-    /**
-     * An event whose payload is encoded when it is taken.
-     *
-     * @param stamp when it was captured
-     * @param x     where
-     */
-    private record Item(long stamp, int x) implements QueuedEvent {
+    /** An event whose payload is encoded when it is taken. */
+    @RequiredArgsConstructor
+    private static class Item implements QueuedEvent {
+
+        private final long stamp;
+        private final int x;
 
         @Override
         public @NotNull PendingEvent resolve() {

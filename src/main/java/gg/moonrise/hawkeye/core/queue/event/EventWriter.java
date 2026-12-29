@@ -204,7 +204,7 @@ public final class EventWriter implements Enableable, Disableable {
             stopped.get(timeout + (long) SPOOL_SECONDS, TimeUnit.SECONDS);
         } catch (Exception e) {
             log.error("The writer did not stop in time; up to {} queued event(s) may be lost", queued(), e);
-            intake.stop();
+            intake.stop(System.nanoTime());
         }
         thread.shutdownNow();
         calls.stop();
@@ -316,7 +316,7 @@ public final class EventWriter implements Enableable, Disableable {
                 drops.over();
                 shutdownDrain(stopAtNanos);
             } finally {
-                intake.stop();
+                intake.stop(stopAtNanos + SPOOL_NANOS);
                 calls.stop();
                 requests.take();
                 requests.release(unsaved());
@@ -330,6 +330,7 @@ public final class EventWriter implements Enableable, Disableable {
      * a failed batch, so it never ends the writer while events are still captured and flushes still wait for it.
      */
     private void writeOnce() throws InterruptedException {
+        drops.look(queue.dropped(), System.nanoTime());
         Pass pass;
         try {
             pass = writeAvailable();
@@ -815,7 +816,6 @@ public final class EventWriter implements Enableable, Disableable {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis);
         long left;
         do {
-            drops.look(queue.dropped(), System.nanoTime());
             if (!keep || !keepOnDisk(deadline)) {
                 prepareQueued(deadline);
             }
@@ -839,13 +839,38 @@ public final class EventWriter implements Enableable, Disableable {
      */
     private void shutdownDrain(long deadline) {
         long end = deadline + SPOOL_NANOS;
-        ShutdownSpool rest = new ShutdownSpool(queue, intake, backlog, clock, spooled, spooling);
+        ShutdownSpool rest = new ShutdownSpool(queue, intake, backlog, clock, spooled, spooling,
+                SpoolBacklog.Addition::write);
+        writeLast(() -> System.nanoTime() - deadline < 0
+                && System.nanoTime() + ShutdownSpool.nanos(queued()) - end < 0);
         try {
-            writeUntil(() -> System.nanoTime() - deadline < 0
-                    && System.nanoTime() + ShutdownSpool.nanos(queued()) - end < 0);
-        } catch (RuntimeException | Error e) {
-            log.error("Could not write the last events to the database", e);
+            Optional<Throwable> refused = spoolRest(rest, deadline, end);
+            if (refused.isEmpty()) {
+                return;
+            }
+            // What is in no file is still here, under the ids it has, and the database may take it.
+            if (System.nanoTime() - deadline < 0) {
+                log.warn("Could not spool the last events; the database gets them until the timeout", refused.get());
+            }
+            writeLast(() -> System.nanoTime() - deadline < 0);
+            Optional<Throwable> again = spoolRest(rest, deadline, end);
+            if (again.isEmpty()) {
+                return;
+            }
+            int lost = rest.abandon();
+            if (refused.get() instanceof IOException && again.get() instanceof IOException) {
+                log.error("Could not spool {} unwritten event(s); they are lost", lost, again.get());
+            } else {
+                // Short of memory, most likely. What was on its way between the queue and a file is not counted.
+                log.error("Could not spool {} unwritten event(s) or more; they are lost", lost, again.get());
+            }
+        } finally {
+            rest.report();
         }
+    }
+
+    /** Keeps what waits in spool files; returns why that failed. */
+    private @NotNull Optional<Throwable> spoolRest(@NotNull ShutdownSpool rest, long deadline, long end) {
         try {
             if (!floorSet) {
                 // What this run spools must come after what an earlier one did, also when the database (and with it the
@@ -853,11 +878,17 @@ public final class EventWriter implements Enableable, Disableable {
                 floorWithoutDatabase();
             }
             rest.keep(deadline, end, configProvider.get().logging().hopperMergeSeconds());
-        } catch (IOException e) {
-            log.error("Could not spool {} unwritten event(s); they are lost", rest.abandon(), e);
+            return Optional.empty();
+        } catch (IOException | RuntimeException | Error e) {
+            return Optional.of(e);
+        }
+    }
+
+    private void writeLast(@NotNull BooleanSupplier goOn) {
+        try {
+            writeUntil(goOn);
         } catch (RuntimeException | Error e) {
-            // Short of memory, most likely. What was on its way between the queue and a file is not counted.
-            log.error("Could not spool {} unwritten event(s) or more; they are lost", rest.abandon(), e);
+            log.error("Could not write the last events to the database", e);
         }
     }
 

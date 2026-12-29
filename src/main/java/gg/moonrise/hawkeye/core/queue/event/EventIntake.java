@@ -57,7 +57,7 @@ final class EventIntake {
      */
     @NotNull EventQueue.Remaining takeLast(@NotNull EventQueue queue, long now, int most, int mergeSeconds,
             long itemsBy, long editsBy) {
-        ahead.start(queue, 2 * most);
+        ahead.start(queue, 2 * most, itemsBy);
         EventQueue.Remaining last = queue.drainLast(most, itemsBy, editsBy);
         assigner.add(merger.add(last.events(), mergeSeconds));
         if (!last.more()) {
@@ -185,8 +185,38 @@ final class EventIntake {
         return merger.held() + onTheirWay();
     }
 
-    /** Ends the encoding ahead. */
-    void stop() {
-        ahead.stop();
+    /**
+     * Takes events back that {@link #remove} forgot, in front of the others: a file for them could not be written.
+     *
+     * @param events the events, with their final stamps, oldest first
+     */
+    void putBack(@NotNull List<PendingEvent> events) {
+        for (PendingEvent event : events.reversed()) {
+            numbered.addFirst(event);
+        }
+        numberedCount = numbered.size();
+    }
+
+    /**
+     * Forgets every event that is here.
+     *
+     * @return how many that were
+     */
+    int clear() {
+        int size = size();
+        merger.clear();
+        assigner.clear();
+        numbered.clear();
+        numberedCount = 0;
+        return size;
+    }
+
+    /**
+     * Ends the encoding ahead.
+     *
+     * @param latestNanos how long to wait at most for an item being encoded, in {@link System#nanoTime()}
+     */
+    void stop(long latestNanos) {
+        ahead.stop(latestNanos);
     }
 }

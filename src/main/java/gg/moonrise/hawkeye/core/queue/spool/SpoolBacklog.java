@@ -362,12 +362,12 @@ public final class SpoolBacklog {
         }
 
         /**
-         * How many events the file holds.
+         * What the file holds.
          *
-         * @return the count
+         * @return the events
          */
-        public int size() {
-            return events.size();
+        public @NotNull List<PendingEvent> events() {
+            return events;
         }
     }
 

@@ -12,8 +12,8 @@ public class DropNoticeTest {
     @Test
     public void aFullQueueIsReportedOnceAndCountedOnceNothingWasDroppedForAWhile() {
         long quiet = DropNotice.QUIET_NANOS;
-        // System.nanoTime() may be negative, and pass zero.
-        long start = -quiet;
+        // System.nanoTime() starts anywhere and may overflow.
+        long start = Long.MAX_VALUE - quiet;
         DropNotice notice = new DropNotice();
         try (ConsoleLines console = ConsoleLines.attach()) {
             notice.look(0, start);

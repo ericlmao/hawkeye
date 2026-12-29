@@ -431,10 +431,11 @@ public final class EventQueue {
     /**
      * Gives up everything that waits, because it can be kept nowhere.
      *
-     * @return how many events and blocks of edits that were; they count as dropped
+     * @param taken how many events are lost that were taken before
+     * @return how many events and blocks of edits are lost with them; they count as dropped
      */
-    int abandon() {
-        int lost = 0;
+    int abandon(int taken) {
+        int lost = taken;
         for (Queued next = taking != null ? taking : events.poll(); next != null; next = events.poll()) {
             switch (next) {
                 case QueuedEvent ignored -> {

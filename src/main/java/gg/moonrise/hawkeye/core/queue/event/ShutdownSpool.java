@@ -6,6 +6,7 @@ import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import java.io.IOException;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -38,6 +39,9 @@ final class ShutdownSpool {
     /** How many events are taken for one file. Each file is synced, and few large ones take less time than many. */
     private static final int FILE_EVENTS = 50_000;
 
+    /** The most events in a file: the last part of an edit goes over the above, and more may be numbered before. */
+    private static final int MOST_FILE_EVENTS = 65_536;
+
     /** The most payload bytes in a file, or one event with more: the file is in memory while it is written. */
     private static final long FILE_BYTES = 16L * 1024 * 1024;
 
@@ -47,11 +51,14 @@ final class ShutdownSpool {
     /** What it takes to keep an event, at least; several times what a fast machine needs. */
     private static final long EVENT_NANOS = 2_000;
 
-    /** What the last files take on top of that. */
+    /** What is kept of the time on top of that. */
     private static final long LAST_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
 
-    /** How long the items of single events may still be serialized after the edits had to make way. */
+    /** How long the items of single events may still be serialized after the edits had to make way, at most. */
     private static final long ITEMS_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
+
+    /** The same for each such event. */
+    private static final long ITEM_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
 
     private final @NotNull EventQueue queue;
     private final @NotNull EventIntake intake;
@@ -61,8 +68,18 @@ final class ShutdownSpool {
     private final @NotNull AtomicLong spooled;
     /** Counts the events in files that are not known to be written yet. */
     private final @NotNull AtomicInteger writing;
+    private final @NotNull FileWriter writer;
     /** The files being written, oldest first. */
     private final Deque<Writing> files = new ArrayDeque<>();
+    /** Files that could not be written, oldest first, until their events are back in the {@link EventIntake}. */
+    private final List<SpoolBacklog.Addition> failed = new ArrayList<>();
+    /** How long a file takes: the slowest of the last few. */
+    private long fileNanos;
+    /** How long the writer's thread has waited for files. */
+    private long waitedNanos;
+    private int kept;
+    private int withoutItems;
+    private int editedLeft;
 
     /**
      * How long it takes to keep some events, so how long before the end that has to begin.
@@ -81,18 +98,19 @@ final class ShutdownSpool {
     /**
      * Spools everything that waits. An edit still going on is recorded until {@code closeAt} or until nothing waits.
      *
+     * <p>When that fails, every other file that was begun is finished first, and what is in none is back in the
+     * {@link EventIntake}, with the stamps it got and in its order: it can go to the database, or be tried again.
+     *
      * @param closeAt      when the queue takes no more edits, in {@link System#nanoTime()}
      * @param end          when all of it should be done, in {@link System#nanoTime()}
      * @param mergeSeconds how long what hoppers move is added up
-     * @throws IOException when a file cannot be written; {@link #abandon} tells how much is lost
+     * @throws IOException when a file cannot be written
      */
     void keep(long closeAt, long end, int mergeSeconds) throws IOException {
         long began = System.nanoTime();
-        long before = spooled.get();
+        long waitedBefore = waitedNanos;
         long taking = 0;
         int taken = 0;
-        int withoutItems = 0;
-        int editedLeft = 0;
         ExecutorService threads = Executors.newFixedThreadPool(THREADS, HawkeyeExecutors.threads("Hawkeye-Spool"));
         try {
             boolean closed = false;
@@ -103,20 +121,21 @@ final class ShutdownSpool {
                     queue.close();
                     closed = true;
                 }
-                // A disk slower than that needs more of the time for the single events. Serializing items does not
-                // count: it is what stops in time.
                 long start = System.nanoTime();
-                long each = taken == 0 ? EVENT_NANOS : Math.max(EVENT_NANOS, (start - began - taking) / taken);
-                long itemsBy = end - nanos(queue.single() + intake.size(), each);
+                // Serializing items does not count: it is what stops in time. The disk counts by the file.
+                long working = start - began - taking - (waitedNanos - waitedBefore);
+                long each = taken == 0 ? EVENT_NANOS : Math.max(EVENT_NANOS, working / taken);
+                int single = queue.single() + intake.size();
+                long itemsBy = end - left(single, 0, each);
+                long editsBy = end - left(single, 1, each) - Math.min(ITEMS_NANOS, single * ITEM_NANOS);
                 EventQueue.Remaining last = intake.takeLast(queue, clock.millis(), FILE_EVENTS, mergeSeconds, itemsBy,
-                        itemsBy - ITEMS_NANOS);
+                        editsBy);
                 taking += System.nanoTime() - start;
                 more = last.more();
                 withoutItems += last.withoutItems();
                 editedLeft += last.editedLeft();
                 while (!intake.isEmpty()) {
-                    // All of them: the last part of an edit goes a little over what was asked for.
-                    List<PendingEvent> events = intake.head(Integer.MAX_VALUE, FILE_BYTES);
+                    List<PendingEvent> events = intake.head(MOST_FILE_EVENTS, FILE_BYTES);
                     write(events, threads);
                     taken += events.size();
                 }
@@ -125,29 +144,43 @@ final class ShutdownSpool {
             while (!files.isEmpty()) {
                 await(files.getFirst());
             }
+        } catch (IOException | RuntimeException | Error e) {
+            settle(e);
+            throw e;
         } finally {
             threads.shutdown();
-            report(spooled.get() - before, withoutItems, editedLeft);
         }
     }
 
     /**
-     * Gives up what is not in a file: one could not be written.
+     * How long it takes to keep the events that belong to no edit, those before them in files that are still being
+     * written included.
+     *
+     * @param single how many such events wait
+     * @param edited how many files with parts of edits are to be written before them
+     * @param each   what an event takes this thread
+     */
+    private long left(int single, int edited, long each) {
+        long now = System.nanoTime();
+        long slowest = fileNanos;
+        int before = edited + Math.ceilDiv(single, FILE_EVENTS);
+        for (Writing file : files) {
+            if (!file.task().isDone()) {
+                slowest = Math.max(slowest, now - file.startedNanos());
+                before++;
+            }
+        }
+        return LAST_NANOS + Math.ceilDiv(before, THREADS) * slowest + single * each;
+    }
+
+    /**
+     * Gives up what is not in a file, after {@link #keep} failed.
      *
      * @return how many events that costs
      */
     int abandon() {
         queue.close();
-        while (!files.isEmpty()) {
-            try {
-                await(files.getFirst());
-            } catch (IOException | RuntimeException | Error e) {
-                log.debug("Another spool file could not be written", e);
-            }
-        }
-        int here = intake.size();
-        intake.remove(intake.head(Integer.MAX_VALUE).size());
-        return writing.getAndSet(0) + here + queue.abandon();
+        return queue.abandon(writing.getAndSet(0) + intake.clear());
     }
 
     private void write(@NotNull List<PendingEvent> events, @NotNull ExecutorService threads) throws IOException {
@@ -155,44 +188,69 @@ final class ShutdownSpool {
             await(files.getFirst());
         }
         SpoolBacklog.Addition file = backlog.begin(events);
-        FutureTask<Integer> size = new FutureTask<>(file::write);
-        files.add(new Writing(file, size));
+        long start = System.nanoTime();
+        FutureTask<Written> task = new FutureTask<>(() -> new Written(writer.write(file), System.nanoTime() - start));
+        files.add(new Writing(file, task, start));
         writing.addAndGet(events.size());
         intake.remove(events.size());
         try {
-            threads.execute(size);
+            threads.execute(task);
         } catch (RuntimeException | Error e) {
             // The server may start no more threads. It takes longer, but nothing else may cost the events.
             log.debug("Could not start a thread for the spool", e);
-            size.run();
+            task.run();
         }
     }
 
     /** Waits for a file. An interrupted thread waits too: onDisable no longer does, but the events are still here. */
     private void await(@NotNull Writing file) throws IOException {
         files.remove(file);
+        long start = System.nanoTime();
         boolean interrupted = false;
         try {
             while (true) {
                 try {
-                    backlog.added(file.addition(), file.size().get());
-                    writing.addAndGet(-file.addition().size());
-                    spooled.addAndGet(file.addition().size());
+                    Written written = file.task().get();
+                    int events = file.addition().events().size();
+                    backlog.added(file.addition(), written.size());
+                    writing.addAndGet(-events);
+                    spooled.addAndGet(events);
+                    kept += events;
+                    fileNanos = Math.max(written.nanos(), fileNanos - fileNanos / 4);
                     return;
                 } catch (InterruptedException e) {
                     interrupted = true;
                 }
             }
         } catch (ExecutionException e) {
+            failed.add(file.addition());
             throw e.getCause() instanceof IOException failure ? failure : new IOException(e.getCause());
         } finally {
+            waitedNanos += System.nanoTime() - start;
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
         }
     }
 
-    private static void report(long kept, int withoutItems, int editedLeft) {
+    /** Finishes the other files and takes the events back that are in none. */
+    private void settle(@NotNull Throwable cause) {
+        while (!files.isEmpty()) {
+            try {
+                await(files.getFirst());
+            } catch (IOException | RuntimeException | Error e) {
+                cause.addSuppressed(e);
+            }
+        }
+        for (SpoolBacklog.Addition file : failed.reversed()) {
+            intake.putBack(file.events());
+            writing.addAndGet(-file.events().size());
+        }
+        failed.clear();
+    }
+
+    /** Tells what was kept and what was left out, once no more is tried. */
+    void report() {
         if (withoutItems > 0) {
             log.warn("Shutdown ran out of time to serialize items; {} event(s) are kept without them", withoutItems);
         }
@@ -205,12 +263,36 @@ final class ShutdownSpool {
         }
     }
 
+    /** Writes a file, on one of the threads for that. */
+    @FunctionalInterface
+    interface FileWriter {
+
+        /**
+         * Writes it.
+         *
+         * @param file the file
+         * @return its bytes
+         * @throws IOException when it cannot be written; none of its events is kept then
+         */
+        int write(@NotNull SpoolBacklog.Addition file) throws IOException;
+    }
+
     /**
      * A file another thread writes.
      *
-     * @param addition the file
-     * @param size     its bytes once it is written
+     * @param addition     the file
+     * @param task         writes it
+     * @param startedNanos when that began
      */
-    private record Writing(@NotNull SpoolBacklog.Addition addition, @NotNull Future<Integer> size) {
+    private record Writing(@NotNull SpoolBacklog.Addition addition, @NotNull Future<Written> task, long startedNanos) {
+    }
+
+    /**
+     * A file that is on the disk.
+     *
+     * @param size  its bytes
+     * @param nanos how long that took
+     */
+    private record Written(int size, long nanos) {
     }
 }

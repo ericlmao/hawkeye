@@ -173,6 +173,14 @@ final class MoveMerger {
         return count;
     }
 
+    /** Forgets what is held. */
+    void clear() {
+        held.clear();
+        ends.clear();
+        count = 0;
+        bytes = 0;
+    }
+
     private void hold(@NotNull PendingEvent event, @Nullable PendingEvent arrival, @NotNull List<PendingEvent> out) {
         Link link = Link.of(event, arrival);
         Sum sum = held.get(link);

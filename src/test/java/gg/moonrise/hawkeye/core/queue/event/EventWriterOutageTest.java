@@ -87,7 +87,7 @@ public class EventWriterOutageTest {
     @Test
     public void aWriterWaitingForTheDatabaseSleepsWithAFullBatchQueuedAndStillAnswersFlushes() throws Exception {
         TestPlugins.awaitStorage();
-        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        HawkeyeConfigProvider config = settings("writer:\n  queue-capacity: 2000\n");
         // Never enabled, so never ready: a database that is still connecting.
         StorageManager connecting = new StorageManager(plugin, config, TestPlugins.bean(DatabaseFactory.class),
                 TestPlugins.bean(DictionaryRepository.class), TestPlugins.bean(ActorRepository.class),
@@ -105,6 +105,13 @@ public class EventWriterOutageTest {
             writer.flush().get(5, TimeUnit.SECONDS);
             long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             assertTrue(waited < 2_000, "a flush waited " + waited + " ms for a writer with nothing it can write");
+
+            try (ConsoleLines console = ConsoleLines.attach()) {
+                while (queue.offer(placed(0))) {
+                    // Until it is full.
+                }
+                await(() -> !console.of(DropNotice.class.getName()).isEmpty());
+            }
         } finally {
             writer.onDisable();
         }

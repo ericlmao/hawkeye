@@ -299,7 +299,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   seconds nothing was lost there, but only because the server ran on for four seconds after it had given up waiting for
   Hawkeye. The rest is written to `plugins/Hawkeye/spool/` a file at a time now, and sooner when much waits. When the
   time is too short all the same, blocks of the edit are left out before anything players did, and the console says how
-  many. The server still waits for five seconds after the timeout at most.
+  many. The server still waits for five seconds after the timeout at most. When the folder cannot be written (a full
+  disk), the database gets the events until the timeout, and the console says how many are lost after that.
 - A large rollback or restore holds the server up less. It spends about 20 ms of a tick at most, also when
   `rollback.blocks-per-tick` allows more blocks than fit into that, and chunks that are not loaded are read in the
   background before they are changed, no longer by the thread that runs the server.
