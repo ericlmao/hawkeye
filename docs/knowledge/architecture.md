@@ -563,6 +563,9 @@
   that loop and can take minutes. So `RedisLink.close` waits for the futures itself, 2 s each. A message listener that
   blocks holds the loop up in the same way, which is how `SyncBusReconnectTest` shows it. That test also connects to
   port 1 and counts those threads (2 left per failed attempt before the fix, 0 after).
+- An open Lettuce connection hears nothing before Redis answers `SUBSCRIBE`, neither at first nor after a reconnect, and
+  a message published until then is lost. `RedisLink.hears` counts the answers (`RedisPubSubListener.subscribed`) and
+  forgets them when the connection drops (`onRedisDisconnected`, which Lettuce calls before its watchdog reconnects).
 - Netty on the plugin's class path (verified 2026-12-29): Paper's own Netty wins over the one that comes with Lettuce,
   while `netty-resolver-dns` and `netty-codec-dns`, which Paper does not have, come from Lettuce's version. Lettuce 7
   asks for Netty 4.2 classes (`EpollIoHandler`, `IoHandlerFactory`), so it threw `NoClassDefFoundError` on Paper 1.21.1

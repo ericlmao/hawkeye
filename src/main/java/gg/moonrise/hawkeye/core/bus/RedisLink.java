@@ -1,12 +1,16 @@
 package gg.moonrise.hawkeye.core.bus;
 
+import io.lettuce.core.RedisChannelHandler;
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisConnectionStateListener;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.pubsub.RedisPubSubAdapter;
 import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
 import io.lettuce.core.resource.ClientResources;
 import io.netty.resolver.DefaultAddressResolverGroup;
 import java.util.Collection;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -33,6 +37,8 @@ final class RedisLink {
     /** How long {@link #close} waits for the client, and then for the Netty threads. */
     private static final long SHUTDOWN_SECONDS = 2;
 
+    /** The channels the server confirmed since the connection that listens was opened last. */
+    private final Set<String> confirmed = ConcurrentHashMap.newKeySet();
     private @Nullable ClientResources resources;
     private @Nullable RedisClient client;
     private @Nullable StatefulRedisPubSubConnection<String, String> subscriber;
@@ -66,12 +72,32 @@ final class RedisLink {
             public void message(String channel, String message) {
                 messages.accept(channel, message);
             }
+
+            @Override
+            public void subscribed(String channel, long count) {
+                confirmed.add(channel);
+            }
+        });
+        subscriber.addListener(new RedisConnectionStateListener() {
+            @Override
+            public void onRedisDisconnected(RedisChannelHandler<?, ?> connection) {
+                // Told before Lettuce connects again, and with that subscribes again.
+                confirmed.clear();
+            }
         });
         publisher = client.connect();
     }
 
-    boolean isOpen() {
+    private boolean isOpen() {
         return publisher != null && publisher.isOpen();
+    }
+
+    /**
+     * Whether both connections are open and the server has confirmed that it sends the messages of some channels, so
+     * that one published from now on arrives.
+     */
+    boolean hears(@NotNull Collection<String> channels) {
+        return isOpen() && subscriber != null && subscriber.isOpen() && confirmed.containsAll(channels);
     }
 
     /**

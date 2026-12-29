@@ -32,6 +32,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
 /**
@@ -114,6 +116,67 @@ public class SyncBusReconnectTest {
                 bus.close();
             }
             await(() -> redis.connections() == 0, "both connections are closed");
+        } finally {
+            executors.shutdown();
+        }
+    }
+
+    /** Redis sends a message to who listens at that moment: one that is published too early is lost without a trace. */
+    @Test
+    public void aBusIsConnectedOnlyWhileTheServerSendsItTheMessagesOfEveryHandler() throws Exception {
+        HawkeyeExecutors executors = new HawkeyeExecutors();
+        try (FakeRedis redis = new FakeRedis()) {
+            SyncBus bus = bus(redis.uri(), executors);
+            BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+            bus.subscribe("early", message -> heard.add("early " + message));
+            try {
+                redis.holdSubscriptions();
+                bus.onEnable();
+                await(() -> redis.waiting() == 1, "the bus subscribes");
+                assertFalse(bus.connected(), "both connections are open, but nothing would arrive");
+                bus.subscribe("meanwhile", message -> heard.add("meanwhile " + message));
+                redis.answerSubscriptions();
+                await(bus::connected, "connected");
+                bus.publish("meanwhile", "1");
+                assertEquals("meanwhile 1", heard.poll(20, TimeUnit.SECONDS));
+                bus.publish("early", "1");
+                assertEquals("early 1", heard.poll(20, TimeUnit.SECONDS));
+
+                redis.holdSubscriptions();
+                bus.subscribe("late", message -> heard.add("late " + message));
+                assertFalse(bus.connected(), "one more handler");
+                redis.answerSubscriptions();
+                await(bus::connected, "connected with the late handler");
+
+                redis.holdSubscriptions();
+                redis.drop();
+                await(() -> redis.waiting() == 1, "Lettuce subscribes again");
+                int published = redis.published();
+                await(() -> {
+                    bus.publish("nobody", "");
+                    return redis.published() > published;
+                }, "the connection that publishes is back as well");
+                assertFalse(bus.connected(), "back, but not listening yet");
+                redis.answerSubscriptions();
+                await(bus::connected, "connected again");
+                bus.publish("late", "2");
+                assertEquals("late 2", heard.poll(20, TimeUnit.SECONDS));
+
+                bus.close();
+                assertFalse(bus.connected(), "closed");
+            } finally {
+                bus.close();
+            }
+
+            SyncBus stopped = bus(redis.uri(), executors);
+            stopped.subscribe("early", message -> heard.add("stopped"));
+            redis.holdSubscriptions();
+            stopped.onEnable();
+            await(() -> redis.waiting() == 1, "the other bus subscribes");
+            stopped.close();
+            redis.answerSubscriptions();
+            await(() -> redis.connections() == 0, "closed while it waited for the answer");
+            assertFalse(stopped.connected());
         } finally {
             executors.shutdown();
         }
@@ -230,10 +293,12 @@ public class SyncBusReconnectTest {
 
     /**
      * Netty's threads look host names up and wait for the system's answer, which can take minutes. A server that stops
-     * must not wait for that. A handler that does not return holds such a thread up just the same.
+     * must not wait for that, and a thread that is told to stop while it closes must not forget it. A handler that does
+     * not return holds such a thread up just the same.
      */
-    @Test
-    public void closingDoesNotWaitForANettyThreadThatIsHeldUp() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    public void closingDoesNotWaitForANettyThreadThatIsHeldUp(boolean interrupted) throws Exception {
         long before = lettuceThreads();
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch free = new CountDownLatch(1);
@@ -250,17 +315,18 @@ public class SyncBusReconnectTest {
             link.publish("jobs", "1");
             assertTrue(held.await(20, TimeUnit.SECONDS));
 
-            Thread stopping = Thread.ofPlatform().daemon().start(link::close);
+            AtomicBoolean flag = new AtomicBoolean();
+            Thread stopping = Thread.ofPlatform().daemon().start(() -> {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                link.close();
+                flag.set(Thread.currentThread().isInterrupted());
+            });
             assertTrue(stopping.join(Duration.ofSeconds(20)), "still closing");
+            assertEquals(interrupted, flag.get(), "the interrupt is kept");
             assertTrue(Thread.getAllStackTraces().keySet().stream()
                     .filter(thread -> thread.getName().startsWith("lettuce-")).allMatch(Thread::isDaemon));
-            AtomicBoolean interrupted = new AtomicBoolean();
-            Thread stopped = Thread.ofPlatform().daemon().start(() -> {
-                Thread.currentThread().interrupt();
-                link.close();
-                interrupted.set(Thread.currentThread().isInterrupted());
-            });
-            assertTrue(stopped.join(Duration.ofSeconds(20)) && interrupted.get(), "the interrupt is kept");
 
             free.countDown();
             await(() -> redis.connections() == 0 && lettuceThreads() <= before, "it ends once it is free");

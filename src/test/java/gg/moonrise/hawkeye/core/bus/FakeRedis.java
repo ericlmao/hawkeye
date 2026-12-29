@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jetbrains.annotations.NotNull;
 
@@ -23,6 +24,9 @@ final class FakeRedis implements AutoCloseable {
     /** Every connection with the channels it listens to. */
     private final Map<Socket, Set<String>> connections = new ConcurrentHashMap<>();
     private final AtomicInteger accepted = new AtomicInteger();
+    private final AtomicInteger waiting = new AtomicInteger();
+    private final AtomicInteger published = new AtomicInteger();
+    private volatile CountDownLatch subscriptions = new CountDownLatch(0);
 
     FakeRedis() throws IOException {
         Thread.ofPlatform().daemon().name("fake-redis").start(() -> {
@@ -51,6 +55,25 @@ final class FakeRedis implements AutoCloseable {
         }
     }
 
+    /** Leaves whoever subscribes without an answer, and without messages, until {@link #answerSubscriptions}. */
+    void holdSubscriptions() {
+        subscriptions = new CountDownLatch(1);
+    }
+
+    void answerSubscriptions() {
+        subscriptions.countDown();
+    }
+
+    /** How many connections wait for an answer to a subscription. */
+    int waiting() {
+        return waiting.get();
+    }
+
+    /** How many messages were published, heard or not. */
+    int published() {
+        return published.get();
+    }
+
     long listeners(@NotNull String channel) {
         return connections.values().stream().filter(channels -> channels.contains(channel)).count();
     }
@@ -67,6 +90,7 @@ final class FakeRedis implements AutoCloseable {
     @Override
     public void close() throws IOException {
         listening.close();
+        answerSubscriptions();
         drop();
     }
 
@@ -94,6 +118,14 @@ final class FakeRedis implements AutoCloseable {
             case "HELLO" -> send(connection, "-ERR unknown command\r\n");
             case "PING" -> send(connection, "+PONG\r\n");
             case "SUBSCRIBE" -> {
+                waiting.incrementAndGet();
+                try {
+                    subscriptions.await();
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                } finally {
+                    waiting.decrementAndGet();
+                }
                 Set<String> channels = connections.getOrDefault(connection, Set.of());
                 for (int i = 1; i < command.length; i++) {
                     channels.add(command[i]);
@@ -101,6 +133,7 @@ final class FakeRedis implements AutoCloseable {
                 }
             }
             case "PUBLISH" -> {
+                published.incrementAndGet();
                 for (Map.Entry<Socket, Set<String>> other : connections.entrySet()) {
                     if (other.getValue().contains(command[1])) {
                         send(other.getKey(), "*3\r\n" + bulk("message") + bulk(command[1]) + bulk(command[2]));

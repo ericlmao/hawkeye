@@ -77,13 +77,14 @@ public final class SyncBus implements Enableable {
     }
 
     /**
-     * Whether messages currently travel over Redis.
+     * Whether messages currently travel over Redis, in both directions: on a connection that is open, but on which the
+     * server has not confirmed the channel of every handler yet, the first messages would be lost.
      *
-     * @return {@code true} while connected
+     * @return {@code true} while a message published now reaches every handler added so far
      */
     public boolean connected() {
         RedisLink current = link.get();
-        return current != null && current.isOpen();
+        return !closed && current != null && current.hears(handlers.keySet());
     }
 
     /**
@@ -134,6 +135,7 @@ public final class SyncBus implements Enableable {
         }
         try {
             RedisLink opened = opener.apply(uri, this::deliver);
+            // Before it hears anything, see below: connected() asks the link, which knows what the server confirmed.
             link.set(opened);
             if (closed) {
                 // close() ran while this attempt connected and found nothing to close yet.
