@@ -8,11 +8,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.command.query.QueryInput;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.lookup.LookupCursor;
 import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
+import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
 import gg.moonrise.hawkeye.core.service.lookup.page.LookupPager;
+import gg.moonrise.hawkeye.core.service.lookup.page.LookupSession;
+import gg.moonrise.hawkeye.core.service.lookup.page.LookupSessions;
 import gg.moonrise.hawkeye.core.service.query.BuildResult;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
+import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
@@ -23,6 +29,7 @@ import gg.moonrise.hawkeye.ui.dialog.DialogScreens;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
@@ -130,6 +137,28 @@ public class LookupDialogsTest {
         List<String> chat = AwaitReplies.reply(server, alex);
         assertEquals("Page 2 of 3 (20 events) [< Prev] [Next page >] or /hawkeye page 3", chat.getLast());
         assertEquals(shown, alex.dialogCount());
+    }
+
+    /** The dialog waits for the player's thread, and a page of the earlier lookup must not cover the newer one. */
+    @Test
+    public void aPageOfALookupThatWasReplacedBeforeItCouldBeShownIsNotShown() throws InterruptedException {
+        LookupFixtures.breaks(Actors.NATURE, world, 3);
+        TestPlugins.flush();
+        LookupSessions sessions = TestPlugins.bean(LookupSessions.class);
+
+        commands.run(alex, "hawkeye lookup");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (sessions.get(alex).isEmpty()) {
+            assertTrue(System.nanoTime() < deadline, "the lookup ends");
+            Thread.sleep(5);
+        }
+        sessions.put(alex, new LookupSession(LookupQuery.at(new Area.Everywhere()), 9, new LookupTotal.Unknown(),
+                List.of(new LookupCursor(0))));
+        assertTrue(AwaitReplies.quiet(server, alex).isEmpty());
+        assertEquals(0, alex.dialogCount());
+
+        commands.run(alex, "hawkeye lookup");
+        assertEquals(4, alex.awaitDialog(server).plainBody().size());
     }
 
     @Test

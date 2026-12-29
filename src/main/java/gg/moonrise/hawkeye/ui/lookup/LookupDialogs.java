@@ -93,7 +93,12 @@ public final class LookupDialogs {
                 return;
             }
             PageResult shown = error == null ? page : new PageResult.Unavailable(LookupReplies.failed(error));
-            threads.runFor(player, () -> showPage(player, shown, filters));
+            threads.runFor(player, () -> {
+                // Another lookup may have been shown while this waited for the player's thread.
+                if (!pager.superseded(player, shown)) {
+                    showPage(player, shown, filters);
+                }
+            });
         });
     }
 

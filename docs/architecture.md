@@ -287,7 +287,8 @@ rewrite of one writes format 3.
   they have ended with every shard read the session's total is exact, also over a count that took in events
   newer than page 1. A walk of several queries stops between two of them when that count has shown the page cannot exist
   ("out of range"), or when the sender opened another lookup (`PageResult.Superseded`, no reply: the newer lookup is the
-  answer); its page starts join the session once per query, not once per page. `#count` and `HawkeyeApi#count` count
+  answer, also when the last query was running already); a dialog asks once more on the player's thread, right before it
+  is shown (`LookupPager.superseded`). A session that expired or was cleared replaces nothing. The walk's page starts join the session once per query, not once per page. `#count` and `HawkeyeApi#count` count
   every segment.
   On the 1.40 billion event replay database (2026-11-17, warm, load 6) opening the busy block takes
   81 ms against 3.2 s for its exact count (6.1 million events), radius 5 around it 181 ms against

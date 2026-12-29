@@ -33,6 +33,7 @@ import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.serialize.ItemDetailsTest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -182,6 +183,14 @@ public class LookupPagerTest {
                 () -> sessions.put(console, newer));
         assertEquals(new PageResult.Superseded(), replaced.get(20, TimeUnit.SECONDS));
         assertEquals(newer, sessions.get(console).orElseThrow());
+        for (int page : List.of(2, 1_201)) {
+            // The only read ends the walk: at the page asked for, and past the last one.
+            shown(pager.open(console, EVERYWHERE, 1));
+            sessions.update(console, EVERYWHERE, session -> new LookupSession(EVERYWHERE, 1, new LookupTotal.Unknown(),
+                    page == 2 ? session.starts() : Collections.nCopies(1_200, new LookupCursor(1))));
+            replaced = whileReading(() -> pager.page(console, page), () -> sessions.put(console, newer));
+            assertEquals(new PageResult.Superseded(), replaced.get(20, TimeUnit.SECONDS), "page " + page);
+        }
 
         shown(pager.open(console, EVERYWHERE, 1));
         CompletableFuture<PageResult> forgotten = whileReading(() -> pager.page(console, 1_100),

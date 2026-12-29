@@ -117,7 +117,20 @@ public final class LookupPager {
         }
         return walk(sender, session, Math.min(target, session.knownPages()), target)
                 .thenCompose(this::withVictims)
+                .thenApply(result -> sessions.replaced(sender, session.query()) ? new PageResult.Superseded() : result)
                 .exceptionally(LookupPager::failed);
+    }
+
+    /**
+     * Whether the sender has opened another lookup since a page was read. Its buttons would turn the pages of that
+     * one, so a screen that is about to show the page over it leaves it out.
+     *
+     * @param sender who asked for the page
+     * @param result the page, or why there is none
+     * @return {@code true} for a page of a lookup that is not their last any more; not when that one expired
+     */
+    public boolean superseded(@NotNull CommandSender sender, @NotNull PageResult result) {
+        return result instanceof PageResult.Shown shown && sessions.replaced(sender, shown.view().query());
     }
 
     /** A shown page with the victims of its older player kills named ({@link KillVictims}). */
