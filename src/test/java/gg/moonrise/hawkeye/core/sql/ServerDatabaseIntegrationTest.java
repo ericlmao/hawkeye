@@ -88,14 +88,15 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -184,6 +185,19 @@ public class ServerDatabaseIntegrationTest {
                         }
                         assertEquals(0, waiting);
                         if (!postgres) {
+                            // Outside a transaction too: the writer adds new names to the dictionaries like this.
+                            assertThrows(SQLException.class, () -> limited.read(other -> {
+                                try (Statement statement = other.createStatement()) {
+                                    return statement.execute("INSERT INTO " + table + " VALUES (1)");
+                                }
+                            }));
+                            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                            waiting = waiting(database, table);
+                            while (waiting > 0 && System.nanoTime() < deadline) {
+                                Thread.sleep(100);
+                                waiting = waiting(database, table);
+                            }
+                            assertEquals(0, waiting, "in auto-commit mode");
                             holder.execute("UNLOCK TABLES");
                         }
                     } catch (InterruptedException e) {
@@ -213,6 +227,12 @@ public class ServerDatabaseIntegrationTest {
             assertEquals(List.of(connection, 6L, 6L), limited.transaction(ServerDatabaseIntegrationTest::session));
             assertEquals(List.of(connection, 100L, 50L), database.read(ServerDatabaseIntegrationTest::session),
                     "the next user of the connection");
+            assertEquals(List.of(connection, 6L, 6L), limited.read(work -> {
+                assertTrue(work.getAutoCommit());
+                return session(work);
+            }));
+            assertEquals(List.of(connection, 100L, 50L), database.read(ServerDatabaseIntegrationTest::session),
+                    "after work in auto-commit mode");
             assertThrows(SQLException.class, () -> limited.transaction(work -> {
                 throw new SQLException("failed work");
             }));
@@ -287,10 +307,9 @@ public class ServerDatabaseIntegrationTest {
                 long smallBytes = small / 3 * 2L;
 
                 // Exactly four large payloads fit.
-                ThreadMXBean thread = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-                long before = thread.getCurrentThreadAllocatedBytes();
+                long before = allocated();
                 ArchiveRows four = oldest(database, repository, 0, 10_000, smallBytes + 4L * payload);
-                long received = thread.getCurrentThreadAllocatedBytes() - before;
+                long received = allocated() - before;
                 assertRows(rows.subList(0, small + 4), four);
                 assertTrue(four.capped());
                 assertTrue(received < 8L * 1024 * 1024, "16 MiB wait, 1 MiB fits, allocated " + received);
@@ -308,16 +327,52 @@ public class ServerDatabaseIntegrationTest {
                 // 8 MiB commit among the rows of a page after it was measured, before it is read.
                 byte[] late = new byte[8 * 1024 * 1024];
                 Arrays.fill(late, (byte) 'a');
-                before = thread.getCurrentThreadAllocatedBytes();
-                ArchiveRows raced = database.read(connection -> repository.oldestForArchive(afterMeasuring(connection,
-                        () -> database.transaction(other -> repository.insert(other, database.sql(), List.of(
-                                new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, late))))), database.sql(),
-                        (small - 100) * 10L, Long.MAX_VALUE, 10_000, 5L * payload));
-                received = thread.getCurrentThreadAllocatedBytes() - before;
+                EventRow large8 = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, late);
+                before = allocated();
+                ArchiveRows raced = racing(database, repository, (small - 100) * 10L, 5L * payload, attempt -> {
+                    if (attempt == 1) {
+                        store(database, repository, large8);
+                    }
+                });
+                received = allocated() - before;
                 assertTrue(received < 8L * 1024 * 1024, "the late row was received: allocated " + received);
                 assertRows(rows.subList(small - 100, small), raced);
                 assertTrue(raced.capped());
-                database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(small * 10L + 5)));
+                database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(large8.id())));
+
+                // A late row without a payload takes a place among the measured ones, not their room.
+                EventRow empty = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, null);
+                ArchiveRows full = racing(database, repository, small * 10L, 4L * payload, attempt -> {
+                    if (attempt == 1) {
+                        store(database, repository, empty);
+                    }
+                });
+                List<EventRow> withEmpty = new ArrayList<>(List.of(empty));
+                withEmpty.addAll(rows.subList(small, small + 4));
+                assertRows(withEmpty, full);
+                assertTrue(full.capped());
+                database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(empty.id())));
+
+                // The rows change before every read: the pass is left to the next one, at once when it is interrupted.
+                for (boolean interrupted : new boolean[] {false, true}) {
+                    List<Long> added = new ArrayList<>();
+                    ArchiveRows changing = racing(database, repository, (small - 100) * 10L, 5L * payload, attempt -> {
+                        if (attempt <= 20) {
+                            EventRow next = new EventRow((small - attempt) * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0,
+                                    new byte[6 * payload]);
+                            store(database, repository, next);
+                            added.add(next.id());
+                        }
+                        if (interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    assertEquals(interrupted, Thread.interrupted());
+                    assertRows(List.of(), changing);
+                    assertFalse(changing.capped());
+                    assertEquals(interrupted ? 1 : 3, added.size(), "reads that were tried");
+                    database.read(connection -> repository.deleteIds(connection, database.sql(), added));
+                }
 
                 ArchiveRows all = oldest(database, repository, 0, 10_000, Long.MAX_VALUE / 2);
                 assertRows(rows, all);
@@ -328,24 +383,48 @@ public class ServerDatabaseIntegrationTest {
         }
     }
 
-    /** A connection on which something happens once, right after the first statement that asks for payload lengths. */
-    private static @NotNull Connection afterMeasuring(@NotNull Connection connection,
-            @NotNull Callable<Integer> happens) {
-        boolean[] measured = new boolean[2];
-        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class},
-                (proxy, method, arguments) -> {
+    /** What another server does between two statements of an archiving pass. */
+    @FunctionalInterface
+    private interface Meanwhile {
+
+        void run(int attempt) throws SQLException;
+    }
+
+    /** Reads for an archiving pass while something happens each time after rows were measured, before they are read. */
+    private static @NotNull ArchiveRows racing(@NotNull Database database, @NotNull EventRepository repository,
+            long afterId, long bytes, @NotNull Meanwhile meanwhile) throws SQLException {
+        boolean[] measured = new boolean[1];
+        int[] attempts = new int[1];
+        return database.read(connection -> repository.oldestForArchive((Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, arguments) -> {
                     if (method.getName().equals("prepareStatement")) {
-                        if (measured[0] && !measured[1]) {
-                            measured[1] = true;
-                            // On a thread of its own, so what it allocates is not counted.
-                            FutureTask<Integer> task = new FutureTask<>(happens);
-                            Thread.ofPlatform().start(task);
-                            assertEquals(1, task.get(30, TimeUnit.SECONDS));
+                        if (measured[0]) {
+                            meanwhile.run(++attempts[0]);
                         }
-                        measured[0] |= arguments[0].toString().contains("LENGTH(data) FROM");
+                        measured[0] = arguments[0].toString().startsWith("SELECT LENGTH(data)");
                     }
                     return method.invoke(connection, arguments);
-                });
+                }), database.sql(), afterId, Long.MAX_VALUE, 10_000, bytes));
+    }
+
+    /** Stores a row on a thread of its own, so what that allocates is not counted. */
+    private static void store(@NotNull Database database, @NotNull EventRepository repository, @NotNull EventRow row)
+            throws SQLException {
+        FutureTask<Integer> task = new FutureTask<>(() -> database.transaction(connection -> repository.insert(
+                connection, database.sql(), List.of(row))));
+        Thread.ofPlatform().start(task);
+        try {
+            task.get(30, TimeUnit.SECONDS);
+        } catch (InterruptedException | ExecutionException | TimeoutException e) {
+            throw new SQLException(e);
+        }
+    }
+
+    /** The bytes this thread has allocated; fails on a JVM that does not count them. */
+    private static long allocated() {
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled());
+        return threads.getCurrentThreadAllocatedBytes();
     }
 
     private static @NotNull ArchiveRows oldest(@NotNull Database database, @NotNull EventRepository repository,

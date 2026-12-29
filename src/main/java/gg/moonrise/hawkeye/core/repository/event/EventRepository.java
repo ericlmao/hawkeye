@@ -36,6 +36,9 @@ public final class EventRepository {
     /** The most rows an archiving pass asks a server engine for at once. */
     private static final int MAX_ARCHIVE_PAGE = 16_384;
 
+    /** How often in a row the measured rows may have changed before they are read until the pass is left to the next. */
+    private static final int ARCHIVE_MISSES = 3;
+
     /**
      * Inserts events, skipping ids that already exist (so retrying a batch whose commit result was lost
      * is harmless).
@@ -104,10 +107,13 @@ public final class EventRepository {
      */
     public void scanArea(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter, long afterId,
             int pageSize, @NotNull Consumer<EventRow> sink) throws SQLException {
+        if (afterId >= filter.maxId()) {
+            return;
+        }
         long minId = Math.max(filter.minId(), afterId + 1);
         for (EventFilter.WorldRange range : filter.positions()) {
             long from = range.from();
-            while (from <= range.to()) {
+            while (true) {
                 List<EventRow> page = scan(connection, sql, filter.within(range.between(from, range.to()), minId),
                         pageSize, sink);
                 if (page.size() < pageSize) {
@@ -115,9 +121,13 @@ public final class EventRepository {
                 }
                 // The page can end within a position, which may hold more events than a page of its own.
                 long position = page.getLast().position();
-                while (page.size() == pageSize) {
+                while (page.size() == pageSize && page.getLast().id() < filter.maxId()) {
                     page = scan(connection, sql, filter.within(range.between(position, position),
                             page.getLast().id() + 1), pageSize, sink);
+                }
+                // The last block of a world is Long.MAX_VALUE: there is no position after it.
+                if (position == range.to()) {
+                    break;
                 }
                 from = position + 1;
             }
@@ -388,8 +398,9 @@ public final class EventRepository {
      *
      * <p>SQLite reads row by row, so the read ends where the budget does. The drivers of the server engines receive
      * the whole result of a statement before they return its first row, so there the rows are read in pages, each
-     * only if it fits into the budget ({@link #fitting}). A row written into a page that was read already is not returned and waits for
-     * the next pass.
+     * only if it fits into the budget ({@link #fitting}). A row written into a page that was read already is not returned
+     * and waits for the next pass. When the rows keep changing, the read ends with what it has, and
+     * {@link ArchiveRows#capped()} is {@code false}.
      *
      * @param connection a connection
      * @param sql        the shard's SQL context
@@ -410,41 +421,39 @@ public final class EventRepository {
         long left = maxDataBytes;
         long at = afterId;
         int page = FIRST_ARCHIVE_PAGE;
+        int misses = 0;
         while (out.size() < limit) {
             int wanted = Math.min(page, limit - out.size());
-            boolean capped = false;
             List<EventRow> rows = fitting(connection, sql, at, belowId, wanted, left);
-            if (rows.isEmpty()) {
+            boolean whole = !rows.isEmpty();
+            if (!whole) {
                 List<Long> lengths = lengths(connection, sql, at, belowId, wanted);
                 if (lengths.isEmpty()) {
                     break;
                 }
                 int fits = prefix(lengths, left);
-                if (fits > 0) {
-                    rows = fitting(connection, sql, at, belowId, fits, left);
-                } else if (out.isEmpty()) {
-                    // One row above the budget is a pass of its own.
-                    rows = fitting(connection, sql, at, belowId, 1, Long.MAX_VALUE);
+                if (fits == 0 && !out.isEmpty()) {
+                    return new ArchiveRows(out, true);
                 }
-                capped = fits < lengths.size();
+                // One row above the budget is a pass of its own.
+                rows = fitting(connection, sql, at, belowId, Math.max(1, fits), fits == 0 ? Long.MAX_VALUE : left);
                 if (rows.isEmpty()) {
-                    if (!out.isEmpty()) {
-                        return new ArchiveRows(out, true);
+                    // A late event came between the two statements, or a purge took the rows.
+                    if (++misses == ARCHIVE_MISSES || Thread.currentThread().isInterrupted()) {
+                        return new ArchiveRows(out, false);
                     }
-                    // A late event came between the two statements, or a purge took the rows: look again.
                     continue;
                 }
             }
+            misses = 0;
             out.addAll(rows);
             at = rows.getLast().id();
             left -= rows.stream().mapToLong(row -> row.data() == null ? 0 : row.data().length).sum();
-            if (capped) {
-                return new ArchiveRows(out, true);
-            }
-            if (rows.size() < wanted) {
+            if (whole && rows.size() < wanted) {
                 break;
             }
-            page = Math.min(page * 4, MAX_ARCHIVE_PAGE);
+            // The rows may differ from the ones that were measured, so only the next row tells whether there is room.
+            page = whole ? Math.min(page * 4, MAX_ARCHIVE_PAGE) : 1;
         }
         return new ArchiveRows(out, left <= 0);
     }

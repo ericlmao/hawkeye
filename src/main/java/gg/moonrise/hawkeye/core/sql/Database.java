@@ -68,11 +68,11 @@ public final class Database implements AutoCloseable {
      * {@link #exclusive}. SQLite has no such connection and is not limited.
      *
      * <p>PostgreSQL and MySQL do not notice that a client is gone while its statement waits for a lock: every one given
-     * up would keep a connection of the server until the lock is free. So a {@link #transaction} ends such a statement
-     * on the server before the limit is reached: PostgreSQL by a limit that belongs to the transaction, MySQL and
-     * MariaDB by the session's lock timeouts, which are set back afterwards. A stricter timeout stays as it is.
-     * {@link #read} does not: nothing outside a transaction can be limited without changing the session, which a
-     * connection pooler hands to others.
+     * up would keep a connection of the server until the lock is free. So the server ends such a statement before the
+     * limit is reached. On MySQL and MariaDB the session's lock timeouts do that for a {@link #read} and a
+     * {@link #transaction}; they are set back afterwards, and a stricter timeout stays as it is. On PostgreSQL a
+     * {@link #transaction} has a limit of its own. A {@link #read} there has none: nothing outside a transaction can be
+     * limited without changing the session, which a connection pooler hands to others.
      *
      * <p>The limit counts while an answer is waited for. A statement that is still being sent into a dead connection
      * fails only when the system gives up.
@@ -132,7 +132,7 @@ public final class Database implements AutoCloseable {
         Lock shared = gate.readLock();
         shared.lock();
         try (Connection connection = connect()) {
-            return work.run(connection);
+            return endsLockWaits() ? endingLockWaits(connection, work) : work.run(connection);
         } finally {
             shared.unlock();
         }
@@ -166,7 +166,8 @@ public final class Database implements AutoCloseable {
             return switch (dialect) {
                 case SQLITE -> immediate(connection, work);
                 case POSTGRESQL -> jdbc(connection, ends(work));
-                case MYSQL -> answerMillis == 0 ? jdbc(connection, work) : endingLockWaits(connection, work);
+                case MYSQL -> endsLockWaits() ? endingLockWaits(connection, limited -> jdbc(limited, work))
+                        : jdbc(connection, work);
             };
         } finally {
             shared.unlock();
@@ -224,10 +225,14 @@ public final class Database implements AutoCloseable {
         };
     }
 
+    private boolean endsLockWaits() {
+        return dialect == Dialect.MYSQL && answerMillis > 0;
+    }
+
     /**
-     * A transaction of MySQL or MariaDB in which a wait for a lock ends before {@link #answerMillis} are over. There is
-     * no such limit for one transaction, so the session's are lowered around it: the one for metadata locks (a table
-     * another client locked or alters, a year by default in MySQL) and the one for row locks. The commit is inside,
+     * Runs work on MySQL or MariaDB in which a wait for a lock ends before {@link #answerMillis} are over. There is no
+     * such limit for one transaction, so the session's are lowered around it: the one for metadata locks (a table
+     * another client locked or alters, a year by default in MySQL) and the one for row locks. A commit is inside,
      * because a server that is locked for a backup makes it wait too.
      */
     private <T> T endingLockWaits(@NotNull Connection connection, @NotNull SqlWork<T> work) throws SQLException {
@@ -241,7 +246,7 @@ public final class Database implements AutoCloseable {
                     + "@hawkeye_row = @@SESSION.innodb_lock_wait_timeout, "
                     + "SESSION lock_wait_timeout = LEAST(@@SESSION.lock_wait_timeout, " + limit + "), "
                     + "SESSION innodb_lock_wait_timeout = LEAST(@@SESSION.innodb_lock_wait_timeout, " + limit + ")");
-            return jdbc(connection, work);
+            return work.run(connection);
         } finally {
             restoreLockTimeouts(connection);
         }

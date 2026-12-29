@@ -119,7 +119,8 @@ public class EventStoreFindAllTest {
 
     /**
      * The hot table holds more events in the area than one statement returns, and more at one block (a hopper's
-     * container), so a page ends inside a position, inside a chunk column and between them.
+     * container), so a page ends inside a position, inside a chunk column and between them. The last block a position
+     * can name holds as many: no position follows it.
      */
     @Test
     public void aHotAreaOfManyPagesReturnsEachEventOnce() throws SQLException {
@@ -131,10 +132,15 @@ public class EventStoreFindAllTest {
             byte[] text = PayloadCodec.encode(new Payload.Text("needle"));
             byte[] other = PayloadCodec.encode(new Payload.Text("hay"));
             List<PendingEvent> events = new ArrayList<>();
-            for (int i = 0; i < 3 * EventStore.HOT_PAGE; i++) {
-                boolean container = i % 5 < 2;
-                long position = container ? BlockPositions.pack(5, 64, 5)
-                        : BlockPositions.pack(i * 7 % 90 - 45, i % 100, i * 13 % 90 - 45);
+            Area.Block container = new Area.Block("world", 5, 64, 5);
+            Area.Block last = new Area.Block("world", BlockPositions.MAX_HORIZONTAL, BlockPositions.MAX_Y,
+                    BlockPositions.MAX_HORIZONTAL);
+            for (int i = 0; i < 4 * EventStore.HOT_PAGE; i++) {
+                long position = switch (i % 5) {
+                    case 0, 1 -> BlockPositions.pack(container.x(), container.y(), container.z());
+                    case 2, 3 -> BlockPositions.pack(last.x(), last.y(), last.z());
+                    default -> BlockPositions.pack(i * 7 % 90 - 45, i % 100, i * 13 % 90 - 45);
+                };
                 events.add(new PendingEvent(EventIds.stamp(START + i * 10L, 0), i % 50 == 1 ? "nether" : "world",
                         position, actor, Action.CONTAINER_DEPOSIT, "minecraft:stone", null, 1,
                         i % 3 == 0 ? text : i % 3 == 1 ? other : null));
@@ -143,7 +149,8 @@ public class EventStoreFindAllTest {
 
             Map<String, Area> areas = new LinkedHashMap<>();
             areas.put("a box", new Area.Box("world", -30, 0, -30, 30, 90, 30));
-            areas.put("the container", new Area.Block("world", 5, 64, 5));
+            areas.put("the container", container);
+            areas.put("the last block", last);
             for (Map.Entry<String, Area> area : areas.entrySet()) {
                 for (TextSearch search : List.of(TextSearch.NONE, new TextSearch(Set.of("needle"), ""))) {
                     LookupQuery query = new LookupQuery(new ServerScope.Local(), area.getValue(), TimeWindow.ALL,
@@ -168,7 +175,7 @@ public class EventStoreFindAllTest {
         int x = BlockPositions.x(position);
         int y = BlockPositions.y(position);
         int z = BlockPositions.z(position);
-        return area instanceof Area.Box box ? box.contains(x, y, z) : x == 5 && y == 64 && z == 5;
+        return area instanceof Area.Box box ? box.contains(x, y, z) : area.equals(new Area.Block("world", x, y, z));
     }
 
     private static Map<String, LookupQuery> queries(PendingEvent sample) {

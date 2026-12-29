@@ -78,14 +78,17 @@
 - MySQL 8.4 does not either (2026-12-29): an insert into a table under `LOCK TABLES … WRITE` still waited five seconds
   after its client had closed the connection, and `lock_wait_timeout` is a year by default. `max_execution_time` ends
   only `SELECT`, and there is no `SET LOCAL`. So `Database.answeringWithin` lowers the session's `lock_wait_timeout` and
-  `innodb_lock_wait_timeout` around a transaction, never raises one, and sets both back before the pool gets the
-  connection. If that fails the pool drops the connection. User variables of the session hold the values meanwhile, so
-  it costs two short statements a transaction.
+  `innodb_lock_wait_timeout` around a transaction and around work in auto-commit mode (new dictionary names, leases),
+  never raises one, and sets both back before the pool gets the connection. If that fails the pool drops the connection.
+  User variables of the session hold the values meanwhile, so it costs two short statements each time. PostgreSQL has a
+  limit in transactions only: a dictionary insert there that waits for a lock keeps its connection until the lock is free.
 - Connector/J and pgJDBC receive the whole result of a statement before the first row (no fetch size is set), so
   stopping early in Java saves nothing. An archiving pass with 96 MiB of payloads waiting and a budget of 4 MiB allocated
   102 MiB on MySQL and MariaDB and 204 MiB on PostgreSQL, against 4 MiB on SQLite. `EventRepository.oldestForArchive`
   reads pages whose statement adds up the lengths itself (an uncorrelated subquery) and returns nothing when they are
-  too large. Asking for the lengths in a statement before would let a large event that commits in between come along.
+  too large. Asking for the lengths in a statement before would let a large event that commits in between come along. When
+  a page is too large, the lengths tell how many rows fit. Rows can change before these are read, so the next row is asked
+  for by itself before the pass counts as full, and after three misses in a row the pass is left to the next run.
   With 262,144 events of which 5% have 300 bytes, a pass reads them in 526, 425 and 380 ms on MySQL, MariaDB and
   PostgreSQL, against 316, 383 and 324 ms without the check; the whole pass takes several seconds.
 - `SUM(LENGTH(data))` over a subquery that selects `data` makes the engines copy every payload. Over 250,000 rows it took
