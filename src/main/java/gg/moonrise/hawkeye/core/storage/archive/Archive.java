@@ -165,7 +165,7 @@ public final class Archive {
                 return false;
             }
             return oldest < oldBound || eventRepository.hasAtLeast(connection, sql, floor, belowId, limit)
-                    || eventRepository.payloadAtLeast(connection, sql, floor, belowId, limit, payloadBudget);
+                    || eventRepository.payloadAtLeast(connection, sql, floor, belowId, payloadBudget);
         });
         if (!due) {
             return 0;

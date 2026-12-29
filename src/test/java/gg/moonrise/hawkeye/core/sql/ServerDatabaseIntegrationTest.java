@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.sun.management.ThreadMXBean;
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.config.file.StorageType;
@@ -16,8 +17,10 @@ import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
+import gg.moonrise.hawkeye.core.repository.event.ArchiveRows;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.repository.importer.ImportStateRepository;
 import gg.moonrise.hawkeye.core.repository.index.PlaceIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.SegmentIndexRepository;
@@ -61,6 +64,7 @@ import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -224,6 +228,81 @@ public class ServerDatabaseIntegrationTest {
                 "SELECT CONNECTION_ID(), @@SESSION.lock_wait_timeout, @@SESSION.innodb_lock_wait_timeout")) {
             rows.next();
             return List.of(rows.getLong(1), rows.getLong(2), rows.getLong(3));
+        }
+    }
+
+    /**
+     * The drivers of server engines hold the whole result of a statement in memory, so an archiving pass must not ask
+     * for the payloads it has no room for.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void anArchivingPassReceivesNoMoreThanItsBudgetAndReturnsTheOldestRows(@NotNull String variable)
+            throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        String prefix = "read" + Long.toHexString(System.nanoTime()) + "_";
+        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
+                settings(URI.create(url), prefix), folder)) {
+            try {
+                migrate(database);
+                EventRepository repository = new EventRepository();
+                // More small rows than the first page holds, then 16 MiB of payloads.
+                int small = 1_500;
+                int large = 64;
+                int payload = 256 * 1024;
+                List<EventRow> rows = new ArrayList<>();
+                for (int i = 1; i <= small + large; i++) {
+                    byte[] data = i <= small ? i % 3 == 0 ? new byte[] {1, 2} : null : new byte[payload];
+                    if (i > small) {
+                        Arrays.fill(data, (byte) i);
+                    }
+                    rows.add(new EventRow(i * 10L, 1, i, 1, 1, 1, 0, 0, i % 2, data));
+                }
+                for (int from = 0; from < rows.size(); from += from < small ? small : 8) {
+                    List<EventRow> batch = rows.subList(from, Math.min(rows.size(), from + (from < small ? small : 8)));
+                    database.transaction(connection -> repository.insert(connection, database.sql(), batch));
+                }
+                long smallBytes = small / 3 * 2L;
+
+                // Exactly four large payloads fit.
+                ThreadMXBean thread = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+                long before = thread.getCurrentThreadAllocatedBytes();
+                ArchiveRows four = oldest(database, repository, 0, 10_000, smallBytes + 4L * payload);
+                long received = thread.getCurrentThreadAllocatedBytes() - before;
+                assertRows(rows.subList(0, small + 4), four);
+                assertTrue(four.capped());
+                assertTrue(received < 8L * 1024 * 1024, "16 MiB wait, 1 MiB fits, allocated " + received);
+
+                ArchiveRows three = oldest(database, repository, 0, 10_000, smallBytes + 4L * payload - 1);
+                assertRows(rows.subList(0, small + 3), three);
+                assertTrue(three.capped());
+                ArchiveRows oversized = oldest(database, repository, small * 10L, 10_000, 10);
+                assertRows(rows.subList(small, small + 1), oversized);
+                assertTrue(oversized.capped(), "a row above the budget is a pass of its own");
+                ArchiveRows limited = oldest(database, repository, 10, 1_200, Long.MAX_VALUE / 2);
+                assertRows(rows.subList(1, 1_201), limited);
+                assertFalse(limited.capped());
+                ArchiveRows all = oldest(database, repository, 0, 10_000, Long.MAX_VALUE / 2);
+                assertRows(rows, all);
+                assertFalse(all.capped());
+            } finally {
+                drop(database);
+            }
+        }
+    }
+
+    private static @NotNull ArchiveRows oldest(@NotNull Database database, @NotNull EventRepository repository,
+            long afterId, int limit, long bytes) throws SQLException {
+        return database.read(connection -> repository.oldestForArchive(connection, database.sql(), afterId,
+                Long.MAX_VALUE, limit, bytes));
+    }
+
+    private static void assertRows(@NotNull List<EventRow> expected, @NotNull ArchiveRows actual) {
+        assertEquals(expected.stream().map(EventRow::id).toList(), actual.rows().stream().map(EventRow::id).toList());
+        for (int i = 0; i < expected.size(); i++) {
+            assertEquals(expected.get(i).flags(), actual.rows().get(i).flags());
+            assertArrayEquals(expected.get(i).data(), actual.rows().get(i).data());
         }
     }
 

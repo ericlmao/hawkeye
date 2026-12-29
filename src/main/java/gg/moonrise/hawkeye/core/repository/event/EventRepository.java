@@ -29,6 +29,12 @@ public final class EventRepository {
     /** Ids per {@code IN} list of a flag update. */
     public static final int IDS_PER_STATEMENT = 500;
 
+    /** Rows an archiving pass reads first from a server engine; each later page is four times as large. */
+    private static final int FIRST_ARCHIVE_PAGE = 1_024;
+
+    /** The most rows an archiving pass asks a server engine for at once. */
+    private static final int MAX_ARCHIVE_PAGE = 16_384;
+
     /**
      * Inserts events, skipping ids that already exist (so retrying a batch whose commit result was lost
      * is harmless).
@@ -211,25 +217,25 @@ public final class EventRepository {
     }
 
     /**
-     * Whether the payloads of the first {@code limit} events between two ids reach a number of bytes:
-     * {@code LENGTH} of each {@code data} along the primary key, without reading the rows' other columns.
+     * Whether the payloads of the events between two ids reach a number of bytes. It reads every row in between, so
+     * ask {@link #hasAtLeast} first: when that is {@code false}, there are few enough. {@code LENGTH} stands directly
+     * on the column: SQLite then takes it from the row's header, while a subquery that selects {@code data} first
+     * makes every engine copy the payloads.
      *
      * @param connection the connection
      * @param sql        the shard's SQL context
      * @param afterId    the exclusive lower id bound
      * @param belowId    the exclusive id bound
-     * @param limit      how many events to look at, at most
      * @param bytes      the payload bytes
      * @return {@code true} when their payloads hold at least that many bytes
      * @throws SQLException when the query fails
      */
     public boolean payloadAtLeast(@NotNull Connection connection, @NotNull Sql sql, long afterId, long belowId,
-            int limit, long bytes) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement("SELECT SUM(LENGTH(data)) FROM (SELECT data FROM "
-                + sql.tables().event() + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?) AS oldest")) {
+            long bytes) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT SUM(LENGTH(data)) FROM "
+                + sql.tables().event() + " WHERE id > ? AND id < ? AND data IS NOT NULL")) {
             statement.setLong(1, afterId);
             statement.setLong(2, belowId);
-            statement.setInt(3, limit);
             try (ResultSet rows = statement.executeQuery()) {
                 return rows.next() && rows.getLong(1) >= bytes;
             }
@@ -334,6 +340,11 @@ public final class EventRepository {
      * mode, encodes them, and checks them with {@link #lockUnchanged} inside the transaction that stores
      * the segment and deletes them.
      *
+     * <p>SQLite reads row by row, so the read ends where the budget does. The drivers of the server engines receive
+     * the whole result of a statement before they return its first row. There the rows are read in pages, and the
+     * lengths of a page's payloads are asked for first, so no payload beyond the budget is sent. A row written into
+     * a page that was read already is not returned and waits for the next pass.
+     *
      * @param connection a connection
      * @param sql        the shard's SQL context
      * @param afterId      the exclusive lower id bound (rows at or below it are skipped)
@@ -342,10 +353,63 @@ public final class EventRepository {
      * @param maxDataBytes the most payload ({@code data}) bytes in all: the read stops before the row that
      *                     would go past it, but always returns at least one row
      * @return the rows, oldest first, and whether the budget stopped the read
-     * @throws SQLException when the query fails
+     * @throws SQLException when a query fails
      */
     public @NotNull ArchiveRows oldestForArchive(@NotNull Connection connection, @NotNull Sql sql, long afterId,
             long belowId, int limit, long maxDataBytes) throws SQLException {
+        ArchiveBudget budget = new ArchiveBudget(maxDataBytes);
+        if (sql.dialect() == Dialect.SQLITE) {
+            List<EventRow> rows = oldest(connection, sql, afterId, belowId, limit, budget);
+            return new ArchiveRows(rows, budget.spent());
+        }
+        List<EventRow> rows = new ArrayList<>();
+        long at = afterId;
+        int page = FIRST_ARCHIVE_PAGE;
+        while (rows.size() < limit && !budget.exceeded()) {
+            int wanted = Math.min(page, limit - rows.size());
+            ArchivePage measured = measure(connection, sql, at, belowId, wanted, budget);
+            if (measured.rows() > 0) {
+                rows.addAll(oldest(connection, sql, at, measured.lastId() + 1, measured.rows(), budget));
+                at = measured.lastId();
+            }
+            if (measured.capped()) {
+                return new ArchiveRows(rows, true);
+            }
+            if (measured.rows() < wanted) {
+                break;
+            }
+            page = Math.min(page * 4, MAX_ARCHIVE_PAGE);
+        }
+        return new ArchiveRows(rows, budget.spent());
+    }
+
+    /** How many of the oldest rows between two ids fit into what is left of a budget, by their lengths alone. */
+    private static @NotNull ArchivePage measure(@NotNull Connection connection, @NotNull Sql sql, long afterId,
+            long belowId, int limit, @NotNull ArchiveBudget budget) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT id, LENGTH(data) FROM "
+                + sql.tables().event() + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?")) {
+            statement.setLong(1, afterId);
+            statement.setLong(2, belowId);
+            statement.setInt(3, limit);
+            ArchiveBudget left = budget.copy();
+            try (ResultSet lengths = statement.executeQuery()) {
+                int rows = 0;
+                long lastId = afterId;
+                while (lengths.next()) {
+                    if (!left.take(lengths.getLong(2))) {
+                        return new ArchivePage(rows, lastId, true);
+                    }
+                    rows++;
+                    lastId = lengths.getLong(1);
+                }
+                return new ArchivePage(rows, lastId, false);
+            }
+        }
+    }
+
+    /** The oldest rows between two ids, up to the one a budget has no room for. */
+    private static @NotNull List<EventRow> oldest(@NotNull Connection connection, @NotNull Sql sql, long afterId,
+            long belowId, int limit, @NotNull ArchiveBudget budget) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT " + String.join(", ", EventSql.COLUMNS)
                 + " FROM " + sql.tables().event() + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?")) {
             statement.setLong(1, afterId);
@@ -353,19 +417,26 @@ public final class EventRepository {
             statement.setInt(3, limit);
             try (ResultSet rows = statement.executeQuery()) {
                 List<EventRow> out = new ArrayList<>(Math.min(limit, 1 << 16));
-                long dataBytes = 0;
                 while (rows.next()) {
                     EventRow row = read(rows);
-                    long size = row.data() == null ? 0 : row.data().length;
-                    if (!out.isEmpty() && dataBytes + size > maxDataBytes) {
-                        return new ArchiveRows(out, true);
+                    if (!budget.take(row.data() == null ? 0 : row.data().length)) {
+                        break;
                     }
-                    dataBytes += size;
                     out.add(row);
                 }
-                return new ArchiveRows(out, dataBytes >= maxDataBytes);
+                return out;
             }
         }
+    }
+
+    /**
+     * The rows of a page an archiving pass takes.
+     *
+     * @param rows   how many
+     * @param lastId the id of the last one
+     * @param capped whether the budget had no room for the row after it
+     */
+    private record ArchivePage(int rows, long lastId, boolean capped) {
     }
 
     /**

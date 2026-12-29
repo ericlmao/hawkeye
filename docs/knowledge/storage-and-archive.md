@@ -80,6 +80,13 @@
   only `SELECT`, and there is no `SET LOCAL`. So `Database.answeringWithin` lowers the session's `lock_wait_timeout` and
   `innodb_lock_wait_timeout` around a transaction, never raises one, and sets both back before the pool gets the
   connection. If that fails the connection is closed. It costs three short statements a transaction.
+- Connector/J and pgJDBC receive the whole result of a statement before the first row (no fetch size is set), so
+  stopping early in Java saves nothing. An archiving pass with 96 MiB of payloads waiting and a budget of 4 MiB allocated
+  102 MiB on MySQL and MariaDB and 204 MiB on PostgreSQL, against 4 MiB on SQLite. `EventRepository.oldestForArchive`
+  asks for `id, LENGTH(data)` of a page first, then for the rows that fit.
+- `SUM(LENGTH(data))` over a subquery that selects `data` makes the engines copy every payload. Over 250,000 rows it took
+  230 ms on MySQL and 246 ms on MariaDB, against 107 and 82 ms with `LENGTH` directly on the table and no `LIMIT`
+  (`EventRepository.payloadAtLeast`, which the archiver asks every minute).
 - Real server, 2026-12-28 (Paper 1.21.1, FastAsyncWorldEdit `//set` of 16,384 blocks a step, MariaDB 11.4): the
   database killed and the server then killed with `SIGKILL`; a start without the database; the database frozen for 87 s
   (`SIGSTOP`); an outage, a normal stop and a start. All 147,456 events were stored, each once, and a rollback of all of
