@@ -286,8 +286,8 @@ public final class ErrorLog {
                 List<Job> waiting = takeReviews();
                 if (first != null) {
                     jobs.add(first);
-                    queue.drainTo(jobs);
                 }
+                queue.drainTo(jobs);
                 jobs.addAll(waiting);
                 stopping = process(jobs, false);
             }
