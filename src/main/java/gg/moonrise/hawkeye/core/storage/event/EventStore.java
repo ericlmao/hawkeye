@@ -59,8 +59,17 @@ public final class EventStore {
      */
     public static final int PURGE_SEGMENTS = 8;
 
-    /** Hot rows read per statement while an item search is applied to them. */
+    /** The most hot rows read per statement while an item search is applied to them. */
     public static final int HOT_SCAN = 1_000;
+
+    /** Hot rows the first statement of an item search reads at least. */
+    public static final int FIRST_SCAN = 64;
+
+    /** The first statement of an item search reads this many times the events asked for, up to {@link #HOT_SCAN}. */
+    private static final int FIRST_SCAN_FACTOR = 4;
+
+    /** How many times larger each statement of an item search is than the one before. */
+    private static final int SCAN_GROWTH = 4;
 
     /** Hot rows read per statement by {@link #findAll}. */
     public static final int HOT_PAGE = 5_000;
@@ -356,7 +365,8 @@ public final class EventStore {
 
     /**
      * A page of hot events. With an item search the SQL keeps the rows with a payload and the search is
-     * applied here, reading pages of {@link #HOT_SCAN} rows until the page is full or the rows end.
+     * applied here, reading pages until the page is full or the rows end. The first is small, since a payload can be
+     * a whole inventory and a common match fills the page from a few rows; they grow to {@link #HOT_SCAN} rows.
      */
     private @NotNull List<EventRow> hot(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter,
             long cursor, int limit, boolean newestFirst) throws SQLException {
@@ -366,9 +376,10 @@ public final class EventStore {
         PayloadRule rule = filter.payloadRule();
         List<EventRow> out = new ArrayList<>();
         long at = cursor;
-        while (true) {
+        for (int size = (int) Math.clamp((long) limit * FIRST_SCAN_FACTOR, FIRST_SCAN, HOT_SCAN); ;
+                size = Math.min(HOT_SCAN, size * SCAN_GROWTH)) {
             Interruption.check();
-            List<EventRow> page = eventRepository.find(connection, sql, filter, at, HOT_SCAN, newestFirst);
+            List<EventRow> page = eventRepository.find(connection, sql, filter, at, size, newestFirst);
             for (EventRow row : page) {
                 if (rule.test(row.data())) {
                     out.add(row);
@@ -377,7 +388,7 @@ public final class EventStore {
                     }
                 }
             }
-            if (page.size() < HOT_SCAN) {
+            if (page.size() < size) {
                 return out;
             }
             at = page.getLast().id();

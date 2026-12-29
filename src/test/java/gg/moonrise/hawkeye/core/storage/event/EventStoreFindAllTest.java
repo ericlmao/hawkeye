@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.management.ThreadMXBean;
 import gg.moonrise.hawkeye.core.queue.id.IdAssigner;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
@@ -32,6 +33,7 @@ import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -174,21 +176,60 @@ public class EventStoreFindAllTest {
                 }
             }
 
+            // Pages of a search go on where the last one ended, however many statements one takes.
+            List<Long> found = new ArrayList<>();
+            LookupQuery needle = needles(container);
+            for (List<StoredEvent> page = store.find(harness.shard(), needle, ALL, 0, 700, true); !page.isEmpty();
+                    page = store.find(harness.shard(), needle, ALL, found.getLast(), 700, true)) {
+                found.addAll(ids(page));
+            }
+            assertEquals(ids(store.findAll(harness.shard(), needle, ALL, id -> true)).reversed(), found);
+
             // A lookup past its timeout interrupts its thread: no page is read after the one it was reading.
-            LookupQuery needles = new LookupQuery(new ServerScope.Local(), container, TimeWindow.ALL, Set.of(),
-                    Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY, ItemSearch.NONE,
-                    new TextSearch(Set.of("needle"), ""), Set.of(), LookupOrder.NEWEST_FIRST);
-            assertEquals(EventStore.HOT_SCAN, readWhenInterruptedAt(1, store, harness.shard(), needles), "by id");
+            assertEquals(EventStore.HOT_SCAN, readWhenInterruptedAt(1, store, harness.shard(), needle), "by id");
             assertEquals(2 * EventStore.HOT_SCAN, readWhenInterruptedAt(EventStore.HOT_SCAN + 1, store, harness.shard(),
-                    needles), "by position");
+                    needle), "by position");
             try {
                 Thread.currentThread().interrupt();
-                assertThrows(SQLException.class, () -> store.count(harness.shard(), needles, ALL));
-                assertThrows(SQLException.class, () -> store.find(harness.shard(), needles, ALL, 0, 5_000, true));
+                assertThrows(SQLException.class, () -> store.count(harness.shard(), needle, ALL));
+                assertThrows(SQLException.class, () -> store.find(harness.shard(), needle, ALL, 0, 5_000, true));
             } finally {
                 Thread.interrupted();
             }
         }
+    }
+
+    /** A payload can be a whole inventory: a page that a few rows fill does not read a thousand of them. */
+    @Test
+    public void aSearchThatManyEventsMatchReadsFewOfTheirPayloads() throws SQLException {
+        try (SqliteHarness harness = SqliteHarness.open(folder)) {
+            EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                    new ActorRepository()), Archives.create());
+            ServerNode node = harness.register("survival", "survival");
+            Area.Block container = new Area.Block("world", 5, 64, 5);
+            byte[] payload = PayloadCodec.encode(new Payload.Text("needle " + "x".repeat(20_000)));
+            List<PendingEvent> events = new ArrayList<>();
+            for (int i = 0; i < EventStore.HOT_SCAN; i++) {
+                events.add(new PendingEvent(EventIds.stamp(START + i * 10L, 0), "world", BlockPositions.pack(5, 64, 5),
+                        Actor.source("hopper"), Action.CONTAINER_DEPOSIT, "minecraft:stone", null, 1, payload));
+            }
+            store.write(harness.shard(), node, "survival", events);
+            store.find(harness.shard(), needles(container), ALL, 0, 9, true);
+
+            ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+            long before = threads.getCurrentThreadAllocatedBytes();
+            List<StoredEvent> page = store.find(harness.shard(), needles(container), ALL, 0, 9, true);
+            long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+
+            assertEquals(9, page.size());
+            assertTrue(allocated < 10_000_000, "allocated " + allocated + " bytes of 20,000,000 stored");
+        }
+    }
+
+    private static LookupQuery needles(Area area) {
+        return new LookupQuery(new ServerScope.Local(), area, TimeWindow.ALL, Set.of(), Set.of(), Set.of(), Set.of(),
+                Set.of(), RollbackState.ANY, ItemSearch.NONE, new TextSearch(Set.of("needle"), ""), Set.of(),
+                LookupOrder.NEWEST_FIRST);
     }
 
     /** How many rows a read goes through when its thread is interrupted at the {@code at}th. */

@@ -552,6 +552,11 @@
   writes failing with `SQLITE_BUSY` 2-8 a run -> 0, the purge 84 -> 86 s. The SHA-256 of every archive and index
   row after each pass is the same before and after. `ArchiveWriteLockTest` probes the write lock (busy timeout 0)
   from another connection at every segment read of a purge and a catch-up.
+  Storing one new segment pays for the same encoding (2026-12-29, 65,536 synthetic breaks spread over 1,600 chunks,
+  encode and transaction together): 0.3 s while no chunk is in more than `PlaceIndex.BUSY_SEGMENTS` segments, 3.9 s for
+  the segment with which all of them cross it, 1.4-3.4 s for those after it. A profile puts it evenly on zstd, the
+  sorted maps of `PlaceChunk` and reading rows. Only the asynchronous writer waits for it, and only on SQLite. Encoding
+  before the transaction would need the segment's id, which the insert inside it assigns.
 - SQLite pool size: `DatabaseFactory.SQLITE_MAX_POOL` (8) caps `storage.pool-size` (default 6), which gives the
   writer, the four `Hawkeye-Query` threads and `Hawkeye-Maintenance` a connection each; WAL readers do not block
   each other or the writer. The cap was 4, so four query tasks (two lookups: page and count each) held every
