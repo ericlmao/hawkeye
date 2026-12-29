@@ -207,6 +207,10 @@ public final class ContainerListener implements Listener, OpenContainers {
      * viewer of each view is compared.
      */
     private void release(@NotNull Collection<Session> open) {
+        if (open.isEmpty()) {
+            // Most hoppers move something nobody looks at while somebody else has a container open.
+            return;
+        }
         settle(open);
         Set<Session> compared = new HashSet<>();
         Set<View> views = new HashSet<>();
