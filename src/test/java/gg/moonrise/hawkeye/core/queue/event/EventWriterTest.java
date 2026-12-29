@@ -445,8 +445,18 @@ public class EventWriterTest {
         EventRecorder restartedRecorder = TestPlugins.bean(EventRecorder.class);
         restartedRecorder.record(Action.BLOCK_PLACE, Actors.NATURE, again, 50, 64, 0, "minecraft:stone",
                 "minecraft:air", 0, null);
+        // Alone, the file looks like an outage at first. A flush that meets the end of that attempt gets its answer.
+        EventWriter writer = TestPlugins.bean(EventWriter.class);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        do {
+            TestPlugins.flush();
+        } while (writer.stats().written() == 0 && System.nanoTime() < deadline);
+        // Now the writer knows that it is the file: one flush is enough.
+        restartedRecorder.record(Action.BLOCK_PLACE, Actors.NATURE, again, 51, 64, 0, "minecraft:stone",
+                "minecraft:air", 0, null);
         TestPlugins.flush();
 
+        assertEquals(1, rows(restarted).stream().filter(row -> row.x() == 51).count(), "and so is the one after it");
         List<Row> placed = rows(restarted).stream().filter(row -> row.x() == 50).toList();
         assertEquals(1, placed.size(), "the new event is stored although the spool is stuck");
         assertTrue(EventIds.slot(placed.getFirst().id()) > EventIds.slot(newestSpooled),
@@ -454,7 +464,7 @@ public class EventWriterTest {
         assertEquals(1, spooledFiles().size(), "the spool file waits for its next attempt");
         // The three events in it are missing all the same: a rollback must not run without them.
         SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class,
-                TestPlugins.bean(EventWriter.class).save().get(20, TimeUnit.SECONDS));
+                writer.save().get(20, TimeUnit.SECONDS));
         assertEquals(3, unsaved.waiting());
         assertTrue(unsaved.reason().contains("writer test"), unsaved.reason());
     }
