@@ -289,6 +289,12 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Fixed
 
+- A preview of many blocks no longer sends all of them in one tick. At most `rollback.blocks-per-tick` blocks go out per
+  tick (never more than 2,000), packed by chunk section, and the same holds when a preview is cancelled or expires.
+  Cancelling while blocks are still being sent takes back only those the player has seen, and no longer loads chunks to
+  do so.
+- A preview that replaces another one shows completely. The real blocks of the earlier preview arrived after the new
+  one and hid it wherever the two overlapped.
 - Planning a rollback, restore or preview of a large area with many recent events is faster: 140,000 events within 250
   blocks are read from SQLite in half a second instead of five. Lookups by block, item or entity type no longer read the
   whole list of known types for each type, which showed on servers with many modded or data pack blocks.

@@ -189,7 +189,7 @@ every other command of your auth plugin that takes a password.
 |---|---|---|---|
 | `default-radius` | `10` | 0 or more | The radius around a player whose rollback names no place and no player (`r:`, `w:` or `u:`). `0` means every world <NewerThan release="26.4" />. In 26.4 every rollback without `r:` uses this radius, also with `u:`. |
 | `max-radius` | `250` | 0 or more | The largest `r:` a player may use in a rollback. `0` means no limit. The console has none. |
-| `blocks-per-tick` | `2000` | 1 or more | Blocks changed per chunk task. A lower number is easier on a busy server, and the rollback takes longer. |
+| `blocks-per-tick` | `2000` | 1 or more | Blocks changed per chunk task. A lower number is easier on a busy server, and the rollback takes longer. Also the most blocks of a `#preview` sent to a player per tick, up to 2000. |
 | `concurrent-chunks` | `4` | 1 to 64 | Chunks worked on at the same time. |
 | `max-events` | `2000000` | 0 or more | A rollback of more events is refused. `0` means no limit. |
 | `restore-containers` | `true` | `true`, `false` | Rollbacks put items back into containers, item frames and armour stands, and take them out. |

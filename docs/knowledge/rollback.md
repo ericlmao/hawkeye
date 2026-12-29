@@ -155,8 +155,13 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   was in it is recorded as taken by the viewer.
 - `/hawkeye restore` with a query puts recorded items back even when someone took them since; `/hawkeye undo` does not.
 
+- A preview shows block states only. A sign or head that a cancelled preview covered comes back without its text or
+  owner until the client receives the chunk again.
+
 ## MockBukkit
 
+- Blocks can be set and read in chunks that `World#isChunkLoaded` calls unloaded. Previews skip such chunks: call
+  `loadChunk` first. `Player#isChunkSent` is not implemented, so previews ask for loaded chunks instead.
 - `Sign#isWaxed`, `BlockData#getPlacementMaterial`, `BlockState#copy` and `Skull#getNoteBlockSound` are not
   implemented (4.122 and 4.134). Set signs with `support.WaxableSign`; test block data on a real server.
 - A container block's own inventory answers the world spawn as its location and does not implement

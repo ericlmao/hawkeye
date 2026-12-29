@@ -19,9 +19,11 @@ import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import io.papermc.paper.math.Position;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -58,6 +60,7 @@ public class RollbackCommandTest {
         plugin = TestPlugins.load();
         storage = TestPlugins.awaitStorage();
         world = server.addSimpleWorld("world");
+        world.loadChunk(0, 0);
         alex = new RecordingPlayer(server, "Alex");
         server.addPlayer(alex);
         alex.teleport(new Location(world, 0.5, 64, 0.5));
@@ -392,6 +395,11 @@ public class RollbackCommandTest {
         @Override
         public void sendBlockChange(@NotNull Location location, @NotNull BlockData block) {
             changes.add(key(location.getBlockX(), location.getBlockY(), location.getBlockZ(), block.getMaterial()));
+        }
+
+        @Override
+        public void sendMultiBlockChange(@NotNull Map<? extends Position, BlockData> blocks) {
+            blocks.forEach((at, block) -> changes.add(key(at.blockX(), at.blockY(), at.blockZ(), block.getMaterial())));
         }
 
         private boolean sent(int x, int y, int z, @NotNull Material material) {

@@ -30,7 +30,8 @@ public final class RollbackSettings {
     @Comment("Largest r: a player may use. 0 means no limit.")
     private int maxRadius = 250;
 
-    @Comment("Blocks changed per chunk task. Lower keeps the tick rate smoother on busy servers.")
+    @Comment({"Blocks changed per chunk task. Lower keeps the tick rate smoother on busy servers. Also the most blocks",
+            "of a #preview sent to a player per tick, up to 2000."})
     private int blocksPerTick = 2_000;
 
     @Comment("Chunk tasks in flight at once.")

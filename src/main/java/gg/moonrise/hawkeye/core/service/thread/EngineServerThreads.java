@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.service.thread;
 
 import gg.moonrise.engine.paper.scheduler.Scheduler;
 import gg.moonrise.moss.spring.SpringComponent;
+import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
@@ -14,6 +15,11 @@ public final class EngineServerThreads implements ServerThreads {
     @Override
     public void runAtChunk(@NotNull World world, int chunkX, int chunkZ, @NotNull Runnable task) {
         Scheduler.location().executeChunk(world, chunkX, chunkZ, task);
+    }
+
+    @Override
+    public boolean ownsChunk(@NotNull World world, int chunkX, int chunkZ) {
+        return Bukkit.isOwnedByCurrentRegion(world, chunkX, chunkZ);
     }
 
     @Override

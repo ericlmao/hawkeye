@@ -822,6 +822,15 @@ step, in `core.service.rollback`:
   only need `flush`, and read what is stored when it fails. Events dropped from a full queue are gone and hold nothing
   back. `/hawkeye status` shows the same failure (`WriterStats.failure`), also for a write that has not been answered
   for five seconds; a rollback waits 15 seconds for one.
+- **What a client shows of a preview is known** (`PreviewView`, one per player). One task per tick on the player's
+  thread sends at most `rollback.blocks-per-tick` blocks (2,000 at most): first the planned ones, then the real ones
+  wherever something is left of a preview that ended or was replaced. It remembers the blocks it sent (`ShownBlocks`, a
+  bit each), so nothing is taken back that was never shown, and a new preview is not hidden by the end of the one before.
+  Applying a preview stops all of it, and it goes on afterwards. Chunks that are not loaded are passed over: the client
+  gets the real blocks with the chunk. Real blocks are read on the thread that owns the chunk; on Paper, and mostly on
+  Folia, that is the player's, so they are read and sent in one go. Those read in another region follow a tick later:
+  they count towards the limit of the tick they arrive in, are dropped where a newer preview shows its own block by now,
+  and are read again when a preview was applied meanwhile.
 - **A preview is a picture.** Applying it reads its events again and drops those that another operation dealt with
   since. Undo works the same way on the ids the issuer's last operation flagged, never on its query alone, and within
   `UndoLimits`: items that were already gone from a container the operation replaced are not created again, what went
@@ -889,6 +898,7 @@ step, in `core.service.rollback`:
 | The writer's statements (`core.queue.event.DatabaseCalls`) | One `Hawkeye-Database` thread, one statement at a time. The writer waits for the answer, but not forever |
 | Serializing items ahead of the writer (`core.queue.event.AheadEncoder`) | `Hawkeye-Encoder` threads (one or two), only while at least 1,000 events with items wait; they end after 30 s without work. The events stay in the queue: the writer takes them in order and waits for one that is being serialized |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; an archive read stops at the next segment |
+| Sending a preview or the real blocks after it | The player's thread, a bounded number of blocks per tick; real blocks of a chunk in another region are read there |
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks per tick |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |

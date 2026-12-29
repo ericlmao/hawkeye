@@ -165,7 +165,9 @@ public final class RollbackService implements Disableable {
                     if (outcome instanceof RollbackOutcome.Unsaved && previews.putBack(preview)) {
                         return;
                     }
-                    if (!(outcome instanceof RollbackOutcome.Applied applied && applied.events() == previewed.size())) {
+                    if (outcome instanceof RollbackOutcome.Applied applied && applied.events() == previewed.size()) {
+                        previews.applied(preview);
+                    } else {
                         previews.revert(preview);
                     }
                 });

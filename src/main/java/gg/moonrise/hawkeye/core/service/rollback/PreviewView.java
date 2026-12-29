@@ -1,0 +1,346 @@
+package gg.moonrise.hawkeye.core.service.rollback;
+
+import gg.moonrise.hawkeye.core.service.rollback.ShownBlocks.Column;
+import gg.moonrise.hawkeye.core.service.rollback.apply.WorldWriter;
+import gg.moonrise.hawkeye.core.service.rollback.plan.ChunkPlan;
+import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
+import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
+import gg.moonrise.hawkeye.util.position.BlockPositions;
+import io.papermc.paper.math.BlockPosition;
+import io.papermc.paper.math.Position;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.bukkit.World;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.Player;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * One player's preview and what their client shows of it. One task per tick on the player's thread sends the next
+ * blocks, a bounded number of them: first the planned blocks of the preview on show, then the real ones wherever
+ * the client still shows a block of a preview that ended or was replaced. It remembers which blocks it sent, so a
+ * preview that ends halfway takes back only those, and one that replaces another needs nothing taken back where the
+ * two overlap.
+ *
+ * <p>Chunks that are not loaded are passed over: the client dropped them with the fake blocks, and gets the
+ * real ones when it receives the chunk again. Real blocks are read on the thread that owns their chunk. When that is
+ * not the player's, they arrive with a task of their own, whose blocks count towards the limit of the tick too. Nothing
+ * is taken back while a preview is being applied: what was read before would hide what it changes.
+ *
+ * <p>Everything here holds the view's lock, for no longer than one such task.
+ */
+@Slf4j
+@RequiredArgsConstructor
+final class PreviewView {
+
+    /**
+     * The most blocks sent in one tick, whatever the configuration says. Paper collects the blocks of a chunk
+     * section in a list it searches for every block, so a larger number costs more than it saves.
+     */
+    private static final int MOST_BLOCKS_PER_TICK = 2_000;
+
+    /** Changes that are no blocks passed over per block that may be sent; looking at one costs next to nothing. */
+    private static final int PASSED_OVER_PER_BLOCK = 10;
+
+    private final @NotNull Player player;
+    private final @NotNull ServerThreads threads;
+    private final @NotNull WorldWriter writer;
+    private final @NotNull IntSupplier blocksPerTick;
+    /** Called without the lock when there is nothing left to show or to take back. */
+    private final @NotNull Runnable whenOver;
+
+    /** The preview that can be applied, cancelled and expire. */
+    private RollbackPreviews.@Nullable Preview onShow;
+    /** The preview being applied: the client keeps what it shows of it, and nothing more is sent. */
+    private RollbackPreviews.@Nullable Preview applying;
+    /** The chunks of the preview, and the first change in them that was not sent. */
+    private List<ChunkPlan> chunks = List.of();
+    private int nextChunk;
+    private int nextChange;
+    /** The blocks the client shows of the preview, and those left over from earlier ones. */
+    private final ShownBlocks shown = new ShownBlocks();
+    private final ShownBlocks leftOver = new ShownBlocks();
+    /** Real blocks being read on other threads. */
+    private int reading;
+    /** Those that were sent since the last task, and so perhaps in the tick of the next one. */
+    private int sentSince;
+    /** Counts the previews taken: a block read before the last one may have been changed by it. */
+    private int taken;
+    private boolean scheduled;
+    private boolean closed;
+
+    boolean isOf(@NotNull Player other) {
+        return player == other;
+    }
+
+    /** Whether the player is still here. One who left and came back is another player with the same id. */
+    boolean isConnected() {
+        return player.getServer().getPlayer(player.getUniqueId()) == player;
+    }
+
+    /** Puts a preview on show in place of the one before. */
+    synchronized void show(RollbackPreviews.@NotNull Preview preview) {
+        end();
+        onShow = preview;
+        chunks = preview.plan().chunks();
+        schedule();
+    }
+
+    synchronized boolean hasPreview() {
+        return onShow != null;
+    }
+
+    /** Takes the preview to apply it, or returns {@code null} when there is none. */
+    synchronized RollbackPreviews.@Nullable Preview take() {
+        if (onShow != null) {
+            applying = onShow;
+            onShow = null;
+            taken++;
+            return applying;
+        }
+        return null;
+    }
+
+    /** Puts a preview that was taken on show again and goes on sending it, unless something came between. */
+    synchronized boolean putBack(RollbackPreviews.@NotNull Preview preview) {
+        if (closed || applying != preview) {
+            return false;
+        }
+        onShow = preview;
+        applying = null;
+        schedule();
+        return true;
+    }
+
+    /** Ends a preview that the world now shows itself. */
+    synchronized void applied(RollbackPreviews.@NotNull Preview preview) {
+        if (applying == preview) {
+            shown.clear();
+            end();
+            schedule();
+        }
+    }
+
+    /** Ends a preview that was taken and sends the real blocks back. */
+    synchronized void revert(RollbackPreviews.@NotNull Preview preview) {
+        if (applying == preview) {
+            end();
+            schedule();
+        }
+    }
+
+    /**
+     * Ends the preview on show and sends the real blocks back.
+     *
+     * @param which whether to end it
+     * @return the preview, or {@code null} when there is none to end
+     */
+    synchronized RollbackPreviews.@Nullable Preview endIf(@NotNull Predicate<RollbackPreviews.Preview> which) {
+        RollbackPreviews.Preview preview = onShow;
+        if (preview == null || !which.test(preview)) {
+            return null;
+        }
+        end();
+        schedule();
+        return preview;
+    }
+
+    /** Forgets everything and sends nothing any more. */
+    synchronized boolean close() {
+        boolean had = onShow != null;
+        closed = true;
+        end();
+        leftOver.clear();
+        return had;
+    }
+
+    synchronized boolean isOver() {
+        return onShow == null && applying == null && leftOver.isEmpty() && reading == 0 && !scheduled;
+    }
+
+    private void end() {
+        onShow = null;
+        applying = null;
+        chunks = List.of();
+        nextChunk = 0;
+        nextChange = 0;
+        leftOver.takeAll(shown);
+    }
+
+    private void schedule() {
+        boolean unsent = onShow != null && nextChunk < chunks.size();
+        boolean untaken = applying == null && reading == 0 && !leftOver.isEmpty();
+        if (closed || scheduled || !unsent && !untaken) {
+            return;
+        }
+        scheduled = true;
+        try {
+            threads.runFor(player, this::sendNext);
+        } catch (RuntimeException e) {
+            scheduled = false;
+            log.debug("Could not send the blocks of a preview to {}", player.getName(), e);
+        }
+    }
+
+    private void sendNext() {
+        synchronized (this) {
+            scheduled = false;
+            if (closed) {
+                return;
+            }
+            try {
+                send();
+            } catch (RuntimeException e) {
+                // Trying again every tick would fail every tick. The preview itself can still be applied.
+                log.warn("Could not send the blocks of a preview to {}", player.getName(), e);
+                nextChunk = chunks.size();
+                leftOver.clear();
+            }
+            schedule();
+        }
+        tellWhenOver();
+    }
+
+    private void send() {
+        World world = player.getWorld();
+        int most = Math.clamp(blocksPerTick.getAsInt(), 1, MOST_BLOCKS_PER_TICK);
+        Map<BlockPosition, BlockData> blocks = new HashMap<>();
+        // What is being read may arrive in this very tick.
+        int left = addPlanned(world, most - sentSince - reading, blocks);
+        sentSince = 0;
+        if (left > 0 && reading == 0 && applying == null) {
+            addReal(world, left, Math.max(1, most / 2), blocks);
+        }
+        if (!blocks.isEmpty()) {
+            player.sendMultiBlockChange(blocks);
+        }
+    }
+
+    /**
+     * Adds the next planned blocks. A chunk that is passed over and a block that this server does not know count as
+     * one. Returns how many are left, none when it stopped for having looked at enough.
+     */
+    private int addPlanned(@NotNull World world, int most, @NotNull Map<BlockPosition, BlockData> blocks) {
+        int left = most;
+        int look = most * PASSED_OVER_PER_BLOCK;
+        while (left > 0 && onShow != null && nextChunk < chunks.size()) {
+            ChunkPlan chunk = chunks.get(nextChunk);
+            Column column = new Column(chunk.world(), chunk.chunkX(), chunk.chunkZ());
+            List<PlannedChange> changes = chunk.changes();
+            if (!isLoaded(world, column)) {
+                nextChange = changes.size();
+                left--;
+            }
+            while (left > 0 && nextChange < changes.size()) {
+                if (changes.get(nextChange++) instanceof PlannedChange.SetBlock block) {
+                    left--;
+                    writer.blockData(block.state()).ifPresent(data -> {
+                        blocks.put(Position.block(block.x(), block.y(), block.z()), data);
+                        shown.add(column, block.position());
+                        leftOver.remove(column, block.position());
+                    });
+                } else if (--look <= 0) {
+                    left = 0;
+                }
+            }
+            if (nextChange >= changes.size()) {
+                nextChunk++;
+                nextChange = 0;
+            }
+        }
+        return left;
+    }
+
+    /**
+     * Adds the real blocks where a block is left over, and has those of other threads' chunks read there.
+     *
+     * @param most      how many to add or have read, together
+     * @param elsewhere how many of them may be read elsewhere. Until they arrive, that much less is sent.
+     */
+    private void addReal(@NotNull World world, int most, int elsewhere, @NotNull Map<BlockPosition, BlockData> blocks) {
+        Map<Column, List<Long>> remote = new LinkedHashMap<>();
+        int left = most;
+        int away = 0;
+        while (left > 0 && away < elsewhere && !leftOver.isEmpty()) {
+            Column column = leftOver.first().orElseThrow();
+            if (!isLoaded(world, column)) {
+                leftOver.remove(column);
+                left--;
+            } else if (threads.ownsChunk(world, column.chunkX(), column.chunkZ())) {
+                List<Long> positions = leftOver.take(column, left);
+                blocks.putAll(writer.current(world, positions));
+                left -= positions.size();
+            } else {
+                List<Long> positions = leftOver.take(column, Math.min(left, elsewhere - away));
+                remote.put(column, positions);
+                away += positions.size();
+                left -= positions.size();
+            }
+        }
+        reading = away;
+        remote.forEach((column, positions) -> readElsewhere(world, column, positions));
+    }
+
+    private void readElsewhere(@NotNull World world, @NotNull Column column, @NotNull List<Long> positions) {
+        int before = taken;
+        try {
+            threads.runAtChunk(world, column.chunkX(), column.chunkZ(), () -> {
+                Map<BlockPosition, BlockData> real = Map.of();
+                try {
+                    if (isLoaded(world, column)) {
+                        real = writer.current(world, positions);
+                    }
+                } finally {
+                    Map<BlockPosition, BlockData> read = real;
+                    threads.runFor(player, () -> sendRead(world, column, positions, read, before));
+                }
+            });
+        } catch (RuntimeException e) {
+            reading -= positions.size();
+            log.debug("Could not read the real blocks of a preview for {}", player.getName(), e);
+        }
+    }
+
+    private void sendRead(@NotNull World world, @NotNull Column column, @NotNull List<Long> positions,
+            @NotNull Map<BlockPosition, BlockData> real, int before) {
+        synchronized (this) {
+            reading -= positions.size();
+            if (closed) {
+                return;
+            }
+            // A preview that came meanwhile may show its own block there by now.
+            List<Long> free = positions.stream().filter(position -> !shown.contains(column, position)).toList();
+            if (before != taken) {
+                // A preview was applied meanwhile, perhaps to these blocks: they are read again after it.
+                free.forEach(position -> leftOver.add(column, position));
+            } else if (player.getWorld().equals(world)) {
+                Map<BlockPosition, BlockData> blocks = new HashMap<>(real);
+                blocks.keySet().removeIf(at -> shown.contains(column, BlockPositions.pack(at.blockX(), at.blockY(),
+                        at.blockZ())));
+                if (!blocks.isEmpty()) {
+                    player.sendMultiBlockChange(blocks);
+                    sentSince += blocks.size();
+                }
+            }
+            schedule();
+        }
+        tellWhenOver();
+    }
+
+    private void tellWhenOver() {
+        if (isOver()) {
+            whenOver.run();
+        }
+    }
+
+    private static boolean isLoaded(@NotNull World world, @NotNull Column column) {
+        return world.getName().equals(column.world()) && world.isChunkLoaded(column.chunkX(), column.chunkZ());
+    }
+}

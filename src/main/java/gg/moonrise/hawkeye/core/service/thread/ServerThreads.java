@@ -23,6 +23,16 @@ public interface ServerThreads {
     void runAtChunk(@NotNull World world, int chunkX, int chunkZ, @NotNull Runnable task);
 
     /**
+     * Whether the current thread owns a chunk, so its blocks can be read and changed right away.
+     *
+     * @param world  the world
+     * @param chunkX the chunk x
+     * @param chunkZ the chunk z
+     * @return {@code true} on the main thread of Paper and in the chunk's region on Folia
+     */
+    boolean ownsChunk(@NotNull World world, int chunkX, int chunkZ);
+
+    /**
      * Runs a task on the thread that owns a command sender (a player's region, or the global region
      * for the console). A player who leaves before it runs drops the task.
      *

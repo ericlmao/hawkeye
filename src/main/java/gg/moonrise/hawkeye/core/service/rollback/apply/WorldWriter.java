@@ -15,10 +15,12 @@ import gg.moonrise.hawkeye.util.serialize.EntityBytes;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import gg.moonrise.hawkeye.util.serialize.TileItems;
 import gg.moonrise.moss.spring.SpringComponent;
+import io.papermc.paper.math.BlockPosition;
+import io.papermc.paper.math.Position;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -160,17 +162,18 @@ public final class WorldWriter {
     }
 
     /**
-     * The current block data at some positions of one chunk (to undo a preview).
+     * The current block data at some positions of one loaded chunk (to undo a preview).
      *
-     * @param world   the world
-     * @param changes the changes whose positions to read
-     * @return location to the real block data
+     * @param world     the world
+     * @param positions the packed positions to read
+     * @return position to the real block data
      */
-    public @NotNull Map<Location, BlockData> current(@NotNull World world, @NotNull List<PlannedChange> changes) {
-        Map<Location, BlockData> blocks = new LinkedHashMap<>();
-        for (PlannedChange change : changes) {
-            Block block = world.getBlockAt(change.x(), change.y(), change.z());
-            blocks.put(block.getLocation(), block.getBlockData());
+    public @NotNull Map<BlockPosition, BlockData> current(@NotNull World world, @NotNull List<Long> positions) {
+        Map<BlockPosition, BlockData> blocks = new HashMap<>();
+        for (long position : positions) {
+            BlockPosition at = Position.block(BlockPositions.x(position), BlockPositions.y(position),
+                    BlockPositions.z(position));
+            blocks.put(at, world.getBlockAt(at.blockX(), at.blockY(), at.blockZ()).getBlockData());
         }
         return blocks;
     }
