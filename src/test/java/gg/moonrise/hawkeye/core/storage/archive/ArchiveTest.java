@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.storage.archive;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
@@ -57,6 +58,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -344,11 +346,43 @@ public class ArchiveTest {
         assertEquals(0, store.count(harness.shard(), LookupQuery.at(new Area.Everywhere()), ALL));
     }
 
-    /** Ten events of one world in a segment of their own; a lower number is an older one. */
-    private void archiveTen(int number, String world) throws SQLException {
+    @Test
+    public void aPurgeComesBackToASegmentThatOtherWorkReplacedAndFailsWhenItNeverGetsIt() throws SQLException {
+        archiveTen(0, "world", "nether");
+        List<Integer> nether = List.of(worldId("nether"));
+        AtomicInteger replacing = new AtomicInteger(1);
+        segments.onListed(rows -> {
+            if (replacing.getAndDecrement() > 0) {
+                replaceBySame(rows.getFirst());
+            }
+        });
+
+        assertEquals(3, purge(List.of(), T0 + 3 * STEP), "only a part of the segment is old enough");
+        assertEquals(7, store.count(harness.shard(), LookupQuery.at(new Area.Everywhere()), ALL));
+
+        archiveTen(1, "world", "nether");
+        replacing.set(100);
+        assertThrows(SQLException.class, () -> purge(nether, END), "not a purge that deleted all there was");
+        assertTrue(replacing.get() > 90, "it gives up soon: " + replacing);
+        assertEquals(12, store.count(harness.shard(), LookupQuery.at(new Area.Everywhere()), ALL),
+                "the segment that nothing replaced is done");
+    }
+
+    private int purge(List<Integer> worlds, long before) throws SQLException {
+        int deleted = 0;
+        for (PurgeCursor cursor = PurgeCursor.START; !cursor.done();) {
+            PurgeBatch batch = store.purgeBatch(harness.shard(), before, worlds, 400, cursor);
+            deleted += batch.deleted();
+            cursor = batch.next();
+        }
+        return deleted;
+    }
+
+    /** Ten events in a segment of their own, of these worlds in turn; a lower number is an older one. */
+    private void archiveTen(int number, String... worlds) throws SQLException {
         List<PendingEvent> ten = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
-            ten.add(new PendingEvent(EventIds.stamp(T0 + (number * 10L + i) * STEP, 0), world,
+            ten.add(new PendingEvent(EventIds.stamp(T0 + (number * 10L + i) * STEP, 0), worlds[i % worlds.length],
                     BlockPositions.pack(i, 64, 0), actors.getFirst(), Action.BLOCK_BREAK, "minecraft:stone",
                     "minecraft:air", 0, null));
         }

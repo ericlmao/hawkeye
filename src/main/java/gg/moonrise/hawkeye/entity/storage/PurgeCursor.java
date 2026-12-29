@@ -7,15 +7,17 @@ import org.jetbrains.annotations.NotNull;
  * look at the segments it keeps again in every batch. Segments can come in behind it meanwhile (late events, a segment
  * something else replaced), so it walks from the start again until a whole walk found nothing to delete.
  *
- * @param firstId the first event id of the last segment looked at
- * @param segment that segment's id, 0 at the start of a walk
- * @param changed whether this walk found something to delete
- * @param done    whether the purge is complete: a whole walk found nothing
+ * @param firstId   the first event id of the last segment looked at
+ * @param segment   that segment's id, 0 at the start of a walk
+ * @param deleted   whether this walk deleted something
+ * @param missed    whether something else changed a segment of this walk before its events could be deleted
+ * @param fruitless how many whole walks in a row missed segments and deleted nothing
+ * @param done      whether the purge is complete: a whole walk found nothing
  */
-public record PurgeCursor(long firstId, long segment, boolean changed, boolean done) {
+public record PurgeCursor(long firstId, long segment, boolean deleted, boolean missed, int fruitless, boolean done) {
 
-    /** The start of a walk. */
-    public static final PurgeCursor START = new PurgeCursor(0, 0, false, false);
+    /** The start of a purge. */
+    public static final PurgeCursor START = new PurgeCursor(0, 0, false, false, 0, false);
 
     /**
      * Whether this is the start of a walk.
@@ -27,13 +29,25 @@ public record PurgeCursor(long firstId, long segment, boolean changed, boolean d
     }
 
     /**
-     * This place in a walk that may have found something.
+     * This walk after one more segment.
      *
-     * @param found whether something was found since
+     * @param firstId the segment's first event id
+     * @param segment its id
      * @return the cursor
      */
-    public @NotNull PurgeCursor found(boolean found) {
-        return new PurgeCursor(firstId, segment, changed || found, done);
+    public @NotNull PurgeCursor after(long firstId, long segment) {
+        return new PurgeCursor(firstId, segment, deleted, missed, fruitless, done);
+    }
+
+    /**
+     * This place in a walk that may have deleted or missed something.
+     *
+     * @param deleted whether something was deleted since
+     * @param missed  whether a segment was missed since
+     * @return the cursor
+     */
+    public @NotNull PurgeCursor found(boolean deleted, boolean missed) {
+        return new PurgeCursor(firstId, segment, this.deleted || deleted, this.missed || missed, fruitless, done);
     }
 
     /**
@@ -42,6 +56,10 @@ public record PurgeCursor(long firstId, long segment, boolean changed, boolean d
      * @return the cursor
      */
     public @NotNull PurgeCursor end() {
-        return changed ? START : new PurgeCursor(firstId, segment, false, true);
+        if (deleted) {
+            return START;
+        }
+        return missed ? new PurgeCursor(0, 0, false, false, fruitless + 1, false)
+                : new PurgeCursor(firstId, segment, false, false, 0, true);
     }
 }

@@ -38,6 +38,7 @@ import java.io.Serial;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLTransactionRollbackException;
+import java.sql.SQLTransientException;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -51,6 +52,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -100,6 +102,9 @@ public final class Archive {
 
     /** Times a purge reads a segment again because a rollback changed its flags before its rewrite was stored. */
     private static final int REWRITE_ATTEMPTS = 3;
+
+    /** Walks in a row that found events to purge and deleted none, because their segments changed, before it fails. */
+    private static final int PURGE_WALKS = 3;
 
     /**
      * How many times one {@link #compact} call reads and encodes again after the hot rows it read changed
@@ -672,7 +677,8 @@ public final class Archive {
      * @param looks    the most segments to look at in this call
      * @param from     where the batch before this one stopped
      * @return the archived events deleted, and where the next batch goes on
-     * @throws SQLException when reading or writing fails
+     * @throws SQLException when reading or writing fails, or other work changed segments before their events could be
+     *                      deleted in {@link #PURGE_WALKS} walks in a row
      */
     public @NotNull PurgeBatch purge(@NotNull Shard shard, long belowId, @NotNull Collection<Integer> worlds,
             int segments, int looks, @NotNull PurgeCursor from) throws SQLException {
@@ -686,6 +692,7 @@ public final class Archive {
         int deleted = 0;
         int touched = 0;
         int looked = 0;
+        boolean missed = false;
         boolean end = false;
         Map<Long, Integer> whole = new LinkedHashMap<>();
         PurgeCursor cursor = from;
@@ -701,7 +708,7 @@ public final class Archive {
                     break;
                 }
                 looked++;
-                cursor = new PurgeCursor(segment.firstId(), segment.id(), cursor.changed(), false);
+                cursor = cursor.after(segment.firstId(), segment.id());
                 SegmentHeader header = reader.header(shard, segment);
                 if (!header.mayMatch(purged)) {
                     continue;
@@ -713,28 +720,40 @@ public final class Archive {
                     touched++;
                     continue;
                 }
-                if (!purgedWorlds.isEmpty() && database.read(connection -> reader.count(connection, shard, segment,
-                        purged, purged.payloadRule(), TextRow.EVERY_UNIT)) == 0) {
-                    continue;
+                OptionalInt removed;
+                try {
+                    if (!purgedWorlds.isEmpty() && database.read(connection -> reader.count(connection, shard, segment,
+                            purged, purged.payloadRule(), TextRow.EVERY_UNIT)) == 0) {
+                        continue;
+                    }
+                    removed = rewrite(shard, segment.id(), header, drop);
+                } catch (SegmentGoneException e) {
+                    removed = OptionalInt.empty();
                 }
-                int removed = rewrite(shard, segment.id(), header, drop);
-                if (removed > 0) {
-                    deleted += removed;
+                missed |= removed.isEmpty();
+                deleted += removed.orElse(0);
+                if (removed.orElse(1) > 0) {
                     touched++;
                 }
             }
         }
-        if (touched > 0) {
+        if (deleted > 0 || !whole.isEmpty()) {
             // A segment that something else replaced since it was listed is not deleted: its events are still there.
-            deleted += database.transaction(connection -> {
-                List<Long> gone = segmentRepository.delete(connection, sql, List.copyOf(whole.keySet()));
+            List<Long> gone = database.transaction(connection -> {
+                List<Long> there = segmentRepository.delete(connection, sql, List.copyOf(whole.keySet()));
                 segmentIndex.trim(connection, shard);
-                return gone.stream().mapToInt(whole::get).sum();
+                return there;
             });
+            deleted += gone.stream().mapToInt(whole::get).sum();
+            missed |= gone.size() < whole.size();
             whole.keySet().forEach(id -> cache.forget(database, id));
         }
-        cursor = cursor.found(touched > 0);
-        return new PurgeBatch(deleted, end ? cursor.end() : cursor);
+        cursor = cursor.found(deleted > 0, missed);
+        PurgeCursor next = end ? cursor.end() : cursor;
+        if (next.fruitless() >= PURGE_WALKS) {
+            throw new SQLTransientException("archived events kept changing during the purge, run it again");
+        }
+        return new PurgeBatch(deleted, next);
     }
 
     /**
@@ -765,9 +784,10 @@ public final class Archive {
      * as a new segment (flags included) and swaps it in through {@link #replace}, reading it again (up to
      * {@link #REWRITE_ATTEMPTS} times) when a rollback changed its flags before the swap.
      *
-     * @return the number of rows dropped (0 leaves the segment as it is, or it is gone)
+     * @return the number of rows dropped (0 leaves the segment as it is); empty when the segment is gone or its flags
+     *         changed every time
      */
-    private int rewrite(@NotNull Shard shard, long segmentId, @NotNull SegmentHeader header,
+    private @NotNull OptionalInt rewrite(@NotNull Shard shard, long segmentId, @NotNull SegmentHeader header,
             @NotNull Predicate<EventRow> drop) throws SQLException {
         Database database = shard.database();
         int[] units = IntStream.range(0, header.unitCount()).toArray();
@@ -775,20 +795,17 @@ public final class Archive {
             Optional<SegmentRow> segment = database.read(connection -> segmentRepository.rows(connection,
                     database.sql(), List.of(segmentId)).stream().findFirst());
             if (segment.isEmpty()) {
-                return 0;
+                return OptionalInt.empty();
             }
             List<EventRow> rows = database.read(connection -> reader.decode(connection, shard, segment.get(), header,
                     units));
             List<EventRow> kept = rows.stream().filter(drop.negate()).toList();
             int removed = rows.size() - kept.size();
-            if (removed == 0) {
-                return 0;
-            }
-            if (replace(shard, segment.get(), kept)) {
-                return removed;
+            if (removed == 0 || replace(shard, segment.get(), kept)) {
+                return OptionalInt.of(removed);
             }
         }
-        return 0;
+        return OptionalInt.empty();
     }
 
     /**

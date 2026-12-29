@@ -385,7 +385,7 @@ public final class EventStore {
      * @param limit        the most hot events in this batch
      * @param from         where the batch before this one stopped
      * @return the events deleted, and where the next batch goes on
-     * @throws SQLException when deleting fails
+     * @throws SQLException when deleting fails, or other work keeps changing what is to be deleted
      */
     public @NotNull PurgeBatch purgeBatch(@NotNull Shard shard, long beforeMillis, @NotNull Collection<Integer> worlds,
             int limit, @NotNull PurgeCursor from) throws SQLException {
@@ -396,7 +396,8 @@ public final class EventStore {
         if (hot >= limit) {
             return new PurgeBatch(hot, PurgeCursor.START);
         }
-        PurgeBatch archived = archive.purge(shard, belowId, worlds, PURGE_SEGMENTS, PURGE_LOOKS, from.found(hot > 0));
+        PurgeBatch archived = archive.purge(shard, belowId, worlds, PURGE_SEGMENTS, PURGE_LOOKS,
+                from.found(hot > 0, false));
         return new PurgeBatch(hot + archived.deleted(), archived.next());
     }
 

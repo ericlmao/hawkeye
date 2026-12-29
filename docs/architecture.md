@@ -350,6 +350,8 @@ rewrite of one writes format 3.
   at no more than 64 (`EventStore.PURGE_LOOKS`). Batches walk the archive by (`first_id`, `id`), and a `PurgeCursor`
   carries the place from one to the next, so segments that stay are looked at once a walk. A segment can come in behind
   the cursor (late events, a rewrite): the purge is done when a whole walk, hot table included, deleted nothing. A
+  segment that something else replaced after it was listed, or whose flags changed three times while it was rewritten,
+  counts as missed: the purge walks again, and fails after three walks in a row that missed some and deleted nothing. A
   rewrite reads and encodes without a lock and is swapped in like `Archive.replace` (a short transaction
   that checks the flags first and reads the segment again when a rollback changed them); the whole
   segments of the batch are deleted and the index trimmed in one short transaction at its end.
