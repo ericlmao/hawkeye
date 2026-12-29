@@ -7,8 +7,10 @@ import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
 import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
 import gg.moonrise.hawkeye.core.storage.segment.PackedSegment;
+import gg.moonrise.hawkeye.core.storage.segment.SegmentHeader;
 import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
+import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -48,6 +50,9 @@ public class SegmentRepository {
 
     /** More than the statement that stores a segment has besides its header and body, whatever the table prefix. */
     private static final int STATEMENT_TEXT = 1_024;
+
+    /** Headers read at once to add up the archive's size: one of a full segment takes about 14 KB. */
+    private static final int HEADER_PAGE = 64;
 
     private static final String CANDIDATE_COLUMNS = "s.id, s.first_id, s.last_id, s.events, s.header, f.ordinals";
 
@@ -691,11 +696,54 @@ public class SegmentRepository {
      * @throws SQLException when the query fails
      */
     public @NotNull SegmentTotals totals(@NotNull Connection connection, @NotNull Sql sql) throws SQLException {
+        boolean fromHeaders = sql.dialect().lengthReadsTheValue();
+        String bytes = fromHeaders ? "COALESCE(MAX(id), 0)" : "COALESCE(SUM(LENGTH(header) + LENGTH(body)), 0)";
         try (PreparedStatement statement = connection.prepareStatement("SELECT COALESCE(SUM(events), 0), COUNT(*), "
-                + "COALESCE(SUM(LENGTH(header) + LENGTH(body)), 0) FROM " + sql.tables().segment());
-                ResultSet rows = statement.executeQuery()) {
+                + bytes + " FROM " + sql.tables().segment()); ResultSet rows = statement.executeQuery()) {
             rows.next();
-            return new SegmentTotals(rows.getLong(1), rows.getLong(2), rows.getLong(3));
+            return new SegmentTotals(rows.getLong(1), rows.getLong(2),
+                    fromHeaders ? bytesFromHeaders(connection, sql, rows.getLong(3)) : rows.getLong(3));
+        }
+    }
+
+    /** The header knows how long its body is, so no body is read. A segment stored after {@code newest} is left out. */
+    private static long bytesFromHeaders(@NotNull Connection connection, @NotNull Sql sql, long newest)
+            throws SQLException {
+        long bytes = 0;
+        long after = 0;
+        int read = HEADER_PAGE;
+        try (PreparedStatement page = connection.prepareStatement("SELECT id, header FROM " + sql.tables().segment()
+                + " WHERE id > ? AND id <= ? ORDER BY id LIMIT " + HEADER_PAGE)) {
+            while (read == HEADER_PAGE) {
+                page.setLong(1, after);
+                page.setLong(2, newest);
+                read = 0;
+                try (ResultSet rows = page.executeQuery()) {
+                    while (rows.next()) {
+                        after = rows.getLong(1);
+                        byte[] header = rows.getBytes(2);
+                        bytes += header.length + bodyLength(connection, sql, after, header);
+                        read++;
+                    }
+                }
+            }
+        }
+        return bytes;
+    }
+
+    /** Asks the database when the header is corrupt. */
+    private static long bodyLength(@NotNull Connection connection, @NotNull Sql sql, long segment,
+            byte @NotNull [] header) throws SQLException {
+        try {
+            return SegmentHeader.parse(header).bodyLength();
+        } catch (CodecException e) {
+            try (PreparedStatement statement = connection.prepareStatement("SELECT LENGTH(body) FROM "
+                    + sql.tables().segment() + " WHERE id = ?")) {
+                statement.setLong(1, segment);
+                try (ResultSet rows = statement.executeQuery()) {
+                    return rows.next() ? rows.getLong(1) : 0;
+                }
+            }
         }
     }
 

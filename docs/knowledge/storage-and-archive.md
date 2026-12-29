@@ -67,6 +67,10 @@
   primary key instead once its statistics say that the area is a large part of the table, and gains nothing then.
 - MySQL and MariaDB fetch a whole payload to evaluate `data IS NOT NULL` or `LENGTH(data)`. 1,500 rows of 128 KiB at the
   new end of the table cost every newest-first page of a search 3 s there, whatever is selected.
+- The same goes for `SUM(LENGTH(body))` over the segments, which `/hawkeye status` sent: InnoDB keeps a large value in
+  pages of its own and follows all of them for its length. 40 segments of 6.9 MB (10.5 million events) in a buffer pool
+  of 96 MB took 3.3 s and 13,600 pages from the disk on MySQL 8.4, 4.1 s and 14,500 on MariaDB 11.4. From the headers
+  it is 47 and 28 ms and 83 and 38 pages, none from the disk (2026-12-29, medians of five calls).
 - For a count, all ten columns instead of three take MariaDB 55 percent more time (`HotPage.Columns.PAYLOAD`).
 - Flagging archived events holds the write lock for the hot `UPDATE`s and one flag row a segment only
   (`Archive.locate` runs before): 6,144 events in 24 segments of 16,384 take 5 to 6 ms for the 13 updates that find

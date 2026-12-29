@@ -74,6 +74,16 @@ public enum Dialect {
     }
 
     /**
+     * Whether {@code LENGTH} of a large value reads the whole value. InnoDB does; SQLite and PostgreSQL take the length
+     * from the row.
+     *
+     * @return {@code true} when a length costs as much as the value
+     */
+    public boolean lengthReadsTheValue() {
+        return this == MYSQL;
+    }
+
+    /**
      * {@code count} comma-separated placeholders.
      *
      * @param count how many

@@ -36,6 +36,10 @@ import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
 import gg.moonrise.hawkeye.core.storage.importer.ImportStore;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
+import gg.moonrise.hawkeye.core.storage.segment.FormatTwoSegments;
+import gg.moonrise.hawkeye.core.storage.segment.PackedSegment;
+import gg.moonrise.hawkeye.core.storage.segment.SegmentHeader;
+import gg.moonrise.hawkeye.core.storage.segment.Segments;
 import gg.moonrise.hawkeye.core.storage.shard.Dictionaries;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
@@ -71,6 +75,7 @@ import java.net.Socket;
 import java.net.URI;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -499,6 +504,7 @@ public class ServerDatabaseIntegrationTest {
         SegmentTotals totals = archive.totals(shard);
         assertEquals(new SegmentTotals(1_600, 4, totals.bytes()), totals);
         assertTrue(totals.bytes() > 0 && totals.bytes() < 1_600 * 8, "bytes " + totals.bytes());
+        assertTotalsOfOtherHeaders(database);
         assertEquals(before, ids(store.find(shard, box, scope, 0, 10_000, true)));
         assertEquals(oldestFirst, ids(store.find(shard, box, scope, 0, 10_000, false)));
         assertEquals(before, pages(store, shard, box, scope));
@@ -768,6 +774,42 @@ public class ServerDatabaseIntegrationTest {
             }
             cursor = page.getLast().id();
         }
+    }
+
+    /** The archive's size is right too when a segment has the format of earlier builds or a header nobody can read. */
+    private static void assertTotalsOfOtherHeaders(@NotNull Database database) throws SQLException {
+        String segment = database.tables().segment();
+        database.transaction(connection -> {
+            long id;
+            byte[] header;
+            byte[] body;
+            try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(
+                    "SELECT id, header, body FROM " + segment + " ORDER BY id LIMIT 1")) {
+                rows.next();
+                id = rows.getLong(1);
+                header = rows.getBytes(2);
+                body = rows.getBytes(3);
+            }
+            SegmentHeader parsed = SegmentHeader.parse(header);
+            PackedSegment old = FormatTwoSegments.encode(Segments.decode(parsed, body, new int[0]), parsed.worlds());
+            for (byte[][] stored : List.of(new byte[][] {old.header(), old.body()}, new byte[][] {{(byte) 0xFF}, body},
+                    new byte[][] {header, body})) {
+                try (PreparedStatement update = connection.prepareStatement("UPDATE " + segment
+                        + " SET header = ?, body = ? WHERE id = ?")) {
+                    update.setBytes(1, stored[0]);
+                    update.setBytes(2, stored[1]);
+                    update.setLong(3, id);
+                    assertEquals(1, update.executeUpdate());
+                }
+                try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(
+                        "SELECT SUM(LENGTH(header)) + SUM(LENGTH(body)) FROM " + segment)) {
+                    rows.next();
+                    assertEquals(new SegmentTotals(1_600, 4, rows.getLong(1)),
+                            new SegmentRepository().totals(connection, database.sql()));
+                }
+            }
+            return null;
+        });
     }
 
     private static List<Long> ids(List<StoredEvent> events) {

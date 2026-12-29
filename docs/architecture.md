@@ -341,6 +341,9 @@ rewrite of one writes format 3.
   rewritten meanwhile is mapped under the lock, and one that vanished after the listing makes the transaction run again.
 - **Counting.** A segment whose rows all match (`ColumnRules.keepsEveryRow`, and an id range inside the filter's) is
   counted from its header and flags. It still uses the budget of a bounded count, so `Archive.count` answers the same.
+- **Size.** `/hawkeye status` shows the stored bytes. SQLite and PostgreSQL add up `LENGTH(header) + LENGTH(body)`. On
+  MySQL and MariaDB that would read every body (`Dialect.lengthReadsTheValue`), so `SegmentRepository.totals` reads the
+  headers, 64 at a time, and takes the body's length from them. It asks for `LENGTH(body)` only where a header is corrupt.
 - **Purging.** A segment entirely older than the bound is deleted with its flags. A segment that
   straddles it, or that holds purged worlds next to others, is decoded with its flags, re-encoded
   without the purged rows as a new segment and the old one deleted. At most 8 segments per batch, which looks

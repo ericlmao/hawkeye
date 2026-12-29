@@ -580,6 +580,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   the move, and those still waiting were missed. The notice on join counts waiting files without sorting them.
 - Opening a section of `/hawkeye settings` no longer writes every shared setting out as YAML again on the player's
   thread (about 3 ms each time), and neither does the check of the settings table every few seconds.
+- `/hawkeye status` no longer reads the whole archive on MySQL and MariaDB to show its size. With 280 MB of it that took
+  3 to 4 seconds of disk reads and pushed other data out of the database's memory; it takes under 50 ms now.
 
 ### Tests
 
