@@ -13,13 +13,17 @@ import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.QueuedEdit;
 import gg.moonrise.hawkeye.entity.event.QueuedEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedPair;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -30,6 +34,7 @@ import org.mockbukkit.mockbukkit.MockBukkit;
 
 public class EventQueueTest {
 
+    private JavaPlugin plugin;
     private HawkeyeConfigProvider config;
     private EventQueue queue;
 
@@ -37,7 +42,7 @@ public class EventQueueTest {
     public void setUp() throws IOException {
         MockBukkit.mock();
         // The default configuration (writer.batch-size: 2000) with room for one batch, without the whole plugin.
-        JavaPlugin plugin = MockBukkit.createMockPlugin("Hawkeye");
+        plugin = MockBukkit.createMockPlugin("Hawkeye");
         Files.createDirectories(plugin.getDataPath());
         Files.writeString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE),
                 "writer:\n  queue-capacity: 2000\n");
@@ -182,6 +187,101 @@ public class EventQueueTest {
         assertEquals(List.of(), queue.drain(1));
         source.join(TimeUnit.SECONDS.toMillis(3));
         assertFalse(source.isAlive());
+    }
+
+    @Test
+    public void theTwoEndsOfATransferAreQueuedTogetherOrNotAtAllAndCountAsTwo()
+            throws InterruptedException, IOException {
+        int batch = config.get().writer().batchSize();
+        queue.offer(new Deferred(0));
+        Thread writer = waiting(this::awaitWork);
+        for (int x = 1; x < batch - 1; x += 2) {
+            assertTrue(queue.offer(new QueuedPair(new Deferred(x), new Deferred(x + 1))));
+        }
+        assertEquals(batch - 1, queue.size());
+        assertFalse(queue.offer(new QueuedPair(new Deferred(-1), new Deferred(-2))), "one place is not enough");
+        assertEquals(2, queue.dropped());
+        assertEquals(batch - 1, queue.accepted());
+        assertTrue(queue.offer(new Deferred(batch - 1)), "it is left to a single event");
+        assertFalse(queue.offer(new QueuedPair(new Deferred(-1), new Deferred(-2))), "full");
+        assertEquals(4, queue.dropped());
+        writer.join(TimeUnit.SECONDS.toMillis(20));
+        assertFalse(writer.isAlive());
+
+        assertEquals(List.of(0, 1, 2), xs(queue.drain(2)), "a pair is not taken apart");
+        assertEquals(3, queue.taken());
+        assertEquals(batch - 3, queue.size());
+        assertEquals(IntStream.range(3, batch).boxed().toList(), xs(queue.drain(batch)));
+        assertEquals(queue.accepted(), queue.taken());
+        assertEquals(0, queue.size());
+
+        // An odd number waits, so a pair goes past the full batch without ever being its last event.
+        Files.writeString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE),
+                "writer:\n  batch-size: 101\n  queue-capacity: 2000\n");
+        config.load();
+        writer = waiting(this::awaitWork);
+        for (int i = 0; i < 51; i++) {
+            queue.offer(new QueuedPair(new Deferred(1), new Deferred(2)));
+        }
+        writer.join(TimeUnit.SECONDS.toMillis(20));
+        assertFalse(writer.isAlive(), "woken by the pair that fills the batch");
+    }
+
+    @Test
+    public void theItemsOfAPairAreEncodedAheadAndLeftOutLikeThoseOfSingleEvents() {
+        List<Deferred> events = IntStream.range(0, 4).mapToObj(Deferred::new).toList();
+        queue.offer(new QueuedPair(events.get(0), events.get(1)));
+        queue.offer(new QueuedPair(events.get(2), events.get(3)));
+        assertEquals(events.subList(0, 2), queue.unencoded(2), "a pair is two of the events looked at");
+        queue.prepare(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
+        assertEquals(List.of(), queue.unencoded(4));
+
+        queue.offer(new QueuedPair(new Deferred(4), new Deferred(5)));
+        EventQueue.Remaining late = queue.drainAll(System.nanoTime());
+        assertEquals(List.of(0, 1, 2, 3, 4, 5), xs(late.events()));
+        assertEquals(2, late.withoutItems());
+        assertNotNull(late.events().get(3).data());
+        assertNull(late.events().get(5).data());
+        assertEquals(0, queue.size());
+    }
+
+    @Test
+    public void threadsThatFillTheQueueNeverSeparateTheEndsOfATransfer() throws InterruptedException {
+        int each = config.get().writer().queueCapacity();
+        CountDownLatch start = new CountDownLatch(1);
+        List<Thread> regions = IntStream.range(0, 4).mapToObj(region -> Thread.ofPlatform().daemon().start(() -> {
+            try {
+                start.await();
+            } catch (InterruptedException e) {
+                return;
+            }
+            for (int i = 1; i <= each; i++) {
+                if (region == 0) {
+                    queue.offer(new Deferred(0));
+                } else {
+                    queue.offer(new QueuedPair(new Deferred(region * each + i), new Deferred(-region * each - i)));
+                }
+            }
+        })).toList();
+        start.countDown();
+        List<Integer> taken = new ArrayList<>();
+        while (regions.stream().anyMatch(Thread::isAlive)) {
+            taken.addAll(xs(queue.drain(3)));
+            assertTrue(queue.size() <= each + 1, "one more while a single event is being refused");
+        }
+        taken.addAll(xs(queue.drain(each)));
+
+        assertEquals(each * 7L, queue.accepted() + queue.dropped());
+        assertEquals(queue.accepted(), taken.size());
+        assertEquals(queue.accepted(), queue.taken());
+        assertEquals(0, queue.size());
+        for (int i = 0; i < taken.size(); i++) {
+            if (taken.get(i) > 0) {
+                assertEquals(-taken.get(i), taken.get(++i), "what left is followed by its arrival");
+            } else {
+                assertEquals(0, taken.get(i), "an arrival on its own");
+            }
+        }
     }
 
     private void awaitWork() {

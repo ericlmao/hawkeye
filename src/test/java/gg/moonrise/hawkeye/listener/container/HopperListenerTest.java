@@ -2,19 +2,29 @@ package gg.moonrise.hawkeye.listener.container;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.queue.event.EventQueue;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.capture.CauseTracker;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
+import gg.moonrise.hawkeye.core.service.capture.ItemEncoder;
+import gg.moonrise.hawkeye.core.service.capture.ItemTypes;
+import gg.moonrise.hawkeye.core.service.capture.container.ContainerTypes;
 import gg.moonrise.hawkeye.core.service.status.StatusService;
+import gg.moonrise.hawkeye.core.time.EventClock;
 import gg.moonrise.hawkeye.entity.action.Action;
+import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.HeldInventories;
 import gg.moonrise.hawkeye.listener.Recorded;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.serialize.EntityBytes;
 import gg.moonrise.hawkeye.util.serialize.ItemBytes;
 import gg.moonrise.hawkeye.util.serialize.StackSizes;
 import java.nio.charset.StandardCharsets;
@@ -201,6 +211,43 @@ public class HopperListenerTest {
         assertEquals("minecraft:diamond_sword", kept.subject());
         assertTrue(kept.payload().isEmpty(), "recorded without the item's data");
         assertEquals(1, Recorded.at(3, Action.CONTAINER_DEPOSIT).size(), "the writer goes on");
+    }
+
+    /** With one end alone, a rollback would make the item twice or lose it. */
+    @Test
+    public void aTransferTheQueueHasRoomForOnlyHalfOfIsDroppedWholeAndOneWithASingleEndIsNot() {
+        enable();
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        // A queue no writer empties.
+        EventQueue queue = new EventQueue(config);
+        EventRecorder recorder = new EventRecorder(TestPlugins.bean(EventClock.class), queue, config,
+                TestPlugins.bean(CauseTracker.class), TestPlugins.bean(EntityBytes.class),
+                TestPlugins.bean(ItemTypes.class), TestPlugins.bean(ItemEncoder.class),
+                TestPlugins.bean(ContainerTypes.class));
+        Location from = new Location(world, 1, 64, 0);
+        Location to = new Location(world, 0, 64, 0);
+        ItemStack sword = new ItemStack(Material.DIAMOND_SWORD);
+        sword.editMeta(meta -> meta.displayName(Component.text("Named")));
+
+        recorder.transfer(Actors.HOPPER, from, to, sword, 1);
+        List<PendingEvent> both = queue.drain(2);
+        assertEquals(List.of(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT),
+                both.stream().map(PendingEvent::action).toList());
+        assertSame(both.get(0).data(), both.get(1).data(), "serialized once");
+
+        PendingEvent waiting = both.getFirst();
+        for (int i = 1; i < config.get().writer().queueCapacity(); i++) {
+            queue.offer(waiting);
+        }
+        long accepted = queue.accepted();
+        recorder.transfer(Actors.HOPPER, from, to, sword, 1);
+        assertEquals(2, queue.dropped());
+        assertEquals(accepted, queue.accepted());
+        recorder.transfer(Actors.HOPPER, from, null, sword, 1);
+        assertEquals(accepted + 1, queue.accepted(), "the last place is enough for the one end that is recorded");
+        recorder.transfer(Actors.HOPPER, null, to, sword, 1);
+        assertEquals(3, queue.dropped());
+        assertEquals(accepted + 1, queue.accepted());
     }
 
     /** The server raises the event before it asks the block, so each refused try looks like a move. */

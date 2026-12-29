@@ -6,6 +6,7 @@ import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.Queued;
 import gg.moonrise.hawkeye.entity.event.QueuedEdit;
 import gg.moonrise.hawkeye.entity.event.QueuedEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedPair;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,7 +29,8 @@ import org.jetbrains.annotations.Nullable;
  * batch is waiting, the flush interval passes or {@link #wake()} is called, and in {@link #pause} (while
  * the database is unreachable) until {@link #wake()} is called or the delay passes: a backed-up queue
  * does not end a pause, so the writer never spins on a queue it cannot drain. An event whose payload is still
- * to be encoded ({@link QueuedEvent}) is resolved by {@link #drain}, on the writer's thread.
+ * to be encoded ({@link QueuedEvent}) is resolved by {@link #drain}, on the writer's thread. The two ends of a transfer
+ * are one entry ({@link QueuedPair}) that counts as two events.
  *
  * <p>An edit that changes whole chunks queues each as one entry ({@link QueuedEdit}), in order with the single
  * events but counted apart, so a large edit takes no place from what players do, nor do they hold an edit up. An edit
@@ -45,7 +47,7 @@ public final class EventQueue {
 
     private final @NotNull HawkeyeConfigProvider configProvider;
     private final ConcurrentLinkedQueue<Queued> events = new ConcurrentLinkedQueue<>();
-    /** Single events waiting. */
+    /** Events waiting, without the edits: a pair counts as two. */
     private final AtomicInteger size = new AtomicInteger();
     /** Blocks of the edits waiting. */
     private final AtomicInteger editedBlocks = new AtomicInteger();
@@ -96,6 +98,31 @@ public final class EventQueue {
     }
 
     /**
+     * Queues two events that belong together, one right behind the other, or drops both: with room for one only,
+     * a transfer would be recorded as items that vanished.
+     *
+     * @param pair the events, ready or with their payloads still to be encoded
+     * @return {@code false} when there was no room for both and they were dropped
+     */
+    public boolean offer(@NotNull QueuedPair pair) {
+        WriterSettings writer = configProvider.get().writer();
+        // Never counted before there is room for both, or a single event could be refused the last place for a pair
+        // that does not get it either.
+        int before = size.getAndUpdate(waiting ->
+                waiting > writer.queueCapacity() - QueuedPair.EVENTS ? waiting : waiting + QueuedPair.EVENTS);
+        if (before > writer.queueCapacity() - QueuedPair.EVENTS) {
+            dropped.add(QueuedPair.EVENTS);
+            return false;
+        }
+        accepted.add(QueuedPair.EVENTS);
+        events.add(pair);
+        if (before / writer.batchSize() != (before + QueuedPair.EVENTS) / writer.batchSize()) {
+            signalBatch();
+        }
+        return true;
+    }
+
+    /**
      * Queues what an edit does to a piece of the world. A source that may be held up is never refused while the
      * writer works, even over the capacity: it waits in {@link #awaitRoom} before it begins more. Without that, the
      * edit is dropped once as many blocks wait as the queue holds events.
@@ -125,7 +152,8 @@ public final class EventQueue {
     /**
      * Drops events when the queue holds {@code writer.queue-capacity} events, counting them as {@link #offer} would:
      * capture checks it before copying a payload that would be thrown away. A full queue drops the whole event,
-     * never a smaller one, even when the writer makes room before the event is offered.
+     * never a smaller one, even when the writer makes room before the event is offered. It does not refuse a pair for
+     * which only one place is left: {@link #offer(QueuedPair)} does.
      *
      * @param events how many events capture would offer
      * @return {@code true} when the queue is full and the events were counted as dropped
@@ -150,8 +178,15 @@ public final class EventQueue {
             if (woken || System.nanoTime() - deadlineNanos >= 0) {
                 return;
             }
-            if (queued instanceof QueuedEvent event) {
-                event.prepare();
+            switch (queued) {
+                case QueuedEvent event -> event.prepare();
+                case QueuedPair pair -> {
+                    pair.first().prepare();
+                    pair.second().prepare();
+                }
+                case QueuedEdit ignored -> {
+                    // Holds no items.
+                }
             }
         }
     }
@@ -159,7 +194,7 @@ public final class EventQueue {
     /**
      * The oldest events whose payloads are still to be encoded, for {@link AheadEncoder}. They stay queued.
      *
-     * @param entries how many entries of the queue to look at
+     * @param entries how many entries of the queue to look at, a pair counting as two
      * @return the events, oldest first
      */
     @NotNull List<QueuedEvent> unencoded(int entries) {
@@ -169,17 +204,31 @@ public final class EventQueue {
             if (left-- <= 0) {
                 break;
             }
-            if (queued instanceof QueuedEvent event && !event.encoded()) {
-                found.add(event);
+            switch (queued) {
+                case QueuedEvent event -> addUnencoded(event, found);
+                case QueuedPair pair -> {
+                    left--;
+                    addUnencoded(pair.first(), found);
+                    addUnencoded(pair.second(), found);
+                }
+                case QueuedEdit ignored -> {
+                    // Holds no items.
+                }
             }
         }
         return found;
     }
 
+    private static void addUnencoded(@NotNull QueuedEvent event, @NotNull List<QueuedEvent> found) {
+        if (!event.encoded()) {
+            found.add(event);
+        }
+    }
+
     /**
      * Takes events, oldest first, encoding the payloads capture left for later.
      *
-     * @param max how many are enough; the last part of an edit may go over it
+     * @param max how many are enough; the last part of an edit may go over it, and the second event of a pair
      * @return the events
      */
     public @NotNull List<PendingEvent> drain(int max) {
@@ -201,6 +250,12 @@ public final class EventQueue {
                     size.decrementAndGet();
                     taken++;
                     batch.add(event.resolve());
+                }
+                case QueuedPair pair -> {
+                    size.addAndGet(-QueuedPair.EVENTS);
+                    taken += QueuedPair.EVENTS;
+                    batch.add(pair.first().resolve());
+                    batch.add(pair.second().resolve());
                 }
                 case QueuedEdit edit -> taking = edit;
             }
@@ -307,9 +362,12 @@ public final class EventQueue {
             switch (next) {
                 case QueuedEvent event -> {
                     size.decrementAndGet();
-                    boolean bare = late && !event.encoded();
-                    withoutItems += bare ? 1 : 0;
-                    all.add(bare ? event.resolveWithoutItems() : event.resolve());
+                    withoutItems += addLast(event, late, all);
+                }
+                case QueuedPair pair -> {
+                    size.addAndGet(-QueuedPair.EVENTS);
+                    withoutItems += addLast(pair.first(), late, all);
+                    withoutItems += addLast(pair.second(), late, all);
                 }
                 case QueuedEdit edit -> {
                     editedBlocks.addAndGet(-edit.blocks());
@@ -327,6 +385,13 @@ public final class EventQueue {
         dropped.add(editedLeft);
         signalRoom();
         return new Remaining(all, withoutItems, editedLeft);
+    }
+
+    /** Adds an event, without its items when it is late and they are not encoded; returns how many that were. */
+    private static int addLast(@NotNull QueuedEvent event, boolean late, @NotNull List<PendingEvent> all) {
+        boolean bare = late && !event.encoded();
+        all.add(bare ? event.resolveWithoutItems() : event.resolve());
+        return bare ? 1 : 0;
     }
 
     /**

@@ -908,7 +908,7 @@ step, in `core.service.rollback`:
 |---|---|
 | Capturing an event (block state strings, sign text, block data, entity bytes, copies of items) | The event's own thread (the owning region on Folia); never blocks |
 | Capturing a FastAsyncWorldEdit edit | FastAsyncWorldEdit's threads, which wait while edited blocks fill more than half of the queue's capacity ([WorldEdit edits](#worldedit-edits)) |
-| Queueing | Lock-free `EventQueue` of single events and whole edited chunks (bounded; overflow is counted and reported, never blocks the game) |
+| Queueing | Lock-free `EventQueue` of single events, the two ends of a transfer as one entry (`QueuedPair`) and whole edited chunks (bounded; overflow is counted and reported, never blocks the game) |
 | Writing | One `Hawkeye-Writer` thread: drains the queue every `flush-interval` or at `batch-size`, serializes the copied items (`QueuedEvent.resolve`) that no `Hawkeye-Encoder` thread has yet, makes the events of edited chunks (`QueuedEdit.take`), resolves dictionaries, writes one transaction per batch (on SQLite up to 10,000 events while more wait), retries with back-off. While the database is not ready or during a back-off it sleeps (a full queue does not wake it; a flush request, the database becoming ready and shutdown do) and moves waiting events to spool files once a second ([Database outages](#database-outages)) |
 | The writer's statements (`core.queue.event.DatabaseCalls`) | One `Hawkeye-Database` thread, one statement at a time. The writer waits for the answer, but not forever |
 | Serializing items ahead of the writer (`core.queue.event.AheadEncoder`) | `Hawkeye-Encoder` threads (one or two), only while at least 1,000 events with items wait; they end after 30 s without work. The events stay in the queue: the writer takes them in order and waits for one that is being serialized |
@@ -942,7 +942,10 @@ past `writer.shutdown-timeout-seconds` (`EventQueue.drainAll`); later events are
 unserialized (a snapshot keeps its detail; a broken container's contents are lost, so its rollback places it
 empty) and a warning counts them, and edited chunks still waiting are left out and counted in an error, so the spool is
 written before `onDisable` gives up. A full queue drops
-the whole event before anything is copied (`EventQueue.dropWhenFull`), both ends of a transfer counted. Whether a moved stack has components at all is asked with
+the whole event before anything is copied (`EventQueue.dropWhenFull`), both ends of a transfer counted. A transfer whose
+two ends are recorded is one entry (`QueuedPair`) that counts as two events: a queue with one free place drops both
+ends, and no other thread's event comes between them, so the merger always sees them as one transfer. Whether a moved
+stack has components at all is asked with
 `ItemStack#isSimilar` against a plain stack of its type (`ItemTypes`): Paper's `hasItemMeta()` builds and drops the
 whole `ItemMeta`. A copy is as deep as the server makes it: a plugin that changes a stack's custom data in place
 through the server's internals (not the API) would race with the writer. Hopper transfers and pickups name their

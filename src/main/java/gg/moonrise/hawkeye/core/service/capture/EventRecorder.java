@@ -12,6 +12,8 @@ import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.action.ActionFamily;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedEvent;
+import gg.moonrise.hawkeye.entity.event.QueuedPair;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.serialize.EntityBytes;
@@ -177,11 +179,14 @@ public final class EventRecorder {
         }
         String subject = itemTypes.key(item.getType());
         DeferredPayload payload = itemPayload(item);
-        if (fromSource) {
+        if (!toDestination) {
             offer(Action.CONTAINER_WITHDRAW, actor, source, subject, amount, payload);
-        }
-        if (toDestination) {
+        } else if (!fromSource) {
             offer(Action.CONTAINER_DEPOSIT, actor, destination, subject, amount, payload);
+        } else {
+            queue.offer(new QueuedPair(
+                    itemEvent(Action.CONTAINER_WITHDRAW, actor, source, subject, amount, payload),
+                    itemEvent(Action.CONTAINER_DEPOSIT, actor, destination, subject, amount, payload)));
         }
     }
 
@@ -482,15 +487,20 @@ public final class EventRecorder {
      */
     private void offer(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
             @NotNull String subject, int amount, @Nullable DeferredPayload payload) {
+        queue.offer(itemEvent(action, actor, location, subject, amount, payload));
+    }
+
+    private @NotNull QueuedEvent itemEvent(@NotNull Action action, @NotNull Actor actor, @NotNull Location location,
+            @NotNull String subject, int amount, @Nullable DeferredPayload payload) {
         String world = location.getWorld().getName();
         long position = BlockPositions.pack(location.getBlockX(), location.getBlockY(), location.getBlockZ());
         // A container transaction keeps its container block's type in the secondary column (ct:).
         String container = action == Action.CONTAINER_DEPOSIT || action == Action.CONTAINER_WITHDRAW
                 ? containerTypes.at(location).orElse(null) : null;
-        queue.offer(payload == null
+        return payload == null
                 ? new PendingEvent(clock.next(), world, position, actor, action, subject, container, amount, null)
                 : new DeferredEvent(clock.next(), world, position, actor, action, subject, container, amount,
-                        payload, itemEncoder));
+                        payload, itemEncoder);
     }
 
     /**

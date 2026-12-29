@@ -30,10 +30,9 @@ import org.jetbrains.annotations.Nullable;
  * <p>A rollback takes the events of a time and makes each of them whole or not at all, container by container. So
  * that it neither loses nor doubles items, what is held is kept in step:
  * <ul>
- * <li>The two ends of a transfer are queued one after the other and are held as one sum: both ends stand for the
- * same moves. A move with one end (an item taken from the ground, an end that is not recorded, a transfer another
- * thread's event came between) is held on its own. The writer does not end a batch between two that are queued
- * together ({@link #leaves}).</li>
+ * <li>The two ends of a transfer are queued as one entry and are held as one sum: both ends stand for the same
+ * moves. A move with one end (an item taken from the ground, an end that is not recorded) is held on its own. The
+ * writer does not end a batch between the two ends, also of a transfer queued as two events ({@link #leaves}).</li>
  * <li>Sums that share a block are released together, and so are those that share a block with one of them: the
  * containers of one line. All their events get one stamp, that of the last move among them. A time limit then
  * takes every sum of a line or none, so no container is asked for items that have moved on in an event the limit
