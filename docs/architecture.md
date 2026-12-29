@@ -107,7 +107,7 @@ All tables carry the configured prefix (default `hawkeye_`).
   materials (`minecraft:diamond`) and entity types (`minecraft:zombie`); the action says which.
   Dictionary rows are immutable, so every server caches them forever and no invalidation traffic
   exists. A new value is `INSERT ... ON CONFLICT DO NOTHING` followed by a select, which is safe
-  with any number of concurrent writers.
+  with any number of concurrent writers. A batch whose names are all in the cache borrows no connection for them.
 - **World scope.** A world is keyed by `(scope, name)`. The scope defaults to the server name, so
   `world` on `survival` and `world` on `creative` are different worlds. Servers that share world
   files (MultiPaper) configure the same scope.

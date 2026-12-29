@@ -116,6 +116,63 @@ public final class Dictionaries {
     }
 
     /**
+     * The ids of a batch's names when the cache knows every one of them, so that writing the batch needs no
+     * connection for them. The live write path does not take a player from the cache whose name is another one now.
+     *
+     * @param scope  the world scope
+     * @param names  the batch's names
+     * @param rename whether a known player's stored name follows the batch ({@code false} for imports)
+     * @return the ids, or empty when {@link #intern} has something to read or write
+     */
+    public @NotNull Optional<DictionaryIds> cached(@NotNull String scope, @NotNull DictionaryNames names,
+            boolean rename) {
+        Map<String, Integer> worlds = new HashMap<>();
+        for (String name : names.worlds()) {
+            Integer id = worldIds.get(new WorldKey(scope, name));
+            if (id == null) {
+                return Optional.empty();
+            }
+            worlds.put(name, id);
+        }
+        Map<String, Integer> actorsByKey = new HashMap<>();
+        for (Actor actor : names.actors()) {
+            KnownActor known = actorIds.getIfPresent(actor.key());
+            if (known == null || rename && !known.name().equals(actor.name())) {
+                return Optional.empty();
+            }
+            actorsByKey.put(actor.key(), known.id());
+        }
+        Map<String, Integer> types = new HashMap<>();
+        for (String name : names.types()) {
+            Integer id = typeIds.getIfPresent(name);
+            if (id == null) {
+                return Optional.empty();
+            }
+            types.put(name, id);
+        }
+        return Optional.of(new DictionaryIds(worlds, actorsByKey, types));
+    }
+
+    /**
+     * The ids of a batch's names, interning those that are missing.
+     *
+     * @param connection a connection in auto-commit mode
+     * @param sql        the shard's SQL context
+     * @param scope      the world scope
+     * @param names      the batch's names
+     * @param rename     whether a known player's stored name follows the batch ({@code false} for imports)
+     * @return the ids of every name
+     * @throws SQLException when interning fails
+     */
+    public @NotNull DictionaryIds intern(@NotNull Connection connection, @NotNull Sql sql, @NotNull String scope,
+            @NotNull DictionaryNames names, boolean rename) throws SQLException {
+        return new DictionaryIds(internWorlds(connection, sql, scope, names.worlds()),
+                rename ? internActors(connection, sql, names.actors())
+                        : internActorsKeepingNames(connection, sql, names.actors()),
+                internTypes(connection, sql, names.types()));
+    }
+
+    /**
      * Type ids for the write path, interning missing names.
      *
      * @param connection a connection in auto-commit mode

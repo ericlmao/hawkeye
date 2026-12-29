@@ -12,6 +12,8 @@ import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.FlagTargets;
 import gg.moonrise.hawkeye.core.storage.archive.PreparedSegment;
 import gg.moonrise.hawkeye.core.storage.shard.Dictionaries;
+import gg.moonrise.hawkeye.core.storage.shard.DictionaryIds;
+import gg.moonrise.hawkeye.core.storage.shard.DictionaryNames;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
@@ -454,16 +456,23 @@ public final class EventStore {
     }
 
     /**
-     * Interns the batch's dictionary values in auto-commit mode and builds its rows.
+     * Builds the batch's rows. Dictionary values the cache does not know are interned first, in auto-commit mode; a
+     * batch without any borrows no connection here.
      *
      * @param rename whether a known player's stored name follows the batch ({@code false} for imports)
      */
     private static @NotNull List<EventRow> resolve(@NotNull Shard home, @NotNull ServerNode node,
             @NotNull String scope, @NotNull List<PendingEvent> events, boolean rename) throws SQLException {
+        DictionaryNames names = names(events);
+        Dictionaries dictionaries = home.dictionaries();
+        Optional<DictionaryIds> cached = dictionaries.cached(scope, names, rename);
+        if (cached.isPresent()) {
+            return rows(cached.get(), node, events);
+        }
         // Concurrent first use of the same types can deadlock even in a single InnoDB multi-row
         // upsert. Only retry dictionary resolution, whose successful statements are auto-committed.
-        return retryDeadlocks(() -> home.database().read(connection ->
-                rows(connection, home, node, scope, events, rename)));
+        return rows(retryDeadlocks(() -> home.database().read(connection ->
+                dictionaries.intern(connection, home.database().sql(), scope, names, rename))), node, events);
     }
 
     @FunctionalInterface
@@ -483,11 +492,7 @@ public final class EventStore {
         }
     }
 
-    private static @NotNull List<EventRow> rows(@NotNull Connection connection, @NotNull Shard home,
-            @NotNull ServerNode node, @NotNull String scope, @NotNull List<PendingEvent> events, boolean rename)
-            throws SQLException {
-        Sql sql = home.database().sql();
-        Dictionaries dictionaries = home.dictionaries();
+    private static @NotNull DictionaryNames names(@NotNull List<PendingEvent> events) {
         Set<String> worldNames = new HashSet<>();
         Map<String, Actor> actors = new HashMap<>();
         Set<String> types = new LinkedHashSet<>();
@@ -501,19 +506,20 @@ public final class EventStore {
                 types.add(event.secondary());
             }
         }
-        Map<String, Integer> worldIds = dictionaries.internWorlds(connection, sql, scope, worldNames);
-        Map<String, Integer> actorIds = rename ? dictionaries.internActors(connection, sql, actors.values())
-                : dictionaries.internActorsKeepingNames(connection, sql, actors.values());
-        Map<String, Integer> typeIds = dictionaries.internTypes(connection, sql, types);
+        return new DictionaryNames(worldNames, actors.values(), types);
+    }
+
+    private static @NotNull List<EventRow> rows(@NotNull DictionaryIds ids, @NotNull ServerNode node,
+            @NotNull List<PendingEvent> events) throws SQLException {
         List<EventRow> rows = new ArrayList<>(events.size());
         for (PendingEvent event : events) {
             rows.add(new EventRow(EventIds.fromStamp(event.stamp(), node.node()),
-                    require(worldIds, event.world(), "world"),
+                    require(ids.worlds(), event.world(), "world"),
                     event.position(),
-                    require(actorIds, event.actor().key(), "actor"),
+                    require(ids.actors(), event.actor().key(), "actor"),
                     event.action().code(),
-                    event.subject().isEmpty() ? 0 : require(typeIds, event.subject(), "type"),
-                    event.secondary() == null ? 0 : require(typeIds, event.secondary(), "type"),
+                    event.subject().isEmpty() ? 0 : require(ids.types(), event.subject(), "type"),
+                    event.secondary() == null ? 0 : require(ids.types(), event.secondary(), "type"),
                     Math.max(0, event.amount()),
                     event.rolledBack() ? EventRow.ROLLED_BACK : 0,
                     event.data()));

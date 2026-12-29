@@ -218,6 +218,32 @@ public class EventStoreTest {
         assertEquals("late", find(everywhere).getFirst().world());
     }
 
+    /** On MySQL a second connection for each batch of the writer is four more round trips. */
+    @Test
+    public void aBatchOfKnownNamesBorrowsOneConnectionAndANewNameIsStillStored() throws SQLException {
+        Actor renamed = Actor.player(UUID.fromString(ALEX.key()), "Alexander");
+        write(survival, "survival", List.of(event(T0, "world", 0, 64, 0, ALEX, Action.BLOCK_PLACE, STONE, AIR, 0,
+                null)));
+        harness.borrowed();
+        assertEquals(1, write(survival, "survival", List.of(event(T0 + 1, "world", 1, 64, 0, ALEX,
+                Action.BLOCK_BREAK, AIR, STONE, 0, null))));
+        assertEquals(1, harness.borrowed(), "world, actor and types are known");
+
+        write(survival, "survival", List.of(event(T0 + 2, "world", 2, 64, 0, renamed, Action.BLOCK_PLACE, STONE, AIR,
+                0, null)));
+        write(survival, "survival", List.of(event(T0 + 3, "world_nether", 3, 64, 0, renamed, Action.BLOCK_PLACE,
+                STONE, AIR, 0, null)));
+        write(survival, "survival", List.of(event(T0 + 4, "world", 4, 64, 0, TNT, Action.BLOCK_BREAK, STAIRS, AIR,
+                0, null)));
+        List<StoredEvent> seen = store.find(harness.otherServerView(), LookupQuery.at(new Area.Everywhere()), all(),
+                0, 10, false);
+        assertEquals(List.of("Alexander", "Alexander", "Alexander", "Alexander", "#tnt"),
+                seen.stream().map(event -> event.actor().name()).toList());
+        assertEquals(List.of("world", "world", "world", "world_nether", "world"),
+                seen.stream().map(StoredEvent::world).toList());
+        assertEquals(List.of(STONE, AIR, STONE, STONE, STAIRS), seen.stream().map(StoredEvent::subject).toList());
+    }
+
     @Test
     public void aRenamedPlayerKeepsTheirHistory() throws SQLException {
         Actor renamed = Actor.player(UUID.fromString(ALEX.key()), "Alexander");

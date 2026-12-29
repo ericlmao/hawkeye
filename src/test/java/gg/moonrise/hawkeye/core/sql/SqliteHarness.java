@@ -10,8 +10,10 @@ import gg.moonrise.hawkeye.core.storage.shard.Dictionaries;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -30,8 +32,11 @@ public final class SqliteHarness implements AutoCloseable {
     private final Database database;
     private final Shard shard;
 
-    private SqliteHarness(@NotNull Database database) {
+    private final AtomicInteger borrowed;
+
+    private SqliteHarness(@NotNull Database database, @NotNull AtomicInteger borrowed) {
         this.database = database;
+        this.borrowed = borrowed;
         this.shard = new Shard("home", database, new Dictionaries(new DictionaryRepository(), new ActorRepository(),
                 new ServerRepository()), true);
     }
@@ -47,11 +52,18 @@ public final class SqliteHarness implements AutoCloseable {
         StorageSettings settings = new StorageSettings().withSqliteFile("hawkeye.db");
         HikariConfig config = new DatabaseFactory(name -> Optional.empty()).config("home", settings, folder);
         config.addDataSourceProperty("synchronous", "OFF");
-        HikariDataSource dataSource = new HikariDataSource(config);
+        AtomicInteger borrowed = new AtomicInteger();
+        HikariDataSource dataSource = new HikariDataSource(config) {
+            @Override
+            public Connection getConnection() throws SQLException {
+                borrowed.incrementAndGet();
+                return super.getConnection();
+            }
+        };
         Database database = new Database("home", Dialect.of(settings.type()), new Tables(settings.tablePrefix()),
                 dataSource, dataSource);
         database.read(connection -> Migrations.apply(connection, database.dialect(), database.tables()));
-        return new SqliteHarness(database);
+        return new SqliteHarness(database, borrowed);
     }
 
     /**
@@ -61,6 +73,15 @@ public final class SqliteHarness implements AutoCloseable {
      */
     public @NotNull Database database() {
         return database;
+    }
+
+    /**
+     * How many connections were borrowed since the last call.
+     *
+     * @return the number
+     */
+    public int borrowed() {
+        return borrowed.getAndSet(0);
     }
 
     /**

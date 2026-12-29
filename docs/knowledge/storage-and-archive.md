@@ -95,8 +95,13 @@
   `innodb_lock_wait_timeout` around a transaction and around work in auto-commit mode (new dictionary names, leases),
   never raises one, and sets both back before the pool gets the connection. If that fails the pool drops the connection.
   User variables of the session hold the values meanwhile, so it costs two short statements each time (0.35 ms on the
-  same machine, otherwise two round trips for a batch of the writer). PostgreSQL has a
-  limit in transactions only: a dictionary insert there that waits for a lock keeps its connection until the lock is free.
+  same machine, otherwise two round trips for a batch of the writer). `EventStore.write` looks its names up in the
+  cache before it borrows a connection for them, or a batch without a new name would pay for that twice: 4.3 instead of
+  4.7 ms for 100 events on MySQL and 2.6 instead of 3.0 ms on MariaDB (medians of 15 rounds of 200 batches).
+  Both engines apply the opening `SET` as a whole or not at all, and refuse to set a timeout to `NULL`. So when it
+  fails, setting the timeouts back fails too and the pool drops the connection; the session was never changed.
+  PostgreSQL has a limit in transactions only: a dictionary insert there that waits for a lock keeps its connection
+  until the lock is free.
 - Connector/J and pgJDBC receive the whole result of a statement before the first row (no fetch size is set), so
   stopping early in Java saves nothing. An archiving pass with 96 MiB of payloads waiting and a budget of 4 MiB allocated
   102 MiB on MySQL and MariaDB and 204 MiB on PostgreSQL, against 4 MiB on SQLite. `EventRepository.oldestForArchive`
