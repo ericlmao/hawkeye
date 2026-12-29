@@ -128,7 +128,7 @@ public class ArchivingServerDatabaseIntegrationTest {
                 assertRows(rows.subList(0, small), small4);
                 assertFalse(small4.capped());
 
-                // 8 MiB commit among the rows of a page after it was measured, before it is read.
+                // 8 MiB commit among the rows of a page after it was measured, before its large rows are read.
                 byte[] late = new byte[8 * 1024 * 1024];
                 Arrays.fill(late, (byte) 'a');
                 EventRow large8 = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, late);
@@ -140,32 +140,42 @@ public class ArchivingServerDatabaseIntegrationTest {
                 });
                 received = allocated() - before;
                 assertTrue(received < 8L * 1024 * 1024, "the late row was received: allocated " + received);
-                assertRows(rows.subList(small - 100, small), raced);
+                assertRows(rows.subList(small - 100, small + 4), raced);
                 assertTrue(raced.capped());
                 database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(large8.id())));
 
-                // A late row without a payload takes a place among the measured ones, not their room.
+                // A late row without a payload waits for the next pass too, and takes no measured row's place.
                 EventRow empty = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, null);
                 ArchiveRows full = racing(database, repository, small * 10L, 4L * payload, attempt -> {
                     if (attempt == 1) {
                         store(database, repository, empty);
                     }
                 });
-                List<EventRow> withEmpty = new ArrayList<>(List.of(empty));
-                withEmpty.addAll(rows.subList(small, small + 4));
-                assertRows(withEmpty, full);
+                assertRows(rows.subList(small, small + 4), full);
                 assertTrue(full.capped());
                 database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(empty.id())));
 
-                // The large rows change before every read: the pass is left to the next one, at once when interrupted.
+                // A purge takes the third large row before the large rows are read: those around it are read anyway.
+                EventRow third = rows.get(small + 2);
+                ArchiveRows purged = racing(database, repository, small * 10L, 4L * payload, attempt -> {
+                    if (attempt == 1) {
+                        remove(database, repository, List.of(third.id()));
+                    }
+                });
+                List<EventRow> withoutThird = new ArrayList<>(rows.subList(small, small + 5));
+                withoutThird.remove(third);
+                assertRows(withoutThird, purged);
+                assertTrue(purged.capped());
+                store(database, repository, third);
+
+                // The next row goes before every read: the pass is left to the next one, at once when interrupted.
                 for (boolean interrupted : new boolean[] {false, true}) {
-                    List<Long> added = new ArrayList<>();
+                    List<EventRow> gone = new ArrayList<>();
                     ArchiveRows changing = racing(database, repository, small * 10L, 5L * payload, attempt -> {
                         if (attempt <= 20) {
-                            EventRow next = new EventRow((small + 5 - attempt) * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0,
-                                    new byte[6 * payload]);
-                            store(database, repository, next);
-                            added.add(next.id());
+                            EventRow next = rows.get(small + attempt - 1);
+                            remove(database, repository, List.of(next.id()));
+                            gone.add(next);
                         }
                         if (interrupted) {
                             Thread.currentThread().interrupt();
@@ -174,13 +184,34 @@ public class ArchivingServerDatabaseIntegrationTest {
                     assertEquals(interrupted, Thread.interrupted());
                     assertRows(List.of(), changing);
                     assertFalse(changing.capped());
-                    assertEquals(interrupted ? 1 : 3, added.size(), "reads that were tried");
-                    database.read(connection -> repository.deleteIds(connection, database.sql(), added));
+                    assertEquals(interrupted ? 1 : 3, gone.size(), "reads that were tried");
+                    for (EventRow row : gone) {
+                        store(database, repository, row);
+                    }
                 }
 
                 ArchiveRows all = oldest(database, repository, 0, 10_000, Long.MAX_VALUE / 2);
                 assertRows(rows, all);
                 assertFalse(all.capped());
+
+                // Ten payloads above their share are read together, and none of the 3 MB comes twice. MariaDB's
+                // driver also keeps the whole result in a buffer.
+                List<EventRow> mixed = new ArrayList<>();
+                for (int i = 1; i <= 1_000; i++) {
+                    byte[] data = new byte[i % 100 == 0 ? 8_000 : 3_000];
+                    Arrays.fill(data, (byte) i);
+                    mixed.add(new EventRow(100_000 + i, 1, i, 1, 1, 1, 0, 0, i % 2, data));
+                }
+                database.transaction(connection -> repository.insert(connection, database.sql(), mixed));
+                List<String> statements = new ArrayList<>();
+                before = allocated();
+                ArchiveRows together = watched(database, repository, 100_000, 4L * 1024 * 1024, statements::add);
+                received = allocated() - before;
+                assertRows(mixed, together);
+                long most = database.dialect() == Dialect.POSTGRESQL ? 5_000_000 : 7_800_000;
+                assertTrue(received < most, "3 MB wait, allocated " + received);
+                assertFalse(together.capped());
+                assertEquals(2, statements.size(), () -> String.join("\n", statements));
             } finally {
                 ServerDatabases.drop(database);
             }
@@ -194,21 +225,44 @@ public class ArchivingServerDatabaseIntegrationTest {
         void run(int attempt) throws SQLException;
     }
 
+    /** What is told of a statement before the database gets it. */
+    @FunctionalInterface
+    private interface Watcher {
+
+        void prepared(@NotNull String statement) throws SQLException;
+    }
+
     /** Reads for an archiving pass while something happens each time after rows were measured, before they are read. */
     private static @NotNull ArchiveRows racing(@NotNull Database database, @NotNull EventRepository repository,
             long afterId, long bytes, @NotNull Meanwhile meanwhile) throws SQLException {
-        boolean[] measured = new boolean[1];
         int[] attempts = new int[1];
+        ArchiveRows read = watched(database, repository, afterId, bytes, statement -> {
+            if (statement.contains(" WHERE id IN (")) {
+                meanwhile.run(++attempts[0]);
+            }
+        });
+        assertTrue(attempts[0] > 0, "nothing happened between the statements");
+        return read;
+    }
+
+    private static @NotNull ArchiveRows watched(@NotNull Database database, @NotNull EventRepository repository,
+            long afterId, long bytes, @NotNull Watcher watcher) throws SQLException {
         return database.read(connection -> repository.oldestForArchive((Connection) Proxy.newProxyInstance(
                 Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, arguments) -> {
                     if (method.getName().equals("prepareStatement")) {
-                        if (measured[0]) {
-                            meanwhile.run(++attempts[0]);
-                        }
-                        measured[0] = arguments[0].toString().startsWith("SELECT LENGTH(data)");
+                        watcher.prepared(arguments[0].toString());
                     }
                     return method.invoke(connection, arguments);
                 }), database.sql(), afterId, Long.MAX_VALUE, 10_000, bytes));
+    }
+
+    /** Removes rows as a purge on another server would. */
+    private static void remove(@NotNull Database database, @NotNull EventRepository repository, @NotNull List<Long> ids)
+            throws SQLException {
+        FutureTask<Integer> task = new FutureTask<>(() -> database.transaction(connection -> repository.deleteIds(
+                connection, database.sql(), ids)));
+        Thread.ofPlatform().start(task);
+        finish(task);
     }
 
     /** Stores a row on a thread of its own, so what that allocates is not counted. */

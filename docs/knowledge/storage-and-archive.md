@@ -100,16 +100,31 @@
 - Connector/J and pgJDBC receive the whole result of a statement before the first row (no fetch size is set), so
   stopping early in Java saves nothing. An archiving pass with 96 MiB of payloads waiting and a budget of 4 MiB allocated
   102 MiB on MySQL and MariaDB and 204 MiB on PostgreSQL, against 4 MiB on SQLite. `EventRepository.oldestForArchive`
-  gives each payload of a page an equal share of the budget and gets only the length of a larger one, which needs no
-  sum and is safe whatever commits meanwhile. Where payloads are too large for that, it reads pages whose statement adds up the lengths itself (an uncorrelated subquery) and returns nothing when they are
-  too large. Asking for the lengths in a statement before would let a large event that commits in between come along. When
-  a page is too large, the lengths tell how many rows fit. Rows can change before these are read, so the next row is asked
-  for by itself before the pass counts as full, and after three misses in a row the pass is left to the next run.
-  With 262,144 events of which 5% have 300 bytes, a pass reads them in 482, 401 and 345 ms on MySQL, MariaDB and
-  PostgreSQL, against 568, 517 and 402 ms when every page adds its lengths up and 417, 353 and 307 ms without any check
-  (medians of 15 rounds in one JVM, the builds in turn; separate runs differed by more than that). The whole pass takes
-  several seconds. Streaming (`setFetchSize`) was faster on MariaDB, but a result given up halfway has to be received to
-  its end before the connection can be used again.
+  gives each payload of a page an equal share of what is left and gets only the length of a larger one, which is safe
+  whatever commits meanwhile: asking for the lengths in a statement before would let a large event that commits in
+  between come along. The larger payloads that still fit are read by id, 500 a statement, so nothing comes twice. A row
+  can be purged between the two statements; the read then goes on from there, and after three misses in a row the pass
+  is left to the next run. A page is sized so that payloads of up to four times the usual length stay below their share.
+- What that costs, for one pass over 262,144 waiting events (medians in ms, builds in turn in one JVM on a busy machine,
+  so only a row compares; "sums" is the build before, which read pages below a large payload with an uncorrelated
+  subquery that added the lengths up, and threw away what came after the first payload above its share):
+
+  | Payloads | Engine | no check | sums | by id |
+  |---|---|---|---|---|
+  | 5% of 300 bytes | MySQL | 327 | 366 | 346 |
+  | | MariaDB | 351 | 418 | 412 |
+  | | PostgreSQL | 327 | 363 | 360 |
+  | and 1% of 2 to 6 KB | MySQL | 351 | 404 | 400 |
+  | | MariaDB | 353 | 429 | 456 |
+  | and 0.02% of 100 KB | MySQL | 317 | 559 | 414 |
+  | | MariaDB | 335 | 464 | 424 |
+  | | PostgreSQL | 478 | 562 | 548 |
+
+  The rest is the price of the check itself: `CASE WHEN LENGTH(data) <= ?` for every row, and one round trip a page.
+  Where payloads fill the budget (5 to 7 KB each) the check saves far more than it costs: 564, 351 and 492 ms against
+  885, 551 and 1,766 ms. Sending the length of a withheld payload in place of the flags instead of in a column of its
+  own took 80 ms longer on MariaDB. Streaming (`setFetchSize`) was faster on MariaDB, but a result given up halfway has
+  to be received to its end before the connection can be used again.
 - `SUM(LENGTH(data))` over a subquery that selects `data` makes the engines copy every payload. Over 250,000 rows it took
   230 ms on MySQL and 246 ms on MariaDB, against 107 and 82 ms with `LENGTH` directly on the table and no `LIMIT`
   (`EventRepository.payloadAtLeast`, which the archiver asks every minute).
