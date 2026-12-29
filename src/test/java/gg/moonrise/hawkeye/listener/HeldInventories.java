@@ -116,6 +116,8 @@ public final class HeldInventories {
                     case "getHolder" -> new DoubleChest((DoubleChestInventory) proxy);
                     case "getContents" -> Stream.of(left, right).flatMap(half -> Arrays.stream(half.getContents()))
                             .toArray(ItemStack[]::new);
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
     }

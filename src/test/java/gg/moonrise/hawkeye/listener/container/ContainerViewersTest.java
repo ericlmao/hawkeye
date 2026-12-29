@@ -19,8 +19,10 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.Container;
 import org.bukkit.entity.Creeper;
+import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.minecart.StorageMinecart;
 import org.bukkit.event.Event;
 import org.bukkit.event.block.BlockBreakEvent;
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockbukkit.mockbukkit.inventory.ChestInventoryMock;
 import org.mockbukkit.mockbukkit.inventory.PlayerInventoryViewMock;
 
 /** {@link ContainerListener}'s index of open sessions by container. */
@@ -146,8 +149,7 @@ public class ContainerViewersTest {
         player.openInventory(inside);
         minecart.teleport(new Location(world, 9.5, 64, 3.5));
 
-        server.getPluginManager().callEvent(new InventoryClickEvent(player.getOpenInventory(),
-                InventoryType.SlotType.CONTAINER, 0, ClickType.LEFT, InventoryAction.PICKUP_ALL));
+        click(player);
         inside.addItem(new ItemStack(Material.DIAMOND, 10));
         TestPlugins.bean(OpenContainers.class).beforeChange(inside);
         inside.clear();
@@ -158,9 +160,96 @@ public class ContainerViewersTest {
         assertEquals(List.of(), Recorded.events(Action.CONTAINER_WITHDRAW));
     }
 
+    /**
+     * A hopper asks several times a second, so its moves cost the same however many look at the chest. Whoever clicks
+     * afterwards still answers for their own change only, in a chest that hands out its live stacks.
+     */
+    @Test
+    public void hopperMovesAskNoMoreOfAChestThatManyLookAtAndEachClickKeepsItsOwnChange() {
+        Inventory hopper = HeldInventories.hopper(holder(0, 65, 0, Material.HOPPER));
+        LiveChest alone = new LiveChest(holder(3, 64, 0, Material.CHEST));
+        server.addPlayer("Carl").openInventory(alone);
+        PlayerMock bob = server.addPlayer("Bob");
+        LiveChest shared = new LiveChest(holder(0, 64, 0, Material.CHEST));
+        shared.slots[0] = new ItemStack(Material.STONE, 10);
+        List.of(player, bob, server.addPlayer("Dora")).forEach(viewer -> viewer.openInventory(shared));
+
+        assertEquals(movesInto(alone, hopper), movesInto(shared, hopper), "reads of the contents and the viewers");
+
+        click(player);
+        shared.slots[0].setAmount(7);
+        click(bob);
+        shared.slots[0].setAmount(5);
+        movesInto(shared, hopper);
+        server.getScheduler().performOneTick();
+        click(player);
+        shared.slots[0].setAmount(4);
+        server.getScheduler().performOneTick();
+        // Dora's snapshot is the one Alex's comparison made.
+        click(bob);
+        shared.slots[0].setAmount(2);
+        server.getScheduler().performOneTick();
+        shared.getViewers().stream().toList().forEach(HumanEntity::closeInventory);
+
+        assertEquals(List.of("Alex minecraft:stone 3", "Bob minecraft:stone 2", "Alex minecraft:stone 1",
+                "Bob minecraft:stone 2"),
+                Recorded.events(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW).stream()
+                        .map(event -> event.actor().name() + " " + event.subject() + " " + event.amount()).toList());
+    }
+
+    /** Moves five items in and returns how often the last four of them read the chest. */
+    private int movesInto(LiveChest chest, Inventory hopper) {
+        int before = 0;
+        for (int move = 1; move <= 5; move++) {
+            server.getPluginManager().callEvent(new InventoryMoveItemEvent(hopper, new ItemStack(Material.IRON_INGOT),
+                    chest, true));
+            before = move == 1 ? chest.reads : before;
+            chest.slots[1] = new ItemStack(Material.IRON_INGOT, move);
+        }
+        return chest.reads - before;
+    }
+
+    private void click(PlayerMock viewer) {
+        server.getPluginManager().callEvent(new InventoryClickEvent(viewer.getOpenInventory(),
+                InventoryType.SlotType.CONTAINER, 0, ClickType.LEFT, InventoryAction.PICKUP_ALL));
+    }
+
     private InventoryHolder holder(int x, int y, int z, Material material) {
         Block block = world.getBlockAt(x, y, z);
         block.setType(material);
         return (InventoryHolder) block.getState();
+    }
+
+    /** A chest that hands out its live stacks, as the server's do, and counts how often it is read. */
+    private static final class LiveChest extends ChestInventoryMock {
+
+        private final ItemStack[] slots = new ItemStack[27];
+        private int reads;
+
+        private LiveChest(InventoryHolder holder) {
+            super(holder, 27);
+        }
+
+        @Override
+        public ItemStack[] getContents() {
+            reads++;
+            return slots;
+        }
+
+        @Override
+        public List<HumanEntity> getViewers() {
+            reads++;
+            return super.getViewers();
+        }
+
+        @Override
+        public InventoryHolder getHolder(boolean useSnapshot) {
+            return getHolder();
+        }
+
+        @Override
+        public Location getLocation() {
+            return ((BlockState) getHolder()).getLocation();
+        }
     }
 }

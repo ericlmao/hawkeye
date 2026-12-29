@@ -312,6 +312,12 @@
   are found that way; in the containers above such moves are no longer recorded. So copper golems (1.21.9), and 26.4's jukebox that swaps discs with the container above it, still
   count for whoever has that chest open: a golem raises no event for the move, the jukebox only 26.4.1's
   `JukeboxPlaylistAdvanceEvent`.
+- `ContainerListener` keeps no snapshot up to date for a viewer while hoppers move items (`automatic`): nothing reads it
+  before the viewer's next click, which takes a new one. A hopper settles all viewers of a chest several times a second,
+  so whatever it does per viewer must not look at the other viewers: it expands each view once. Snapshots are never
+  changed, so viewers of equal inventories share one. A double chest is a new `Inventory` for everyone who opens it, not
+  equal to the others' (`CraftInventory#equals` compares the server's container); its halves are equal. Measured with
+  50 viewers in MockBukkit: 978 µs a move before, 9 µs after.
 - `World#isUltraWarm()` is deprecated since 1.21.11 with no replacement; fast lava is detected as the
   NETHER environment.
 - More MockBukkit 4.120 gaps: `getPistonMoveReaction`, entity serialization, item default data, the

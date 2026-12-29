@@ -56,11 +56,11 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Hoppers, hopper minecarts and droppers move items in and out while a player looks. Their events
  * fire before the server moves anything, so at that moment the difference from the snapshot is still
- * the viewer's own and is recorded; from then on the session is marked automatic. The viewer's next
- * click or drag (fired before the click changes anything), its comparison and the close then take the
- * current contents as the new snapshot without recording, so the transfer is never the player's and
- * only what really moved is skipped, however much of the item fitted. These events run on the
- * container's thread, which on Folia is the region of every viewer, since a viewer stands within reach.
+ * the viewer's own and is recorded; from then on the session is marked automatic. Its snapshot is out of
+ * date and nobody reads it: the viewer's next click or drag (fired before the click changes anything) takes
+ * the current contents as the new one, and a close records nothing, so the transfer is never the player's and
+ * only what really moved is skipped, however much of the item fitted. Further moves copy nothing. These events
+ * run on the container's thread, which on Folia is the region of every viewer, since a viewer stands within reach.
  * What a rollback puts back or takes out, and what leaves with a container that breaks or dies
  * ({@link OpenContainers}), is treated the same way.
  *
@@ -196,7 +196,10 @@ public final class ContainerListener implements Listener, OpenContainers {
         if (inventory instanceof DoubleChestInventory chest) {
             ContainerLocations.of(chest.getRightSide()).map(this::at).ifPresent(open::addAll);
         }
-        List.copyOf(open).forEach(session -> open.addAll(sharing(session)));
+        // Each view once: whoever looks at one chest sees the same viewers, and a hopper asks several times a second.
+        Set<Inventory> views = new LinkedHashSet<>();
+        open.forEach(session -> views.addAll(parts(session.inventory)));
+        views.forEach(view -> addViewers(view, open));
         settle(open);
         for (Session session : open) {
             compare(session.player, session);
@@ -325,29 +328,39 @@ public final class ContainerListener implements Listener, OpenContainers {
      */
     private @NotNull Set<Session> sharing(@NotNull Session session) {
         Set<Session> others = new LinkedHashSet<>(at(session.location));
-        List<Inventory> parts = session.inventory instanceof DoubleChestInventory chest
-                ? List.of(chest.getLeftSide(), chest.getRightSide()) : List.of(session.inventory);
-        for (Inventory part : parts) {
-            for (HumanEntity viewer : List.copyOf(part.getViewers())) {
-                Optional.ofNullable(sessions.get(viewer.getUniqueId())).ifPresent(others::add);
-            }
-        }
+        parts(session.inventory).forEach(part -> addViewers(part, others));
         others.remove(session);
         return others;
     }
 
+    /** What viewers are kept for: the halves of a double chest, or the inventory itself. */
+    private static @NotNull List<Inventory> parts(@NotNull Inventory inventory) {
+        return inventory instanceof DoubleChestInventory chest
+                ? List.of(chest.getLeftSide(), chest.getRightSide()) : List.of(inventory);
+    }
+
+    private void addViewers(@NotNull Inventory part, @NotNull Set<Session> open) {
+        for (HumanEntity viewer : List.copyOf(part.getViewers())) {
+            Optional.ofNullable(sessions.get(viewer.getUniqueId())).ifPresent(open::add);
+        }
+    }
+
     private void compare(@NotNull Player player, @NotNull Session session) {
-        ItemStack[] current = InventoryDiff.copy(session.inventory.getContents());
         if (session.automatic) {
-            session.snapshot = current;
             return;
         }
+        ItemStack[] current = InventoryDiff.copy(session.inventory.getContents());
         List<InventoryDiff.Delta> deltas = InventoryDiff.diff(session.snapshot, current);
         session.snapshot = current;
         session.automatic = session.working;
         // Each from its own view: one of them may see a single chest where the other sees the double one, and has lost
         // what this one moved from half to half. Clicks that cancel out may lie before and after another one opened it.
-        sharing(session).forEach(other -> other.snapshot = InventoryDiff.copy(other.inventory.getContents()));
+        for (Session other : sharing(session)) {
+            if (!other.automatic) {
+                other.snapshot = other.inventory.equals(session.inventory) ? current
+                        : InventoryDiff.copy(other.inventory.getContents());
+            }
+        }
         if (deltas.isEmpty()) {
             return;
         }
@@ -360,8 +373,9 @@ public final class ContainerListener implements Listener, OpenContainers {
 
     /**
      * One player's view of one container. The snapshot is read and replaced on the thread that owns
-     * the container (the viewers' region). While {@code automatic} is set, the contents changed since
-     * the snapshot were moved by a hopper or dropper, not by the viewer. In a {@link #WORKING} container it is set
+     * the container (the viewers' region), and never changed: sessions of one inventory share it. While
+     * {@code automatic} is set, the contents changed since the snapshot were moved by a hopper or dropper, not by
+     * the viewer, and the snapshot is not kept up to date. In a {@link #WORKING} container it is set
      * whenever no click waits for its comparison.
      */
     private static final class Session {
