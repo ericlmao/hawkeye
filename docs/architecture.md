@@ -704,7 +704,8 @@ one `server` row and one `import_state` row per source.
   enum that servers had before 1.21.3. `ItemExtras` puts back what CoreProtect
   lists beside the meta (colours, effects, patterns, modifiers, firework explosions, and the items inside a
   bundle or crossbow, each rebuilt the same way). One that does not decode leaves the event without a
-  payload.
+  payload. The last 256 blobs an import decoded are kept with their items (each up to 16 KiB): a hopper line writes the
+  same item again and again. One that failed is not kept, so every row it costs an item is counted.
 - **Block data** (`mapping.block`). A break or placement of a spawner, head, banner, shulker box or command block gets
   the payload the live recorder would have stored ([Block data](#block-data)). `BlockReferences` reads what
   CoreProtect keeps elsewhere next to each page of `block` rows, batched by id: a head's row in `skull` (owner and

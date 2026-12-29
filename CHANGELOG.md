@@ -612,6 +612,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   stopping once it was cancelled. A cancelled import no longer counts rows first.
 - A server that waits for the results of rollbacks on other servers no longer fetches every waiting request in full with
   each poll, only the results that are there.
+- A CoreProtect import no longer decodes the same item over and over. CoreProtect stores an item's metadata with every
+  row, so one named sword passed along a line of hoppers was rebuilt for each of them. The last 256 are now remembered.
 
 ### Tests
 

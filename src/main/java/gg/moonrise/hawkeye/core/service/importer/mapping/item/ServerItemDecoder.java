@@ -7,6 +7,9 @@ import java.io.ObjectInputFilter;
 import java.io.ObjectInputFilter.FilterInfo;
 import java.io.ObjectInputFilter.Status;
 import java.io.Serializable;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,6 +28,9 @@ import org.jetbrains.annotations.Nullable;
  * be {@code java.lang}, {@code java.util}, Guava's immutable collections and {@code org.bukkit} classes
  * ({@link #FILTER}), so a blob cannot make the server load or construct anything else; a blob over
  * {@link #MAX_BYTES} is not read. Every failure is logged at DEBUG and counted, never thrown.
+ *
+ * <p>A hopper line writes the same item row after row, so the blobs decoded last are kept with their items
+ * ({@link #KEPT}). The arrays returned are shared and must not be changed. An import has its own decoder.
  */
 @Slf4j
 public final class ServerItemDecoder implements ItemDecoder {
@@ -50,10 +56,40 @@ public final class ServerItemDecoder implements ItemDecoder {
      */
     public static final ObjectInputFilter FILTER = ServerItemDecoder::check;
 
+    /** How many blobs decoded before are kept, the least recently used one goes first. */
+    private static final int KEPT = 256;
+
+    /** The largest blob, and the largest item, kept: 8 MiB in all at most. */
+    private static final int MAX_KEPT_BYTES = 16 * 1024;
+
     private final AtomicLong failures = new AtomicLong();
+    private final Map<Blob, Optional<byte[]>> kept = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Blob, Optional<byte[]>> eldest) {
+            return size() > KEPT;
+        }
+    });
 
     @Override
     public @NotNull Optional<byte[]> decode(@NotNull String material, byte @NotNull [] metadata) {
+        if (metadata.length > MAX_KEPT_BYTES) {
+            return decodeNew(material, metadata);
+        }
+        Blob blob = new Blob(material, metadata);
+        Optional<byte[]> known = kept.get(blob);
+        if (known != null) {
+            return known;
+        }
+        long before = failures.get();
+        Optional<byte[]> item = decodeNew(material, metadata);
+        // A failure is not kept: each row that has the blob counts.
+        if (failures.get() == before && item.map(bytes -> bytes.length).orElse(0) <= MAX_KEPT_BYTES) {
+            kept.put(blob, item);
+        }
+        return item;
+    }
+
+    private @NotNull Optional<byte[]> decodeNew(@NotNull String material, byte @NotNull [] metadata) {
         Optional<ItemStack> item = rebuild(material, metadata);
         if (item.isEmpty() || item.get().isSimilar(new ItemStack(item.get().getType()))) {
             return Optional.empty();
@@ -129,5 +165,25 @@ public final class ServerItemDecoder implements ItemDecoder {
         failures.incrementAndGet();
         log.debug("Could not decode the CoreProtect metadata of a {} item: {}", material, reason, error);
         return Optional.empty();
+    }
+
+    /**
+     * What an item is decoded from.
+     *
+     * @param material the item's material
+     * @param metadata its blob
+     */
+    private record Blob(@NotNull String material, byte @NotNull [] metadata) {
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Blob blob && material.equals(blob.material)
+                    && Arrays.equals(metadata, blob.metadata);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * material.hashCode() + Arrays.hashCode(metadata);
+        }
     }
 }

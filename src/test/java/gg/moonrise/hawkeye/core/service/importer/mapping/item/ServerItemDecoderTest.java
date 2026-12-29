@@ -1,6 +1,9 @@
 package gg.moonrise.hawkeye.core.service.importer.mapping.item;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.destroystokyo.paper.profile.PlayerProfile;
@@ -341,6 +344,33 @@ public class ServerItemDecoderTest {
         assertEquals(Optional.empty(), decoder.decode("minecraft:no_such_item", blob));
         assertEquals(Optional.empty(), decoder.decode("minecraft:stick", blob("not a list")));
         assertEquals(5, decoder.failures());
+    }
+
+    @Test
+    public void aBlobSeenBeforeIsNotDecodedAgainUnlessItFailedOrIsAnotherItems() throws IOException {
+        ItemMeta meta = new ItemStack(Material.STICK).getItemMeta();
+        meta.displayName(Component.text("Wand"));
+        byte[] blob = blob(lists(List.of(meta.serialize())));
+
+        byte[] first = decoder.decode("minecraft:stick", blob).orElseThrow();
+        assertSame(first, decoder.decode("minecraft:stick", blob.clone()).orElseThrow(), "moved on by a hopper");
+        assertEquals(Material.BLAZE_ROD, decoded("minecraft:blaze_rod", blob).getType(), "the same meta, another item");
+
+        byte[] broken = Arrays.copyOf(blob, blob.length / 2);
+        for (int row = 1; row <= 3; row++) {
+            assertEquals(Optional.empty(), decoder.decode("minecraft:stick", broken));
+            assertEquals(row, decoder.failures(), "every row that lost its item counts");
+        }
+
+        for (int other = 0; other < 300; other++) {
+            byte[] another = Arrays.copyOf(blob, blob.length + 2);
+            another[blob.length] = (byte) other;
+            another[blob.length + 1] = (byte) (other >> 8);
+            decoder.decode("minecraft:stick", another);
+        }
+        byte[] again = decoder.decode("minecraft:stick", blob).orElseThrow();
+        assertNotSame(first, again, "only the last ones are kept, however many an import has");
+        assertArrayEquals(first, again);
     }
 
     private @NotNull ItemStack decoded(@NotNull String material, byte @NotNull [] blob) {
