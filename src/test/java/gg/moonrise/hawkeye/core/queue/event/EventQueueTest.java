@@ -154,6 +154,9 @@ public class EventQueueTest {
         Thread region = Thread.ofPlatform().daemon().start(() -> {
             for (int round = 1; round <= rounds; round++) {
                 while (turn.get() < round) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        return;
+                    }
                     Thread.onSpinWait();
                 }
                 Deferred event = new Deferred(round);
@@ -161,19 +164,24 @@ public class EventQueueTest {
                 offered.set(event);
             }
         });
-        long inTime = System.nanoTime() + TimeUnit.MINUTES.toNanos(1);
-        for (int round = 1; round <= rounds; round++) {
-            turn.set(round);
-            Deferred event;
-            do {
-                queue.prepare(inTime);
-                event = offered.getAndSet(null);
-            } while (event == null && region.isAlive());
-            queue.prepare(inTime);
-            assertTrue(event != null && event.encoded(), "round " + round);
-            queue.drain(1);
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            for (int round = 1; round <= rounds; round++) {
+                turn.set(round);
+                Deferred event;
+                do {
+                    assertTrue(System.nanoTime() < deadline, "stuck in round " + round);
+                    queue.prepare(deadline);
+                    event = offered.getAndSet(null);
+                } while (event == null);
+                queue.prepare(deadline);
+                assertTrue(event.encoded(), "round " + round);
+                queue.drain(1);
+            }
+        } finally {
+            region.interrupt();
+            assertTrue(region.join(Duration.ofSeconds(20)), "the region goes on");
         }
-        region.join();
     }
 
     @Test
