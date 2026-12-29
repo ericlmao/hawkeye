@@ -179,7 +179,8 @@
 - This Linux build host has no JDK 25 and no Docker. `settings.gradle.kts` applies the foojay toolchain
   resolver, which downloaded Temurin 25 into `~/.gradle/jdks`. SQLite runs for real in every storage
   test.
-- `ServerDatabaseIntegrationTest` runs the storage scenarios on real servers when
+- `ServerDatabaseIntegrationTest` (and `ArchivingServerDatabaseIntegrationTest` for what an archiving pass reads and
+  deletes) runs the storage scenarios on real servers when
   `HAWKEYE_TEST_MYSQL` / `HAWKEYE_TEST_POSTGRES` hold `scheme://user:password@host:port/database`;
   otherwise it is skipped. Without Docker, real servers come from Maven Central binaries: PostgreSQL
   from `io.zonky.test.postgres:embedded-postgres-binaries-linux-amd64` (a `.txz` with `initdb` and

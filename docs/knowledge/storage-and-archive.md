@@ -116,7 +116,9 @@
 - A page of a hot area by id sorts all rows of the area (`USE TEMP B-TREE FOR ORDER BY`), so reading a large area page
   by page is quadratic. 139,387 of 200,000 hot events within a radius of 250 took 5,065 ms on SQLite by id and 460 ms
   with the rest read by position (2026-12-29). MySQL went from 582 to 512 ms, PostgreSQL from 668 to 521 ms and MariaDB
-  stayed at 679 ms.
+  stayed at 679 ms. `EventSqlPlanTest` pins the plan of such a page on SQLite only. `EXPLAIN` on the servers for the
+  chunk columns of a radius of 160 in one chunk row: MySQL and MariaDB read a range of the index on `(world, pos)` and
+  need no sort; PostgreSQL reads it as a bitmap and sorts what the range holds, for every page of it.
 - SQLite does not use the index on a `BINARY` column for `LIKE`, which ignores case there and nowhere else. The block
   states of a type are a range instead, from `key[` to before `key\`, exact because every engine compares the names by
   code point (`DictionaryRepository.typeIdsOf`).

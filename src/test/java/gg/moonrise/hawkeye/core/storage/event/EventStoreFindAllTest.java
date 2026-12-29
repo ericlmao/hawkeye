@@ -161,7 +161,9 @@ public class EventStoreFindAllTest {
                                     && (search.isEmpty() || event.data() == text))
                             .map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList();
                     String name = area.getKey() + " " + search;
-                    assertTrue(expected.size() > EventStore.HOT_SCAN + 500, name + ": " + expected.size());
+                    // Rows go through a text search after they are read, so their statements are smaller.
+                    int page = search.isEmpty() ? EventStore.HOT_PAGE : EventStore.HOT_SCAN;
+                    assertTrue(expected.size() > page + 500, name + ": " + expected.size());
                     assertEquals(expected, ids(store.findAll(harness.shard(), query, ALL, id -> true)), name);
                     Set<Long> some = Set.copyOf(expected.subList(700, expected.size() - 700));
                     assertEquals(expected.subList(700, expected.size() - 700),
