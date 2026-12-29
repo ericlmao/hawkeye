@@ -13,6 +13,7 @@ import gg.moonrise.hawkeye.core.repository.event.LockedRange;
 import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Sql;
+import gg.moonrise.hawkeye.core.sql.SqlWork;
 import gg.moonrise.hawkeye.core.storage.index.SegmentContent;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.index.SegmentTexts;
@@ -764,7 +765,9 @@ public final class Archive {
      * @throws SQLException when reading fails
      */
     public @NotNull SegmentTotals totals(@NotNull Shard shard) throws SQLException {
-        return shard.database().read(connection -> segmentRepository.totals(connection, shard.database().sql()));
+        Database database = shard.database();
+        SqlWork<SegmentTotals> totals = connection -> segmentRepository.totals(connection, database.sql());
+        return database.dialect().lengthReadsTheValue() ? database.transaction(totals) : database.read(totals);
     }
 
     /**

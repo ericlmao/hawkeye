@@ -688,7 +688,9 @@ public class SegmentRepository {
     }
 
     /**
-     * The number of archived events and segments, and the bytes they take.
+     * The number of archived events and segments, and the bytes they take. Where {@code LENGTH} would read every body
+     * ({@code Dialect.lengthReadsTheValue}), it takes several statements: call it in a transaction there, so that they
+     * see the same segments.
      *
      * @param connection a connection
      * @param sql        the shard's SQL context
@@ -696,39 +698,43 @@ public class SegmentRepository {
      * @throws SQLException when the query fails
      */
     public @NotNull SegmentTotals totals(@NotNull Connection connection, @NotNull Sql sql) throws SQLException {
-        boolean fromHeaders = sql.dialect().lengthReadsTheValue();
-        String bytes = fromHeaders ? "COALESCE(MAX(id), 0)" : "COALESCE(SUM(LENGTH(header) + LENGTH(body)), 0)";
+        if (sql.dialect().lengthReadsTheValue()) {
+            return totalsFromHeaders(connection, sql);
+        }
         try (PreparedStatement statement = connection.prepareStatement("SELECT COALESCE(SUM(events), 0), COUNT(*), "
-                + bytes + " FROM " + sql.tables().segment()); ResultSet rows = statement.executeQuery()) {
+                + "COALESCE(SUM(LENGTH(header) + LENGTH(body)), 0) FROM " + sql.tables().segment());
+                ResultSet rows = statement.executeQuery()) {
             rows.next();
-            return new SegmentTotals(rows.getLong(1), rows.getLong(2),
-                    fromHeaders ? bytesFromHeaders(connection, sql, rows.getLong(3)) : rows.getLong(3));
+            return new SegmentTotals(rows.getLong(1), rows.getLong(2), rows.getLong(3));
         }
     }
 
-    /** The header knows how long its body is, so no body is read. A segment stored after {@code newest} is left out. */
-    private static long bytesFromHeaders(@NotNull Connection connection, @NotNull Sql sql, long newest)
+    /** The header knows how long its body is, so no body is read. */
+    private static @NotNull SegmentTotals totalsFromHeaders(@NotNull Connection connection, @NotNull Sql sql)
             throws SQLException {
+        long events = 0;
+        long segments = 0;
         long bytes = 0;
         long after = 0;
         int read = HEADER_PAGE;
-        try (PreparedStatement page = connection.prepareStatement("SELECT id, header FROM " + sql.tables().segment()
-                + " WHERE id > ? AND id <= ? ORDER BY id LIMIT " + HEADER_PAGE)) {
+        try (PreparedStatement page = connection.prepareStatement("SELECT id, events, header FROM "
+                + sql.tables().segment() + " WHERE id > ? ORDER BY id LIMIT " + HEADER_PAGE)) {
             while (read == HEADER_PAGE) {
                 page.setLong(1, after);
-                page.setLong(2, newest);
                 read = 0;
                 try (ResultSet rows = page.executeQuery()) {
                     while (rows.next()) {
                         after = rows.getLong(1);
-                        byte[] header = rows.getBytes(2);
+                        events += rows.getLong(2);
+                        byte[] header = rows.getBytes(3);
                         bytes += header.length + bodyLength(connection, sql, after, header);
                         read++;
                     }
                 }
+                segments += read;
             }
         }
-        return bytes;
+        return new SegmentTotals(events, segments, bytes);
     }
 
     /** Asks the database when the header is corrupt. */

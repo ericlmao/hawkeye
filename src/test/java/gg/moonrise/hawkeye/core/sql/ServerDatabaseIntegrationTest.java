@@ -69,6 +69,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -88,13 +89,16 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -175,10 +179,10 @@ public class ServerDatabaseIntegrationTest {
                         assertThrows(SQLException.class,
                                 () -> run(limited, "INSERT INTO " + table + " VALUES (1)"));
                         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                        int waiting = waiting(database, table);
+                        int waiting = waiting(database, "INSERT INTO " + table);
                         while (waiting > 0 && System.nanoTime() < deadline) {
                             Thread.sleep(100);
-                            waiting = waiting(database, table);
+                            waiting = waiting(database, "INSERT INTO " + table);
                         }
                         assertEquals(0, waiting);
                         // Outside a transaction too: the writer adds new names to the dictionaries like this, and the
@@ -190,10 +194,10 @@ public class ServerDatabaseIntegrationTest {
                             }
                         }));
                         deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                        waiting = waiting(database, table);
+                        waiting = waiting(database, "INSERT INTO " + table);
                         while (waiting > 0 && System.nanoTime() < deadline) {
                             Thread.sleep(100);
-                            waiting = waiting(database, table);
+                            waiting = waiting(database, "INSERT INTO " + table);
                         }
                         assertEquals(0, waiting, "in auto-commit mode");
                         if (!postgres) {
@@ -298,15 +302,13 @@ public class ServerDatabaseIntegrationTest {
         }
     }
 
-    /** How many sessions of the server still run the insert into a table. */
-    private static int waiting(@NotNull Database database, @NotNull String table) throws SQLException {
+    /** How many sessions of the server still run a statement that begins like this. */
+    private static int waiting(@NotNull Database database, @NotNull String start) throws SQLException {
         boolean postgres = database.dialect() == Dialect.POSTGRESQL;
         return database.read(connection -> {
             try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(postgres
-                    ? "SELECT COUNT(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'INSERT INTO "
-                            + table + "%'"
-                    : "SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE 'INSERT INTO " + table
-                            + "%'")) {
+                    ? "SELECT COUNT(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE '" + start + "%'"
+                    : "SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE '" + start + "%'")) {
                 rows.next();
                 return rows.getInt(1);
             }
@@ -432,6 +434,95 @@ public class ServerDatabaseIntegrationTest {
         } finally {
             database.close();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void workOfAnotherServerMeanwhileNeitherEndsAPurgeNorSplitsTheTotals(@NotNull String variable)
+            throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        String prefix = "hk" + Long.toHexString(System.nanoTime()).substring(0, 6) + "_";
+        Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
+                ServerDatabases.settings(URI.create(url), prefix), folder);
+        try (ExecutorService other = Executors.newSingleThreadExecutor()) {
+            ServerDatabases.migrate(database);
+            Shard shard = new Shard("it", database, new Dictionaries(new DictionaryRepository(), new ActorRepository(),
+                    new ServerRepository()), true);
+            ServerNode node = database.read(connection -> new ServerRepository().register(connection, database.sql(),
+                    "survival", "survival", T0));
+            EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                    new ActorRepository()), Archives.create());
+            List<PendingEvent> events = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                events.add(new PendingEvent(EventIds.stamp(T0 + i * 1000L, 0), "world", BlockPositions.pack(i, 64, 0),
+                        Actor.source("tnt"), Action.BLOCK_BREAK, "minecraft:stone", "minecraft:air", 0, null));
+            }
+            store.write(shard, node, "survival", events);
+            Future<Integer> second = database.transaction(connection -> {
+                assertEquals(2, new EventRepository().deleteBatch(connection, database.sql(), Long.MAX_VALUE, List.of(),
+                        2));
+                Future<Integer> purge = other.submit(() -> store.purgeBatch(shard, T0 + 3_600_000, List.of(), 2));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (waiting(database, "DELETE FROM " + database.tables().event()) == 0
+                        && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                return purge;
+            });
+            assertEquals(2, second.get(10, TimeUnit.SECONDS), "the next events, not none because the first are gone");
+
+            store.writeArchived(shard, node, "survival", events, Archive.CALLING_THREAD);
+            String segment = database.tables().segment();
+            SegmentTotals before = database.read(connection -> new SegmentRepository().totals(connection,
+                    database.sql()));
+            assertEquals(4, before.events());
+            assertEquals(before, database.read(connection -> new SegmentRepository().totals(afterItsFirstQuery(
+                    connection, () -> {
+                        run(database, "INSERT INTO " + segment + " (first_id, last_id, events, header, body) "
+                                + "SELECT first_id, last_id, events, header, body FROM " + segment);
+                        run(database, "DELETE FROM " + segment + " WHERE id = " + one(database, segment));
+                        return null;
+                    }), database.sql())));
+        } finally {
+            ServerDatabases.drop(database);
+            database.close();
+        }
+    }
+
+    /** The smallest id of a table. */
+    private static long one(@NotNull Database database, @NotNull String table) throws SQLException {
+        return database.read(connection -> {
+            try (Statement statement = connection.createStatement();
+                    ResultSet rows = statement.executeQuery("SELECT MIN(id) FROM " + table)) {
+                rows.next();
+                return rows.getLong(1);
+            }
+        });
+    }
+
+    /** A connection on which something else happens between its first query and what comes next. */
+    private static @NotNull Connection afterItsFirstQuery(@NotNull Connection connection,
+            @NotNull Callable<Void> action) {
+        AtomicBoolean done = new AtomicBoolean();
+        return watched(Connection.class, connection, (method, result) -> !method.equals("prepareStatement") ? result
+                : watched(PreparedStatement.class, (PreparedStatement) result, (called, rows) -> {
+                    if (called.equals("executeQuery") && done.compareAndSet(false, true)) {
+                        action.call();
+                    }
+                    return rows;
+                }));
+    }
+
+    private static <T> @NotNull T watched(@NotNull Class<T> type, @NotNull T target, @NotNull Watcher watcher) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method,
+                arguments) -> watcher.returned(method.getName(), method.invoke(target, arguments))));
+    }
+
+    @FunctionalInterface
+    private interface Watcher {
+
+        @Nullable Object returned(@NotNull String method, @Nullable Object result) throws Exception;
     }
 
     private static void run(Database database) throws SQLException {
