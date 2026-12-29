@@ -13,6 +13,11 @@
   `ServerDatabaseIntegrationTest` races 15 independent pools with 9 writers in a shared scope and
   6 independent scopes. MariaDB 11.4.5 and PostgreSQL 18.6 both stored 15 distinct rows at the same
   block and time, 9 visible in the shared scope. Use the engine variables in [architecture](architecture.md).
+- PostgreSQL picks the rows of `DELETE ... WHERE id IN (SELECT id ... ORDER BY id LIMIT n)` before it waits for their
+  locks: when another server deletes the same batch, the statement ends with 0 rows although more match, and a purge
+  took that for the end. `FOR UPDATE` in the subselect (`EventSql.deleteBatch`) makes the limit count rows that are
+  still there. MySQL and MariaDB do that by themselves in `DELETE ... ORDER BY id LIMIT n`. Verified 2026-12-29 with two
+  connections, in `ServerDatabaseIntegrationTest`. Locking first costs 5 ms for 10,000 events (41 to 46 ms, medians of 22).
 - InnoDB's repeatable-read snapshot survives a locking read on the parent segment. A plain read of
   `segment_flag` can then return pre-lock flags. Both queries in `SegmentRepository.flagsForUpdate`
   must be locking reads. The MariaDB regression uses two pooled connections and one segment.

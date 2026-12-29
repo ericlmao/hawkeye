@@ -577,6 +577,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   purge is no longer counted twice in the number of purged events. One that was replaced, or rolled back again and
   again, while the purge rewrote it is tried again; it was left out before, and the purge said it was complete. After
   three attempts at all that is left the purge fails and says so.
+- On PostgreSQL, a purge that ran while another server deleted the same events no longer ends early and says it is
+  complete.
 - `/hawkeye errors reviewed` while more problems wait to be written than the error log's queue holds no longer moves
   the files on another thread than the one that writes them. A report that was being written then could come back after
   the move, and those still waiting were missed. The notice on join counts waiting files without sorting them. A new
