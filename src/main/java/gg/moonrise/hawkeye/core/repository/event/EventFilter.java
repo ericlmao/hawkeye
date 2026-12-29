@@ -159,6 +159,17 @@ public record EventFilter(
     }
 
     /**
+     * This filter without the events after an id.
+     *
+     * @param newestId the largest id
+     * @return the filter, narrower unless it ends before that id already
+     */
+    public @NotNull EventFilter until(long newestId) {
+        return new EventFilter(minId, Math.min(maxId, newestId), worlds, positions, bounds, nodes, actors,
+                excludedActors, actions, types, excludedTypes, rollbackState, items, text, containers);
+    }
+
+    /**
      * Whether a row passes this filter: the same predicate {@link EventSql} writes as SQL, for events
      * read from archive segments. {@code EventFilterTest} checks that both agree. It is
      * {@link #matchesId} and {@link #matchesColumns}; an archive read applies the two separately, the

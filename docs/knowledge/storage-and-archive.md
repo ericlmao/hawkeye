@@ -217,6 +217,11 @@
   885, 551 and 1,766 ms. Sending the length of a withheld payload in place of the flags instead of in a column of its
   own took 80 ms longer on MariaDB. Streaming (`setFetchSize`) was faster on MariaDB, but a result given up halfway has
   to be received to its end before the connection can be used again.
+- InnoDB reads pages of the primary key faster upwards than downwards: 200,000 hot events in pages of 5,000 took 248
+  against 270 ms on MySQL and 305 against 319 ms on MariaDB, and `EventStore.findAll` 7 to 8% less on both.
+  PostgreSQL and SQLite do not care. So `EventStore.hotEach` reads up to the newest id there was at its start. The
+  length check costs the other 10% (224 ms on MySQL with plain `data`); `LEFT(data, n)` with the length costs the same
+  as `CASE` (2026-12-29).
 - `SUM(LENGTH(data))` over a subquery that selects `data` makes the engines copy every payload. Over 250,000 rows it took
   230 ms on MySQL and 246 ms on MariaDB, against 107 and 82 ms with `LENGTH` directly on the table and no `LIMIT`
   (`EventRepository.payloadAtLeast`, which the archiver asks every minute).
