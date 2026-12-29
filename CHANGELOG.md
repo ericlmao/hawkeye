@@ -620,6 +620,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - A purge of one world no longer reads the recent events of the other worlds again in each of its batches; each goes on
   where the one before it ended. With 800,000 events that were not archived yet, 160,000 of them purged, PostgreSQL
   takes 0.9 s instead of 7 s and MariaDB 3 s instead of 5.5 s.
+- A CoreProtect import that runs while CoreProtect goes on logging no longer leaves a kill without the name of the
+  player who died when that player joined after the import had started.
 
 ### Tests
 

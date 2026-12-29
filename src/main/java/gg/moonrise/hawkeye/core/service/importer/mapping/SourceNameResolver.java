@@ -231,18 +231,25 @@ public final class SourceNameResolver {
     }
 
     private boolean blockKnown(@NotNull SourceRow.Block block, @NotNull Lookup lookup) {
+        if (block.action() == BlockRowMapper.KILL && block.type() == 0) {
+            // A killed player's data is the id of the user.
+            return dataKnown(SourceDictionary.USER, block.data(), lookup);
+        }
         if (BlockRowMapper.namesEntity(block.action())) {
-            return block.action() == BlockRowMapper.KILL && block.type() == 0
-                    || lookup.knows(SourceDictionary.ENTITY, block.type());
+            return lookup.knows(SourceDictionary.ENTITY, block.type());
         }
         if (!lookup.knows(SourceDictionary.MATERIAL, block.type()) || !blockDataKnown(block.blockData(), lookup)) {
             return false;
         }
         String material = names.materials().get(block.type());
         // A spawner's data is the id of its mob.
-        return material == null || block.data() <= 0 || block.data() > Integer.MAX_VALUE
-                || !namespaced(material).equals(BlockRowMapper.SPAWNER)
-                || lookup.knows(SourceDictionary.ENTITY, (int) block.data());
+        return material == null || !namespaced(material).equals(BlockRowMapper.SPAWNER)
+                || dataKnown(SourceDictionary.ENTITY, block.data(), lookup);
+    }
+
+    /** Whether the id that a block row has in its data is known; 0 and what is no id name nothing. */
+    private static boolean dataKnown(@NotNull SourceDictionary dictionary, long data, @NotNull Lookup lookup) {
+        return data <= 0 || data > Integer.MAX_VALUE || lookup.knows(dictionary, (int) data);
     }
 
     private static boolean blockDataKnown(int @NotNull [] blockData, @NotNull Lookup lookup) {

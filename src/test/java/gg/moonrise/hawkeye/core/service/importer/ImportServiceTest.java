@@ -19,10 +19,12 @@ import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.importer.ImportState;
 import gg.moonrise.hawkeye.entity.importer.SkipReason;
+import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.io.Serial;
@@ -39,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -451,20 +454,22 @@ public class ImportServiceTest {
         List<String> late = List.of("INSERT INTO co_user (rowid, time, user) VALUES (77, 1, '#late')",
                 "INSERT INTO co_material_map (id, material) VALUES (77, 'minecraft:dirt')",
                 "INSERT INTO co_blockdata_map (id, data) VALUES (77, 'facing=east')",
-                "INSERT INTO co_world (id, world) VALUES (77, 'late_world')");
+                "INSERT INTO co_world (id, world) VALUES (77, 'late_world')",
+                "INSERT INTO co_user (rowid, time, user, uuid) VALUES (79, 1, 'Late', '" + new UUID(7, 9) + "')");
         // For each of them, how many rows were read before it was written.
         List<Long> written = new ArrayList<>();
-        int rows = 100;
+        int rows = 120;
         try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
             int world = minimal(db);
             int stairs = db.material("minecraft:oak_stairs");
             for (int i = 0; i < rows; i++) {
                 long time = ImportScenario.T + 10 + i;
-                switch (i % 5) {
+                switch (i % 6) {
                     case 0 -> db.chat(time, 77, at(world, i, 64, 0), "a user");
                     case 1 -> db.block(time, 1, at(world, i, 64, 0), 77, 0, null, 1, 0);
                     case 2 -> db.block(time, 1, at(world, i, 64, 0), stairs, 0, "77", 1, 0);
                     case 3 -> db.chat(time, 1, at(77, i, 64, 0), "a world");
+                    case 4 -> db.block(time, 1, at(world, i, 64, 0), 0, 79, null, 3, 0);
                     default -> db.chat(time, 78, at(world, i, 64, 0), "a user without a name");
                 }
             }
@@ -484,23 +489,25 @@ public class ImportServiceTest {
         }
 
         assertEquals(late.size(), written.size());
-        assertTrue(written.getFirst() > 5 && written.getLast() < rows - 5, "before and after each: " + written);
+        assertTrue(written.getFirst() > 6 && written.getLast() < rows - 6, "before and after each: " + written);
         List<String> expected = new ArrayList<>();
         for (int i = 0; i < rows; i++) {
-            boolean named = i % 5 < late.size() && i >= written.get(i % 5);
-            switch (i % 5) {
+            boolean named = i % 6 < late.size() && i >= written.get(i % 6);
+            switch (i % 6) {
                 case 0 -> expected.add(i + (named ? " #late" : " #unknown"));
                 case 1 -> expected.addAll(named ? List.of(i + " minecraft:dirt") : List.of());
                 case 2 -> expected.add(i + (named ? " east" : " any"));
                 case 3 -> expected.addAll(named ? List.of(i + " late_world") : List.of());
+                case 4 -> expected.add(i + (named ? " " + new Payload.EntityInfo(new UUID(7, 9), "Late", 0) : " any"));
                 default -> expected.add(i + " #unknown");
             }
         }
         assertEquals(expected, ImportScenario.of(NODE).stream().sorted(Comparator.comparing(StoredEvent::x))
-                .map(event -> event.x() + " " + switch (event.x() % 5) {
+                .map(event -> event.x() + " " + switch (event.x() % 6) {
                     case 1 -> event.subject();
                     case 2 -> event.subject().contains("facing=east") ? "east" : "any";
                     case 3 -> event.world();
+                    case 4 -> event.data() == null ? "any" : PayloadCodec.decode(event.data()).toString();
                     default -> event.actor().name();
                 }).toList());
     }

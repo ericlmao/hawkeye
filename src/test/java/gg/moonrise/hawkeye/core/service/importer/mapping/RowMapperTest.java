@@ -394,7 +394,13 @@ public class RowMapperTest {
         assertFalse(mapper.knows(new SourceRow.Session(1, T, 77, WORLD, 0, 0, 0, 1)));
         assertFalse(mapper.knows(new SourceRow.Session(1, T, USER, 9, 0, 0, 0, 1)));
         assertTrue(mapper.knows(new SourceRow.Session(1, T, USER, SourceRow.NO_WORLD, 0, 0, 0, 1)));
-        assertTrue(mapper.knows(entityBlock(0, 3, null, 0)));
+        for (long nobody : new long[] {0, -1, 1L + Integer.MAX_VALUE}) {
+            assertTrue(mapper.knows(killedPlayer(nobody)), "no victim is named: " + nobody);
+        }
+        assertTrue(mapper.knows(killedPlayer(USER)));
+        assertFalse(mapper.knows(killedPlayer(79)), "a victim logged after the dictionaries were read");
+        assertTrue(mapper.knows(entityBlock(ZOMBIE_TYPE, 3, null, 0)), "a mob, whose data is no user");
+        assertNull(event(killedPlayer(79)).data());
         assertFalse(mapper.knows(entityBlock(42, 13, null, 0)));
         assertFalse(mapper.knows(new SourceRow.EntityInteraction(1, T, USER, WORLD, 1, 2, 3, 42, 1)));
 
@@ -419,6 +425,16 @@ public class RowMapperTest {
         mapper.names(new SourceNames(Map.of(USER, new SourceUser("Alex", ALEX), 77, new SourceUser("#late", null)),
                 Map.of(WORLD, "world", 9, "world_nether"), NAMES.materials(), NAMES.blockData(), NAMES.entities()));
         assertEquals("#late", actor(77).name());
+        assertFalse(mapper.knows(killedPlayer(79)));
+        mapper.missed(killedPlayer(79));
+        assertTrue(mapper.missedBefore(killedPlayer(79)));
+        assertEquals(3, mapper.missed().size());
+        UUID victim = new UUID(7, 9);
+        mapper.names(new SourceNames(Map.of(USER, new SourceUser("Alex", ALEX), 77, new SourceUser("#late", null), 79,
+                new SourceUser("Victim", victim)), Map.of(WORLD, "world", 9, "world_nether"), NAMES.materials(),
+                NAMES.blockData(), NAMES.entities()));
+        assertTrue(mapper.knows(killedPlayer(79)));
+        assertEquals(new Payload.EntityInfo(victim, "Victim", 0), payload(event(killedPlayer(79))));
         assertEquals(2, mapper.missed().size(), "the user has a name now");
         assertEquals("world_nether", event(new SourceRow.Session(1, T, USER, 9, 0, 0, 0, 1)).world());
     }
@@ -474,6 +490,10 @@ public class RowMapperTest {
     private static SourceRow.Block entityBlock(int type, int action, UUID entity, int rolledBack) {
         return new SourceRow.Block(1, T, USER, WORLD, 10, 64, -20, type, 7, new int[0], action, rolledBack, entity,
                 null, null);
+    }
+
+    private static SourceRow.Block killedPlayer(long victim) {
+        return new SourceRow.Block(1, T, USER, WORLD, 10, 64, -20, 0, victim, new int[0], 3, 0, null, null, null);
     }
 
     private static SourceRow.Container container(SourceTable table, int type, int action, byte[] metadata,
