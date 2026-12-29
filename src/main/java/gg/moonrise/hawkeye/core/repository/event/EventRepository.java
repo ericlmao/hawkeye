@@ -30,6 +30,12 @@ public final class EventRepository {
     /** Rows per multi-row insert (10 columns each, well inside every engine's parameter limit). */
     public static final int ROWS_PER_STATEMENT = 500;
 
+    /**
+     * Payload bytes per multi-row insert, unless one row alone has more. A statement may not be larger than
+     * {@code max_allowed_packet} (16 MiB by default on MariaDB), and the driver writes some bytes as two.
+     */
+    private static final int STATEMENT_BYTES = 4 * 1024 * 1024;
+
     /** Ids per {@code IN} list of a flag update. */
     public static final int IDS_PER_STATEMENT = 500;
 
@@ -57,29 +63,39 @@ public final class EventRepository {
      */
     public int insert(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<EventRow> rows)
             throws SQLException {
-        int full = rows.size() - rows.size() % ROWS_PER_STATEMENT;
-        return insert(connection, sql, rows.subList(0, full), ROWS_PER_STATEMENT)
-                + insert(connection, sql, rows.subList(full, rows.size()), rows.size() - full);
-    }
-
-    /** Inserts rows with one statement, {@code size} at a time; their count is a multiple of it. */
-    private static int insert(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<EventRow> rows, int size)
-            throws SQLException {
-        if (rows.isEmpty()) {
-            return 0;
-        }
         int inserted = 0;
-        String statementSql = sql.dialect().insertIgnoringDuplicates(sql.tables().event(), EventSql.COLUMNS, size);
-        try (PreparedStatement statement = connection.prepareStatement(statementSql)) {
-            for (int from = 0; from < rows.size(); from += size) {
-                int index = 1;
-                for (EventRow row : rows.subList(from, from + size)) {
-                    index = bind(statement, index, row);
-                }
-                inserted += statement.executeUpdate();
+        int from = 0;
+        while (from < rows.size()) {
+            // As many statements of the same size in a row as there are, so that the text is made once.
+            int size = statementRows(rows, from);
+            String statementSql = sql.dialect().insertIgnoringDuplicates(sql.tables().event(), EventSql.COLUMNS,
+                    size);
+            try (PreparedStatement statement = connection.prepareStatement(statementSql)) {
+                do {
+                    int index = 1;
+                    for (EventRow row : rows.subList(from, from + size)) {
+                        index = bind(statement, index, row);
+                    }
+                    inserted += statement.executeUpdate();
+                    from += size;
+                } while (from < rows.size() && statementRows(rows, from) == size);
             }
         }
         return inserted;
+    }
+
+    /** How many rows one statement inserts: {@link #ROWS_PER_STATEMENT}, fewer when their payloads are large. */
+    private static int statementRows(@NotNull List<EventRow> rows, int from) {
+        int most = Math.min(rows.size() - from, ROWS_PER_STATEMENT);
+        long bytes = 0;
+        for (int i = 0; i < most; i++) {
+            byte[] data = rows.get(from + i).data();
+            bytes += data == null ? 0 : data.length;
+            if (bytes > STATEMENT_BYTES && i > 0) {
+                return i;
+            }
+        }
+        return most;
     }
 
     /**

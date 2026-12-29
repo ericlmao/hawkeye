@@ -46,7 +46,54 @@ public class SegmentRepository {
     /** A set of more ids than this is filtered from one index scan instead of sought run by run. */
     public static final int SCATTERED_IDS = 64;
 
+    /** More than the statement that stores a segment has besides its header and body, whatever the table prefix. */
+    private static final int STATEMENT_TEXT = 1_024;
+
     private static final String CANDIDATE_COLUMNS = "s.id, s.first_id, s.last_id, s.events, s.header, f.ordinals";
+
+    /**
+     * The most bytes the server takes in one statement. A segment is stored with one, so a larger one cannot be stored
+     * at all: MySQL and MariaDB end the connection when a statement is above {@code max_allowed_packet} (64 and 16 MiB
+     * by default).
+     *
+     * @param connection a connection
+     * @param sql        the shard's SQL context
+     * @return the limit; {@link Long#MAX_VALUE} on the engines whose limit no segment reaches
+     * @throws SQLException when the query fails
+     */
+    public long maxStatementBytes(@NotNull Connection connection, @NotNull Sql sql) throws SQLException {
+        if (sql.dialect() != Dialect.MYSQL) {
+            return Long.MAX_VALUE;
+        }
+        try (Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT @@SESSION.max_allowed_packet")) {
+            if (!rows.next()) {
+                throw new SQLException("the server did not tell its max_allowed_packet");
+            }
+            return rows.getLong(1);
+        }
+    }
+
+    /**
+     * The most bytes the statement that stores a segment can have on MySQL and MariaDB: the driver writes the bytes
+     * into the statement and escapes some of them.
+     *
+     * @param segment the encoded segment
+     * @return the bytes
+     */
+    public static long statementBytes(@NotNull PackedSegment segment) {
+        return STATEMENT_TEXT + escaped(segment.header()) + escaped(segment.body());
+    }
+
+    private static long escaped(byte @NotNull [] bytes) {
+        long size = bytes.length;
+        for (byte value : bytes) {
+            if (value == 0 || value == '\'' || value == '"' || value == '\\') {
+                size++;
+            }
+        }
+        return size;
+    }
 
     /**
      * Writes a segment, and its flag row when some of its rows are rolled back.

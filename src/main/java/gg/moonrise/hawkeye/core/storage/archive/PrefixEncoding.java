@@ -8,9 +8,9 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Encodes the longest prefix of an archiving pass's rows that encodes at all. When encoding throws (a row that
- * fails validation, a payload frame above the frame limit), the first half is tried, and so on down to one
- * row; a single row that still fails is reported, so the pass can leave it in the hot table and go on
- * after it instead of failing the same way on every run.
+ * fails validation, a payload frame above the frame limit, a segment the server cannot store), the first half is
+ * tried, and so on down to one row; a single row that still fails is reported, so the pass can leave it in the hot
+ * table and go on after it instead of failing the same way on every run.
  */
 public final class PrefixEncoding {
 

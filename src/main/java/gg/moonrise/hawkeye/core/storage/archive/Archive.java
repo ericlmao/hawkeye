@@ -37,11 +37,13 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLTransactionRollbackException;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -122,6 +124,8 @@ public final class Archive {
     /** Per shard: the id of the newest hot row left behind as unencodable; passes read after it. */
     private final Map<String, Long> skipFloors = new ConcurrentHashMap<>();
     private volatile long payloadBudget = PAYLOAD_BUDGET;
+    /** Per shard whose server took no segment of a whole budget: the payload bytes that gave one it takes. */
+    private final Map<String, Long> smallerBudgets = new ConcurrentHashMap<>();
 
     /**
      * The archive of every shard.
@@ -144,8 +148,9 @@ public final class Archive {
      * One packing pass: takes the {@code segment-events} oldest hot events that are older than
      * {@code settle-seconds} and packs them as one segment, when there are that many (or their payloads
      * reach {@link #PAYLOAD_BUDGET}) or when the oldest is older than {@code after-hours}. A batch that does
-     * not encode is packed as its longest encodable prefix (halving); a single row that cannot be encoded is
-     * left in the hot table and later passes of this process read after it ({@link PrefixEncoding}). Run passes until one returns 0. The rows are read and encoded
+     * not encode, or whose segment is larger than the server takes in a statement, is packed as its longest prefix
+     * that works (halving); a single row for which nothing does is left in the hot table and later passes of this
+     * process read after it ({@link PrefixEncoding}). Run passes until one returns 0. The rows are read and encoded
      * without a lock ({@link #prepareCompaction}); one short transaction then checks that they are
      * unchanged, stores the segment and deletes them ({@link #commitCompaction}). When they changed
      * meanwhile the pass reads again, up to {@link #COMPACT_ATTEMPTS} times.
@@ -169,7 +174,7 @@ public final class Archive {
                 return false;
             }
             return oldest < oldBound || eventRepository.hasAtLeast(connection, sql, floor, belowId, limit)
-                    || eventRepository.payloadAtLeast(connection, sql, floor, belowId, payloadBudget);
+                    || eventRepository.payloadAtLeast(connection, sql, floor, belowId, budget(shard));
         });
         if (!due) {
             return 0;
@@ -204,16 +209,17 @@ public final class Archive {
         Database database = shard.database();
         int limit = settings.segmentEvents();
         long belowId = belowId(settings, nowMillis);
+        long room = maxStatementBytes(database);
         for (int skips = 0; skips < MAX_SKIPS_PER_PASS; skips++) {
             long floor = skipFloor(shard);
             ArchiveRows read = database.read(connection -> eventRepository.oldestForArchive(connection,
-                    database.sql(), floor, belowId, limit, payloadBudget));
+                    database.sql(), floor, belowId, limit, budget(shard)));
             List<EventRow> rows = read.rows();
             if (rows.isEmpty() || !read.capped() && rows.size() < limit
                     && rows.getFirst().id() >= oldBound(settings, nowMillis)) {
                 return Optional.empty();
             }
-            switch (PrefixEncoding.encode(rows, prefix -> prepare(shard, prefix, CALLING_THREAD))) {
+            switch (PrefixEncoding.encode(rows, prefix -> prepareFitting(shard, prefix, read.capped(), room))) {
                 case PrefixEncoding.Result.Encoded encoded -> {
                     return Optional.of(encoded.segment());
                 }
@@ -245,6 +251,57 @@ public final class Archive {
      */
     public long oldestWaitingId(@NotNull Shard shard) throws SQLException {
         return shard.database().read(connection -> eventRepository.oldestId(connection, shard.database().sql()));
+    }
+
+    /** The most payload bytes the next pass reads: {@link #payloadBudget}, or less when that was too much before. */
+    private long budget(@NotNull Shard shard) {
+        return Math.min(payloadBudget, smallerBudgets.getOrDefault(shard.name(), Long.MAX_VALUE));
+    }
+
+    private long maxStatementBytes(@NotNull Database database) throws SQLException {
+        return database.read(connection -> segmentRepository.maxStatementBytes(connection, database.sql()));
+    }
+
+    /**
+     * {@link #prepare} for a pass. When the segment is too large for the server, the next passes read half as much
+     * payload, so that they do not encode the rest in vain. They read more again once a full pass gives a segment far
+     * below the limit. A quarter of the limit is always enough: escaping doubles it at most.
+     */
+    private @NotNull PreparedSegment prepareFitting(@NotNull Shard shard, @NotNull List<EventRow> rows, boolean full,
+            long room) throws SQLException {
+        PreparedSegment prepared = prepare(shard, rows, CALLING_THREAD);
+        if (room == Long.MAX_VALUE) {
+            return prepared;
+        }
+        try {
+            long left = requireRoom(prepared, room);
+            if (full && left > room / 2) {
+                smallerBudgets.computeIfPresent(shard.name(), (name, budget) -> budget < payloadBudget / 2 ? budget * 2
+                        : null);
+            }
+            return prepared;
+        } catch (SegmentTooLargeException e) {
+            long payload = rows.stream().mapToLong(row -> row.data() == null ? 0 : row.data().length).sum();
+            smallerBudgets.put(shard.name(), Math.max(room / 4, payload / 2));
+            throw e;
+        }
+    }
+
+    /**
+     * Checks that the server can store a segment. An eighth of its limit stays free for what a rewrite may add later
+     * ({@link #replace}); a single event may use all of it.
+     *
+     * @param room the most bytes of a statement
+     * @return how many bytes are left
+     * @throws SegmentTooLargeException when there are too few
+     */
+    private static long requireRoom(@NotNull PreparedSegment prepared, long room) {
+        long bytes = SegmentRepository.statementBytes(prepared.segment());
+        int events = prepared.rows().size();
+        if (bytes > (events == 1 ? room : room - room / 8)) {
+            throw new SegmentTooLargeException(events, bytes, room);
+        }
+        return room - bytes;
     }
 
     private long skipFloor(@NotNull Shard shard) {
@@ -312,6 +369,43 @@ public final class Archive {
         List<Integer> order = shard.database().read(connection -> worldOrder(connection, shard, rows));
         PackedSegment packed = Segments.encode(rows, order, executor);
         return new PreparedSegment(rows, packed, TextGrams.of(rows, packed.rowUnits()));
+    }
+
+    /**
+     * Encodes rows as few segments as the server can store ({@link #prepare}): one, unless it is above what the server
+     * takes in a statement. Then each half of the rows, by id, is encoded for itself, and so on.
+     *
+     * @param shard    the shard
+     * @param rows     the rows, in any order, with distinct ids
+     * @param executor where the segments' frames are compressed
+     * @return the encoded segments, ready for {@link #store}
+     * @throws SQLException when a world is unknown, reading fails or a single event is above what the server takes
+     * @throws IllegalArgumentException when the rows are empty or an id repeats
+     */
+    public @NotNull List<PreparedSegment> prepareAll(@NotNull Shard shard, @NotNull List<EventRow> rows,
+            @NotNull Executor executor) throws SQLException {
+        long room = maxStatementBytes(shard.database());
+        List<PreparedSegment> prepared = new ArrayList<>();
+        Deque<List<EventRow>> waiting = new ArrayDeque<>(List.of(rows));
+        while (!waiting.isEmpty()) {
+            List<EventRow> part = waiting.pop();
+            try {
+                PreparedSegment segment = prepare(shard, part, executor);
+                if (room != Long.MAX_VALUE) {
+                    requireRoom(segment, room);
+                }
+                prepared.add(segment);
+            } catch (SegmentTooLargeException e) {
+                if (part.size() == 1) {
+                    throw new SQLException("event " + part.getFirst().id() + " cannot be archived: " + e.getMessage(),
+                            e);
+                }
+                List<EventRow> sorted = part.stream().sorted(Comparator.comparingLong(EventRow::id)).toList();
+                waiting.push(sorted.subList(sorted.size() / 2, sorted.size()));
+                waiting.push(sorted.subList(0, sorted.size() / 2));
+            }
+        }
+        return prepared;
     }
 
     /**

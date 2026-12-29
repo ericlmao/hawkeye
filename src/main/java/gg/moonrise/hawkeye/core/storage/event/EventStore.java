@@ -104,10 +104,10 @@ public final class EventStore {
     }
 
     /**
-     * Writes a batch straight into the archive as one segment, resolved exactly like {@link #write}
-     * (bulk imports, benchmarks). The segment is encoded before its transaction begins, which then only
-     * stores it. The events must be older than anything the shard will still pack, and a retry writes the
-     * segment again: this is not idempotent.
+     * Writes a batch straight into the archive as one segment, or as several when the server does not take
+     * one that large ({@link Archive#prepareAll}), resolved exactly like {@link #write} (bulk imports,
+     * benchmarks). It is encoded before its transaction begins, which then only stores it. The events must be
+     * older than anything the shard will still pack, and a retry writes the segment again: this is not idempotent.
      *
      * @param home     the home shard
      * @param node     the registration of the server the events belong to
@@ -123,13 +123,13 @@ public final class EventStore {
             return 0;
         }
         List<EventRow> rows = resolve(home, node, scope, events, true);
-        PreparedSegment prepared = archive.prepare(home, rows, executor);
-        home.database().transaction(connection -> archive.store(connection, home, prepared));
+        List<PreparedSegment> prepared = archive.prepareAll(home, rows, executor);
+        home.database().transaction(connection -> store(connection, home, prepared));
         return rows.size();
     }
 
     /**
-     * Writes imported history straight into the archive as one segment, like {@link #writeArchived},
+     * Writes imported history straight into the archive, like {@link #writeArchived},
      * with two differences: actors are interned without renaming one the shard already knows (the
      * source's name of a player may be older than the one this shard has seen), and {@code alongside}
      * runs on the same connection inside the segment's transaction, after the segment is stored (it is
@@ -154,12 +154,20 @@ public final class EventStore {
             return 0;
         }
         List<EventRow> rows = resolve(home, node, scope, events, false);
-        PreparedSegment prepared = archive.prepare(home, rows, executor);
+        List<PreparedSegment> prepared = archive.prepareAll(home, rows, executor);
         home.database().transaction(connection -> {
-            archive.store(connection, home, prepared);
+            store(connection, home, prepared);
             return alongside.run(connection);
         });
         return rows.size();
+    }
+
+    private int store(@NotNull Connection connection, @NotNull Shard home, @NotNull List<PreparedSegment> prepared)
+            throws SQLException {
+        for (PreparedSegment segment : prepared) {
+            archive.store(connection, home, segment);
+        }
+        return prepared.size();
     }
 
     /**

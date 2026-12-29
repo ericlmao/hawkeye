@@ -41,10 +41,16 @@
   six rounds, 28f74bb and a421b20 in turn, another writer storing 100 events every 20 ms). The single statement has a
   price on MariaDB: the slowest batch of that writer took 151 ms instead of 65 (135 to 168, before 15 to 197). MySQL
   stayed at about 40 ms. The event writer has a thread of its own, so only the batch waits.
-- A segment is stored with one `INSERT`, so on MySQL and MariaDB it has to fit into `max_allowed_packet` (64 and 16 MiB
-  by default), and the driver sends some bytes, such as zeros, as two. A larger one ends the connection (`Socket error`)
-  and archiving tries the same events again in every run (seen on MariaDB on 2026-12-29 with 48 MiB of payloads of which
-  half compressed, on 28f74bb as well). Not solved yet; raising the limit on the server helps.
+- MySQL and MariaDB do not take a statement above `max_allowed_packet` (64 and 16 MiB by default): error 1153, and the
+  connection is gone, which the driver often reports as `Socket error` or `Connection is closed`. Connector/J writes
+  bytes into the statement and `0`, `'` and `\` as two, so 16 MiB of zeros need 32 MiB. A segment is stored with one
+  `INSERT`, and `CONCAT` cannot build a larger value from parts, because its result has the same limit. So an archiving
+  pass asks for `@@SESSION.max_allowed_packet`, adds the size of the statement up after encoding and before its
+  transaction (`SegmentRepository.statementBytes`, an upper bound), and halves the events until it fits, with an eighth
+  to spare for a rewrite. It remembers the smaller payload budget for the shard, or every pass would encode 48 MiB to
+  store a part. `Archive.prepareAll` does the same for imports. `EventRepository.insert` ends a statement at 4 MiB of
+  payloads for the same reason. Before (2026-12-29, MariaDB 11.4, also on 28f74bb), 48 MiB of payloads of which half
+  compressed were tried again in every run, and a batch of 450 events of 50 KB was never stored.
 - Flagging archived events holds the write lock for the hot `UPDATE`s and one flag row a segment only
   (`Archive.locate` runs before): 6,144 events in 24 segments of 16,384 take 5 to 6 ms for the 13 updates that find
   nothing hot and 1 to 5 ms for the flag rows; mapping the ids takes 5 ms with warm caches and 30 ms cold, off the lock.

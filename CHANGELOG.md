@@ -320,6 +320,12 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - Archiving on MySQL, MariaDB and PostgreSQL no longer loads every waiting item and inventory into memory. A pass packs
   at most 48 MiB of them, but the database sent all that were among the next 262,144 events, which could be gigabytes.
   The check every minute whether there is enough to pack also takes less time, on every engine.
+- Large items and inventories no longer stop archiving or saving on MariaDB and MySQL. A server does not take a statement
+  above its `max_allowed_packet` (16 MiB by default on MariaDB, 64 MiB on MySQL) and ends the connection. When the next
+  events to archive compressed to more than that, every run failed at the same place and the event table grew without
+  end; a pass now packs fewer of them into one segment, and an import stores several. When 500 events in a row had more
+  than that in items, they could not be saved at all; they are now sent about 4 MiB at a time. No server setting has to
+  change. An event that alone is too large stays in the event table, with a warning that names it.
 - A write that Hawkeye gave up on MySQL while another client held the table locked no longer keeps its connection on the
   server until the lock is gone. Such a wait now ends after 45 seconds, and a stricter `lock_wait_timeout` or
   `innodb_lock_wait_timeout` of the server still applies.

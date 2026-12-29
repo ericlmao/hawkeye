@@ -44,6 +44,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Random;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -292,6 +293,62 @@ public class ArchivingServerDatabaseIntegrationTest {
         for (int i = 0; i < expected.size(); i++) {
             assertEquals(expected.get(i).flags(), actual.rows().get(i).flags());
             assertArrayEquals(expected.get(i).data(), actual.rows().get(i).data());
+        }
+    }
+
+    /**
+     * With the limits a server has by default: 16 MiB a statement on MariaDB, where neither the events of one insert
+     * nor the segment of one pass fit, and 64 MiB on MySQL. PostgreSQL has none.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void largePayloadsAreStoredAndArchivedWhateverTheServerTakesInAStatement(@NotNull String variable)
+            throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        String prefix = "large" + Long.toHexString(System.nanoTime()) + "_";
+        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
+                ServerDatabases.settings(URI.create(url), prefix), folder)) {
+            try {
+                ServerDatabases.migrate(database);
+                ServerRepository servers = new ServerRepository();
+                ServerNode node = database.read(connection -> servers.register(connection, database.sql(), "survival",
+                        "survival", T0));
+                Shard shard = new Shard("it", database, new Dictionaries(new DictionaryRepository(),
+                        new ActorRepository(), servers), true);
+                Archive archive = Archives.create();
+                EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                        new ActorRepository()), archive);
+                Random random = new Random(11);
+                List<PendingEvent> events = new ArrayList<>();
+                for (int i = 0; i < 450; i++) {
+                    byte[] data = new byte[50_000];
+                    random.nextBytes(data);
+                    events.add(new PendingEvent(EventIds.stamp(T0 + i * 1000L, 0), "world",
+                            BlockPositions.pack(i, 64, 0), Actor.source("tnt"), Action.BLOCK_BREAK, "minecraft:chest",
+                            "minecraft:air", 0, data));
+                }
+                assertEquals(450, store.write(shard, node, "survival", events), "22 MB in one batch");
+
+                int packed = 0;
+                for (int pass = 0; pass < 10; pass++) {
+                    packed += archive.compact(shard, new ArchiveSettings().withPacking(10_000, 60, 1),
+                            T0 + 3 * 3_600_000);
+                }
+                assertEquals(450, packed);
+                long limit = database.read(connection -> new SegmentRepository().maxStatementBytes(connection,
+                        database.sql()));
+                assertEquals(limit < 22_500_000 ? 2 : 1, archive.totals(shard).segments(), "limit " + limit);
+                List<StoredEvent> stored = store.find(shard, LookupQuery.at(new Area.Everywhere()),
+                        new ShardScope.All(), 0, 1_000, false);
+                assertEquals(450, stored.size());
+                for (int i = 0; i < 450; i++) {
+                    assertArrayEquals(events.get(i).data(), stored.get(i).data());
+                }
+                assertEquals(0L, archive.oldestWaitingId(shard), "nothing is left in the hot table");
+            } finally {
+                ServerDatabases.drop(database);
+            }
         }
     }
 
