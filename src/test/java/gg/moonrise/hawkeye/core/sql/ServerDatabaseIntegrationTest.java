@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.config.file.StorageSettings;
+import gg.moonrise.hawkeye.config.file.StorageType;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRange;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
@@ -69,9 +70,11 @@ import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.entity.storage.PurgeBatch;
 import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
+import gg.moonrise.hawkeye.support.HiddenCredentials;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import gg.moonrise.hawkeye.util.redact.Redactor;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -409,12 +412,18 @@ public class ServerDatabaseIntegrationTest {
         String url = System.getenv(variable);
         assumeTrue(url != null && !url.isBlank(), variable + " is not set");
         URI uri = URI.create(url);
-        String user = "hk_nobody_" + Long.toHexString(System.nanoTime());
-        String password = "hk-wrong-password-4711";
         StorageSettings base = ServerDatabases.settings(uri, "hk_");
+        // MySQL 8 answers a user it does not know as a decoy account whose plugin it picks at random, and one of those
+        // ends the login in the driver before the server refuses anybody. So there it is the server's own user, with a
+        // wrong password. PostgreSQL always names a user it does not know, and with trust authentication it would let
+        // its own user in with any password.
+        String unique = Long.toHexString(System.nanoTime());
+        boolean postgres = base.type() == StorageType.POSTGRESQL;
+        String user = postgres ? "hk_nobody_" + unique : uri.getUserInfo().split(":", 2)[0];
+        HiddenCredentials login = new HiddenCredentials(user, "hk-wrong-password-" + unique);
         StorageSettings settings = StorageSettings.server(base.type(), uri.getHost(), uri.getPort(),
                 uri.getPath().substring(1), "${HK_TEST_USER}", "${HK_TEST_PASSWORD}", "hk_");
-        Map<String, String> environment = Map.of("HK_TEST_USER", user, "HK_TEST_PASSWORD", password);
+        Map<String, String> environment = Map.of("HK_TEST_USER", user, "HK_TEST_PASSWORD", login.password());
         // A short pool timeout: the login is refused at once, the pool then gives up after a second.
         Field timeout = StorageSettings.class.getDeclaredField("connectionTimeoutMillis");
         timeout.setAccessible(true);
@@ -424,23 +433,17 @@ public class ServerDatabaseIntegrationTest {
         try {
             SQLException failure = assertThrows(SQLException.class,
                     () -> database.read(connection -> connection.isValid(1)));
+            List<String> messages = HiddenCredentials.messages(failure);
+            messages.forEach(login::assertNotIn);
             StringWriter printed = new StringWriter();
             failure.printStackTrace(new PrintWriter(printed));
-            StringBuilder text = new StringBuilder(printed.toString());
-            for (Throwable next : failure) {
-                text.append('\n').append(next);
-            }
-            String all = text.toString();
-            // The server did answer: MariaDB "Access denied for user", PostgreSQL "authentication failed" or
-            // "role ... does not exist" (trust authentication refuses an unknown role). MySQL 8 answers an
-            // unknown user as a decoy account whose plugin it picks at random; when that is sha256_password,
-            // which Connector/J does not implement, the driver stops at "Client does not support
-            // authentication protocol requested by server" before any "Access denied".
-            assertTrue(all.contains("Access denied") || all.contains("authentication failed")
-                    || all.contains("does not exist") || all.contains("does not support authentication protocol"),
-                    all);
-            assertFalse(all.contains(user), all);
-            assertFalse(all.contains(password), all);
+            assertFalse(printed.toString().contains(login.password()), "the printed exception shows the password");
+            // The server refused the user by name. PostgreSQL: with a password, and with trust authentication.
+            List<String> refusals = postgres ? List.of("authentication failed for user \"" + Redactor.MASK + "\"",
+                    "role \"" + Redactor.MASK + "\" does not exist")
+                    : List.of("Access denied for user '" + Redactor.MASK + "'@");
+            assertTrue(messages.stream().anyMatch(message -> refusals.stream().anyMatch(message::contains)),
+                    messages.toString());
         } finally {
             database.close();
         }

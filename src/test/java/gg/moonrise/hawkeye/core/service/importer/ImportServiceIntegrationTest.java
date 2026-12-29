@@ -7,15 +7,22 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import gg.moonrise.hawkeye.command.RollbackTestSupport;
+import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
+import gg.moonrise.hawkeye.core.diagnostic.Diagnostics;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectFixture;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectFixture.Layout;
 import gg.moonrise.hawkeye.core.repository.coreprotect.driver.DriverArtifact;
 import gg.moonrise.hawkeye.core.repository.coreprotect.schema.SourceDialect;
 import gg.moonrise.hawkeye.core.repository.coreprotect.driver.SourceDrivers;
+import gg.moonrise.hawkeye.core.service.importer.pipeline.ImportRun;
 import gg.moonrise.hawkeye.entity.importer.SkipReason;
 import gg.moonrise.hawkeye.entity.importer.source.SourceSettings;
 import gg.moonrise.hawkeye.entity.importer.source.SourceType;
+import gg.moonrise.hawkeye.support.HiddenCredentials;
+import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.redact.Redactor;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
@@ -23,16 +30,19 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.Driver;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mariadb.jdbc.MariaDbDataSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockbukkit.mockbukkit.command.ConsoleCommandSenderMock;
 
 /**
  * The whole import ({@link ImportScenario}) from real CoreProtect engines into the plugin's SQLite
@@ -50,11 +60,12 @@ public class ImportServiceIntegrationTest {
     private Path folder;
 
     private ImportService service;
+    private TestHawkeyePlugin plugin;
 
     /** Loads the plugin; called once a test's engine is known to be there, so a skipped test boots nothing. */
     private void boot() {
         MockBukkit.mock();
-        TestPlugins.load();
+        plugin = TestPlugins.load();
         TestPlugins.awaitStorage();
         service = TestPlugins.bean(ImportService.class);
     }
@@ -92,20 +103,51 @@ public class ImportServiceIntegrationTest {
         }
     }
 
+    /**
+     * The server's own user with a wrong password. MySQL 8 answers a user it does not know as a decoy account whose
+     * plugin it picks at random, and one of those ends the login in the driver before the server refuses anybody.
+     */
     @Test
     public void wrongMysqlCredentialsAreNeitherShownNorLogged() throws Exception {
         URI uri = uri("HAWKEYE_TEST_COREPROTECT_MYSQL");
         boot();
-        String user = "hk_nobody_" + Long.toHexString(System.nanoTime());
-        String password = "hk-wrong-password-4711";
+        String database = uri.getPath().substring(1);
+        HiddenCredentials login = new HiddenCredentials(credentials(uri)[0],
+                "hk-wrong-password-" + Long.toHexString(System.nanoTime()));
         Path config = config("database-type: mysql", "mysql-host: " + uri.getHost(), "mysql-port: " + uri.getPort(),
-                "mysql-database: " + uri.getPath().substring(1), "mysql-username: " + user,
-                "mysql-password: '" + password + "'");
-        ImportOutcome.Failed failed = assertInstanceOf(ImportOutcome.Failed.class,
-                service.start(config.toString(), ImportListener.NONE).get(120, TimeUnit.SECONDS));
-        // MariaDB answers "Access denied for user '<user>'@'<host>'"; the reason is what the sender and the log see.
-        assertTrue(failed.reason().contains("Access denied"), failed.reason());
-        assertFalse(failed.reason().contains(user) || failed.reason().contains(password), failed.reason());
+                "mysql-database: " + database, "mysql-username: " + login.user(),
+                "mysql-password: '" + login.password() + "'");
+        String refused = "Access denied for user '" + Redactor.MASK + "'@";
+        String address = "mysql " + uri.getHost() + ":" + uri.getPort() + "/" + database;
+        try (ConsoleLines console = ConsoleLines.attach()) {
+            ImportOutcome.Failed failed = assertInstanceOf(ImportOutcome.Failed.class,
+                    service.start(config.toString(), ImportListener.NONE).get(120, TimeUnit.SECONDS));
+            assertTrue(failed.reason().contains(refused), "the server refused the user by name, and that is hidden");
+            login.assertNotIn(failed.reason());
+
+            ConsoleCommandSenderMock sender = MockBukkit.getMock().getConsoleSender();
+            TestPlugins.commands().run(sender, "hawkeye import coreprotect " + config);
+            List<String> replies = RollbackTestSupport.tickUntilReply(MockBukkit.getMock(), sender, "That failed: ");
+            assertTrue(replies.getLast().contains(refused));
+            replies.forEach(login::assertNotIn);
+
+            // The console has one line; the exception with its causes is in the error file it names.
+            Diagnostics diagnostics = TestPlugins.bean(Diagnostics.class);
+            diagnostics.errorLog().flush().get(20, TimeUnit.SECONDS);
+            List<String> logged = new ArrayList<>(console.of(ImportRun.class.getName()).stream()
+                    .map(event -> event.getMessage().getFormattedMessage()).toList());
+            assertEquals(1, logged.size());
+            try (Stream<Path> files = Files.list(plugin.getDataPath().resolve("errors"))) {
+                for (Path file : files.filter(Files::isRegularFile).toList()) {
+                    logged.add(Files.readString(file));
+                }
+            }
+            assertEquals(2, logged.size());
+            for (String text : logged) {
+                assertTrue(text.contains(refused), "the log says why");
+                login.assertNotIn(text.replace(address, ""));
+            }
+        }
     }
 
     @Test

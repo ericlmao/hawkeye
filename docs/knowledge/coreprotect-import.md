@@ -66,7 +66,10 @@
 - MySQL 8 answers a login for an unknown user as a decoy account with an authentication plugin picked at
   random. When it picks `sha256_password`, which Connector/J (3.5 and 4.0) does not implement, the driver
   reports "Client does not support authentication protocol requested by server" instead of "Access
-  denied". `ServerDatabaseIntegrationTest.aRefusedLoginShowsNoCredential` accepts both.
+  denied", which names nobody and so proves nothing about hiding the name. The tests of a refused login
+  (`ImportServiceIntegrationTest.wrongMysqlCredentialsAreNeitherShownNorLogged` and
+  `ServerDatabaseIntegrationTest.aRefusedLoginShowsNoCredential`) therefore use the fixture's own user with a
+  wrong password (2026-12-29).
 - sqlite-jdbc's read-only `open_mode` is 65 (read-only plus the URI flag); opening a missing file read-only
   fails and creates nothing.
 - CoreProtect's `/co purge` (`command/PurgeCommand.java`, 24.x/25.x) on SQLite copies each table into a
