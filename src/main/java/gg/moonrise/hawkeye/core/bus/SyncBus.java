@@ -7,10 +7,6 @@ import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.util.redact.Redactor;
 import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
-import io.lettuce.core.RedisClient;
-import io.lettuce.core.api.StatefulRedisConnection;
-import io.lettuce.core.pubsub.RedisPubSubAdapter;
-import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
 import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,6 +18,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,8 +35,10 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Handlers run one at a time on the bus's own dispatch thread and must only hand work off. Connecting runs
  * there too (no message can arrive before it): a Redis host that drops packets holds it for Lettuce's connect
- * timeout, which must not stall the maintenance thread's heartbeats and job polls. A failed attempt shuts its
- * client down, with its Netty threads, before the next one 30 s later.
+ * timeout, which must not stall the maintenance thread's heartbeats and job polls. A failed attempt leaves no
+ * thread or connection behind ({@link RedisLink}) and the next one follows 30 s later. There is no next one when the
+ * client's classes do not fit the server's Netty: every attempt would end the same way, so the bus stays off and
+ * says so.
  *
  * <p>The URI's {@code ${NAME}} references are resolved when connecting. It may carry a password, so it is
  * logged as scheme and host only, and a failure's message is scrubbed of the URI and its user info first.
@@ -54,9 +55,8 @@ public final class SyncBus implements Enableable {
     private final @NotNull Environment environment;
     private final Map<String, List<Consumer<String>>> handlers = new ConcurrentHashMap<>();
     private final ExecutorService dispatch = Executors.newSingleThreadExecutor(HawkeyeExecutors.threads("Hawkeye-Bus"));
-    private volatile RedisClient client;
-    private volatile StatefulRedisConnection<String, String> publisher;
-    private volatile StatefulRedisPubSubConnection<String, String> subscriber;
+    private final AtomicReference<RedisLink> link = new AtomicReference<>();
+    private volatile BiFunction<String, BiConsumer<String, String>, RedisLink> opener = RedisLink::open;
     private volatile boolean closed;
 
     @Override
@@ -67,13 +67,22 @@ public final class SyncBus implements Enableable {
     }
 
     /**
+     * Replaces how a connection is opened for tests.
+     *
+     * @param opening opens a link for a URI and a listener
+     */
+    void tune(@NotNull BiFunction<String, BiConsumer<String, String>, RedisLink> opening) {
+        opener = opening;
+    }
+
+    /**
      * Whether messages currently travel over Redis.
      *
      * @return {@code true} while connected
      */
     public boolean connected() {
-        StatefulRedisConnection<String, String> connection = publisher;
-        return connection != null && connection.isOpen();
+        RedisLink current = link.get();
+        return current != null && current.isOpen();
     }
 
     /**
@@ -83,12 +92,9 @@ public final class SyncBus implements Enableable {
      * @param message the message
      */
     public void publish(@NotNull String channel, @NotNull String message) {
-        StatefulRedisConnection<String, String> connection = publisher;
-        if (connection != null && connection.isOpen()) {
-            connection.async().publish(prefixed(channel), message).exceptionally(error -> {
-                log.debug("Could not publish to {}", channel, error);
-                return 0L;
-            });
+        RedisLink current = link.get();
+        if (current != null) {
+            current.publish(prefixed(channel), message);
         }
     }
 
@@ -100,9 +106,9 @@ public final class SyncBus implements Enableable {
      */
     public void subscribe(@NotNull String channel, @NotNull Consumer<String> handler) {
         handlers.computeIfAbsent(prefixed(channel), key -> new CopyOnWriteArrayList<>()).add(handler);
-        StatefulRedisPubSubConnection<String, String> connection = subscriber;
-        if (connection != null && connection.isOpen()) {
-            connection.async().subscribe(prefixed(channel));
+        RedisLink current = link.get();
+        if (current != null) {
+            current.subscribeLater(prefixed(channel));
         }
     }
 
@@ -111,7 +117,7 @@ public final class SyncBus implements Enableable {
     public void close() {
         closed = true;
         dispatch.shutdownNow();
-        closeQuietly();
+        disconnect();
     }
 
     private void connect() {
@@ -125,43 +131,52 @@ public final class SyncBus implements Enableable {
             log.warn("Not connecting to Redis: {}", e.getMessage());
             return;
         }
-        RedisClient redis = null;
-        StatefulRedisPubSubConnection<String, String> pubSub = null;
         try {
-            redis = RedisClient.create(uri);
-            pubSub = redis.connectPubSub();
-            pubSub.addListener(new RedisPubSubAdapter<>() {
-                @Override
-                public void message(String channel, String message) {
-                    deliver(channel, message);
-                }
-            });
-            if (!handlers.isEmpty()) {
-                pubSub.sync().subscribe(handlers.keySet().toArray(String[]::new));
-            }
-            client = redis;
-            subscriber = pubSub;
-            publisher = redis.connect();
-            log.info("Connected to the Redis bus at {}", redact(uri));
+            RedisLink opened = opener.apply(uri, this::deliver);
+            link.set(opened);
             if (closed) {
                 // close() ran while this attempt connected and found nothing to close yet.
-                closeQuietly();
+                disconnect();
+                return;
             }
-        } catch (RuntimeException e) {
-            // Connecting can fail before the fields hold this attempt's client, which owns Netty threads.
-            boolean held = redis == client;
-            closeQuietly();
-            if (!held) {
-                close(null, pubSub, redis);
-            }
-            log.warn("Could not connect to Redis at {} (retrying in {} s; jobs still arrive by polling): {}",
-                    redact(uri), RETRY_SECONDS, failure(uri, e));
-            try {
-                executors.maintenance().schedule(this::connectLater, RETRY_SECONDS, TimeUnit.SECONDS);
-            } catch (RejectedExecutionException rejected) {
-                log.debug("Not retrying Redis: shutting down");
+            // Read only now: a handler that is added meanwhile finds the link, or is among these.
+            opened.subscribe(handlers.keySet());
+        } catch (RuntimeException | LinkageError e) {
+            failed(uri, e);
+            return;
+        }
+        log.info("Connected to the Redis bus at {}", redact(uri));
+    }
+
+    private void failed(@NotNull String uri, @NotNull Throwable error) {
+        disconnect();
+        if (closed) {
+            log.debug("Not connecting to Redis: shutting down", error);
+            return;
+        }
+        LinkageError mismatch = mismatch(error);
+        if (mismatch != null) {
+            log.warn("Not using Redis at {}: Hawkeye's Redis client does not fit the libraries of this server. Jobs "
+                    + "arrive by polling. Please report this with the server's version", redact(uri), mismatch);
+            return;
+        }
+        log.warn("Could not connect to Redis at {} (retrying in {} s; jobs still arrive by polling): {}",
+                redact(uri), RETRY_SECONDS, failure(uri, error));
+        try {
+            executors.maintenance().schedule(this::connectLater, RETRY_SECONDS, TimeUnit.SECONDS);
+        } catch (RejectedExecutionException rejected) {
+            log.debug("Not retrying Redis: shutting down");
+        }
+    }
+
+    /** The missing or changed class or method behind a failure, which can come wrapped from a Netty thread. */
+    private static @Nullable LinkageError mismatch(@NotNull Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof LinkageError linkage) {
+                return linkage;
             }
         }
+        return null;
     }
 
     /** Hands a connection attempt to the dispatch thread. */
@@ -191,35 +206,10 @@ public final class SyncBus implements Enableable {
         }
     }
 
-    private void closeQuietly() {
-        StatefulRedisConnection<String, String> pub = publisher;
-        StatefulRedisPubSubConnection<String, String> sub = subscriber;
-        RedisClient redis = client;
-        publisher = null;
-        subscriber = null;
-        client = null;
-        close(pub, sub, redis);
-    }
-
-    /** Closes connections and shuts a client down (Lettuce waits at most 2 s, with no quiet period). */
-    private static void close(@Nullable StatefulRedisConnection<String, String> pub,
-            @Nullable StatefulRedisPubSubConnection<String, String> sub, @Nullable RedisClient redis) {
-        try {
-            if (pub != null) {
-                pub.close();
-            }
-            if (sub != null) {
-                sub.close();
-            }
-        } catch (RuntimeException e) {
-            log.debug("Closing the Redis bus failed", e);
-        }
-        try {
-            if (redis != null) {
-                redis.shutdown();
-            }
-        } catch (RuntimeException e) {
-            log.debug("Shutting the Redis client down failed", e);
+    private void disconnect() {
+        RedisLink current = link.getAndSet(null);
+        if (current != null) {
+            current.close();
         }
     }
 

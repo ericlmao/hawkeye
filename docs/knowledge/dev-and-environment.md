@@ -99,7 +99,7 @@
   With `setDataSource` Hikari calls `setLoginTimeout` on that data source instead, so `DatabaseFactory`
   sets `connectTimeout` (ms) and `loginTimeout` (s) to the same value unless `parameters` names the key.
   pgJDBC's own `connectTimeout` (socket connect, 10 s) is unchanged.
-- Lettuce 6.5.1 `RedisClient.create(String)` goes through `URI.create`, whose `IllegalArgumentException`
+- Lettuce (6.5.1 to 7.9.0) `RedisClient.create(String)` goes through `URI.create`, whose `IllegalArgumentException`
   quotes the whole URI (password included) for a malformed one; `RedisURI#toString()` masks credentials,
   and connect failures read `Unable to connect to host:port`.
 - Spring registers a singleton named `systemEnvironment` (the environment map) in every context, so the

@@ -27,7 +27,9 @@ sqlite = "3.55.0.0"
 mariadb = "4.0.0"
 postgresql = "42.7.15"
 caffeine = "3.3.1"
-lettuce = "7.9.0.RELEASE"
+# Not 7: it needs Netty 4.2, and the server's Netty wins (4.1.97 to 4.1.118 up to Paper 1.21.10). ServerNettyTest
+# connects with the oldest and the newest one.
+lettuce = "6.9.0.RELEASE"
 zstd = "1.6.0-3"
 re2j = "1.9"
 
@@ -36,6 +38,10 @@ re2j = "1.9"
 log4jCore = "2.22.1"
 # log4j for the tests, as paper-api 26.3 (the tests' server API) brings log4j-api.
 log4jTest = "2.26.0"
+
+# The Netty of Paper 1.21.1 and 26.4.1, which the Redis client has to run on: only ServerNettyTest uses them.
+nettyOldest = "4.1.97.Final"
+nettyNewest = "4.2.19.Final"
 
 # FastAsyncWorldEdit: it has WorldEdit's API and its own chunk processors. Optional on a server, whose plugin
 # provides the classes; worldedit code compiles against it and uses only what WorldEdit 7.3 has too, apart from
@@ -82,6 +88,12 @@ re2j = { module = "com.google.re2j:re2j", version.ref = "re2j" }
 log4jCore = { module = "org.apache.logging.log4j:log4j-core", version.ref = "log4jCore" }
 log4jCoreTest = { module = "org.apache.logging.log4j:log4j-core", version.ref = "log4jTest" }
 log4jSlf4jTest = { module = "org.apache.logging.log4j:log4j-slf4j2-impl", version.ref = "log4jTest" }
+
+# The server's Netty, for ServerNettyTest
+nettyHandlerOldest = { module = "io.netty:netty-handler", version.ref = "nettyOldest" }
+nettyEpollOldest = { module = "io.netty:netty-transport-native-epoll", version.ref = "nettyOldest" }
+nettyHandlerNewest = { module = "io.netty:netty-handler", version.ref = "nettyNewest" }
+nettyEpollNewest = { module = "io.netty:netty-transport-native-epoll", version.ref = "nettyNewest" }
 
 # WorldEdit integration (provided by the server's plugin). Libs holds the NBT library WorldEdit's API uses.
 fawe = { module = "com.fastasyncworldedit:FastAsyncWorldEdit-Core", version.ref = "fawe" }

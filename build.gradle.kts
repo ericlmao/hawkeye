@@ -74,6 +74,10 @@ configurations.named(newerApi.compileClasspathConfigurationName) {
     attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
 }
 
+// The Netty of the oldest and of the newest supported server, each apart from the tests' own (ServerNettyTest).
+val nettyOldest: Configuration = configurations.create("nettyOldest")
+val nettyNewest: Configuration = configurations.create("nettyNewest")
+
 dependencies {
     // Moonrise plugin-engine: shaded and relocated (see shadowJar). Its runtime libraries (Spring, Moss,
     // Cloud, ConfigLib) are resolved by the engine's PaperPluginLoader at server start, so compileOnly here.
@@ -116,6 +120,11 @@ dependencies {
     testImplementation(libs.archunit)
     testImplementation(libs.junitJupiter)
     testRuntimeOnly(libs.junitPlatformLauncher)
+
+    "nettyOldest"(libs.nettyHandlerOldest)
+    "nettyOldest"(variantOf(libs.nettyEpollOldest) { classifier("linux-x86_64") })
+    "nettyNewest"(libs.nettyHandlerNewest)
+    "nettyNewest"(variantOf(libs.nettyEpollNewest) { classifier("linux-x86_64") })
 }
 
 /**
@@ -243,6 +252,9 @@ tasks {
             libs.lettuce, libs.zstd, libs.re2j).joinToString(",") { library -> library.get().toString() }
         inputs.property("hawkeyeRuntimeLibraries", runtimeLibraries)
         systemProperty("hawkeye.runtime.libraries", runtimeLibraries)
+        // ServerNettyTest runs the Redis client on the Netty of the servers.
+        jvmArgumentProviders.add(SystemPropertyClasses("hawkeye.netty.oldest", nettyOldest))
+        jvmArgumentProviders.add(SystemPropertyClasses("hawkeye.netty.newest", nettyNewest))
         // ApiConditionTest checks that every newerApi class is gated.
         jvmArgumentProviders.add(SystemPropertyClasses("hawkeye.newerApi.classes", newerApi.output.classesDirs))
         // ArchitectureTest and ApiConditionTest import the classes the jar ships from these directories

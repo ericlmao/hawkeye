@@ -334,6 +334,14 @@ second release in a quarter); a pre-release adds `-rc.1`.
   when the area is full of large inventories: a statement returns at most 16 MB of contents.
 - An item or text search over events not archived yet stops soon after `lookup.timeout-seconds`. It used to read every
   one of them after its answer had been given up, with one of the four query threads and a database connection.
+- `network.bus: REDIS` works on Paper 1.21.1 to 1.21.10. It never connected there: Hawkeye's Redis client needed a newer
+  Netty than those servers have (`NoClassDefFoundError: io/netty/channel/epoll/EpollIoHandler`), so network jobs waited
+  for the next poll. The plugin loader now downloads Lettuce 6.9.0 in place of 7.9.0, which runs with the Netty of every
+  supported version. A Redis client that does not fit the server is reported once, with a stack trace, and not tried
+  again every 30 seconds.
+- A listener for network messages that is added while Redis is connecting hears them. It could miss them until a
+  restart.
+- Host names of Redis servers are looked up by Java, as those of databases are, and no longer by Netty's own DNS client.
 - A burst of messages about network jobs on the Redis bus costs one read of the job table, not one for each message.
 - A jump to a very deep page (`/hawkeye page 5000`) no longer copies the list of known page starts for every page it
   passes: for page 40,000 that took 3.5 seconds of processor time and is 20 ms now. The jump also ends early when the

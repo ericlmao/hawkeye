@@ -29,6 +29,13 @@ updates:
       # (`paper`) does not have, and every MockBukkit test fails. It moves by hand, together with `paper`.
       - dependency-name: org.mockbukkit.mockbukkit:*
 
+      # Lettuce 7 needs Netty 4.2, but Paper's own Netty wins on a server, and Paper 1.21.1 to 1.21.10 have 4.1:
+      # Redis never connected there. Only 6.x updates (docs/knowledge "Build facts").
+      - dependency-name: io.lettuce:lettuce-core
+        versions: ['>= 7']
+      # In the catalog twice, as the Netty of the oldest and of the newest supported Paper. Both move by hand.
+      - dependency-name: io.netty:*
+
   - package-ecosystem: npm
     directory: /wiki
     schedule:

@@ -545,10 +545,23 @@
   hopper moves reads them after `flush()` or with `logging.hopper-merge-seconds: 0`; nothing else releases them before
   the minute is over. A late sum can land behind ids that are already packed when `archive.settle-seconds` is not above
   the window: segments then overlap in their id ranges, which the format allows.
-- Lettuce 7.9: every `RedisClient.create` owns its Netty threads (`lettuce-nioEventLoop-*`, `lettuce-timer-*`);
-  a client whose `connectPubSub` threw keeps them until `shutdown()`. `shutdown()` is already `shutdown(0, 2,
-  SECONDS)` (no quiet period, at most 2 s), so the bus's close needs no shorter bound. `SyncBusReconnectTest`
-  connects to port 1 and counts those threads (2 left per failed attempt before the fix, 0 after).
+- Lettuce 6.9: a `RedisClient` runs on Netty threads (`lettuce-nioEventLoop-*`, `lettuce-epollEventLoop-*`,
+  `lettuce-timer-*`) that its `ClientResources` own; a client whose `connectPubSub` threw keeps them until they are shut
+  down. `RedisLink` makes the resources itself, because `RedisClient.create(uri)` that throws halfway leaves resources
+  nobody can reach, and gives each shutdown no quiet period and at most 2 s. `SyncBusReconnectTest` connects to port 1
+  and counts those threads (2 left per failed attempt before the fix, 0 after).
+- Netty on the plugin's class path (verified 2026-12-29): Paper's own Netty wins over the one that comes with Lettuce,
+  while `netty-resolver-dns` and `netty-codec-dns`, which Paper does not have, come from Lettuce's version. Lettuce 7
+  asks for Netty 4.2 classes (`EpollIoHandler`, `IoHandlerFactory`), so it threw `NoClassDefFoundError` on Paper 1.21.1
+  (Netty 4.1.97) to 1.21.10 (4.1.118), with NIO as well as epoll: no system property helps. Lettuce 6.9.0 with the real
+  library lists of all 16 supported Paper versions (1.21.1 to 26.4.1, Netty 4.1.97 to 4.2) connected, reconnected and
+  shut down everywhere, with and without TLS. A test on the normal class path cannot show such a clash, as it has the
+  Netty Lettuce asks for: `ServerNettyTest` runs `RedisLink` below class loaders arranged as on a server. Lettuce looks
+  some classes up through the thread's context class loader (its JFR events), so the test sets that to the server's.
+- `RedisLink` uses the JVM's name lookup (`DefaultAddressResolverGroup`) and not Lettuce's default, Netty's DNS client:
+  `netty-resolver-dns` 4.1.125 has open advisories about poisoned caches (GHSA-5pvg-856g-cp85, GHSA-676x-f7gg-47vc,
+  GHSA-xmv7-r254-6q78), and runs against a Netty of another version. The jar is still downloaded and Lettuce loads some
+  of its classes, but it asks no name server.
 - `ArchiveLockBenchmark` (opt-in, `HAWKEYE_BENCH_LOCKS=<folder on disk>`; builds a template of 64 segments of
   65,536 synthetic events once, then a writer thread writes 100 hot events every 10 ms during each pass), three
   alternating runs per side at load 4-19, medians. Index catch-up from empty: the writer's longest write 4,404 ->

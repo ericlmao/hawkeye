@@ -1186,7 +1186,10 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every
   `network.poll-interval-seconds`, so a lost message only costs latency (wake-ups that arrive before a poll begins share it), and `bus: none` works with polling
-  alone.
+  alone. `core.bus.RedisLink` owns everything a connection needs (Lettuce's client and Netty threads, one connection
+  that listens and one that publishes) and closes all of it when any step of opening fails, also with a `LinkageError`.
+  `SyncBus` retries every 30 seconds, except after a `LinkageError`: the server's Netty wins over the one Lettuce
+  brings, so that means a client that does not fit this server, and it is reported once.
 - **Credentials.** `storage`, each shard's `storage` and `network.redis-uri` may read their secrets
   from environment variables (`${NAME}`, `config.env.EnvReferences`); the configuration object keeps
   the text as written and resolves it only where a connection opens (`StorageSettings.login`,

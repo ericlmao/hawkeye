@@ -114,4 +114,5 @@ network:
 
 These checks used fixtures. A production cutover still needs the real router, coordinate boundaries, permissions
 and source data. The 15-client database check measures correctness at startup, not sustained gameplay load.
-The two-server check used polling. Redis reconnection has a separate failure-path test.
+The two-server check used polling. Redis has separate tests: reconnection, failed
+attempts and the Netty versions of the oldest and the newest supported server.

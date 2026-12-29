@@ -22,7 +22,7 @@ public final class HawkeyePluginLoader extends PaperPluginLoader {
             "org.mariadb.jdbc:mariadb-java-client:4.0.0",
             "org.postgresql:postgresql:42.7.15",
             "com.github.ben-manes.caffeine:caffeine:3.3.1",
-            "io.lettuce:lettuce-core:7.9.0.RELEASE",
+            "io.lettuce:lettuce-core:6.9.0.RELEASE",
             "com.github.luben:zstd-jni:1.6.0-3",
             "com.google.re2j:re2j:1.9");
 

@@ -42,6 +42,12 @@
 - Dependabot ignores MockBukkit too (2026-12-28): `mockbukkit-v26.3` 4.134.1 reads `RegistryKey.WORLD_CLOCK`, which
   paper-api build 249 does not have, so every MockBukkit test fails (`NoSuchFieldError`; 207 failures in
   ericlmao/hawkeye#57). Move it by hand together with `paper`, to a paper-api build that has the registry.
+- Lettuce stays on 6.x while a Paper version with Netty 4.1 (up to 1.21.10) is supported (2026-12-29): Lettuce 7 needs
+  Netty 4.2 and the server's Netty wins (docs/knowledge/architecture.md). Dependabot's bump from 6.5.1 to 7.9.0 passed
+  every test and broke Redis there, so it now ignores 7 and up. 6.5.1 is no way back: GHSA-5gww-fr9x-3pv7 is fixed in
+  6.8.2. `nettyOldest` and `nettyNewest` in the catalog are the Netty of the oldest and the newest supported Paper
+  (`META-INF/libraries.list` in the Paper jar), only for `ServerNettyTest`; Dependabot ignores both, and they move by
+  hand with the supported versions.
 - sqlite-jdbc 3.55.0.0 made `ResultSet.getInt`, `getShort` and `getByte` throw for a value that does not fit; they cut
   it to its low bits before. Read a column that can hold more than 32 bits with `getLong`.
 - `processResources` expands `${version}` in `paper-plugin.yml`; `release.yml` passes `-Pversion=<tag>`.
