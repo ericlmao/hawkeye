@@ -122,6 +122,12 @@
 - `HawkeyeConfigProvider` composes a global-settings snapshot from the last files read (`files`), so whatever a
   reload keeps from the running config (`HawkeyeConfig.retainTopology`: `server`, `network`) must be kept on
   those files too, or the next table change publishes the renamed server before the restart.
+- `GlobalSettingsCodec.export` takes about 3 ms, and the settings screen asks for its result on the player's thread for
+  every section it shows. Each published snapshot keeps its own (`Snapshot.globalValues`, written when first asked for),
+  so nothing has to be dropped after a change: a reload or a changed table publishes another snapshot. Measured on
+  2026-12-29: the fields of a section 3.2 -> 0.30 ms, a poll that changes nothing 2.3 -> 0.02 ms.
+- `/hawkeye reload` reads three files on the thread of whoever runs it, about 10 ms on a warm server. Accepted: it is
+  typed by hand, and its reply and every caller expect the new values to be active when it returns.
 - A table problem names the key as the table does (`commands.root-aliases: ...`, `lookup.page-size must ...`):
   the dialog finds the broken fields by that prefix (`GlobalSettingsCodec.names`). `GlobalSettingsCodec.apply`
   stops at the first stage that fails (YAML, then config.yml, then commands.yml), so one broken key can hide

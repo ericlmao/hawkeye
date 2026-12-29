@@ -578,6 +578,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - `/hawkeye errors reviewed` while more problems wait to be written than the error log's queue holds no longer moves
   the files on another thread than the one that writes them. A report that was being written then could come back after
   the move, and those still waiting were missed. The notice on join counts waiting files without sorting them.
+- Opening a section of `/hawkeye settings` no longer writes every shared setting out as YAML again on the player's
+  thread (about 3 ms each time), and neither does the check of the settings table every few seconds.
 
 ### Tests
 

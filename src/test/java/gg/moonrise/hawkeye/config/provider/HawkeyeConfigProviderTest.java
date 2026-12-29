@@ -252,6 +252,8 @@ public class HawkeyeConfigProviderTest {
         assertEquals(List.of("lookup.page-size", "commands.root-aliases"), applied.changed());
         assertEquals(List.of(HawkeyeConfigProvider.COMMANDS_FILE), applied.restartRequired());
         assertEquals(9, provider.get().lookup().pageSize());
+        assertEquals("9", provider.activeGlobalValues().get("lookup.page-size"), "what the editor shows");
+        assertEquals("20", provider.fileGlobalValues().get("lookup.page-size"), "what an empty table gets");
         assertEquals(StorageType.POSTGRESQL, provider.get().storage().type(), "only the shared sections change");
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertEquals(9, provider.get().lookup().pageSize(), "a reload of the files keeps the table's values");
@@ -263,6 +265,7 @@ public class HawkeyeConfigProviderTest {
         table.put("lookup.page-size", "8");
         assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
         assertEquals("server", provider.get().server().name(), "a change of the table keeps the running server name");
+        assertEquals("8", provider.activeGlobalValues().get("lookup.page-size"));
         table.put("lookup.page-size", "9");
         assertInstanceOf(GlobalResult.Applied.class, provider.applyGlobal(table));
 
@@ -293,6 +296,7 @@ public class HawkeyeConfigProviderTest {
         assertTrue(rejected.problems().stream().anyMatch(problem -> problem.startsWith("commands.root-aliases:")),
                 "a problem names the key as the table does: " + rejected.problems());
         assertEquals(9, provider.get().lookup().pageSize(), "refused values keep the previous ones");
+        assertEquals("9", provider.activeGlobalValues().get("lookup.page-size"));
 
         HawkeyeConfigProvider restarted = new HawkeyeConfigProvider(plugin, NONE);
         restarted.load();

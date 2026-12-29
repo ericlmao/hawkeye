@@ -16,13 +16,17 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.SequencedMap;
 import java.util.concurrent.atomic.AtomicReference;
+import lombok.AccessLevel;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -259,7 +263,7 @@ public final class HawkeyeConfigProvider implements Reloadable {
     public @NotNull List<String> checkGlobal(@NotNull Map<String, String> table, @NotNull Map<String, String> edits) {
         Snapshot base = filesSnapshot();
         Snapshot active = snapshot();
-        Map<String, String> activeValues = GlobalSettingsCodec.export(active.config(), active.commands());
+        Map<String, String> activeValues = active.globalValues();
         Map<String, String> values = new LinkedHashMap<>(activeValues);
         values.putAll(table);
         values.putAll(edits);
@@ -281,22 +285,20 @@ public final class HawkeyeConfigProvider implements Reloadable {
     /**
      * The shared keys as the files hold them: what a server writes into an empty {@code setting} table.
      *
-     * @return key to one line of YAML
+     * @return key to one line of YAML, unmodifiable
      */
     public @NotNull SequencedMap<String, String> fileGlobalValues() {
-        Snapshot base = filesSnapshot();
-        return GlobalSettingsCodec.export(base.config(), base.commands());
+        return filesSnapshot().globalValues();
     }
 
     /**
      * The shared keys as they are active now: the database's values while global settings are applied, else the
      * files'.
      *
-     * @return key to one line of YAML
+     * @return key to one line of YAML, unmodifiable
      */
     public @NotNull SequencedMap<String, String> activeGlobalValues() {
-        Snapshot active = snapshot();
-        return GlobalSettingsCodec.export(active.config(), active.commands());
+        return snapshot().globalValues();
     }
 
     /**
@@ -346,9 +348,9 @@ public final class HawkeyeConfigProvider implements Reloadable {
         if (previous == null) {
             return new GlobalResult.Applied(List.of(), List.of());
         }
-        Map<String, String> before = GlobalSettingsCodec.export(previous.config(), previous.commands());
+        Map<String, String> before = previous.globalValues();
         List<String> changed = new ArrayList<>();
-        GlobalSettingsCodec.export(next.config(), next.commands()).forEach((key, value) -> {
+        next.globalValues().forEach((key, value) -> {
             if (!value.equals(before.get(key))) {
                 changed.add(key);
             }
@@ -468,7 +470,27 @@ public final class HawkeyeConfigProvider implements Reloadable {
         return builder;
     }
 
-    private record Snapshot(@NotNull HawkeyeConfig config, @NotNull MessagesConfig messages,
-                            @NotNull CommandsConfig commands) {
+    /** One published state of the files. Nothing changes its shared sections once it is made. */
+    @RequiredArgsConstructor
+    @Getter
+    @Accessors(fluent = true)
+    private static final class Snapshot {
+
+        private final @NotNull HawkeyeConfig config;
+        private final @NotNull MessagesConfig messages;
+        private final @NotNull CommandsConfig commands;
+        /** Written when first asked for, which a server without global settings never does. */
+        @Getter(AccessLevel.NONE)
+        private volatile @Nullable SequencedMap<String, String> globalValues;
+
+        /** The shared keys as {@link GlobalSettingsCodec#export} writes them, which takes some milliseconds. */
+        private @NotNull SequencedMap<String, String> globalValues() {
+            SequencedMap<String, String> values = globalValues;
+            if (values == null) {
+                values = Collections.unmodifiableSequencedMap(GlobalSettingsCodec.export(config, commands));
+                globalValues = values;
+            }
+            return values;
+        }
     }
 }
