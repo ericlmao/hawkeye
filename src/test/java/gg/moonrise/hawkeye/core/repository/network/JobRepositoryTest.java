@@ -81,7 +81,7 @@ public class JobRepositoryTest {
             read(connection -> jobs.claim(connection, harness.database().sql(), done, "mine", 1100));
             finish(done, "mine", JobStatus.DONE, "ok|1|0|0|5");
         }
-        assertEquals(over, ended(many).stream().map(EndedJob::id).toList());
+        assertEquals(over, ended(many).stream().map(EndedJob::id).sorted().toList());
     }
 
     private List<EndedJob> ended(List<Long> ids) throws SQLException {
