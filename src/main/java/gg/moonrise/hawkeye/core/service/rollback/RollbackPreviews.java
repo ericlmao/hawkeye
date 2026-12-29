@@ -91,7 +91,7 @@ public final class RollbackPreviews implements Disableable {
         try {
             // Names the preview by its number, so one that ends early is not kept in memory until then.
             long number = preview.number();
-            executors.maintenance().schedule(() -> expire(uuid, shown -> shown.number() == number), minutes,
+            executors.timer().schedule(() -> expire(uuid, shown -> shown.number() == number), minutes,
                     TimeUnit.MINUTES);
         } catch (RejectedExecutionException e) {
             log.debug("Not scheduling the preview expiry: the plugin is shutting down");

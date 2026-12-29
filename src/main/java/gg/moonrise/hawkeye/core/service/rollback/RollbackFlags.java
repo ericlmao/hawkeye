@@ -5,6 +5,7 @@ import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -24,7 +25,7 @@ import org.jetbrains.annotations.NotNull;
  * about a second, or five times as long as the last write took when that is more (flags of archived events are
  * written segment by segment). A write that fails is tried again until the database answers; the operation is not
  * over before every flag is stored. A shutdown stores what is left before the worlds are saved
- * ({@link #close}).
+ * ({@link #close}), and gives up when the database keeps it waiting: the operation then fails.
  */
 @Slf4j
 @SpringComponent
@@ -37,7 +38,14 @@ public final class RollbackFlags {
     /** A write may take this many times less than the pause after it. */
     private static final int PAUSE_FACTOR = 5;
 
-    private static final long CLOSE_SECONDS = 10;
+    /** The longest silence of the database server before a write is tried again on another connection. */
+    private static final Duration ANSWER_LIMIT = Duration.ofSeconds(60);
+
+    /** The same for the last write of a stopping server, which is not tried again. */
+    private static final Duration LAST_ANSWER_LIMIT = Duration.ofSeconds(20);
+
+    /** How long a stopping server waits for the last flags in all, however slowly they are stored. */
+    private static final Duration CLOSE_LIMIT = Duration.ofSeconds(30);
 
     private final @NotNull EventStore store;
     private final @NotNull HawkeyeExecutors executors;
@@ -56,9 +64,22 @@ public final class RollbackFlags {
         return operation;
     }
 
-    /** Stores what every open operation still holds, on the calling thread. Call it once nothing changes the world. */
+    /**
+     * Stores what every open operation still holds and waits for it, {@link #CLOSE_LIMIT} at most. Call it once nothing
+     * changes the world.
+     */
     public void close() {
-        open.forEach(Operation::close);
+        close(CLOSE_LIMIT);
+    }
+
+    /** {@link #close()} with another limit, for tests. */
+    void close(@NotNull Duration limit) {
+        List<Operation> left = List.copyOf(open);
+        if (left.isEmpty()) {
+            return;
+        }
+        HawkeyeExecutors.within(limit, "Hawkeye-Last-Flags", () -> left.forEach(Operation::storeLast));
+        left.forEach(Operation::close);
     }
 
     /** The flags of one operation. */
@@ -75,6 +96,7 @@ public final class RollbackFlags {
         private final List<Long> saved = new ArrayList<>();
         private volatile long pauseMillis = INTERVAL_MILLIS;
         private volatile boolean finishing;
+        private volatile boolean storedLast;
 
         private Operation(@NotNull Shard home, boolean rolledBack) {
             this.home = home;
@@ -108,7 +130,7 @@ public final class RollbackFlags {
                 return;
             }
             try {
-                executors.maintenance().schedule(this::writeNow, pauseMillis, TimeUnit.MILLISECONDS);
+                executors.timer().schedule(this::writeNow, pauseMillis, TimeUnit.MILLISECONDS);
             } catch (RejectedExecutionException e) {
                 log.debug("Not scheduling rollback flags: shutting down");
             }
@@ -133,7 +155,7 @@ public final class RollbackFlags {
                 scheduled.set(false);
                 // Asked before the events are taken: a write that began earlier may have missed the last of them.
                 last = finishing;
-                stored = store();
+                stored = store(ANSWER_LIMIT);
             } finally {
                 writing.unlock();
             }
@@ -145,7 +167,7 @@ public final class RollbackFlags {
         }
 
         /** Stores everything added so far, in one transaction. */
-        private boolean store() {
+        private boolean store(@NotNull Duration answer) {
             for (List<Long> events = waiting.poll(); events != null; events = waiting.poll()) {
                 unsaved.addAll(events);
             }
@@ -154,7 +176,7 @@ public final class RollbackFlags {
             }
             long start = System.nanoTime();
             try {
-                store.setRolledBack(home, unsaved, rolledBack);
+                store.setRolledBack(home.answeringWithin(answer), unsaved, rolledBack);
             } catch (SQLException | RuntimeException e) {
                 pauseMillis = Math.min(MAX_INTERVAL_MILLIS, pauseMillis * 2);
                 log.warn("Could not store the rolled-back flags of {} event(s); trying again in {} s", unsaved.size(),
@@ -180,20 +202,18 @@ public final class RollbackFlags {
             done.complete(events);
         }
 
-        private void close() {
-            boolean stored = false;
+        /** Stores what is left, once a write that runs has ended. */
+        private void storeLast() {
+            writing.lock();
             try {
-                if (writing.tryLock(CLOSE_SECONDS, TimeUnit.SECONDS)) {
-                    try {
-                        stored = store();
-                    } finally {
-                        writing.unlock();
-                    }
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                storedLast = store(LAST_ANSWER_LIMIT);
+            } finally {
+                writing.unlock();
             }
-            if (stored) {
+        }
+
+        private void close() {
+            if (storedLast) {
                 end();
                 return;
             }

@@ -879,7 +879,8 @@ step, in `core.service.rollback`:
   executor stores them, a failed write is repeated until the database answers. On shutdown the running operation is
   stopped, with a log line that says to run it again for the rest, and its flags are stored before `onDisable`
   returns, which is before the server saves the worlds. A server that is killed can still lose that last second, on
-  either side.
+  either side. So does one whose database does not answer: `onDisable` waits up to 30 seconds for the last flags, then
+  logs an error with the operation and gives up. Those events count as not rolled back, although the world has them.
 - **An item event is made in full or not at all** (`ItemSelection`): with 57 diamonds in the only free slot, a
   returned 5 goes in and a returned 10 stays for later. Per container, items are taken out before others go in.
 - **Containers are told apart** (`ContainerHistory`). A broken and replaced barrel is two containers: the changes
@@ -933,6 +934,9 @@ step, in `core.service.rollback`:
 | Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks and about 20 ms per tick (`ChunkApplier.TICK_NANOS`, shared equally by the tasks of one operation, each of which makes at least one change); a chunk that is not loaded is loaded by the server's own threads first, and ahead of its turn |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |
+| Leases, server heartbeat, network jobs, global settings | The `Hawkeye-Maintenance` thread; on a server engine a statement gives up after 60 seconds without an answer (`Database.housekeeping`) |
+| Starting the next write of rollback flags, ending a preview that ran out | One `Hawkeye-Timer` thread that never waits for anything, so a silent database that holds up maintenance does not delay them |
+| The last flags and the leases when the server stops | One `Hawkeye-Last-Flags` and one `Hawkeye-Lease` daemon thread; `onDisable` waits 30 seconds at most for the flags and 3 for each lease. A lease that was not given back expires |
 | Automatic updates (`core.service.update.AutoUpdater`) | One `Hawkeye-Update` thread, which looks at the settings every minute and only downloads when `auto-update` is on ([Automatic updates](#automatic-updates)) |
 | Replies to a command sender | The sender's own thread |
 | Hawkeye's warnings, errors and crashes (`core.diagnostic`) | Sorted on the logging thread by a log4j filter on the root logger (no I/O, never blocks); one `Hawkeye-ErrorLog` thread writes `errors/` and `crash/`; one `Hawkeye-Webhook` thread posts first times to Discord (50 waiting at most) |
@@ -1186,4 +1190,5 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   table with several broken keys can be saved and repaired on its own; the editor finds a section's broken keys
   from the problems (`GlobalSettingsCodec.names`) and writes their shown values.
 - **Leases.** Maintenance that must run once per shard (auto-purge, archiving) takes the `lease`
-  row; the holder renews it, and another server takes over when it expires.
+  row; the holder renews it, and another server takes over when it expires. A stopping server gives its leases back,
+  but waits only 3 seconds for each (`LeaseRepository.RELEASE_LIMIT`).

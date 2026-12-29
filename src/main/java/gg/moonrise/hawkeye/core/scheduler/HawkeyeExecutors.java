@@ -3,6 +3,7 @@ package gg.moonrise.hawkeye.core.scheduler;
 import gg.moonrise.hawkeye.util.log.LogMarkers;
 import gg.moonrise.moss.spring.SpringComponent;
 import jakarta.annotation.PreDestroy;
+import java.time.Duration;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -31,6 +32,8 @@ public final class HawkeyeExecutors {
             TimeUnit.SECONDS, new ArrayBlockingQueue<>(QUERY_QUEUE), threads("Hawkeye-Query"));
     private final ScheduledExecutorService maintenance =
             Executors.newSingleThreadScheduledExecutor(threads("Hawkeye-Maintenance"));
+    private final ScheduledExecutorService timer =
+            Executors.newSingleThreadScheduledExecutor(threads("Hawkeye-Timer"));
 
     /**
      * The pool for lookups, rollback planning, purges and job handling.
@@ -42,7 +45,8 @@ public final class HawkeyeExecutors {
     }
 
     /**
-     * One thread for timed housekeeping: connecting, heartbeats, job polling, auto-purge.
+     * One thread for timed housekeeping: connecting, heartbeats, job polling, auto-purge. It may wait for a database,
+     * and everything else on it with it.
      *
      * @return the maintenance executor
      */
@@ -50,9 +54,39 @@ public final class HawkeyeExecutors {
         return maintenance;
     }
 
-    /** Stops both pools, waiting briefly for running work. */
+    /**
+     * One thread for work that has to begin on time and never waits: it hands anything longer to {@link #query}.
+     *
+     * @return the timer
+     */
+    public @NotNull ScheduledExecutorService timer() {
+        return timer;
+    }
+
+    /**
+     * Runs the last work of a stopping server and waits for it only so long, whatever holds it up: a database whose
+     * network is gone may not answer for hours, and the server cannot stop before its plugins have.
+     *
+     * @param limit  the longest wait
+     * @param thread the name of the thread it runs on
+     * @param work   the work; it goes on when the wait is over
+     * @return whether it ended in time
+     */
+    public static boolean within(@NotNull Duration limit, @NotNull String thread, @NotNull Runnable work) {
+        Thread worker = threads(thread).newThread(work);
+        worker.start();
+        try {
+            return worker.join(limit);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** Stops the pools, waiting briefly for running work. */
     @PreDestroy
     public void shutdown() {
+        timer.shutdownNow();
         maintenance.shutdownNow();
         query.shutdown();
         try {

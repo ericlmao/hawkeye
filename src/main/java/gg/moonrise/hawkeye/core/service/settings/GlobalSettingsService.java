@@ -148,7 +148,7 @@ public final class GlobalSettingsService implements Enableable, Disableable {
         if (ready.isEmpty()) {
             return new GlobalResult.Unchanged();
         }
-        Database database = ready.get().home().database();
+        Database database = ready.get().home().database().housekeeping();
         String server = config.server().name();
         SequencedMap<String, String> rows = database.read(connection -> settings.all(connection, database.sql()));
         Map<String, String> missing = new LinkedHashMap<>();
@@ -184,7 +184,7 @@ public final class GlobalSettingsService implements Enableable, Disableable {
         if (!refused.isEmpty()) {
             return new SettingsSaveOutcome.Rejected(refused);
         }
-        Database database = ready.get().home().database();
+        Database database = ready.get().home().database().housekeeping();
         try {
             database.transaction(connection -> {
                 settings.save(connection, database.sql(), edits, clock.millis(), editor);

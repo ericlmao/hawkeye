@@ -26,6 +26,8 @@ import org.jetbrains.annotations.NotNull;
 @Slf4j
 public final class Database implements AutoCloseable {
 
+    private static final Duration HOUSEKEEPING_ANSWER = Duration.ofSeconds(60);
+
     private final @NotNull String name;
     private final @NotNull Dialect dialect;
     private final @NotNull Tables tables;
@@ -82,6 +84,27 @@ public final class Database implements AutoCloseable {
      */
     public @NotNull Database answeringWithin(@NotNull Duration limit) {
         return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()));
+    }
+
+    /**
+     * This database for the small statements of the maintenance thread: many jobs share that thread, so none may hold
+     * it for as long as a dead connection lasts.
+     *
+     * @return {@link #answeringWithin} a minute
+     */
+    public @NotNull Database housekeeping() {
+        return answeringWithin(HOUSEKEEPING_ANSWER);
+    }
+
+    /** Whether the other one uses the same pool: a view of a database with a time limit is that database. */
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof Database database && database.dataSource == dataSource;
+    }
+
+    @Override
+    public int hashCode() {
+        return System.identityHashCode(dataSource);
     }
 
     /**

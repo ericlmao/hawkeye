@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.file.PurgeSettings;
 import gg.moonrise.hawkeye.core.repository.network.LeaseRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.moss.spring.Disableable;
@@ -64,13 +65,8 @@ public final class AutoPurge implements Enableable, Disableable {
             scheduled.cancel(false);
         }
         if (held) {
-            storage.readyNow().ifPresent(ready -> {
-                try {
-                    leases.release(ready.home().database(), LEASE, holder());
-                } catch (SQLException | RuntimeException e) {
-                    log.debug("Could not release the auto-purge lease; it expires on its own", e);
-                }
-            });
+            storage.readyNow().ifPresent(ready -> HawkeyeExecutors.within(LeaseRepository.RELEASE_LIMIT,
+                    "Hawkeye-Lease", () -> release(ready.home().database())));
             held = false;
         }
     }
@@ -92,7 +88,8 @@ public final class AutoPurge implements Enableable, Disableable {
         }
         long ttl = Duration.ofHours(settings.intervalHours()).multipliedBy(2).plus(FIRST_RUN).toMillis();
         try {
-            held = leases.tryAcquire(ready.get().home().database(), LEASE, holder(), clock.millis(), ttl);
+            Database database = ready.get().home().database().housekeeping();
+            held = leases.tryAcquire(database, LEASE, holder(), clock.millis(), ttl);
         } catch (SQLException | RuntimeException e) {
             return CompletableFuture.completedFuture(new AutoPurgeResult.Failed(
                     Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName())));
@@ -160,6 +157,14 @@ public final class AutoPurge implements Enableable, Disableable {
             next = executors.maintenance().schedule(this::tick, delay.toMillis(), TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException e) {
             log.debug("Not scheduling the automatic purge: the plugin is shutting down");
+        }
+    }
+
+    private void release(@NotNull Database database) {
+        try {
+            leases.release(database, LEASE, holder());
+        } catch (SQLException | RuntimeException e) {
+            log.debug("Could not release the auto-purge lease; it expires on its own", e);
         }
     }
 

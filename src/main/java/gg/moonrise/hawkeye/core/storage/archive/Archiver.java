@@ -4,6 +4,7 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.core.repository.network.LeaseRepository;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Dialect;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
@@ -86,13 +87,8 @@ public final class Archiver implements Enableable, Disableable {
         stopped = true;
         reclaimer.stop();
         if (held) {
-            storage.readyNow().ifPresent(ready -> {
-                try {
-                    leases.release(ready.home().database(), LEASE, holder());
-                } catch (SQLException | RuntimeException e) {
-                    log.debug("Could not release the archive lease; it expires on its own", e);
-                }
-            });
+            storage.readyNow().ifPresent(ready -> HawkeyeExecutors.within(LeaseRepository.RELEASE_LIMIT,
+                    "Hawkeye-Lease", () -> release(ready.home().database())));
             held = false;
         }
     }
@@ -111,7 +107,7 @@ public final class Archiver implements Enableable, Disableable {
         Shard home = ready.get().home();
         long ttl = leaseMillis(settings);
         try {
-            held = leases.tryAcquire(home.database(), LEASE, holder(), clock.millis(), ttl);
+            held = leases.tryAcquire(home.database().housekeeping(), LEASE, holder(), clock.millis(), ttl);
         } catch (SQLException | RuntimeException e) {
             running.set(false);
             log.debug("Could not take the archive lease", e);
@@ -286,6 +282,14 @@ public final class Archiver implements Enableable, Disableable {
             runOnce();
         } catch (RuntimeException e) {
             log.warn("Archiving failed", e);
+        }
+    }
+
+    private void release(@NotNull Database database) {
+        try {
+            leases.release(database, LEASE, holder());
+        } catch (SQLException | RuntimeException e) {
+            log.debug("Could not release the archive lease; it expires on its own", e);
         }
     }
 

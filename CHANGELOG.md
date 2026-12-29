@@ -292,6 +292,11 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Fixed
 
+- A database that stops answering no longer keeps the server from stopping. Hawkeye waited without a limit for the last
+  marks of a running rollback and for giving back its purge and archive leases. It waits up to 30 seconds for the marks
+  now and logs an error for a rollback whose marks were not stored, and 3 seconds for each lease, which expires by itself
+  otherwise. While the server runs, such a database no longer delays marking what a rollback did or ending previews that
+  ran out, and the heartbeat, network jobs, leases and global settings go on after a minute without an answer.
 - Stopping the server right after a FastAsyncWorldEdit edit of millions of blocks no longer loses most of its log, nor
   what players did meanwhile. What the database could not take in time was turned into one huge list before the first
   file was written, which took more memory and time than a stopping server has: with

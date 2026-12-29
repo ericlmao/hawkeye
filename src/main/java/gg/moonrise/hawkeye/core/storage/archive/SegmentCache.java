@@ -15,8 +15,8 @@ import org.jetbrains.annotations.NotNull;
  * Parsed segment headers, decoded shared frames and palettes, by segment. A segment never changes after it is
  * written, and a rewrite inserts a new segment and deletes the old one ({@code AUTOINCREMENT} and
  * identity columns never hand out an id twice), so an entry never goes stale; deleted segments simply
- * age out. Entries are keyed by the {@link Database} object too, so two shards, or a database reopened
- * after a storage change, never share an entry.
+ * age out. Entries are keyed by the {@link Database} too, whose pool tells them apart, so two shards, or a database
+ * reopened after a storage change, never share an entry.
  *
  * <p>Paging a lookup, a rollback after its preview and setting flags read the same segments again;
  * decoding a segment's shared frames costs about as much as decoding one of its units, so keeping them
@@ -125,7 +125,7 @@ public final class SegmentCache {
     }
 
     /**
-     * A cache key. {@link Database} compares by identity.
+     * A cache key. {@link Database} compares by its pool.
      *
      * @param database the shard's database
      * @param segment  the segment id

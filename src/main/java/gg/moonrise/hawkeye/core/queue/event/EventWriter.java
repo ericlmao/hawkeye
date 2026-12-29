@@ -9,7 +9,6 @@ import gg.moonrise.hawkeye.core.queue.spool.SpoolBacklog;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.sql.Dialect;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
-import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.core.time.EventClock;
@@ -425,9 +424,8 @@ public final class EventWriter implements Enableable, Disableable {
 
     private @NotNull Optional<StorageState.Ready> ready() {
         if (home == null) {
-            home = storage.readyNow().map(ready -> new StorageState.Ready(new Shard(ready.home().name(),
-                    ready.home().database().answeringWithin(ANSWER_LIMIT), ready.home().dictionaries(),
-                    ready.home().home()), ready.node())).orElse(null);
+            home = storage.readyNow().map(ready -> new StorageState.Ready(ready.home().answeringWithin(ANSWER_LIMIT),
+                    ready.node())).orElse(null);
         }
         return Optional.ofNullable(home);
     }

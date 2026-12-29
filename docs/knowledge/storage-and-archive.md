@@ -124,9 +124,16 @@
   the database refuses holds up the batches in memory, as it did before there were such files. A restart moves the batch
   to a spool file, which waits alone.
 - `Connection.setNetworkTimeout` is a socket read timeout in Connector/J and pgJDBC: it ends the connection, not only the
-  statement. HikariCP sets its own value back when the connection returns to the pool, so only the writer's connections
-  have it (`Database.answeringWithin`). `ServerDatabaseIntegrationTest` cuts a connection with a proxy that goes silent.
-  It limits reads only: a batch larger than the socket's send buffer blocks in `write` until the system gives up.
+  statement. HikariCP sets its own value back when the connection returns to the pool, so only work that asks for it has
+  it (`Database.answeringWithin`): the writer, rollback flags and housekeeping (leases, heartbeat, network jobs, global
+  settings). Lookups, purges, archiving and migrations have none, because a long statement is normal there.
+  `ServerDatabaseIntegrationTest` cuts a connection with a proxy that goes silent. It limits reads only: a batch larger than the socket's send buffer blocks in `write` until the system gives up.
+- A network timeout alone does not bound `onDisable`: borrowing a connection, a second statement and a partly sent batch
+  each wait again. So work that a stopping server does with the database runs on a daemon thread that `onDisable` joins
+  for a fixed time (`HawkeyeExecutors.within`). Anything on `Hawkeye-Maintenance` can be held up by a silent database for
+  a minute per statement; what must stay on time is started from `HawkeyeExecutors.timer()`, which never does the work.
+- A view with a time limit is another `Database` object for the same pool. `Database.equals` compares the pool, or every
+  cache keyed by database (`SegmentCache`) would hold each entry once per view.
 - PostgreSQL does not notice that a client is gone while its statement waits for a lock
   (`client_connection_check_interval` is off by default). 110 inserts given up one after another against a locked table
   ended in `FATAL: sorry, too many clients already` (18.6). So the writer's transactions set `statement_timeout` to three

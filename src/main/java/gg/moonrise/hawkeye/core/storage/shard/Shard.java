@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.storage.shard;
 
 import gg.moonrise.hawkeye.core.sql.Database;
+import java.time.Duration;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -14,4 +15,14 @@ import org.jetbrains.annotations.NotNull;
  */
 public record Shard(@NotNull String name, @NotNull Database database, @NotNull Dictionaries dictionaries,
         boolean home) {
+
+    /**
+     * This shard over {@link Database#answeringWithin}.
+     *
+     * @param limit the longest silence of the database
+     * @return the shard, with the same dictionary cache
+     */
+    public @NotNull Shard answeringWithin(@NotNull Duration limit) {
+        return new Shard(name, database.answeringWithin(limit), dictionaries, home);
+    }
 }

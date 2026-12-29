@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import org.jetbrains.annotations.NotNull;
@@ -20,6 +21,9 @@ import org.jetbrains.annotations.NotNull;
  */
 @SpringComponent
 public final class LeaseRepository {
+
+    /** How long a stopping server waits to give a lease up. One that is not given up expires. */
+    public static final Duration RELEASE_LIMIT = Duration.ofSeconds(3);
 
     private static final List<String> COLUMNS = List.of("name", "holder", "expires");
 

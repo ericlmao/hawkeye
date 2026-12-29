@@ -7,12 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.repository.network.LeaseRepository;
 import gg.moonrise.hawkeye.core.sql.Database;
+import gg.moonrise.hawkeye.core.storage.archive.Archiver;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.moss.spring.Disableable;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,6 +79,37 @@ public class AutoPurgeTest {
         autoPurge.onDisable();
         assertFalse(autoPurge.holdsLease(), "shutting down gives the lease up");
         assertEquals(Optional.empty(), holder());
+    }
+
+    @Test
+    public void aServerThatStopsWhileTheDatabaseDoesNotAnswerLeavesItsLeasesToExpire() throws Exception {
+        retention(30);
+        Archiver archiver = TestPlugins.bean(Archiver.class);
+        archiver.runOnce().get(20, TimeUnit.SECONDS);
+        assertInstanceOf(AutoPurgeResult.Ran.class, autoPurge.runOnce().get(20, TimeUnit.SECONDS));
+        CountDownLatch silent = new CountDownLatch(1);
+        CountDownLatch stopped = new CountDownLatch(2);
+        for (Disableable stopping : List.of(archiver, autoPurge)) {
+            Thread.ofPlatform().daemon().start(() -> {
+                await(silent);
+                stopping.onDisable();
+                stopped.countDown();
+            });
+        }
+
+        assertEquals(Optional.of(true), database.exclusive(Duration.ofSeconds(20), connection -> {
+            silent.countDown();
+            return await(stopped);
+        }), "both stop before the database answers");
+    }
+
+    private static boolean await(CountDownLatch latch) {
+        try {
+            return latch.await(20, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     private void retention(int days) {

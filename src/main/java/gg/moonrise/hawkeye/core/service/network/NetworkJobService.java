@@ -233,8 +233,8 @@ public final class NetworkJobService implements Enableable {
         Shard home = ready.home();
         List<NetworkJob> pending;
         try {
-            pending = home.database().read(connection -> jobRepository.pending(connection, home.database().sql(),
-                    ready.node().name()));
+            pending = home.database().housekeeping().read(connection -> jobRepository.pending(connection,
+                    home.database().sql(), ready.node().name()));
         } catch (SQLException e) {
             log.debug("Could not read pending network jobs", e);
             return;
@@ -259,8 +259,8 @@ public final class NetworkJobService implements Enableable {
 
     private boolean claim(@NotNull Shard home, @NotNull NetworkJob job) {
         try {
-            return home.database().read(connection -> jobRepository.claim(connection, home.database().sql(), job.id(),
-                    clock.millis()));
+            return home.database().housekeeping().read(connection -> jobRepository.claim(connection,
+                    home.database().sql(), job.id(), clock.millis()));
         } catch (SQLException e) {
             log.debug("Could not claim network job #{}", job.id(), e);
             return false;
@@ -284,7 +284,7 @@ public final class NetworkJobService implements Enableable {
     private void finish(@NotNull Shard home, @NotNull NetworkJob job, @NotNull JobResult result) {
         JobStatus status = result instanceof JobResult.Applied ? JobStatus.DONE : JobStatus.FAILED;
         try {
-            home.database().read(connection -> {
+            home.database().housekeeping().read(connection -> {
                 jobRepository.finish(connection, home.database().sql(), job.id(), status, result.encode(),
                         clock.millis());
                 return null;
@@ -315,8 +315,8 @@ public final class NetworkJobService implements Enableable {
             }
             List<NetworkJob> jobs;
             try {
-                jobs = shard.database().read(connection -> jobRepository.byIds(connection, shard.database().sql(),
-                        ids));
+                jobs = shard.database().housekeeping().read(connection -> jobRepository.byIds(connection,
+                        shard.database().sql(), ids));
             } catch (SQLException e) {
                 log.debug("Could not read network job results from shard {}", shard.name(), e);
                 continue;
@@ -353,11 +353,11 @@ public final class NetworkJobService implements Enableable {
             Shard home = ready.home();
             long now = clock.millis();
             try {
-                int abandoned = home.database().read(connection -> jobRepository.abandon(connection,
+                int abandoned = home.database().housekeeping().read(connection -> jobRepository.abandon(connection,
                         home.database().sql(), ready.node().name(), started,
                         new JobResult.Failed("the server stopped while applying it; run it again for the rest")
                                 .encode(), now));
-                int pruned = home.database().read(connection -> jobRepository.prune(connection,
+                int pruned = home.database().housekeeping().read(connection -> jobRepository.prune(connection,
                         home.database().sql(), now - PRUNE_MILLIS));
                 if (abandoned > 0 || pruned > 0) {
                     log.info("Network jobs: {} abandoned job(s) marked failed, {} old job(s) deleted", abandoned,

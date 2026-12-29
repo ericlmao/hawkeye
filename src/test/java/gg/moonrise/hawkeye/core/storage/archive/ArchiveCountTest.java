@@ -35,6 +35,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -144,7 +145,9 @@ public class ArchiveCountTest {
     public void segmentsAFilterCoversAreCountedFromTheirHeaders() throws SQLException {
         List<Long> newest = store.find(harness.shard(), EVERYWHERE, ALL, 0, 3, true).stream().map(StoredEvent::id)
                 .toList();
-        assertEquals(3, store.setRolledBack(harness.shard(), newest, true));
+        segments.takeBodyReads();
+        assertEquals(3, store.setRolledBack(harness.shard().answeringWithin(Duration.ofSeconds(1)), newest, true));
+        assertEquals(List.of(), segments.takeBodyReads(), "a time limit does not make it another database to the cache");
         freshReaders();
 
         assertEquals(EventCount.of(EVENTS), store.count(harness.shard(), EVERYWHERE, ALL, SEGMENTS));
