@@ -185,7 +185,7 @@ public class ContainerViewersTest {
         click(player);
         shared.slots[0].setAmount(4);
         server.getScheduler().performOneTick();
-        // Dora's snapshot is the one Alex's comparison made.
+        // Its comparison also renews the snapshot of Alex, who clicked since the last move.
         click(bob);
         shared.slots[0].setAmount(2);
         server.getScheduler().performOneTick();

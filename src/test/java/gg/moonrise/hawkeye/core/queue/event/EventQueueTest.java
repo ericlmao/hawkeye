@@ -265,7 +265,9 @@ public class EventQueueTest {
         })).toList();
         start.countDown();
         List<Integer> taken = new ArrayList<>();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (regions.stream().anyMatch(Thread::isAlive)) {
+            assertTrue(System.nanoTime() < deadline, "a full queue never holds a region up");
             taken.addAll(xs(queue.drain(3)));
             assertTrue(queue.size() <= each + 1, "one more while a single event is being refused");
         }

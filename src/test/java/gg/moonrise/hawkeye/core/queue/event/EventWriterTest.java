@@ -451,16 +451,16 @@ public class EventWriterTest {
         do {
             TestPlugins.flush();
         } while (writer.stats().written() == 0 && System.nanoTime() < deadline);
+        List<Row> placed = rows(restarted).stream().filter(row -> row.x() == 50).toList();
+        assertEquals(1, placed.size(), "the new event is stored although the spool is stuck");
+        assertTrue(EventIds.slot(placed.getFirst().id()) > EventIds.slot(newestSpooled),
+                "new ids start past every spooled slot");
         // Now the writer knows that it is the file: one flush is enough.
         restartedRecorder.record(Action.BLOCK_PLACE, Actors.NATURE, again, 51, 64, 0, "minecraft:stone",
                 "minecraft:air", 0, null);
         TestPlugins.flush();
 
         assertEquals(1, rows(restarted).stream().filter(row -> row.x() == 51).count(), "and so is the one after it");
-        List<Row> placed = rows(restarted).stream().filter(row -> row.x() == 50).toList();
-        assertEquals(1, placed.size(), "the new event is stored although the spool is stuck");
-        assertTrue(EventIds.slot(placed.getFirst().id()) > EventIds.slot(newestSpooled),
-                "new ids start past every spooled slot");
         assertEquals(1, spooledFiles().size(), "the spool file waits for its next attempt");
         // The three events in it are missing all the same: a rollback must not run without them.
         SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class,

@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.listener.container;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -233,6 +234,7 @@ public class HopperListenerTest {
         List<PendingEvent> both = queue.drain(2);
         assertEquals(List.of(Action.CONTAINER_WITHDRAW, Action.CONTAINER_DEPOSIT),
                 both.stream().map(PendingEvent::action).toList());
+        assertNotNull(both.get(0).data());
         assertSame(both.get(0).data(), both.get(1).data(), "serialized once");
 
         PendingEvent waiting = both.getFirst();
