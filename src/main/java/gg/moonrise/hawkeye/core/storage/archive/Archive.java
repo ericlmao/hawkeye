@@ -29,6 +29,8 @@ import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.query.EventCount;
 import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.server.WorldKey;
+import gg.moonrise.hawkeye.entity.storage.PurgeBatch;
+import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.moss.spring.SpringComponent;
@@ -45,6 +47,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -655,6 +658,24 @@ public final class Archive {
      */
     public int purge(@NotNull Shard shard, long belowId, @NotNull Collection<Integer> worlds, int segments)
             throws SQLException {
+        return purge(shard, belowId, worlds, segments, ALL_SEGMENTS, PurgeCursor.START).deleted();
+    }
+
+    /**
+     * {@link #purge(Shard, long, Collection, int)} as one batch of many: it goes on after the segments that earlier
+     * batches looked at, and looks at no more than {@code looks}.
+     *
+     * @param shard    the shard
+     * @param belowId  the exclusive id bound
+     * @param worlds   world ids to purge, or empty for every world
+     * @param segments the most segments to delete or rewrite in this call
+     * @param looks    the most segments to look at in this call
+     * @param from     where the batch before this one stopped
+     * @return the archived events deleted, and where the next batch goes on
+     * @throws SQLException when reading or writing fails
+     */
+    public @NotNull PurgeBatch purge(@NotNull Shard shard, long belowId, @NotNull Collection<Integer> worlds,
+            int segments, int looks, @NotNull PurgeCursor from) throws SQLException {
         Database database = shard.database();
         Sql sql = database.sql();
         Set<Integer> purgedWorlds = Set.copyOf(worlds);
@@ -664,17 +685,23 @@ public final class Archive {
                 && (purgedWorlds.isEmpty() || purgedWorlds.contains(row.world()));
         int deleted = 0;
         int touched = 0;
-        List<Long> whole = new ArrayList<>();
-        SegmentRow after = null;
-        while (touched < segments) {
-            SegmentRow from = after;
+        int looked = 0;
+        boolean end = false;
+        Map<Long, Integer> whole = new LinkedHashMap<>();
+        PurgeCursor cursor = from;
+        while (!end && touched < segments && looked < looks) {
+            PurgeCursor after = cursor;
+            int limit = Math.min(SEGMENT_PAGE, looks - looked);
             List<SegmentRow> page = database.read(connection -> segmentRepository.olderThan(connection, sql, belowId,
-                    from, SEGMENT_PAGE));
+                    after, limit));
+            end = page.size() < limit;
             for (SegmentRow segment : page) {
                 if (touched >= segments) {
+                    end = false;
                     break;
                 }
-                after = segment;
+                looked++;
+                cursor = new PurgeCursor(segment.firstId(), segment.id(), cursor.changed(), false);
                 SegmentHeader header = reader.header(shard, segment);
                 if (!header.mayMatch(purged)) {
                     continue;
@@ -682,8 +709,7 @@ public final class Archive {
                 boolean onlyPurgedWorlds = purgedWorlds.isEmpty()
                         || Arrays.stream(header.worldIds()).allMatch(purgedWorlds::contains);
                 if (segment.lastId() < belowId && onlyPurgedWorlds) {
-                    whole.add(segment.id());
-                    deleted += segment.events();
+                    whole.put(segment.id(), segment.events());
                     touched++;
                     continue;
                 }
@@ -697,18 +723,18 @@ public final class Archive {
                     touched++;
                 }
             }
-            if (page.size() < SEGMENT_PAGE) {
-                break;
-            }
         }
-        if (deleted > 0) {
-            database.transaction(connection -> {
-                segmentRepository.delete(connection, sql, whole);
-                return segmentIndex.trim(connection, shard);
+        if (touched > 0) {
+            // A segment that something else replaced since it was listed is not deleted: its events are still there.
+            deleted += database.transaction(connection -> {
+                List<Long> gone = segmentRepository.delete(connection, sql, List.copyOf(whole.keySet()));
+                segmentIndex.trim(connection, shard);
+                return gone.stream().mapToInt(whole::get).sum();
             });
-            whole.forEach(id -> cache.forget(database, id));
+            whole.keySet().forEach(id -> cache.forget(database, id));
         }
-        return deleted;
+        cursor = cursor.found(touched > 0);
+        return new PurgeBatch(deleted, end ? cursor.end() : cursor);
     }
 
     /**

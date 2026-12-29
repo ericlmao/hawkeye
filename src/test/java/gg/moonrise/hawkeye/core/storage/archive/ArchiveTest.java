@@ -13,6 +13,7 @@ import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.repository.index.PlaceIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.SegmentIndexRepository;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
@@ -36,6 +37,8 @@ import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.entity.server.WorldKey;
+import gg.moonrise.hawkeye.entity.storage.PurgeBatch;
+import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.nio.file.Path;
@@ -53,6 +56,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -286,6 +290,82 @@ public class ArchiveTest {
         assertEquals(events.stream().filter(event -> event.world().equals("world")).count(),
                 store.count(harness.shard(), LookupQuery.at(new Area.World("world")), ALL), "other worlds stay");
         assertEquals(0, store.purgeBatch(harness.shard(), bound, List.of(nether), 400), "a second run finds nothing");
+    }
+
+    @Test
+    public void aPurgeOfManyBatchesPassesTheSegmentsThatStayOnceAWalkAndStillFindsLateOnes() throws SQLException {
+        int kept = 2 * EventStore.PURGE_LOOKS;
+        int old = 5 * EventStore.PURGE_SEGMENTS;
+        for (int segment = 1; segment <= kept + old; segment++) {
+            archiveTen(segment, segment <= kept ? "world" : "nether");
+        }
+        List<Integer> nether = List.of(worldId("nether"));
+
+        PurgeCursor cursor = PurgeCursor.START;
+        List<Integer> deleted = new ArrayList<>();
+        while (!cursor.done()) {
+            PurgeBatch batch = store.purgeBatch(harness.shard(), END, nether, 400, cursor);
+            if (batch.deleted() > 0 && deleted.stream().allMatch(count -> count == 0)) {
+                // Older than what the purge has passed already.
+                archiveTen(0, "nether");
+            }
+            deleted.add(batch.deleted());
+            cursor = batch.next();
+        }
+
+        assertEquals(10 * (old + 1), deleted.stream().mapToInt(Integer::intValue).sum());
+        assertEquals(10 * kept, store.count(harness.shard(), LookupQuery.at(new Area.Everywhere()), ALL));
+        assertEquals(0, deleted.getFirst(), "a batch ends after its share of segments that stay: " + deleted);
+        // Three walks: to the end, for the late segment, and one that finds nothing. A batch that has deleted enough
+        // leaves the rest of its page to the next one, which lists it again.
+        int most = 3 * (kept + 1) + Archive.SEGMENT_PAGE / EventStore.PURGE_SEGMENTS * old;
+        assertTrue(segments.listed() <= most, segments.listed() + " segments listed, at most " + most);
+    }
+
+    @Test
+    public void aSegmentReplacedAfterAPurgeListedItIsPurgedAndCountedOnce() throws SQLException {
+        archiveTen(0, "world");
+        archiveTen(1, "world");
+        AtomicBoolean replaced = new AtomicBoolean();
+        segments.onListed(rows -> {
+            if (!rows.isEmpty() && replaced.compareAndSet(false, true)) {
+                replaceBySame(rows.getFirst());
+            }
+        });
+
+        int deleted = 0;
+        int batch;
+        while ((batch = store.purgeBatch(harness.shard(), END, List.of(), 400)) > 0) {
+            deleted += batch;
+        }
+
+        assertTrue(replaced.get());
+        assertEquals(20, deleted);
+        assertEquals(0, store.count(harness.shard(), LookupQuery.at(new Area.Everywhere()), ALL));
+    }
+
+    /** Ten events of one world in a segment of their own; a lower number is an older one. */
+    private void archiveTen(int number, String world) throws SQLException {
+        List<PendingEvent> ten = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            ten.add(new PendingEvent(EventIds.stamp(T0 + (number * 10L + i) * STEP, 0), world,
+                    BlockPositions.pack(i, 64, 0), actors.getFirst(), Action.BLOCK_BREAK, "minecraft:stone",
+                    "minecraft:air", 0, null));
+        }
+        store.writeArchived(harness.shard(), node, "survival", ten, Archive.CALLING_THREAD);
+    }
+
+    /** What a data migration does: the same events in a new segment. */
+    private void replaceBySame(SegmentRow segment) {
+        try {
+            Archive other = Archives.create();
+            List<EventRow> rows = other.rows(harness.shard(), segment, new EventFilter(0, Long.MAX_VALUE, Set.of(),
+                    List.of(), EventFilter.Bounds.NONE, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(),
+                    RollbackState.ANY)).orElseThrow();
+            assertTrue(other.replace(harness.shard(), segment, rows));
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

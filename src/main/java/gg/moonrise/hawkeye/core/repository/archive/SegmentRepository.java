@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
 import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
 import gg.moonrise.hawkeye.core.storage.segment.PackedSegment;
+import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.Connection;
@@ -462,21 +463,22 @@ public class SegmentRepository {
      * @param connection a connection
      * @param sql        the shard's SQL context
      * @param belowId    the exclusive id bound
-     * @param after      the last segment of the previous page, or {@code null} for the first page
+     * @param after      the last segment of the previous page, or the start for the first page
      * @param limit      the most segments
      * @return the segments by {@code first_id}, then id
      * @throws SQLException when the query fails
      */
     public @NotNull List<SegmentRow> olderThan(@NotNull Connection connection, @NotNull Sql sql, long belowId,
-            @Nullable SegmentRow after, int limit) throws SQLException {
+            @NotNull PurgeCursor after, int limit) throws SQLException {
         List<Object> parameters = new ArrayList<>();
         parameters.add(belowId);
         String keyset = "";
-        if (after != null) {
-            keyset = " AND (s.first_id > ? OR (s.first_id = ? AND s.id > ?))";
+        if (!after.atStart()) {
+            // The first condition is a range of the index: alone, the second one reads it from its start.
+            keyset = " AND s.first_id >= ? AND (s.first_id > ? OR s.id > ?)";
             parameters.add(after.firstId());
             parameters.add(after.firstId());
-            parameters.add(after.id());
+            parameters.add(after.segment());
         }
         parameters.add(limit);
         return select(connection, query(sql, "s.first_id < ?" + keyset + " ORDER BY s.first_id ASC, s.id ASC LIMIT ?",
@@ -639,23 +641,26 @@ public class SegmentRepository {
      * @param connection a connection inside a transaction
      * @param sql        the shard's SQL context
      * @param ids        segment ids, in the order of the segments' first event id, then their own
-     * @return the number of segments deleted
+     * @return the ids of the segments that were there
      * @throws SQLException when a delete fails
      */
-    public int delete(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<Long> ids) throws SQLException {
-        int deleted = deleteEach(connection, "DELETE FROM " + sql.tables().segment() + " WHERE id = ?", ids);
+    public @NotNull List<Long> delete(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<Long> ids)
+            throws SQLException {
+        List<Long> deleted = deleteEach(connection, "DELETE FROM " + sql.tables().segment() + " WHERE id = ?", ids);
         deleteEach(connection, "DELETE FROM " + sql.tables().segmentFlag() + " WHERE segment = ?", ids);
         return deleted;
     }
 
     /** One row a statement: a list of them would leave the order of the locks to the database. */
-    private static int deleteEach(@NotNull Connection connection, @NotNull String delete, @NotNull List<Long> ids)
-            throws SQLException {
-        int deleted = 0;
+    private static @NotNull List<Long> deleteEach(@NotNull Connection connection, @NotNull String delete,
+            @NotNull List<Long> ids) throws SQLException {
+        List<Long> deleted = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(delete)) {
             for (long id : ids) {
                 statement.setLong(1, id);
-                deleted += statement.executeUpdate();
+                if (statement.executeUpdate() > 0) {
+                    deleted.add(id);
+                }
             }
         }
         return deleted;

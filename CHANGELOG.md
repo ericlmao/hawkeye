@@ -571,6 +571,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
   more event, only what left the first container was recorded, and a rollback put the item back there while the second
   one kept it. Other events, from other regions on Folia for one, no longer come between the two ends either, which kept
   equal transfers from being added up.
+- A purge no longer looks at every archive segment it keeps again in each of its batches. With as many old segments of
+  other worlds before the purged ones, the reads grew with the square of the archive. Each batch now goes on where the
+  one before it stopped, and a last walk finds what came in meanwhile. A segment that something else replaced during the
+  purge is no longer counted twice in the number of purged events.
 
 ### Tests
 

@@ -3,19 +3,24 @@ package gg.moonrise.hawkeye.core.repository.archive;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
+import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-/** A segment repository that records which segment bodies were read and how the covering index was walked. */
+/** A segment repository that records which segments were read or listed and how the covering index was walked. */
 public final class CountingSegmentRepository extends SegmentRepository {
 
     private final List<Long> bodyReads = new ArrayList<>();
     private final List<Integer> rangeCounts = new ArrayList<>();
     private final List<Integer> walks = new ArrayList<>();
+    private int listed;
+    private Consumer<List<SegmentRow>> onListed = rows -> {
+    };
 
     @Override
     public @NotNull List<byte[]> readRanges(@NotNull Connection connection, @NotNull Sql sql, long segment,
@@ -30,6 +35,33 @@ public final class CountingSegmentRepository extends SegmentRepository {
             @NotNull EventFilter filter, long eventCursor, @Nullable SegmentRange after, int limit) throws SQLException {
         walks.add(limit);
         return super.newestRanges(connection, sql, filter, eventCursor, after, limit);
+    }
+
+    @Override
+    public @NotNull List<SegmentRow> olderThan(@NotNull Connection connection, @NotNull Sql sql, long belowId,
+            @NotNull PurgeCursor after, int limit) throws SQLException {
+        List<SegmentRow> rows = super.olderThan(connection, sql, belowId, after, limit);
+        listed += rows.size();
+        onListed.accept(rows);
+        return rows;
+    }
+
+    /**
+     * Runs something between the moment a purge lists segments and the moment it looks at them.
+     *
+     * @param action gets the segments of each page
+     */
+    public void onListed(@NotNull Consumer<List<SegmentRow>> action) {
+        onListed = action;
+    }
+
+    /**
+     * How many segments purges listed, one that two pages held counted twice.
+     *
+     * @return the count
+     */
+    public int listed() {
+        return listed;
     }
 
     /**

@@ -25,6 +25,8 @@ import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.entity.server.WorldKey;
+import gg.moonrise.hawkeye.entity.storage.PurgeBatch;
+import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.Connection;
@@ -62,6 +64,9 @@ public final class EventStore {
      * seconds and never holds the write lock for an encoding.
      */
     public static final int PURGE_SEGMENTS = 8;
+
+    /** Archive segments one purge batch looks at: those that stay cost a read of their header, sometimes of ids. */
+    public static final int PURGE_LOOKS = 64;
 
     /** The most hot rows read per statement while an item search is applied to them. */
     public static final int HOT_SCAN = 1_000;
@@ -367,6 +372,32 @@ public final class EventStore {
             return hot;
         }
         return hot + archive.purge(shard, belowId, worlds, PURGE_SEGMENTS);
+    }
+
+    /**
+     * {@link #purgeBatch(Shard, long, Collection, int)} for a purge of many batches: each goes on where the one before
+     * it stopped, so it does not look at the segments that stay again. A batch that has only looked at segments ends
+     * after {@link #PURGE_LOOKS} of them without deleting anything.
+     *
+     * @param shard        the shard
+     * @param beforeMillis events strictly older than this are deleted, the same in every batch
+     * @param worlds       world ids to purge, or empty for every world
+     * @param limit        the most hot events in this batch
+     * @param from         where the batch before this one stopped
+     * @return the events deleted, and where the next batch goes on
+     * @throws SQLException when deleting fails
+     */
+    public @NotNull PurgeBatch purgeBatch(@NotNull Shard shard, long beforeMillis, @NotNull Collection<Integer> worlds,
+            int limit, @NotNull PurgeCursor from) throws SQLException {
+        long belowId = EventIds.floor(beforeMillis);
+        // Every walk of the archive begins with the hot tier, and the last one finds nothing in either.
+        int hot = from.atStart() ? shard.database().read(connection -> eventRepository.deleteBatch(connection,
+                shard.database().sql(), belowId, worlds, limit)) : 0;
+        if (hot >= limit) {
+            return new PurgeBatch(hot, PurgeCursor.START);
+        }
+        PurgeBatch archived = archive.purge(shard, belowId, worlds, PURGE_SEGMENTS, PURGE_LOOKS, from.found(hot > 0));
+        return new PurgeBatch(hot + archived.deleted(), archived.next());
     }
 
     /**

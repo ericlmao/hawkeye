@@ -8,6 +8,8 @@ import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.entity.server.WorldKey;
+import gg.moonrise.hawkeye.entity.storage.PurgeBatch;
+import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -84,7 +86,8 @@ public final class PurgeService {
         int batchSize = settings.batchSize();
         long start = System.nanoTime();
         return onQuery(() -> worldIds(home, request.worlds()))
-                .thenCompose(worlds -> worlds.map(ids -> batches(home, beforeMillis, ids, batchSize, 0))
+                .thenCompose(worlds -> worlds.map(ids -> batches(home, beforeMillis, ids, batchSize,
+                        PurgeCursor.START, 0))
                         .orElseGet(() -> CompletableFuture.completedFuture(0L)))
                 .<PurgeOutcome>thenApply(deleted -> new PurgeOutcome.Purged(deleted,
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)))
@@ -119,16 +122,17 @@ public final class PurgeService {
     }
 
     private @NotNull CompletableFuture<Long> batches(@NotNull Shard home, long beforeMillis, @NotNull Set<Integer> worlds,
-            int batchSize, long total) {
-        return onQuery(() -> deleteBatch(home, beforeMillis, worlds, batchSize))
-                // A batch deletes hot rows first, then archive segments; only an empty batch means done.
-                .thenCompose(deleted -> deleted == 0 ? CompletableFuture.completedFuture(total)
-                        : batches(home, beforeMillis, worlds, batchSize, total + deleted));
+            int batchSize, @NotNull PurgeCursor from, long total) {
+        return onQuery(() -> deleteBatch(home, beforeMillis, worlds, batchSize, from))
+                // A batch may only have looked at segments that stay; the cursor knows when nothing is left.
+                .thenCompose(batch -> batch.next().done() ? CompletableFuture.completedFuture(total + batch.deleted())
+                        : batches(home, beforeMillis, worlds, batchSize, batch.next(), total + batch.deleted()));
     }
 
-    private int deleteBatch(@NotNull Shard home, long beforeMillis, @NotNull Set<Integer> worlds, int batchSize) {
+    private @NotNull PurgeBatch deleteBatch(@NotNull Shard home, long beforeMillis, @NotNull Set<Integer> worlds,
+            int batchSize, @NotNull PurgeCursor from) {
         try {
-            return store.purgeBatch(home, beforeMillis, worlds, batchSize);
+            return store.purgeBatch(home, beforeMillis, worlds, batchSize, from);
         } catch (SQLException e) {
             throw new CompletionException(e);
         }

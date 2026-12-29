@@ -343,7 +343,10 @@ rewrite of one writes format 3.
   counted from its header and flags. It still uses the budget of a bounded count, so `Archive.count` answers the same.
 - **Purging.** A segment entirely older than the bound is deleted with its flags. A segment that
   straddles it, or that holds purged worlds next to others, is decoded with its flags, re-encoded
-  without the purged rows as a new segment and the old one deleted. At most 8 segments per batch. A
+  without the purged rows as a new segment and the old one deleted. At most 8 segments per batch, which looks
+  at no more than 64 (`EventStore.PURGE_LOOKS`). Batches walk the archive by (`first_id`, `id`), and a `PurgeCursor`
+  carries the place from one to the next, so segments that stay are looked at once a walk. A segment can come in behind
+  the cursor (late events, a rewrite): the purge is done when a whole walk, hot table included, deleted nothing. A
   rewrite reads and encodes without a lock and is swapped in like `Archive.replace` (a short transaction
   that checks the flags first and reads the segment again when a rollback changed them); the whole
   segments of the batch are deleted and the index trimmed in one short transaction at its end.
