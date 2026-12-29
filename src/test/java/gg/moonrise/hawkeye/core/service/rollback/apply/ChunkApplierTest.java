@@ -13,11 +13,16 @@ import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -28,6 +33,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.block.BlockMock;
+import org.mockbukkit.mockbukkit.world.WorldMock;
 
 /** Applying a plan over ticks, chunk by chunk, on the region scheduler. */
 public class ChunkApplierTest {
@@ -126,6 +133,135 @@ public class ChunkApplierTest {
         assertEquals(3, stones(1, 17, 33));
         assertEquals(List.of("event 1", "1/3", "event 17", "2/3", "event 33", "3/3"), progress);
         assertEquals(new ChunkApplier.Result(3, 0, 0, Unapplied.Report.NONE), result.get(1, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void aTaskEndsWhenItsShareOfTheTickIsSpent() throws Exception {
+        WorldMock slow = new WorldMock(Material.AIR, 4) {
+            @Override
+            public BlockMock getBlockAt(int x, int y, int z) {
+                long until = System.nanoTime() + ChunkApplier.TICK_NANOS / 3;
+                while (System.nanoTime() < until) {
+                    Thread.onSpinWait();
+                }
+                return super.getBlockAt(x, y, z);
+            }
+        };
+        slow.setName("slow");
+        server.addWorld(slow);
+        slow.loadChunk(0, 0);
+        List<Long> settled = new ArrayList<>();
+
+        CompletableFuture<ChunkApplier.Result> result = applier.apply(plan(new ChunkPlan("slow", 0, 0, List.of(
+                stone(1), stone(2), stone(3), stone(4), stone(5), stone(6), stone(7), stone(8)))), 100, 1,
+                settling(settled), new UndoLimits());
+
+        server.getScheduler().performOneTick();
+        assertTrue(!settled.isEmpty() && settled.size() <= 3, "in one tick: " + settled);
+        for (int tick = 0; tick < 8 && !result.isDone(); tick++) {
+            server.getScheduler().performOneTick();
+        }
+        assertEquals(new ChunkApplier.Result(8, 0, 0, Unapplied.Report.NONE), result.get(1, TimeUnit.SECONDS));
+        assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L), settled);
+    }
+
+    @Test
+    public void aChunkThatIsNotLoadedIsNotTouchedUntilTheServerLoadedIt() throws Exception {
+        Map<Integer, CompletableFuture<Chunk>> loading = new HashMap<>();
+        WorldMock far = new WorldMock(Material.AIR, 4) {
+            @Override
+            public CompletableFuture<Chunk> getChunkAtAsync(int x, int z, boolean gen, boolean urgent) {
+                return loading.computeIfAbsent(x, chunk -> new CompletableFuture<>());
+            }
+        };
+        far.setName("far");
+        server.addWorld(far);
+        far.loadChunk(1, 0);
+        List<Long> settled = new ArrayList<>();
+        CompletableFuture<ChunkApplier.Result> result = applier.apply(plan(
+                new ChunkPlan("far", 0, 0, List.of(stone(1), stone(2))), new ChunkPlan("far", 1, 0, List.of(stone(17))),
+                new ChunkPlan("far", 2, 0, List.of(stone(33)))), 1, 2, settling(settled), new UndoLimits());
+
+        server.getScheduler().performOneTick();
+        assertEquals(Set.of(0, 2), loading.keySet(), "the first chunk, and the third ahead of its turn");
+        server.getScheduler().performTicks(4);
+        assertEquals(List.of(17L), settled);
+
+        far.loadChunk(0, 0);
+        loading.get(0).complete(far.getChunkAt(0, 0));
+        assertEquals(List.of(17L), settled, "changed in a task of its own, not by the thread that loaded it");
+        server.getScheduler().performTicks(2);
+        assertEquals(List.of(17L, 1L, 2L), settled);
+        // It cannot be loaded ahead: the change itself tries, and its outcome counts.
+        loading.get(2).completeExceptionally(new IllegalStateException("no such chunk"));
+        server.getScheduler().performOneTick();
+        assertEquals(new ChunkApplier.Result(4, 0, 0, Unapplied.Report.NONE), result.get(1, TimeUnit.SECONDS));
+
+        // The shutdown ends an operation whose chunk never comes.
+        CompletableFuture<ChunkApplier.Result> cut = applier.apply(plan(new ChunkPlan("far", 5, 0,
+                List.of(stone(81)))), 1, 1, settling(settled), new UndoLimits());
+        server.getScheduler().performOneTick();
+        applier.stop();
+        assertTrue(cut.isCompletedExceptionally());
+        int waiting = server.getScheduler().getPendingTasks().size();
+        loading.get(5).complete(far.getChunkAt(5, 0));
+        assertEquals(waiting, server.getScheduler().getPendingTasks().size(), "no task for a chunk that came late");
+        server.getScheduler().performTicks(2);
+        assertEquals(List.of(17L, 1L, 2L, 33L), settled, "nothing changes after the shutdown");
+    }
+
+    @Test
+    public void anOperationEndsWhenTheServerCannotLoadAChunkOrItsWorldGoes() throws Exception {
+        CompletableFuture<Chunk> loading = new CompletableFuture<>();
+        WorldMock broken = new WorldMock(Material.AIR, 4) {
+            @Override
+            public boolean isChunkLoaded(int x, int z) {
+                if (x < 2) {
+                    throw new IllegalStateException("no chunk system");
+                }
+                return false;
+            }
+
+            @Override
+            public CompletableFuture<Chunk> getChunkAtAsync(int x, int z, boolean gen, boolean urgent) {
+                return loading;
+            }
+        };
+        broken.setName("broken");
+        server.addWorld(broken);
+        List<Long> settled = new ArrayList<>();
+
+        // Asking the server about the chunk fails, for the chunk itself and for the one ahead: both are still changed.
+        CompletableFuture<ChunkApplier.Result> asked = applier.apply(plan(
+                new ChunkPlan("broken", 0, 0, List.of(stone(1))), new ChunkPlan("broken", 1, 0, List.of(stone(17)))),
+                10, 1, settling(settled), new UndoLimits());
+        server.getScheduler().performTicks(2);
+        assertEquals(new ChunkApplier.Result(2, 0, 0, Unapplied.Report.NONE), asked.get(1, TimeUnit.SECONDS));
+
+        // The world goes while its chunk loads: its changes are listed, and the next chunk has its turn.
+        CompletableFuture<ChunkApplier.Result> left = applier.apply(plan(
+                new ChunkPlan("broken", 2, 0, List.of(stone(33), stone(34))), new ChunkPlan("world", 0, 0, List.of()),
+                new ChunkPlan("world", 0, 0, List.of(stone(3)))), 10, 1, settling(settled), new UndoLimits());
+        server.getScheduler().performOneTick();
+        server.removeWorld(broken);
+        loading.complete(null);
+        server.getScheduler().performTicks(2);
+        assertEquals(1, left.get(1, TimeUnit.SECONDS).blocks());
+        assertEquals(2, left.get().unapplied().events());
+        assertEquals(List.of(1L, 17L, 3L), settled);
+    }
+
+    private static ChunkApplier.Progress settling(List<Long> settled) {
+        return new ChunkApplier.Progress() {
+            @Override
+            public void settled(List<Long> events) {
+                settled.addAll(events);
+            }
+
+            @Override
+            public void chunkDone(int done, int total) {
+            }
+        };
     }
 
     private static RollbackPlan plan(ChunkPlan... chunks) {

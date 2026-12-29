@@ -8,15 +8,15 @@ import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.bukkit.World;
@@ -27,14 +27,26 @@ import org.slf4j.event.Level;
 /**
  * Applies a plan chunk by chunk on the region that owns each chunk. At most
  * {@code concurrentChunks} chunk tasks are in flight; each task makes at most {@code changesPerTask}
- * changes and schedules the rest of its chunk as a new task, so a large rollback spreads over many
- * ticks instead of stalling one. Each task ends by reporting the events it settled, so an operation that is
+ * changes, or as many as its share of {@link #TICK_NANOS} allows, and schedules the rest of its chunk as a new
+ * task, so a large rollback spreads over many ticks instead of stalling one. A chunk that is not loaded is loaded
+ * without holding the server's thread up. Each task ends by reporting the events it settled, so an operation that is
  * cut short is known to the change.
  */
 @Slf4j
 @SpringComponent
 @RequiredArgsConstructor
 public final class ChunkApplier {
+
+    /** The tasks of one plan that run in the same tick spend about this long on it together (a tick is 50 ms). */
+    public static final long TICK_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
+
+    /** With many tasks in flight each still gets this long. */
+    private static final long LEAST_TASK_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
+
+    /** A load that has not ended by then, as in a world that was unloaded meanwhile, is not waited for any longer. */
+    private static final long LOAD_SECONDS = 30;
+
+    private static final CompletableFuture<?> LOADED = CompletableFuture.completedFuture(null);
 
     private final @NotNull JavaPlugin plugin;
     private final @NotNull ServerThreads threads;
@@ -85,17 +97,17 @@ public final class ChunkApplier {
      */
     public @NotNull CompletableFuture<Result> apply(@NotNull RollbackPlan plan, int changesPerTask,
             int concurrentChunks, @NotNull Progress progress, @NotNull UndoLimits limits) {
-        Job job = new Job(plan.chunks(), Math.max(1, changesPerTask), progress, RunState.of(plan, limits));
         int workers = Math.min(Math.max(1, concurrentChunks), plan.chunks().size());
         if (workers == 0) {
             return CompletableFuture.completedFuture(new Result(0, 0, 0, Unapplied.Report.NONE));
         }
+        Job job = new Job(plan.chunks(), workers, Math.max(1, changesPerTask), progress, RunState.of(plan, limits));
         jobs.add(job);
         // Checked after adding: a job that stop() did not see is one that sees it stopped.
         if (stopped) {
             job.fail(cutShort());
         } else {
-            job.start(workers);
+            job.start();
         }
         return job.future;
     }
@@ -121,9 +133,11 @@ public final class ChunkApplier {
     /** One plan being applied. Its counters are touched by several region threads at once on Folia. */
     private final class Job {
 
-        private final Queue<ChunkPlan> pending;
-        private final int total;
+        private final List<ChunkPlan> chunks;
+        private final AtomicInteger taken = new AtomicInteger();
+        private final int workers;
         private final int changesPerTask;
+        private final long taskNanos;
         private final Progress progress;
         private final RunState run;
         private final CompletableFuture<Result> future = new CompletableFuture<>();
@@ -137,16 +151,17 @@ public final class ChunkApplier {
         private final Unapplied.Collector unapplied = new Unapplied.Collector();
         private final AtomicBoolean warned = new AtomicBoolean();
 
-        private Job(@NotNull List<ChunkPlan> chunks, int changesPerTask, @NotNull Progress progress,
+        private Job(@NotNull List<ChunkPlan> chunks, int workers, int changesPerTask, @NotNull Progress progress,
                 @NotNull RunState run) {
-            this.pending = new ConcurrentLinkedQueue<>(chunks);
-            this.total = chunks.size();
+            this.chunks = chunks;
+            this.workers = workers;
             this.changesPerTask = changesPerTask;
+            this.taskNanos = Math.max(LEAST_TASK_NANOS, TICK_NANOS / workers);
             this.progress = progress;
             this.run = run;
         }
 
-        private void start(int workers) {
+        private void start() {
             active.set(workers);
             for (int worker = 0; worker < workers; worker++) {
                 next();
@@ -156,30 +171,108 @@ public final class ChunkApplier {
         /** Takes the next chunk for a worker, or retires the worker when none is left. */
         private void next() {
             while (failure.get() == null) {
-                ChunkPlan chunk = pending.poll();
-                if (chunk == null) {
+                int index = taken.getAndIncrement();
+                if (index >= chunks.size()) {
                     if (active.decrementAndGet() == 0) {
                         finish();
                     }
                     return;
                 }
+                ChunkPlan chunk = chunks.get(index);
                 World world = plugin.getServer().getWorld(chunk.world());
                 if (world != null) {
-                    schedule(world, chunk, 0);
+                    schedule(world, chunk, 0, () -> {
+                        // The chunk this worker takes when each has done one more is there by then.
+                        loadAhead(index + workers);
+                        return load(world, chunk);
+                    });
                     return;
                 }
-                log.debug("World {} is not loaded; skipping {} change(s)", chunk.world(), chunk.changes().size());
-                chunk.changes().forEach(change -> unapplied.add(Unapplied.of(Unapplied.Reason.WORLD_NOT_LOADED,
-                        chunk.world(), change)));
-                chunkDone();
+                skip(chunk, 0);
             }
         }
 
-        private void schedule(@NotNull World world, @NotNull ChunkPlan chunk, int from) {
+        /** Lists what is left of a chunk whose world is not there (any more). */
+        private void skip(@NotNull ChunkPlan chunk, int from) {
+            List<PlannedChange> left = chunk.changes().subList(from, chunk.changes().size());
+            log.debug("World {} is not loaded; skipping {} change(s)", chunk.world(), left.size());
+            left.forEach(change -> unapplied.add(Unapplied.of(Unapplied.Reason.WORLD_NOT_LOADED, chunk.world(),
+                    change)));
+            chunkDone();
+        }
+
+        private boolean unloaded(@NotNull World world, @NotNull ChunkPlan chunk) {
+            return plugin.getServer().getWorld(chunk.world()) != world;
+        }
+
+        /** Goes on with a chunk in a task of its own once {@code loading} has ended, well or not. */
+        private void schedule(@NotNull World world, @NotNull ChunkPlan chunk, int from,
+                @NotNull Supplier<CompletableFuture<?>> loading) {
+            runAtChunk(world, chunk, () -> {
+                CompletableFuture<?> loaded = failure.get() == null ? loading.get() : LOADED;
+                if (loaded.isDone()) {
+                    step(world, chunk, from);
+                } else {
+                    loaded.whenComplete((ignored, error) -> guarded(() -> resume(world, chunk, from)));
+                }
+            });
+        }
+
+        /** Goes on after a load, unless the operation or the world ended meanwhile. */
+        private void resume(@NotNull World world, @NotNull ChunkPlan chunk, int from) {
+            if (failure.get() != null) {
+                return;
+            }
+            if (unloaded(world, chunk)) {
+                skip(chunk, from);
+                next();
+                return;
+            }
+            // Not on the thread that ends the load: the server may be in the middle of something there.
+            runAtChunk(world, chunk, () -> step(world, chunk, from));
+        }
+
+        private void runAtChunk(@NotNull World world, @NotNull ChunkPlan chunk, @NotNull Runnable task) {
+            guarded(() -> threads.runAtChunk(world, chunk.chunkX(), chunk.chunkZ(), () -> guarded(task)));
+        }
+
+        /** An error that escaped would leave the operation, and everyone waiting for it, unfinished. */
+        private void guarded(@NotNull Runnable task) {
             try {
-                threads.runAtChunk(world, chunk.chunkX(), chunk.chunkZ(), () -> step(world, chunk, from));
-            } catch (RuntimeException e) {
+                task.run();
+            } catch (RuntimeException | Error e) {
                 fail(e);
+            }
+        }
+
+        private void loadAhead(int index) {
+            if (index < chunks.size()) {
+                ChunkPlan chunk = chunks.get(index);
+                World world = plugin.getServer().getWorld(chunk.world());
+                if (world != null) {
+                    load(world, chunk);
+                }
+            }
+        }
+
+        /**
+         * Has a chunk that is not loaded read (or generated) by the server's own threads: the first change in it would
+         * make this thread wait for that. When it cannot be loaded this way, the change loads it, or says why not.
+         * On Folia any region may ask this for any chunk: the server hands the load to the chunk's region itself.
+         *
+         * @return ends once the chunk is there, or cannot be loaded ahead
+         */
+        private @NotNull CompletableFuture<?> load(@NotNull World world, @NotNull ChunkPlan chunk) {
+            try {
+                if (world.isChunkLoaded(chunk.chunkX(), chunk.chunkZ())) {
+                    return LOADED;
+                }
+                // The time limit ends a future of our own, not the one the server gave out.
+                return world.getChunkAtAsync(chunk.chunkX(), chunk.chunkZ()).thenApply(loaded -> null)
+                        .completeOnTimeout(null, LOAD_SECONDS, TimeUnit.SECONDS);
+            } catch (RuntimeException e) {
+                log.debug("Could not load chunk {} {} of {} ahead", chunk.chunkX(), chunk.chunkZ(), chunk.world(), e);
+                return LOADED;
             }
         }
 
@@ -190,12 +283,19 @@ public final class ChunkApplier {
                 if (failure.get() != null) {
                     return;
                 }
+                if (unloaded(world, chunk)) {
+                    skip(chunk, from);
+                    next();
+                    return;
+                }
                 List<PlannedChange> changes = chunk.changes();
-                int to = Math.min(changes.size(), from + changesPerTask);
+                int most = Math.min(changes.size(), from + changesPerTask);
+                int to = from;
                 List<Long> settled = new ArrayList<>();
+                long start = System.nanoTime();
                 try {
-                    for (int index = from; index < to; index++) {
-                        settled.addAll(applyOne(world, changes.get(index)));
+                    while (to < most && (to == from || System.nanoTime() - start < taskNanos)) {
+                        settled.addAll(applyOne(world, changes.get(to++)));
                     }
                 } finally {
                     if (!settled.isEmpty()) {
@@ -203,14 +303,12 @@ public final class ChunkApplier {
                     }
                 }
                 if (to < changes.size()) {
-                    schedule(world, chunk, to);
+                    int rest = to;
+                    schedule(world, chunk, rest, () -> load(world, chunk));
                     return;
                 }
                 chunkDone();
                 next();
-            } catch (RuntimeException | Error e) {
-                // An error escaping here would leave the operation, and everyone waiting for it, unfinished.
-                fail(e);
             } finally {
                 stepping.decrementAndGet();
                 endFailed();
@@ -246,7 +344,7 @@ public final class ChunkApplier {
         private void chunkDone() {
             int finished = done.incrementAndGet();
             try {
-                progress.chunkDone(finished, total);
+                progress.chunkDone(finished, chunks.size());
             } catch (RuntimeException e) {
                 log.warn("A rollback progress listener failed", e);
             }
