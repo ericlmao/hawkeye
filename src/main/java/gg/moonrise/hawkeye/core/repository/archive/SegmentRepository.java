@@ -678,6 +678,22 @@ public class SegmentRepository {
     }
 
     /**
+     * The id of the segment stored last (an index lookup on the primary key): whatever is packed later gets a larger one.
+     *
+     * @param connection a connection
+     * @param sql        the shard's SQL context
+     * @return the segment id, or 0 when the archive is empty
+     * @throws SQLException when the query fails
+     */
+    public long newestSegment(@NotNull Connection connection, @NotNull Sql sql) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT MAX(id) FROM "
+                + sql.tables().segment());
+                ResultSet rows = statement.executeQuery()) {
+            return rows.next() ? rows.getLong(1) : 0;
+        }
+    }
+
+    /**
      * The number of archived events and segments, and the bytes they take.
      *
      * @param connection a connection

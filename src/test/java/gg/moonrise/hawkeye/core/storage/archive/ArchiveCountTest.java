@@ -6,9 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.core.repository.archive.CountingSegmentRepository;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
+import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
@@ -27,6 +31,7 @@ import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -35,6 +40,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -167,6 +173,42 @@ public class ArchiveCountTest {
 
         assertEquals(EventCount.atLeast(30 + 2L * PER_SEGMENT), store.count(harness.shard(), EVERYWHERE, ALL, 2));
         assertEquals(EventCount.of(EVENTS + 30), store.count(harness.shard(), EVERYWHERE, ALL, SEGMENTS));
+    }
+
+    /** The archiver runs every minute, and a count reads the hot table before the archive. */
+    @Test
+    public void eventsPackedWhileACountRunsAreCountedOnce() throws SQLException {
+        Actor actor = Actor.player(new UUID(0, 2), "late");
+        List<PendingEvent> hot = new ArrayList<>();
+        for (int i = 0; i < 4 * PER_SEGMENT; i++) {
+            hot.add(new PendingEvent(EventIds.stamp(T0 + (EVENTS + i) * STEP, 0), "world",
+                    BlockPositions.pack(i, 64, 0), actor, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0,
+                    null));
+        }
+        store.write(harness.shard(), node, "survival", hot);
+        Archive archiver = Archives.create();
+        ArchiveSettings settings = new ArchiveSettings().withPacking(PER_SEGMENT, 60, 1);
+        AtomicInteger passes = new AtomicInteger();
+        EventStore counting = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), Archives.create(new SegmentRepository() {
+                    @Override
+                    public List<SegmentRow> candidates(Connection connection, Sql sql, EventFilter filter,
+                            long cursor, SegmentRow after, int limit, boolean newestFirst) throws SQLException {
+                        if (passes.getAndDecrement() > 0) {
+                            assertEquals(PER_SEGMENT, archiver.compact(harness.shard(), settings,
+                                    T0 + 2 * EVENTS * STEP));
+                        }
+                        return super.candidates(connection, sql, filter, cursor, after, limit, newestFirst);
+                    }
+                }, PlaceIndex.BUSY_SEGMENTS));
+
+        passes.set(1);
+        assertEquals(EventCount.of(EVENTS + 4 * PER_SEGMENT), counting.count(harness.shard(), EVERYWHERE, ALL, 64));
+
+        // An archiver that packs faster than the hot table can be counted does not keep the count from ending.
+        passes.set(3);
+        assertEquals(EventCount.of(EVENTS + 5 * PER_SEGMENT), counting.count(harness.shard(), EVERYWHERE, ALL, 64));
+        assertEquals(EVENTS + 4 * PER_SEGMENT, counting.count(harness.shard(), EVERYWHERE, ALL));
     }
 
     /** The ids of the {@code n} newest segments: events are packed oldest first, so the largest ids. */

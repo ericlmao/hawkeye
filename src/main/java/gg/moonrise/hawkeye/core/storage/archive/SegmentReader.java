@@ -117,29 +117,36 @@ public final class SegmentReader {
 
     /**
      * Counts matching events, newest segments first, in at most {@code maxSegments} segments, whether their
-     * bodies are read or their headers are enough (see {@link Archive#count(Connection, Shard, EventFilter, int)}).
+     * bodies are read or their headers are enough (see {@link Archive#count}).
      *
      * @param connection  a connection
      * @param shard       the shard
      * @param filter      the filter
      * @param maxSegments the most segments to count
-     * @return the count, exact when every candidate was counted
+     * @param newest      the newest segment there may be
+     * @return the count, exact when every candidate was counted; empty when a newer segment is on the first page
      * @throws SQLException when reading fails
      */
-    public @NotNull EventCount count(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter, int maxSegments) throws SQLException {
+    public @NotNull Optional<EventCount> count(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter, int maxSegments, long newest) throws SQLException {
         long count = 0;
         int read = 0;
         PayloadRule items = filter.payloadRule();
         ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
         SegmentPages pages = SegmentPages.of(segmentRepository, connection, shard.database().sql(), filter, plan,
                 0, true);
+        boolean first = true;
         while (true) {
             Interruption.check();
             List<SegmentRow> page = pages.next();
             if (page.isEmpty()) {
-                return EventCount.of(count);
+                return Optional.of(EventCount.of(count));
             }
+            // The hot rows packed last are the newest candidates. Later pages were packed long before.
+            if (first && page.stream().anyMatch(segment -> segment.id() > newest)) {
+                return Optional.empty();
+            }
+            first = false;
             for (SegmentRow segment : page) {
                 SegmentHeader header = header(shard, segment);
                 int[] units = units(header, filter, plan.units(segment.id()));
@@ -147,7 +154,7 @@ public final class SegmentReader {
                     continue;
                 }
                 if (read >= maxSegments) {
-                    return EventCount.atLeast(count);
+                    return Optional.of(EventCount.atLeast(count));
                 }
                 read++;
                 count += count(connection, shard, segment, header, filter, items, units);

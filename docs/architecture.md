@@ -268,7 +268,11 @@ rewrite of one writes format 3.
 - **Counting.** `Archive.count` takes a segment budget: it reads candidates newest first and counts
   at most that many segment bodies (a candidate whose header selects no unit costs nothing); when the
   budget is spent with a candidate left that has units to count, the count stops and is a lower bound
-  (`EventCount.exact` false). The hot table's SQL count is always exact, and a total summed over shards
+  (`EventCount.exact` false). The hot table is counted first, without a transaction around both, so events that are
+  packed meanwhile would be counted a second time in their new segment (up to `segment-events`). `EventStore.count`
+  therefore asks for the largest segment id before it counts the hot table, and starts again when a newer segment is on
+  the first page of candidates, before it has read any of them. The third attempt stands, whatever is packed. The hot
+  table's SQL count is always exact, and a total summed over shards
   is exact only when every shard's is. Opening a lookup or an inspection (`LookupPager.open`) runs the
   first page and a count with a budget of `LookupPager.COUNT_SEGMENTS` (16) side by side, so the reply
   never waits for the whole history; the header and footer then show the total and the page count as

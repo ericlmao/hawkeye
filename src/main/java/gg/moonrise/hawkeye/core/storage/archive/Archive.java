@@ -484,20 +484,6 @@ public final class Archive {
     }
 
     /**
-     * Counts archived events matching a filter, every candidate segment.
-     *
-     * @param connection a connection
-     * @param shard      the shard
-     * @param filter     the filter
-     * @return the count
-     * @throws SQLException when reading fails
-     */
-    public long count(@NotNull Connection connection, @NotNull Shard shard, @NotNull EventFilter filter)
-            throws SQLException {
-        return count(connection, shard, filter, ALL_SEGMENTS).total();
-    }
-
-    /**
      * Counts archived events matching a filter, newest segments first, reading the bodies of at most
      * {@code maxSegments} segments. A candidate whose header selects no unit costs no body read and
      * does not use the budget. One whose rows all match is counted from its header, without a body read, and uses the
@@ -508,12 +494,27 @@ public final class Archive {
      * @param shard       the shard
      * @param filter      the filter
      * @param maxSegments the most segments to count; {@link #ALL_SEGMENTS} for an exact count
-     * @return the count, exact when every candidate was counted
+     * @param newest      the newest segment there may be ({@link #newestSegment}), or {@link Long#MAX_VALUE}
+     * @return the count, exact when every candidate was counted; empty when a newer segment is among the first
+     *         candidates, before any was read
      * @throws SQLException when reading fails
      */
-    public @NotNull EventCount count(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter, int maxSegments) throws SQLException {
-        return reader.count(connection, shard, filter, maxSegments);
+    public @NotNull Optional<EventCount> count(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter, int maxSegments, long newest) throws SQLException {
+        return reader.count(connection, shard, filter, maxSegments, newest);
+    }
+
+    /**
+     * The segment stored last. A read that counts the hot table first asks for it before: a newer one may hold events
+     * that were counted there already.
+     *
+     * @param connection a connection
+     * @param sql        the shard's SQL context
+     * @return its id, or 0 when the archive is empty
+     * @throws SQLException when reading fails
+     */
+    public long newestSegment(@NotNull Connection connection, @NotNull Sql sql) throws SQLException {
+        return segmentRepository.newestSegment(connection, sql);
     }
 
     /**

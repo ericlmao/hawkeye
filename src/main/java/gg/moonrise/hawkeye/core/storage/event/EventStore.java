@@ -77,6 +77,9 @@ public final class EventStore {
     /** How many times larger each statement of an item search is than the one before. */
     private static final int SCAN_GROWTH = 4;
 
+    /** How often a count starts, when events are packed while it counts the hot ones; the last one stands. */
+    private static final int COUNT_ATTEMPTS = 3;
+
     /** Hot rows read per statement by {@link #findAll}. */
     public static final int HOT_PAGE = 5_000;
 
@@ -278,7 +281,7 @@ public final class EventStore {
 
     /**
      * Counts matching events: the hot tier exactly, the archive reading the bodies of at most
-     * {@code maxSegments} segments, newest first ({@link Archive#count(Connection, Shard, EventFilter, int)}).
+     * {@code maxSegments} segments, newest first ({@link Archive#count}).
      *
      * @param shard       the shard
      * @param query       the query
@@ -295,8 +298,16 @@ public final class EventStore {
                 return EventCount.of(0);
             }
             Sql sql = shard.database().sql();
-            EventCount hot = EventCount.of(hotCount(connection, sql, filter.get()));
-            return hot.plus(archive.count(connection, shard, filter.get(), maxSegments));
+            for (int attempt = 1; ; attempt++) {
+                // Hot events packed after they were counted would be counted again in their segment.
+                long newest = archive.newestSegment(connection, sql);
+                long hot = hotCount(connection, sql, filter.get());
+                Optional<EventCount> archived = archive.count(connection, shard, filter.get(), maxSegments,
+                        hot == 0 || attempt == COUNT_ATTEMPTS ? Long.MAX_VALUE : newest);
+                if (archived.isPresent()) {
+                    return EventCount.of(hot).plus(archived.get());
+                }
+            }
         });
     }
 
