@@ -18,6 +18,10 @@
   must be locking reads. The MariaDB regression uses two pooled connections and one segment.
   Deadlock retries for flag updates cover the SQL transaction only. Never retry block changes or item
   adjustments with it.
+- Whoever deletes from `segment` and `segment_flag` takes every `segment` row first, one statement each, in
+  `(first_id, id)` order (`SegmentRepository.delete`). With the flag rows first, a purge and a rollback in the same
+  segments deadlocked on MariaDB 11.4, MySQL 8.4 and PostgreSQL 16. Flag rows are deleted one by one after that: InnoDB
+  locks the gap of a missing flag row, and an `IN` list on a small table may scan, and lock, every row.
 - Real-server check on Paper 1.21.1 build 133, Java 21, two processes, one MariaDB database, polling and
   two Mineflayer clients. One SQLite CoreProtect fixture imported 2 breaks on zone1 and resumed on zone2
   with 0 new rows. Zone1 received a zone2 result with `/tppos 60000.5 64 -39999.5 world`, and a command

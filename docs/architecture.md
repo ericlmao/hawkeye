@@ -1111,7 +1111,9 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   deadlock up to twice before handing the failure back to the writer. The same limit applies to the
   database-only flag transaction of a rollback, which also repeats when the archiver replaced a segment it was
   about to flag. InnoDB uses locking reads of both the segment and
-  its flags to pick up other owners' recently committed changes. Server and network settings stay
+  its flags to pick up other owners' recently committed changes. A flag change locks a segment, then its flag row,
+  and takes several segments in the order of their first event id; a purge deletes them in the same order, all
+  segments before the first flag row, so the two wait for each other and never end in a deadlock. Server and network settings stay
   fixed across reloads so the writer, job runner and renderer share one identity.
 - **Shards.** A large network splits servers over several databases. A server writes only to its
   home shard (`storage`) and lists the other shards under `network.shards` (read access plus job writes for remote rollbacks). Lookups

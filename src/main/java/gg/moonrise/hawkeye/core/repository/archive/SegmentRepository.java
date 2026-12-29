@@ -16,7 +16,6 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -633,31 +632,33 @@ public class SegmentRepository {
     }
 
     /**
-     * Deletes segments and their flag rows.
+     * Deletes segments and their flag rows. It locks what a flag change locks in the same order, so that the two wait
+     * for each other instead of ending in a deadlock: every segment first, one after another, and only then the flag
+     * rows (see {@link #flagsForUpdate}).
      *
-     * @param connection a connection
+     * @param connection a connection inside a transaction
      * @param sql        the shard's SQL context
-     * @param ids        segment ids
+     * @param ids        segment ids, in the order of the segments' first event id, then their own
      * @return the number of segments deleted
      * @throws SQLException when a delete fails
      */
-    public int delete(@NotNull Connection connection, @NotNull Sql sql, @NotNull Collection<Long> ids)
+    public int delete(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<Long> ids) throws SQLException {
+        int deleted = deleteEach(connection, "DELETE FROM " + sql.tables().segment() + " WHERE id = ?", ids);
+        deleteEach(connection, "DELETE FROM " + sql.tables().segmentFlag() + " WHERE segment = ?", ids);
+        return deleted;
+    }
+
+    /** One row a statement: a list of them would leave the order of the locks to the database. */
+    private static int deleteEach(@NotNull Connection connection, @NotNull String delete, @NotNull List<Long> ids)
             throws SQLException {
-        if (ids.isEmpty()) {
-            return 0;
+        int deleted = 0;
+        try (PreparedStatement statement = connection.prepareStatement(delete)) {
+            for (long id : ids) {
+                statement.setLong(1, id);
+                deleted += statement.executeUpdate();
+            }
         }
-        List<Long> values = List.copyOf(ids);
-        String in = " IN (" + Dialect.placeholders(values.size()) + ")";
-        try (PreparedStatement statement = connection.prepareStatement("DELETE FROM " + sql.tables().segmentFlag()
-                + " WHERE segment" + in)) {
-            bindLongs(statement, values);
-            statement.executeUpdate();
-        }
-        try (PreparedStatement statement = connection.prepareStatement("DELETE FROM " + sql.tables().segment()
-                + " WHERE id" + in)) {
-            bindLongs(statement, values);
-            return statement.executeUpdate();
-        }
+        return deleted;
     }
 
     /**

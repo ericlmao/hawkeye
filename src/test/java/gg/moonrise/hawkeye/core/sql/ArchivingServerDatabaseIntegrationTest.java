@@ -439,6 +439,78 @@ public class ArchivingServerDatabaseIntegrationTest {
         }
     }
 
+    /**
+     * A rollback marks events in two segments that the retention purge is deleting. It holds the first segment already
+     * when the purge gets there, and wants the marks of both next: only a purge that takes the segments in the same
+     * order, and their marks last, lets it have them.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void aPurgeWaitsForARollbackThatMarksTheSameSegments(@NotNull String variable) throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        String prefix = "marks" + Long.toHexString(System.nanoTime()) + "_";
+        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
+                ServerDatabases.settings(URI.create(url), prefix), folder);
+                ExecutorService purger = Executors.newSingleThreadExecutor()) {
+            try {
+                ServerDatabases.migrate(database);
+                ServerRepository servers = new ServerRepository();
+                ServerNode node = database.read(connection -> servers.register(connection, database.sql(), "survival",
+                        "survival", T0));
+                Shard shard = new Shard("it", database, new Dictionaries(new DictionaryRepository(),
+                        new ActorRepository(), servers), true);
+                List<PendingEvent> events = new ArrayList<>();
+                for (int i = 0; i < 200; i++) {
+                    events.add(new PendingEvent(EventIds.stamp(T0 + i * 1000L, 0), "world",
+                            BlockPositions.pack(i, 64, 0), Actor.source("tnt"), Action.BLOCK_BREAK, "minecraft:stone",
+                            "minecraft:air", 0, null));
+                }
+                SegmentRepository segments = new SegmentRepository();
+                Archive archive = Archives.create(segments, 2);
+                EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                        new ActorRepository()), archive);
+                store.write(shard, node, "survival", events);
+                for (int segment = 0; segment < 2; segment++) {
+                    assertEquals(100, archive.compact(shard, new ArchiveSettings().withPacking(100, 60, 1),
+                            T0 + 3_600_000));
+                }
+                List<Long> ids = events.stream().map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList();
+                assertEquals(2, store.setRolledBack(shard, List.of(ids.get(3), ids.get(150)), true));
+                String table = database.sql().tables().segment();
+
+                Future<Integer> purge = database.transaction(connection -> {
+                    try (PreparedStatement first = connection.prepareStatement("SELECT id FROM " + table
+                            + " WHERE first_id = ? FOR UPDATE")) {
+                        first.setLong(1, ids.getFirst());
+                        assertTrue(first.executeQuery().next());
+                    }
+                    Future<Integer> started = purger.submit(() -> archive.purge(shard, ids.getLast() + 1, List.of(),
+                            8));
+                    until(() -> blocked(database, "DELETE FROM " + table) == 1);
+                    assertEquals(2, archive.setRolledBack(connection, shard, List.of(ids.get(4), ids.get(151)), true));
+                    return started;
+                });
+
+                assertEquals(200, purge.get(30, TimeUnit.SECONDS));
+                assertEquals(0, archive.totals(shard).segments());
+                assertEquals(0, count(database, database.sql().tables().segmentFlag()), "marks go with their segments");
+            } finally {
+                ServerDatabases.drop(database);
+            }
+        }
+    }
+
+    private static int count(@NotNull Database database, @NotNull String table) throws SQLException {
+        return database.read(connection -> {
+            try (PreparedStatement asked = connection.prepareStatement("SELECT COUNT(*) FROM " + table);
+                    ResultSet rows = asked.executeQuery()) {
+                rows.next();
+                return rows.getInt(1);
+            }
+        });
+    }
+
     private static void finish(@NotNull Future<?> task) throws SQLException {
         try {
             task.get(30, TimeUnit.SECONDS);
