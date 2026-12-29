@@ -3,10 +3,12 @@ package gg.moonrise.hawkeye.entity.storage;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Where the next batch of a purge goes on. A purge walks the archive by first event id and segment id, so it does not
- * look at the segments it keeps again in every batch. Segments can come in behind it meanwhile (late events, a segment
- * something else replaced), so it walks from the start again until a whole walk found nothing to delete.
+ * Where the next batch of a purge goes on. A purge of some worlds walks the hot events by id, and every purge walks the
+ * archive by first event id and segment id, so it does not look at what it keeps again in every batch. Events and
+ * segments can come in behind it meanwhile (late events, a segment something else replaced), so it walks from the start
+ * again until a whole walk found nothing to delete.
  *
+ * @param hotId     the first hot event id not looked at yet
  * @param firstId   the first event id of the last segment looked at
  * @param segment   that segment's id, 0 at the start of a walk
  * @param deleted   whether this walk deleted something
@@ -14,10 +16,11 @@ import org.jetbrains.annotations.NotNull;
  * @param fruitless how many whole walks in a row missed segments and deleted nothing
  * @param done      whether the purge is complete: a whole walk found nothing
  */
-public record PurgeCursor(long firstId, long segment, boolean deleted, boolean missed, int fruitless, boolean done) {
+public record PurgeCursor(long hotId, long firstId, long segment, boolean deleted, boolean missed, int fruitless,
+        boolean done) {
 
     /** The start of a purge. */
-    public static final PurgeCursor START = new PurgeCursor(0, 0, false, false, 0, false);
+    public static final PurgeCursor START = new PurgeCursor(0, 0, 0, false, false, 0, false);
 
     /**
      * Whether this is the start of a walk.
@@ -29,6 +32,16 @@ public record PurgeCursor(long firstId, long segment, boolean deleted, boolean m
     }
 
     /**
+     * This walk after some more hot events.
+     *
+     * @param hotId the first hot event id not looked at yet
+     * @return the cursor
+     */
+    public @NotNull PurgeCursor fromHot(long hotId) {
+        return new PurgeCursor(hotId, firstId, segment, deleted, missed, fruitless, done);
+    }
+
+    /**
      * This walk after one more segment.
      *
      * @param firstId the segment's first event id
@@ -36,7 +49,7 @@ public record PurgeCursor(long firstId, long segment, boolean deleted, boolean m
      * @return the cursor
      */
     public @NotNull PurgeCursor after(long firstId, long segment) {
-        return new PurgeCursor(firstId, segment, deleted, missed, fruitless, done);
+        return new PurgeCursor(hotId, firstId, segment, deleted, missed, fruitless, done);
     }
 
     /**
@@ -47,7 +60,8 @@ public record PurgeCursor(long firstId, long segment, boolean deleted, boolean m
      * @return the cursor
      */
     public @NotNull PurgeCursor found(boolean deleted, boolean missed) {
-        return new PurgeCursor(firstId, segment, this.deleted || deleted, this.missed || missed, fruitless, done);
+        return new PurgeCursor(hotId, firstId, segment, this.deleted || deleted, this.missed || missed, fruitless,
+                done);
     }
 
     /**
@@ -59,7 +73,7 @@ public record PurgeCursor(long firstId, long segment, boolean deleted, boolean m
         if (deleted) {
             return START;
         }
-        return missed ? new PurgeCursor(0, 0, false, false, fruitless + 1, false)
-                : new PurgeCursor(firstId, segment, false, false, 0, true);
+        return missed ? new PurgeCursor(0, 0, 0, false, false, fruitless + 1, false)
+                : new PurgeCursor(hotId, firstId, segment, false, false, 0, true);
     }
 }

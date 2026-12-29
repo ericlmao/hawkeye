@@ -40,6 +40,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -376,8 +377,8 @@ public final class EventStore {
 
     /**
      * {@link #purgeBatch(Shard, long, Collection, int)} for a purge of many batches: each goes on where the one before
-     * it stopped, so it does not look at the segments that stay again. A batch that has only looked at segments ends
-     * after {@link #PURGE_LOOKS} of them without deleting anything.
+     * it stopped, so it does not look at the segments that stay again, nor at the hot events of worlds that stay. A
+     * batch that has only looked at segments ends after {@link #PURGE_LOOKS} of them without deleting anything.
      *
      * @param shard        the shard
      * @param beforeMillis events strictly older than this are deleted, the same in every batch
@@ -390,11 +391,25 @@ public final class EventStore {
     public @NotNull PurgeBatch purgeBatch(@NotNull Shard shard, long beforeMillis, @NotNull Collection<Integer> worlds,
             int limit, @NotNull PurgeCursor from) throws SQLException {
         long belowId = EventIds.floor(beforeMillis);
+        Sql sql = shard.database().sql();
         // Every walk of the archive begins with the hot tier, and the last one finds nothing in either.
-        int hot = from.atStart() ? shard.database().read(connection -> eventRepository.deleteBatch(connection,
-                shard.database().sql(), belowId, worlds, limit)) : 0;
-        if (hot >= limit) {
-            return new PurgeBatch(hot, PurgeCursor.START);
+        int hot = 0;
+        if (from.atStart() && worlds.isEmpty()) {
+            hot = shard.database().read(connection -> eventRepository.deleteBatch(connection, sql, belowId, worlds,
+                    limit));
+            if (hot >= limit) {
+                return new PurgeBatch(hot, PurgeCursor.START);
+            }
+        } else if (from.atStart()) {
+            // How many are deleted does not tell whether more are left: another server may delete the same ones.
+            OptionalLong last = shard.database().read(connection -> eventRepository.lastOfBatch(connection, sql,
+                    from.hotId(), belowId, worlds, limit));
+            long end = last.isPresent() ? last.getAsLong() + 1 : belowId;
+            hot = shard.database().read(connection -> eventRepository.deleteRange(connection, sql, from.hotId(), end,
+                    worlds));
+            if (last.isPresent()) {
+                return new PurgeBatch(hot, from.found(hot > 0, false).fromHot(end));
+            }
         }
         PurgeBatch archived = archive.purge(shard, belowId, worlds, PURGE_SEGMENTS, PURGE_LOOKS,
                 from.found(hot > 0, false));

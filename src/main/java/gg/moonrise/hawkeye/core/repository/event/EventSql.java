@@ -199,6 +199,41 @@ public final class EventSql {
     }
 
     /**
+     * The last of the next {@code limit} events that a purge of some worlds deletes; no row when fewer are left.
+     *
+     * @param tables  the table names
+     * @param fromId  the inclusive lower id bound
+     * @param belowId the exclusive upper id bound
+     * @param worlds  world ids to purge, at least one
+     * @param limit   the most rows
+     * @return the query of one id
+     */
+    public static @NotNull BoundSql lastOfBatch(@NotNull Tables tables, long fromId, long belowId,
+            @NotNull Collection<Integer> worlds, int limit) {
+        List<Object> parameters = new ArrayList<>(List.of(fromId, belowId));
+        String sql = "SELECT id FROM " + tables.event() + " WHERE id >= ? AND id < ? AND world IN ("
+                + list(worlds, parameters) + ") ORDER BY id LIMIT 1 OFFSET ?";
+        parameters.add(limit - 1);
+        return new BoundSql(sql, parameters);
+    }
+
+    /**
+     * Deletes the events of some worlds between two ids.
+     *
+     * @param tables  the table names
+     * @param fromId  the inclusive lower id bound
+     * @param belowId the exclusive upper id bound
+     * @param worlds  world ids to purge, at least one
+     * @return the statement
+     */
+    public static @NotNull BoundSql deleteRange(@NotNull Tables tables, long fromId, long belowId,
+            @NotNull Collection<Integer> worlds) {
+        List<Object> parameters = new ArrayList<>(List.of(fromId, belowId));
+        return new BoundSql("DELETE FROM " + tables.event() + " WHERE id >= ? AND id < ? AND world IN ("
+                + list(worlds, parameters) + ")", parameters);
+    }
+
+    /**
      * Sets or clears the rolled-back flag of some events.
      *
      * @param tables     the table names

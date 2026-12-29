@@ -63,6 +63,8 @@ import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
+import gg.moonrise.hawkeye.entity.storage.PurgeBatch;
+import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
@@ -473,6 +475,38 @@ public class ServerDatabaseIntegrationTest {
                 return purge;
             });
             assertEquals(2, second.get(10, TimeUnit.SECONDS), "the next events, not none because the first are gone");
+
+            List<PendingEvent> mixed = new ArrayList<>();
+            for (int i = 0; i < 12; i++) {
+                mixed.add(new PendingEvent(EventIds.stamp(T0 + i * 1000L, 0), i % 2 == 0 ? "world" : "nether",
+                        BlockPositions.pack(i, 64, 0), Actor.source("tnt"), Action.BLOCK_BREAK, "minecraft:stone",
+                        "minecraft:air", 0, null));
+            }
+            store.write(shard, node, "survival", mixed);
+            Set<Integer> nether = Set.of(store.worlds(shard, Set.of("survival")).entrySet().stream()
+                    .filter(world -> world.getValue().name().equals("nether")).findFirst().orElseThrow().getKey());
+            Future<Integer> ofOneWorld = database.transaction(connection -> {
+                assertEquals(2, new EventRepository().deleteRange(connection, database.sql(), 0,
+                        EventIds.floor(T0 + 4_000), nether));
+                Future<Integer> purge = other.submit(() -> {
+                    int deleted = 0;
+                    for (PurgeCursor cursor = PurgeCursor.START; !cursor.done();) {
+                        PurgeBatch batch = store.purgeBatch(shard, T0 + 3_600_000, nether, 2, cursor);
+                        deleted += batch.deleted();
+                        cursor = batch.next();
+                    }
+                    return deleted;
+                });
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (waiting(database, "DELETE FROM " + database.tables().event()) == 0
+                        && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                return purge;
+            });
+            assertEquals(4, ofOneWorld.get(10, TimeUnit.SECONDS), "goes on after a batch another server deleted");
+            assertEquals(6, (int) database.read(connection -> new EventRepository().deleteBatch(connection,
+                    database.sql(), Long.MAX_VALUE, List.of(), 100)), "the events of the other world are all there");
 
             store.writeArchived(shard, node, "survival", events, Archive.CALLING_THREAD);
             String segment = database.tables().segment();

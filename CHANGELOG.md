@@ -614,6 +614,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   each poll, only the results that are there.
 - A CoreProtect import no longer decodes the same item over and over. CoreProtect stores an item's metadata with every
   row, so one named sword passed along a line of hoppers was rebuilt for each of them. The last 256 are now remembered.
+- A purge of one world no longer reads the recent events of the other worlds again in each of its batches; each goes on
+  where the one before it ended. With 800,000 events that were not archived yet, 160,000 of them purged, PostgreSQL
+  takes 0.9 s instead of 7 s and MariaDB 3 s instead of 5.5 s.
 
 ### Tests
 

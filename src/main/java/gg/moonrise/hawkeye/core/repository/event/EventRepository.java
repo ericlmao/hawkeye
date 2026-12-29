@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
@@ -481,6 +482,49 @@ public final class EventRepository {
     public int deleteBatch(@NotNull Connection connection, @NotNull Sql sql, long belowId,
             @NotNull Collection<Integer> worlds, int limit) throws SQLException {
         BoundSql delete = EventSql.deleteBatch(sql.dialect(), sql.tables(), belowId, worlds, limit);
+        try (PreparedStatement statement = connection.prepareStatement(delete.sql())) {
+            delete.bind(statement);
+            return statement.executeUpdate();
+        }
+    }
+
+    /**
+     * The last of the next {@code limit} events that a purge of some worlds deletes.
+     *
+     * @param connection the connection
+     * @param sql        the shard's SQL context
+     * @param fromId     the inclusive lower id bound
+     * @param belowId    the exclusive upper id bound
+     * @param worlds     world ids to purge, at least one
+     * @param limit      the most rows
+     * @return its id, or empty when fewer than {@code limit} are left
+     * @throws SQLException when the query fails
+     */
+    public @NotNull OptionalLong lastOfBatch(@NotNull Connection connection, @NotNull Sql sql, long fromId,
+            long belowId, @NotNull Collection<Integer> worlds, int limit) throws SQLException {
+        BoundSql query = EventSql.lastOfBatch(sql.tables(), fromId, belowId, worlds, limit);
+        try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
+            query.bind(statement);
+            try (ResultSet row = statement.executeQuery()) {
+                return row.next() ? OptionalLong.of(row.getLong(1)) : OptionalLong.empty();
+            }
+        }
+    }
+
+    /**
+     * Deletes the events of some worlds between two ids.
+     *
+     * @param connection the connection
+     * @param sql        the shard's SQL context
+     * @param fromId     the inclusive lower id bound
+     * @param belowId    the exclusive upper id bound
+     * @param worlds     world ids to purge, at least one
+     * @return the number of rows deleted
+     * @throws SQLException when the statement fails
+     */
+    public int deleteRange(@NotNull Connection connection, @NotNull Sql sql, long fromId, long belowId,
+            @NotNull Collection<Integer> worlds) throws SQLException {
+        BoundSql delete = EventSql.deleteRange(sql.tables(), fromId, belowId, worlds);
         try (PreparedStatement statement = connection.prepareStatement(delete.sql())) {
             delete.bind(statement);
             return statement.executeUpdate();

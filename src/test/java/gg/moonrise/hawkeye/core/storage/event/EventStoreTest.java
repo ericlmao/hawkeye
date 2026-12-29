@@ -27,6 +27,8 @@ import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
+import gg.moonrise.hawkeye.entity.storage.PurgeBatch;
+import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
@@ -37,9 +39,11 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -191,6 +195,40 @@ public class EventStoreTest {
         List<StoredEvent> left = find(LookupQuery.at(new Area.Everywhere()));
         assertEquals(10, left.size());
         assertEquals(20, left.getLast().x());
+    }
+
+    @Test
+    public void aPurgeOfOneWorldDoesNotLookAtTheOthersAgainAndStillTakesWhatCameInBehindIt() throws SQLException {
+        List<PendingEvent> events = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            events.add(event(T0 + i * 1000L, i % 2 == 0 ? "world" : "nether", i, 64, 0, ALEX, Action.BLOCK_PLACE, STONE,
+                    AIR, 0, null));
+        }
+        write(survival, "survival", events);
+        Set<Integer> nether = store.worlds(harness.shard(), Set.of("survival")).entrySet().stream()
+                .filter(world -> world.getValue().name().equals("nether")).map(Map.Entry::getKey)
+                .collect(Collectors.toSet());
+
+        PurgeBatch first = store.purgeBatch(harness.shard(), T0 + 30_000, nether, 5, PurgeCursor.START);
+        assertEquals(5, first.deleted());
+        write(survival, "survival", List.of(event(T0 + 500, "nether", 100, 64, 0, ALEX, Action.BLOCK_PLACE, STONE, AIR,
+                0, null)));
+        PurgeBatch second = store.purgeBatch(harness.shard(), T0 + 30_000, nether, 5, first.next());
+        assertEquals(5, second.deleted());
+        assertTrue(find(LookupQuery.at(new Area.Everywhere())).stream().anyMatch(event -> event.x() == 100),
+                "the second batch goes on after the first");
+
+        int deleted = 0;
+        for (PurgeCursor cursor = second.next(); !cursor.done();) {
+            PurgeBatch batch = store.purgeBatch(harness.shard(), T0 + 30_000, nether, 5, cursor);
+            deleted += batch.deleted();
+            cursor = batch.next();
+        }
+        assertEquals(6, deleted, "the other five, and the late one, which no batch but one of another walk sees");
+        List<StoredEvent> left = find(LookupQuery.at(new Area.Everywhere()));
+        assertEquals(20, left.stream().filter(event -> event.x() % 2 == 0).count(), "every event of the other world");
+        assertEquals(List.of(31, 33, 35, 37, 39), left.stream().map(StoredEvent::x).filter(x -> x % 2 == 1).sorted()
+                .toList(), "and what is not old enough");
     }
 
     @Test
