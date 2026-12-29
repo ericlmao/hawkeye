@@ -344,6 +344,13 @@
   MockBukkit 4.120 registers none, so it silently returns Adventure's fallback, a `suggest_command` of
   "Callbacks are not supported on this platform!". `EventLines` therefore takes a `BookOpener`
   (`EventLines.CALLBACK_BOOKS` on a server, a recording fake in tests).
+- What the lines of a result page cost the viewer's thread (2026-12-29, ten lines, medians): 2 ms for block breaks,
+  the same when each holds a chest of 41 stacks (its payload is decoded and not shown), 3.7 ms for items with a name and
+  enchantments, 10 ms for inventory snapshots of 41 stacks. Nearly all of it is MiniMessage: a snapshot parses
+  `lookup.snapshot-item` once a stack, and reading the 410 stacks' materials takes 0.9 ms of the 10. Accepted: a template
+  parsed once and filled in by other means would not treat its tags as MiniMessage does. With `lookup.page-size: 100` a
+  page of nothing but snapshots takes about 100 ms. The books of a page stay in memory for `EventLines.BOOK_LIFETIME`
+  (an hour), so that a line still opens its book while the page is read.
 - Text components inside item NBT (1.21.5+ shapes, read by `util.serialize.ItemDetails`): a string tag is
   plain text, a list is the first element with siblings, a compound has the JSON keys with booleans as
   bytes. Converting to Gson must turn bytes 0/1 into JSON booleans (`JsonPrimitive#getAsBoolean` of a
