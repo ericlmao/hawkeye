@@ -127,7 +127,8 @@
   statement. HikariCP sets its own value back when the connection returns to the pool, so only work that asks for it has
   it (`Database.answeringWithin`): the writer, rollback flags and housekeeping (leases, heartbeat, network jobs, global
   settings). Lookups, purges, archiving and migrations have none, because a long statement is normal there.
-  `ServerDatabaseIntegrationTest` cuts a connection with a proxy that goes silent. It limits reads only: a batch larger than the socket's send buffer blocks in `write` until the system gives up.
+  `ServerDatabaseIntegrationTest` cuts a connection with a proxy that goes silent. It limits reads only: a batch larger
+  than the socket's send buffer blocks in `write` until the system gives up.
 - A network timeout alone does not bound `onDisable`: borrowing a connection, a second statement and a partly sent batch
   each wait again. So work that a stopping server does with the database runs on a daemon thread that `onDisable` joins
   for a fixed time (`HawkeyeExecutors.within`). Anything on `Hawkeye-Maintenance` can be held up by a silent database for
@@ -189,6 +190,10 @@
   stayed at 679 ms. `EventSqlPlanTest` pins the plan of such a page on SQLite only. `EXPLAIN` on the servers for the
   chunk columns of a radius of 160 in one chunk row: MySQL and MariaDB read a range of the index on `(world, pos)` and
   need no sort; PostgreSQL reads it as a bitmap and sorts what the range holds, for every page of it.
+- Segment ids tell what was packed after a moment only within one writer: an identity column gives ids out before the
+  commit. While an import stores segments, one that got its id earlier can commit after a larger one was seen, and then
+  `EventStore.count` can count its events twice, and `SegmentReader.readAll` can miss it when it replaces a purged one.
+  Accepted: it needs an import, the archiver or a purge, and a read within the same milliseconds.
 - SQLite does not use the index on a `BINARY` column for `LIKE`, which ignores case there and nowhere else. The block
   states of a type are a range instead, from `key[` to before `key\`, exact because every engine compares the names by
   code point (`DictionaryRepository.typeIdsOf`).

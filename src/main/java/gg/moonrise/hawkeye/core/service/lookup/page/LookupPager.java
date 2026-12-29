@@ -105,11 +105,27 @@ public final class LookupPager {
      * @return the page, or why there is none
      */
     public @NotNull CompletableFuture<PageResult> page(@NotNull CommandSender sender, int number) {
-        Optional<LookupSession> found = sessions.get(sender);
-        if (found.isEmpty()) {
-            return CompletableFuture.completedFuture(new PageResult.NoSession());
-        }
-        LookupSession session = found.get();
+        return sessions.get(sender).map(session -> page(sender, session, number))
+                .orElseGet(() -> CompletableFuture.completedFuture(new PageResult.NoSession()));
+    }
+
+    /**
+     * Shows another page of a lookup the sender has on their screen, unless it is not their last one any more.
+     *
+     * @param sender who asks
+     * @param shown  the page on the screen
+     * @param number the page number; below 1 means page 1
+     * @return the page, or why there is none
+     */
+    public @NotNull CompletableFuture<PageResult> turn(@NotNull CommandSender sender, @NotNull PageView shown,
+            int number) {
+        return sessions.get(sender).map(session -> session.query() == shown.query() ? page(sender, session, number)
+                        : CompletableFuture.<PageResult>completedFuture(new PageResult.Superseded()))
+                .orElseGet(() -> CompletableFuture.completedFuture(new PageResult.NoSession()));
+    }
+
+    private @NotNull CompletableFuture<PageResult> page(@NotNull CommandSender sender, @NotNull LookupSession session,
+            int number) {
         int target = Math.max(1, number);
         OptionalInt pages = session.pages();
         if (pages.isPresent() && target > pages.getAsInt()) {

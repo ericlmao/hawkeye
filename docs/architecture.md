@@ -255,14 +255,23 @@ rewrite of one writes format 3.
   `data IS NOT NULL` in SQL and applies the search to the rows in Java, a thousand rows a statement (a
   count reads only their ids, positions and payloads). A statement of such a read (`HotPage`) returns at most 16 MiB
   of payloads, on every engine: a payload above its share (16 MiB divided by the rows asked for) stays behind, and those
-  are read by id afterwards, 4 MiB at a time and only as far as the search gets. The drivers of the server engines keep
-  a whole result in memory, and 1,000 inventories can be hundreds of megabytes. `EventFilter.matches` is the Java twin of the SQL predicate
+  are read by id afterwards, 4 MiB at a time (or one payload, when it is larger alone) and only as far as the search
+  gets. Only the payload is read then: the row stays as the filter chose it, whatever a rollback flagged since. The
+  drivers of the server engines keep a whole result in memory, and 1,000 inventories can be hundreds of megabytes. A
+  read without such a search has no such limit: it returns the payloads of all the rows it was asked for, up to 1,000
+  for a jump to a deep page. `EventFilter.matches` is the Java twin of the SQL predicate
   (`EventFilterTest` checks they agree); both steps use its rule methods. A page stops reading segments
   once none can beat its worst event (by `first_id`/`last_id`). Planning a rollback reads every matching
   event in one pass (`EventStore.findAll`: the hot rows, then each candidate segment once, oldest
-  first), not page by page. The hot rows of an area come in statements of 5,000 (1,000 with an item search): the first
+  first), not page by page. A purge that takes only a part of a segment stores the rest as a new segment, which the
+  segment index did not name when the pass asked it. So the pass ends with the segments stored since it began
+  (`SegmentReader.readAll`), and an event that comes twice counts once. A lookup page or a count that meets such a purge
+  can miss those events; the next one has them.
+  The hot rows of an area come in statements of 5,000 (1,000 with an item search): the first
   by id, and when there are more, the rest along the index on the position (`EventRepository.scanArea`), because a page
-  by id has to read and sort the whole area again. A count with an item search reads an area the same way. A page of
+  by id has to read and sort the whole area again. A count with an item search reads an area the same way. Both begin
+  with the newest and never look at what is stored after that, or they would run after the events of a busy server.
+  A page of
   a lookup needs its events by id, so there the statements over an area grow to 16,000 rows instead: a search that
   matches little reads the area once per 16,000 events of it.
 - **Counting.** `Archive.count` takes a segment budget: it reads candidates newest first and counts
@@ -270,8 +279,9 @@ rewrite of one writes format 3.
   budget is spent with a candidate left that has units to count, the count stops and is a lower bound
   (`EventCount.exact` false). The hot table is counted first, without a transaction around both, so events that are
   packed meanwhile would be counted a second time in their new segment (up to `segment-events`). `EventStore.count`
-  therefore asks for the largest segment id before it counts the hot table, and starts again when a newer segment is on
-  the first page of candidates, before it has read any of them. The third attempt stands, whatever is packed. The hot
+  therefore asks for the largest segment id before it counts the hot table, and starts again when it is about to count a
+  newer segment (which can come after many others: late events are packed behind newer ones). The third attempt stands,
+  whatever is packed. The hot
   table's SQL count is always exact, and a total summed over shards
   is exact only when every shard's is. Opening a lookup or an inspection (`LookupPager.open`) runs the
   first page and a count with a budget of `LookupPager.COUNT_SEGMENTS` (16) side by side, so the reply
@@ -292,7 +302,10 @@ rewrite of one writes format 3.
   newer than page 1. A walk of several queries stops between two of them when that count has shown the page cannot exist
   ("out of range"), or when the sender opened another lookup (`PageResult.Superseded`, no reply: the newer lookup is the
   answer, also when the last query was running already); a dialog asks once more on the player's thread, right before it
-  is shown (`LookupPager.superseded`). A session that expired or was cleared replaces nothing. The walk's page starts join the session once per query, not once per page. `#count` and `HawkeyeApi#count` count
+  is shown, and `/hawkeye page` right before it is sent (`LookupPager.superseded`). The page buttons of a dialog turn
+  the pages of its own lookup only (`LookupPager.turn`). A lookup or inspection answered in chat is always sent. A
+  session that expired or was cleared replaces nothing. The walk's page starts join the session once per query, not
+  once per page. `#count` and `HawkeyeApi#count` count
   every segment.
   On the 1.40 billion event replay database (2026-11-17, warm, load 6) opening the busy block takes
   81 ms against 3.2 s for its exact count (6.1 million events), radius 5 around it 181 ms against

@@ -112,24 +112,31 @@ public record HotPage(int rows, long position, long id) {
             return new HotPage(0, 0, 0);
         }
         EventRow last = rows.getLast();
-        Map<Long, EventRow> complete = Map.of();
+        Map<Long, byte[]> payloads = Map.of();
         for (int i = 0; i < rows.size(); i++) {
             EventRow row = rows.get(i);
             if (withheld.containsKey(i)) {
-                if (!complete.containsKey(row.id())) {
-                    complete = complete(connection, sql, rows, withheld.tailMap(i, true));
+                if (!payloads.containsKey(row.id())) {
+                    payloads = payloads(connection, sql, rows, withheld.tailMap(i, true));
                 }
-                row = complete.get(row.id());
+                byte[] data = payloads.get(row.id());
+                if (data == null) {
+                    continue;
+                }
+                row = row.withData(data);
             }
-            if (row != null && !sink.test(row)) {
+            if (!sink.test(row)) {
                 break;
             }
         }
         return new HotPage(rows.size(), last.position(), last.id());
     }
 
-    /** The first of some rows with their payloads, by id: as many as {@link #WITHHELD_BYTES} has room for. */
-    private static @NotNull Map<Long, EventRow> complete(@NotNull Connection connection, @NotNull Sql sql,
+    /**
+     * The payloads of the first of some rows, by id: as many as {@link #WITHHELD_BYTES} has room for. Nothing else is
+     * read again: the filter chose the rows as they were, and a rollback may have flagged them since.
+     */
+    private static @NotNull Map<Long, byte[]> payloads(@NotNull Connection connection, @NotNull Sql sql,
             @NotNull List<EventRow> rows, @NotNull NavigableMap<Integer, Integer> withheld) throws SQLException {
         Interruption.check();
         List<Long> ids = new ArrayList<>();
@@ -141,19 +148,18 @@ public record HotPage(int rows, long position, long id) {
             }
             ids.add(rows.get(row.getKey()).id());
         }
-        // A row that is gone stays null, so that it is not asked for again.
-        Map<Long, EventRow> complete = new HashMap<>();
-        ids.forEach(id -> complete.put(id, null));
-        BoundSql query = EventSql.selectIds(sql.tables(), ids);
+        // That of a row that is gone stays null, so that it is not asked for again.
+        Map<Long, byte[]> payloads = new HashMap<>();
+        ids.forEach(id -> payloads.put(id, null));
+        BoundSql query = EventSql.selectPayloads(sql.tables(), ids);
         try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
             query.bind(statement);
             try (ResultSet found = statement.executeQuery()) {
                 while (found.next()) {
-                    EventRow row = EventRepository.read(found);
-                    complete.put(row.id(), row);
+                    payloads.put(found.getLong(1), found.getBytes(2));
                 }
             }
         }
-        return complete;
+        return payloads;
     }
 }

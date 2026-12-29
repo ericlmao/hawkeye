@@ -495,8 +495,7 @@ public final class Archive {
      * @param filter      the filter
      * @param maxSegments the most segments to count; {@link #ALL_SEGMENTS} for an exact count
      * @param newest      the newest segment there may be ({@link #newestSegment}), or {@link Long#MAX_VALUE}
-     * @return the count, exact when every candidate was counted; empty when a newer segment is among the first
-     *         candidates, before any was read
+     * @return the count, exact when every candidate was counted; empty when it would count a newer segment
      * @throws SQLException when reading fails
      */
     public @NotNull Optional<EventCount> count(@NotNull Connection connection, @NotNull Shard shard,
@@ -514,7 +513,7 @@ public final class Archive {
      * @throws SQLException when reading fails
      */
     public long newestSegment(@NotNull Connection connection, @NotNull Sql sql) throws SQLException {
-        return segmentRepository.newestSegment(connection, sql);
+        return segmentRepository.newestSegmentId(connection, sql);
     }
 
     /**

@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -24,6 +25,8 @@ public class HotPageTest {
     private static final int ROWS = 240;
     private static final EventFilter ALL = new EventFilter(0, Long.MAX_VALUE, Set.of(), List.of(),
             EventFilter.Bounds.NONE, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
+    private static final EventFilter ACTIVE = new EventFilter(0, Long.MAX_VALUE, Set.of(), List.of(),
+            EventFilter.Bounds.NONE, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ACTIVE);
 
     @TempDir
     private Path folder;
@@ -49,14 +52,16 @@ public class HotPageTest {
                 BoundSql statement = EventSql.selectPage(sql.tables(), HotPage.Columns.ALL, ALL, 0, 1_000, false);
                 assertTrue(payloadBytes(connection.prepareStatement(statement.sql()), statement) <= HotPage.BYTES);
 
-                // The archiver takes row 200 while the search is at the first large one, long before it reads on that far.
+                // The archiver takes row 200 and a rollback flags the other large ones while the search is at the first
+                // of them, long before it reads on that far.
                 List<EventRow> read = new ArrayList<>();
-                HotPage page = repository.scan(connection, sql, HotPage.Columns.ALL, ALL, 0, 1_000, false, row -> {
+                HotPage page = repository.scan(connection, sql, HotPage.Columns.ALL, ACTIVE, 0, 1_000, false, row -> {
                     if (read.size() == 2) {
-                        delete(harness, 200);
+                        change(harness, 200);
                     }
                     return read.add(row);
                 });
+                assertTrue(read.stream().noneMatch(EventRow::rolledBack), "the rows are those the filter chose");
                 assertEquals(new HotPage(ROWS, ROWS - 1, ROWS), page, "where the next page goes on");
                 List<EventRow> expected = rows.stream().filter(row -> row.id() != 200).toList();
                 assertEquals(expected.stream().map(EventRow::id).toList(), read.stream().map(EventRow::id).toList());
@@ -89,10 +94,15 @@ public class HotPageTest {
         }
     }
 
-    private static void delete(SqliteHarness harness, long id) {
+    private static void change(SqliteHarness harness, long gone) {
         try {
-            harness.database().read(connection -> new EventRepository().deleteIds(connection,
-                    harness.database().sql(), List.of(id)));
+            harness.database().read(connection -> {
+                EventRepository repository = new EventRepository();
+                Sql sql = harness.database().sql();
+                repository.deleteIds(connection, sql, List.of(gone));
+                List<Long> later = LongStream.rangeClosed(4, ROWS).boxed().toList();
+                return repository.setRolledBack(connection, sql, later, true);
+            });
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }

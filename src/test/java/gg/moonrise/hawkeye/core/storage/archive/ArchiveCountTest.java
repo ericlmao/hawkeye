@@ -212,6 +212,21 @@ public class ArchiveCountTest {
         passes.set(3);
         assertEquals(EventCount.of(EVENTS + 5 * PER_SEGMENT), counting.count(harness.shard(), EVERYWHERE, ALL, 64));
         assertEquals(EVENTS + 4 * PER_SEGMENT, counting.count(harness.shard(), EVERYWHERE, ALL));
+
+        // Events from before an outage are written last, and their segment comes after a page of newer ones.
+        List<PendingEvent> late = new ArrayList<>();
+        for (int i = 0; i < PER_SEGMENT + Archive.SEGMENT_PAGE; i++) {
+            late.add(new PendingEvent(EventIds.stamp(T0 + (i - 2 * EVENTS) * STEP, 0), "world",
+                    BlockPositions.pack(0, 64, 0), actor, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0,
+                    null));
+        }
+        for (PendingEvent event : late.subList(PER_SEGMENT, late.size())) {
+            store.writeArchived(harness.shard(), node, "survival", List.of(event), Archive.CALLING_THREAD);
+        }
+        long before = counting.count(harness.shard(), EVERYWHERE, ALL);
+        store.write(harness.shard(), node, "survival", late.subList(0, PER_SEGMENT));
+        passes.set(1);
+        assertEquals(before + PER_SEGMENT, counting.count(harness.shard(), EVERYWHERE, ALL));
     }
 
     /** The ids of the {@code n} newest segments: events are packed oldest first, so the largest ids. */

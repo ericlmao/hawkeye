@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.repository.event;
 
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -39,5 +40,15 @@ public record EventRow(
      */
     public boolean rolledBack() {
         return (flags & ROLLED_BACK) != 0;
+    }
+
+    /**
+     * This row with another payload.
+     *
+     * @param payload the encoded payload, or {@code null}
+     * @return the row
+     */
+    public @NotNull EventRow withData(byte @Nullable [] payload) {
+        return new EventRow(id, world, position, actor, action, subject, secondary, amount, flags, payload);
     }
 }

@@ -45,10 +45,11 @@ public record LookupDialogLayout(@NotNull LookupDialogMessages messages, @NotNul
         /**
          * Shows another page of the lookup.
          *
-         * @param page the page to show, from 1
+         * @param shown the page the button is on
+         * @param page  the page to show, from 1
          * @return the button's handler
          */
-        @NotNull Consumer<DialogAnswers> turn(int page);
+        @NotNull Consumer<DialogAnswers> turn(@NotNull PageView shown, int page);
 
         /**
          * Shows the filter form for the current filters.
@@ -84,11 +85,11 @@ public record LookupDialogLayout(@NotNull LookupDialogMessages messages, @NotNul
         List<DialogScreen.Press> buttons = new ArrayList<>();
         if (view.page() > 1) {
             buttons.add(new DialogScreen.Press(turn(messages.getPrevious(), view.page() - 1),
-                    actions.turn(view.page() - 1)));
+                    actions.turn(view, view.page() - 1)));
         }
         if (view.hasMore()) {
             buttons.add(new DialogScreen.Press(turn(messages.getNext(), view.page() + 1),
-                    actions.turn(view.page() + 1)));
+                    actions.turn(view, view.page() + 1)));
         }
         buttons.add(new DialogScreen.Press(render(messages.getFilters()), actions.filters()));
         return new DialogScreen(render(messages.getTitle()), body, WIDTH, List.of(),

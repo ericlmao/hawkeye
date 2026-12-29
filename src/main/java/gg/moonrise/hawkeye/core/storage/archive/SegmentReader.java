@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.core.repository.event.EventRow;
 import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Interruption;
+import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.storage.index.ReadPlan;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.index.TextGrams;
@@ -64,7 +65,9 @@ public final class SegmentReader {
     }
 
     /**
-     * Reads every candidate segment, oldest first.
+     * Reads every candidate segment, oldest first, and then every one stored since it began. A purge replaces a
+     * segment it only takes a part of by one with a new id, which the segment index did not name when this asked it:
+     * the events that were kept would be missing. So an event can come twice.
      *
      * @param connection a connection
      * @param shard      the shard
@@ -75,7 +78,29 @@ public final class SegmentReader {
      */
     public @NotNull List<EventRow> readAll(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull EventFilter filter, @NotNull LongPredicate wanted) throws SQLException {
-        return read(connection, shard, filter, 0, false, null, wanted);
+        Sql sql = shard.database().sql();
+        PayloadRule items = filter.filtersPayloads() ? filter.payloadRule() : null;
+        long newest = segmentRepository.newestSegmentId(connection, sql);
+        List<EventRow> found = read(connection, shard, filter, 0, false, null, wanted);
+        while (true) {
+            Interruption.check();
+            // By id, so that one replaced meanwhile comes again further on.
+            List<SegmentRow> stored = segmentRepository.byIdBetween(connection, sql, newest + 1, Long.MAX_VALUE,
+                    Archive.SEGMENT_PAGE);
+            for (SegmentRow segment : stored) {
+                newest = segment.id();
+                SegmentHeader header = header(shard, segment);
+                SegmentMatch match = match(connection, shard, segment, header, filter,
+                        units(header, filter, TextRow.EVERY_UNIT));
+                if (match.count() > 0) {
+                    found.addAll(match.rows(shared(connection, shard, segment, header),
+                            wanted.and(idRule(segment, header, filter, 0, false)), items));
+                }
+            }
+            if (stored.size() < Archive.SEGMENT_PAGE) {
+                return found;
+            }
+        }
     }
 
     private @NotNull List<EventRow> read(@NotNull Connection connection, @NotNull Shard shard,
@@ -124,7 +149,7 @@ public final class SegmentReader {
      * @param filter      the filter
      * @param maxSegments the most segments to count
      * @param newest      the newest segment there may be
-     * @return the count, exact when every candidate was counted; empty when a newer segment is on the first page
+     * @return the count, exact when every candidate was counted; empty when it would count a newer segment
      * @throws SQLException when reading fails
      */
     public @NotNull Optional<EventCount> count(@NotNull Connection connection, @NotNull Shard shard,
@@ -135,18 +160,12 @@ public final class SegmentReader {
         ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
         SegmentPages pages = SegmentPages.of(segmentRepository, connection, shard.database().sql(), filter, plan,
                 0, true);
-        boolean first = true;
         while (true) {
             Interruption.check();
             List<SegmentRow> page = pages.next();
             if (page.isEmpty()) {
                 return Optional.of(EventCount.of(count));
             }
-            // The hot rows packed last are the newest candidates. Later pages were packed long before.
-            if (first && page.stream().anyMatch(segment -> segment.id() > newest)) {
-                return Optional.empty();
-            }
-            first = false;
             for (SegmentRow segment : page) {
                 SegmentHeader header = header(shard, segment);
                 int[] units = units(header, filter, plan.units(segment.id()));
@@ -155,6 +174,10 @@ public final class SegmentReader {
                 }
                 if (read >= maxSegments) {
                     return Optional.of(EventCount.atLeast(count));
+                }
+                // On any page: candidates come by their events, and late events are packed behind newer ones.
+                if (segment.id() > newest) {
+                    return Optional.empty();
                 }
                 read++;
                 count += count(connection, shard, segment, header, filter, items, units);

@@ -315,7 +315,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - An item or text search that many recent events match reads the contents of a few dozen of them for its first page
   instead of 1,000. With large contents (inventories) a page takes about an eighth of the time and memory.
 - Turning a page and then opening another lookup no longer shows the page of the earlier one over the newer results,
-  where the buttons turned the pages of the wrong lookup.
+  where the buttons turned the pages of the wrong lookup. Page buttons of an older dialog no longer show the pages of a
+  newer lookup under the filters of the older one.
+- A rollback that is planned while old events are purged no longer leaves out events the purge keeps.
+- A count of an item or text search ends while events are stored as fast as it reads them.
 - A count that runs while recent events are archived no longer counts those events twice.
 - An item or text search over an area with many recent events is several times faster when little or nothing matches, and
   so is its count. It read and sorted the whole area again for every 1,000 events: a count over 40,000 of them took more

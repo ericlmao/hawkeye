@@ -280,7 +280,7 @@ public class LookupDialogLayoutTest {
         };
 
         @Override
-        public Consumer<DialogAnswers> turn(int page) {
+        public Consumer<DialogAnswers> turn(PageView shown, int page) {
             Consumer<DialogAnswers> handler = answers -> {
             };
             turned.put(page, handler);

@@ -144,31 +144,32 @@ public final class EventRepository {
      * @param sql        the shard's SQL context
      * @param columns    what to read of each event
      * @param filter     a filter with an area
-     * @param afterId    the exclusive lower id bound
+     * @param beforeId   the exclusive upper id bound, which also keeps events stored meanwhile out
      * @param pageSize   the most rows held at once
-     * @param sink       receives each row; one that is stored while this reads may be missing
+     * @param sink       receives each row
      * @throws SQLException when a query fails
      */
     public void scanArea(@NotNull Connection connection, @NotNull Sql sql, @NotNull HotPage.Columns columns,
-            @NotNull EventFilter filter, long afterId, int pageSize, @NotNull Consumer<EventRow> sink)
+            @NotNull EventFilter filter, long beforeId, int pageSize, @NotNull Consumer<EventRow> sink)
             throws SQLException {
-        if (afterId >= filter.maxId()) {
+        long minId = filter.minId();
+        long maxId = Math.min(filter.maxId(), beforeId - 1);
+        if (minId > maxId) {
             return;
         }
-        long minId = Math.max(filter.minId(), afterId + 1);
         for (EventFilter.WorldRange range : filter.positions()) {
             long from = range.from();
             while (true) {
-                HotPage page = scan(connection, sql, columns, filter.within(range.between(from, range.to()), minId),
-                        pageSize, sink);
+                HotPage page = scan(connection, sql, columns, filter.within(range.between(from, range.to()), minId,
+                        maxId), pageSize, sink);
                 if (page.rows() < pageSize) {
                     break;
                 }
                 // The page can end within a position, which may hold more events than a page of its own.
                 long position = page.position();
-                while (page.rows() == pageSize && page.id() < filter.maxId()) {
+                while (page.rows() == pageSize && page.id() < maxId) {
                     page = scan(connection, sql, columns,
-                            filter.within(range.between(position, position), page.id() + 1), pageSize, sink);
+                            filter.within(range.between(position, position), page.id() + 1, maxId), pageSize, sink);
                 }
                 // The last block of a world is Long.MAX_VALUE: there is no position after it.
                 if (position == range.to()) {

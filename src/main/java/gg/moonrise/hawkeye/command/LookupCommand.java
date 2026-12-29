@@ -87,7 +87,7 @@ public final class LookupCommand implements PaperCommand {
     @Permission(Permissions.LOOKUP)
     public void page(@NotNull CommandSourceStack source, @Argument("page") int page) {
         CommandSender sender = source.getSender();
-        replies.page(sender, pager.page(sender, page));
+        replies.page(sender, pager.page(sender, page), shown -> pager.superseded(sender, shown));
     }
 
     @Suggestions(QueryInput.SUGGESTIONS)

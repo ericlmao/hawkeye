@@ -6,13 +6,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.management.ThreadMXBean;
 import gg.moonrise.hawkeye.core.queue.id.IdAssigner;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRange;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
 import gg.moonrise.hawkeye.core.storage.benchmark.SyntheticServer;
+import gg.moonrise.hawkeye.core.storage.index.PlaceIndex;
+import gg.moonrise.hawkeye.core.storage.index.place.IdRuns;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
@@ -35,6 +41,7 @@ import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -200,6 +207,100 @@ public class EventStoreFindAllTest {
         }
     }
 
+    /** Players do not wait for a count: one that went after the events they cause would end with its timeout. */
+    @Test
+    public void aReadEndsWhileEventsAreStoredAsFastAsItReads() throws SQLException {
+        try (SqliteHarness harness = SqliteHarness.open(folder)) {
+            ServerNode node = harness.register("survival", "survival");
+            Area.Block container = new Area.Block("world", 5, 64, 5);
+            AtomicInteger stored = new AtomicInteger();
+            AtomicInteger pages = new AtomicInteger();
+            EventStore writer = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                    new ActorRepository()), Archives.create());
+            byte[] text = PayloadCodec.encode(new Payload.Text("needle"));
+            SqlRunnable write = () -> {
+                List<PendingEvent> events = new ArrayList<>();
+                for (int i = 0; i < EventStore.HOT_SCAN; i++) {
+                    events.add(new PendingEvent(EventIds.stamp(START + stored.incrementAndGet() * 10L, 0), "world",
+                            BlockPositions.pack(5, 64, 5), Actor.source("hopper"), Action.CONTAINER_DEPOSIT,
+                            "minecraft:stone", null, 1, text));
+                }
+                writer.write(harness.shard(), node, "survival", events);
+            };
+            write.run();
+            write.run();
+            for (Area area : List.of(new Area.Everywhere(), container)) {
+                int before = stored.get();
+                pages.set(0);
+                List<Long> found = ids(writer.findAll(harness.shard(), needles(area), ALL, id -> {
+                    if (pages.incrementAndGet() % EventStore.HOT_SCAN == 0 && pages.get() < 10 * EventStore.HOT_SCAN) {
+                        try {
+                            write.run();
+                        } catch (SQLException e) {
+                            throw new IllegalStateException(e);
+                        }
+                    }
+                    return true;
+                }));
+                assertEquals(before, found.size(), area + ": what was there when it began");
+            }
+        }
+    }
+
+    /**
+     * A purge by age cuts the segment it ends in, which gets a new id: a rollback that planned from the old one would
+     * leave out what the purge kept.
+     */
+    @Test
+    public void eventsThatAPurgeKeepsAreFoundWhileItReplacesTheirSegment() throws SQLException {
+        try (SqliteHarness harness = SqliteHarness.open(folder)) {
+            ServerNode node = harness.register("survival", "survival");
+            Archive purging = Archives.create();
+            AtomicInteger cut = new AtomicInteger();
+            AtomicInteger at = new AtomicInteger();
+            SegmentRepository segments = new SegmentRepository() {
+                private void purge(int step) throws SQLException {
+                    if (at.compareAndSet(step, 0)) {
+                        purging.purge(harness.shard(), EventIds.floor(START + cut.addAndGet(150) * 10L), List.of(), 8);
+                    }
+                }
+
+                @Override
+                public List<SegmentRange> ranges(Connection connection, Sql sql, IdRuns ids, long minId, long maxId)
+                        throws SQLException {
+                    purge(1);
+                    return super.ranges(connection, sql, ids, minId, maxId);
+                }
+
+                @Override
+                public List<SegmentRow> rows(Connection connection, Sql sql, List<Long> ids) throws SQLException {
+                    purge(2);
+                    return super.rows(connection, sql, ids);
+                }
+            };
+            EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                    new ActorRepository()), Archives.create(segments, PlaceIndex.BUSY_SEGMENTS));
+            List<PendingEvent> events = new ArrayList<>();
+            for (int i = 0; i < 600; i++) {
+                events.add(new PendingEvent(EventIds.stamp(START + i * 10L, 0), "world", BlockPositions.pack(5, 64, 5),
+                        Actor.source("hopper"), Action.CONTAINER_DEPOSIT, "minecraft:stone", null, 1, null));
+            }
+            for (int from = 0; from < 600; from += 100) {
+                store.writeArchived(harness.shard(), node, "survival", events.subList(from, from + 100),
+                        Archive.CALLING_THREAD);
+            }
+
+            LookupQuery query = LookupQuery.at(new Area.Block("world", 5, 64, 5));
+            for (int step : List.of(1, 2)) {
+                at.set(step);
+                List<Long> found = ids(store.findAll(harness.shard(), query, ALL, id -> true));
+                assertEquals(events.subList(cut.get(), 600).stream()
+                        .map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList(), found, "step " + step);
+            }
+            assertEquals(300, cut.get());
+        }
+    }
+
     /** A payload can be a whole inventory: a page that a few rows fill does not read a thousand of them. */
     @Test
     public void aSearchThatManyEventsMatchReadsFewOfTheirPayloads() throws SQLException {
@@ -225,6 +326,12 @@ public class EventStoreFindAllTest {
             assertEquals(9, page.size());
             assertTrue(allocated < 10_000_000, "allocated " + allocated + " bytes of 20,000,000 stored");
         }
+    }
+
+    /** Work with the database. */
+    private interface SqlRunnable {
+
+        void run() throws SQLException;
     }
 
     private static LookupQuery needles(Area area) {

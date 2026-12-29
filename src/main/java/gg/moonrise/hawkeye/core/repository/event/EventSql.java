@@ -114,6 +114,19 @@ public final class EventSql {
     }
 
     /**
+     * The ids and payloads of some events.
+     *
+     * @param tables the table names
+     * @param ids    the event ids
+     * @return the statement
+     */
+    static @NotNull BoundSql selectPayloads(@NotNull Tables tables, @NotNull Collection<Long> ids) {
+        List<Object> parameters = new ArrayList<>();
+        return new BoundSql("SELECT id, data FROM " + tables.event() + " WHERE id IN (" + list(ids, parameters) + ")",
+                parameters);
+    }
+
+    /**
      * The number of matching events.
      *
      * @param tables the table names

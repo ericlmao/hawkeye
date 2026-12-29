@@ -60,6 +60,27 @@ public final class AwaitReplies {
     }
 
     /**
+     * Asks for something and waits, without a tick, until Hawkeye's query pool is done with it: the reply waits for the
+     * sender's thread then.
+     *
+     * @param ask what makes the pool work
+     */
+    public static void answered(@NotNull Runnable ask) {
+        ThreadPoolExecutor pool = (ThreadPoolExecutor) TestPlugins.bean(HawkeyeExecutors.class).query();
+        long before = pool.getCompletedTaskCount();
+        ask.run();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        // The pool does not count a task that a thread has taken but not begun, so one look is not enough.
+        for (int idle = 0; idle < 3; pause()) {
+            long completed = pool.getCompletedTaskCount();
+            idle = completed > before && pool.getTaskCount() == completed ? idle + 1 : 0;
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("the query pool did not settle within " + TIMEOUT_SECONDS + " s");
+            }
+        }
+    }
+
+    /**
      * Ticks until Hawkeye's query pool stayed idle across two ticks, and returns whatever arrived meanwhile (for
      * checks that nothing does). Lookups, counts and the error-file count run on that pool and reply through a
      * task on the sender's thread, so once the pool and the ticks are quiet nothing more can arrive.

@@ -6,7 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.engine.paper.command.PaperCommand;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
+import gg.moonrise.hawkeye.core.service.lookup.LookupCursor;
 import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
+import gg.moonrise.hawkeye.core.service.lookup.LookupTotal;
+import gg.moonrise.hawkeye.core.service.lookup.page.LookupSession;
+import gg.moonrise.hawkeye.core.service.lookup.page.LookupSessions;
+import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestCommandSource;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
@@ -103,6 +109,12 @@ public class LookupCommandTest {
 
         commands.run(console, "hawkeye page 9");
         assertEquals(List.of("There are only 3 page(s)."), AwaitReplies.reply(server, console));
+
+        // Another lookup is opened before the page can be sent: its links would turn the pages of that one.
+        AwaitReplies.answered(() -> commands.run(console, "hawkeye page 2"));
+        TestPlugins.bean(LookupSessions.class).put(console, new LookupSession(LookupQuery.at(new Area.Everywhere()), 9,
+                new LookupTotal.Unknown(), List.of(new LookupCursor(0))));
+        assertEquals(List.of(), AwaitReplies.quiet(server, console));
     }
 
     @Test

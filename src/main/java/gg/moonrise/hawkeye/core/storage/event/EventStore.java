@@ -423,14 +423,15 @@ public final class EventStore {
     /**
      * Hands on every hot event matching a filter, in no useful order, an item search not applied yet. The first page
      * is read by id. When an area holds more, the rest of it is read by position, once; everything else is paged on by
-     * id, along the primary key or an actor.
+     * id, along the primary key or an actor. The newest come first, so a read never runs after events that are being
+     * stored.
      */
     private void hotEach(@NotNull Connection connection, @NotNull Sql sql, @NotNull HotPage.Columns columns,
             @NotNull EventFilter filter, @NotNull Consumer<EventRow> sink) throws SQLException {
         int size = filter.filtersPayloads() ? HOT_SCAN : HOT_PAGE;
         HotPage page = new HotPage(size, 0, 0);
         while (page.rows() == size) {
-            page = eventRepository.scan(connection, sql, columns, filter, page.id(), size, false, row -> {
+            page = eventRepository.scan(connection, sql, columns, filter, page.id(), size, true, row -> {
                 sink.accept(row);
                 return true;
             });

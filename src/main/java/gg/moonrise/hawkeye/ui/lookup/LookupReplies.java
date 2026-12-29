@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
@@ -43,9 +44,25 @@ public final class LookupReplies {
      * @param result the pending page
      */
     public void page(@NotNull CommandSender sender, @NotNull CompletableFuture<PageResult> result) {
+        page(sender, result, page -> false);
+    }
+
+    /**
+     * {@link #page(CommandSender, CompletableFuture)} for a page that may be of no use by then.
+     *
+     * @param sender   who asked
+     * @param result   the pending page
+     * @param outdated whether to send nothing, asked on the sender's thread right before the page is sent
+     */
+    public void page(@NotNull CommandSender sender, @NotNull CompletableFuture<PageResult> result,
+            @NotNull Predicate<PageResult> outdated) {
         result.whenComplete((page, error) -> {
             PageResult shown = error == null ? page : new PageResult.Unavailable(failed(error));
-            threads.runFor(sender, () -> send(sender, lines(sender).page(shown)));
+            threads.runFor(sender, () -> {
+                if (!outdated.test(shown)) {
+                    send(sender, lines(sender).page(shown));
+                }
+            });
         });
     }
 

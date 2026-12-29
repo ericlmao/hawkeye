@@ -150,9 +150,10 @@ public record EventFilter(
      *
      * @param range one of {@link #positions()}, or a part of one
      * @param minId the smallest id
+     * @param maxId the largest id
      * @return the narrower filter
      */
-    public @NotNull EventFilter within(@NotNull WorldRange range, long minId) {
+    public @NotNull EventFilter within(@NotNull WorldRange range, long minId, long maxId) {
         return new EventFilter(minId, maxId, worlds, List.of(range), bounds, nodes, actors, excludedActors, actions,
                 types, excludedTypes, rollbackState, items, text, containers);
     }

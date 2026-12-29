@@ -98,7 +98,7 @@ public class EventSqlPlanTest {
         EventFilter.WorldRange range = new EventFilter.WorldRange(1, column.from(), column.to(), 3, 12);
         EventFilter area = filter(Set.of(), List.of(range), new EventFilter.Bounds(0, 100, -20, 20), Set.of());
         String plan = explain(EventSql.selectByPosition(harness.database().tables(), HotPage.Columns.ALL,
-                area.within(range, 4_000), 5_000));
+                area.within(range, 0, 4_000), 5_000));
         assertTrue(plan.contains("USING INDEX hawkeye_event_pos (world=? AND pos>? AND pos<?)"), plan);
         assertTrue(!plan.contains("TEMP B-TREE"), "no sort: " + plan);
     }

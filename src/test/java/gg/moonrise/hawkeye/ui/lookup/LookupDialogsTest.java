@@ -142,7 +142,7 @@ public class LookupDialogsTest {
     /** The dialog waits for the player's thread, and a page of the earlier lookup must not cover the newer one. */
     @Test
     public void aPageOfALookupThatWasReplacedBeforeItCouldBeShownIsNotShown() throws InterruptedException {
-        LookupFixtures.breaks(Actors.NATURE, world, 3);
+        LookupFixtures.breaks(Actors.NATURE, world, 12);
         TestPlugins.flush();
         LookupSessions sessions = TestPlugins.bean(LookupSessions.class);
 
@@ -152,13 +152,24 @@ public class LookupDialogsTest {
             assertTrue(System.nanoTime() < deadline, "the lookup ends");
             Thread.sleep(5);
         }
-        sessions.put(alex, new LookupSession(LookupQuery.at(new Area.Everywhere()), 9, new LookupTotal.Unknown(),
-                List.of(new LookupCursor(0))));
+        LookupSession newer = new LookupSession(LookupQuery.at(new Area.Everywhere()), 9, new LookupTotal.Unknown(),
+                List.of(new LookupCursor(0)));
+        sessions.put(alex, newer);
         assertTrue(AwaitReplies.quiet(server, alex).isEmpty());
         assertEquals(0, alex.dialogCount());
 
         commands.run(alex, "hawkeye lookup");
-        assertEquals(4, alex.awaitDialog(server).plainBody().size());
+        ShownDialog results = alex.awaitDialog(server);
+        assertEquals(9, results.plainBody().size());
+
+        // Its buttons turn its own pages: they would show those of the newer lookup under its filters.
+        sessions.put(alex, newer);
+        results.press("Next >", Map.of(), Map.of());
+        assertTrue(AwaitReplies.quiet(server, alex).isEmpty());
+        assertEquals(1, alex.dialogCount());
+        sessions.clear(alex);
+        assertEquals("You have no recent lookup to page through.",
+                press(results, "Next >", Map.of(), Map.of()).plainBody().getFirst());
     }
 
     @Test

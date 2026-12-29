@@ -7,6 +7,7 @@ import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
 import gg.moonrise.hawkeye.core.service.lookup.page.LookupPager;
 import gg.moonrise.hawkeye.core.service.lookup.page.PageResult;
+import gg.moonrise.hawkeye.core.service.lookup.page.PageView;
 import gg.moonrise.hawkeye.core.service.query.BuildResult;
 import gg.moonrise.hawkeye.core.service.query.syntax.QueryFlag;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
@@ -74,8 +75,8 @@ public final class LookupDialogs {
         showWhenDone(player, pager.open(player, built.query(), configProvider.get().lookup().pageSize()), filters);
     }
 
-    private void turn(@NotNull Player player, int page, @NotNull LookupFilters filters) {
-        showWhenDone(player, pager.page(player, page), filters);
+    private void turn(@NotNull Player player, @NotNull PageView shown, int page, @NotNull LookupFilters filters) {
+        showWhenDone(player, pager.turn(player, shown, page), filters);
     }
 
     private void search(@NotNull Player player, @NotNull LookupFilters typed) {
@@ -163,8 +164,8 @@ public final class LookupDialogs {
             @NotNull LookupFilters current) implements LookupDialogLayout.Actions {
 
         @Override
-        public @NotNull Consumer<DialogAnswers> turn(int page) {
-            return dialogs.pressed(player, answers -> dialogs.turn(player, page, current));
+        public @NotNull Consumer<DialogAnswers> turn(@NotNull PageView shown, int page) {
+            return dialogs.pressed(player, answers -> dialogs.turn(player, shown, page, current));
         }
 
         @Override

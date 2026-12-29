@@ -732,7 +732,8 @@ public class ServerDatabaseIntegrationTest {
         List<Long> ids = new ArrayList<>();
         database.read(connection -> {
             new EventRepository().scanArea(connection, database.sql(), HotPage.Columns.ALL,
-                    resolver.resolve(connection, shard, query, scope).orElseThrow(), 0, 2, row -> ids.add(row.id()));
+                    resolver.resolve(connection, shard, query, scope).orElseThrow(), Long.MAX_VALUE, 2,
+                    row -> ids.add(row.id()));
             return null;
         });
         return ids.stream().sorted().toList();
