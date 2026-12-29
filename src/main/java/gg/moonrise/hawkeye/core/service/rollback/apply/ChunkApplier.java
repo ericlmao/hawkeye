@@ -172,12 +172,18 @@ public final class ChunkApplier {
         private void start() {
             active.set(workers);
             for (int worker = 0; worker < workers; worker++) {
-                next();
+                next(false);
             }
         }
 
-        /** Takes the next chunk for a worker, or retires the worker when none is left. */
-        private void next() {
+        /**
+         * Takes the next chunk for a worker, or retires the worker when none is left.
+         *
+         * @param stepped whether a task that has just finished a chunk calls this, on the thread of that chunk's region.
+         *                The chunk to load ahead is then asked for at once instead of in the next task, a tick later.
+         *                Any other caller can be on a thread that must not ask the server for chunks.
+         */
+        private void next(boolean stepped) {
             while (failure.get() == null) {
                 int index = taken.getAndIncrement();
                 if (index >= chunks.size()) {
@@ -189,9 +195,14 @@ public final class ChunkApplier {
                 ChunkPlan chunk = chunks.get(index);
                 World world = plugin.getServer().getWorld(chunk.world());
                 if (world != null) {
-                    schedule(world, chunk, 0, () -> {
-                        // The chunk this worker takes when each has done one more is there by then.
+                    // The chunk this worker takes when each has done one more is there by then.
+                    if (stepped) {
                         loadAhead(index + workers);
+                    }
+                    schedule(world, chunk, 0, () -> {
+                        if (!stepped) {
+                            loadAhead(index + workers);
+                        }
                         return load(world, chunk);
                     });
                     return;
@@ -234,7 +245,7 @@ public final class ChunkApplier {
             }
             if (unloaded(world, chunk)) {
                 skip(chunk, from);
-                next();
+                next(false);
                 return;
             }
             // Not on the thread that ends the load: the server may be in the middle of something there.
@@ -306,7 +317,7 @@ public final class ChunkApplier {
                 }
                 if (unloaded(world, chunk)) {
                     skip(chunk, from);
-                    next();
+                    next(false);
                     return;
                 }
                 List<PlannedChange> changes = chunk.changes();
@@ -329,7 +340,7 @@ public final class ChunkApplier {
                     return;
                 }
                 chunkDone();
-                next();
+                next(true);
             } finally {
                 stepping.decrementAndGet();
                 endFailed();

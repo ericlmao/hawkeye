@@ -15,6 +15,7 @@ import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -258,6 +259,42 @@ public class ChunkApplierTest {
         assertEquals(waiting, server.getScheduler().getPendingTasks().size(), "no task for a chunk that came late");
         server.getScheduler().performTicks(2);
         assertEquals(List.of(17L, 1L, 2L, 33L), settled, "nothing changes after the shutdown");
+    }
+
+    @Test
+    public void theTaskThatFinishesAChunkAsksForTheNextOneToLoadAhead() throws Exception {
+        Map<Integer, CompletableFuture<Chunk>> loading = new LinkedHashMap<>();
+        WorldMock far = new WorldMock(Material.AIR, 4) {
+            @Override
+            public CompletableFuture<Chunk> getChunkAtAsync(int x, int z, boolean gen, boolean urgent) {
+                return loading.computeIfAbsent(x, chunk -> new CompletableFuture<>());
+            }
+        };
+        far.setName("far");
+        server.addWorld(far);
+        far.loadChunk(0, 0);
+        CompletableFuture<ChunkApplier.Result> result = applier.apply(plan(
+                new ChunkPlan("far", 0, 0, List.of(stone(1), stone(2))), new ChunkPlan("far", 1, 0, List.of(stone(17))),
+                new ChunkPlan("far", 2, 0, List.of(stone(33))), new ChunkPlan("far", 3, 0, List.of(stone(49)))), 1, 1,
+                NOTHING, new UndoLimits());
+        assertEquals(List.of(), List.copyOf(loading.keySet()), "not on the thread that starts the operation");
+
+        server.getScheduler().performOneTick();
+        assertEquals(List.of(1), List.copyOf(loading.keySet()), "the first chunk is not done yet");
+        server.getScheduler().performOneTick();
+        assertEquals(List.of(1, 2), List.copyOf(loading.keySet()), "asked for in the tick that ends the first chunk");
+        server.getScheduler().performTicks(5);
+        assertEquals(List.of(1, 2), List.copyOf(loading.keySet()), "two chunks for a worker at most");
+
+        loading.get(1).complete(null);
+        assertEquals(List.of(1, 2), List.copyOf(loading.keySet()), "not on the thread that ends a load");
+        server.getScheduler().performOneTick();
+        assertEquals(List.of(1, 2, 3), List.copyOf(loading.keySet()));
+        loading.get(2).complete(null);
+        loading.get(3).complete(null);
+        server.getScheduler().performTicks(4);
+        assertEquals(5, result.get(1, TimeUnit.SECONDS).blocks());
+        assertEquals(List.of(1, 2, 3), List.copyOf(loading.keySet()), "nothing after the last chunk");
     }
 
     @Test

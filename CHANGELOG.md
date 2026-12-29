@@ -582,6 +582,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   thread (about 3 ms each time), and neither does the check of the settings table every few seconds.
 - `/hawkeye status` no longer reads the whole archive on MySQL and MariaDB to show its size. With 280 MB of it that took
   3 to 4 seconds of disk reads and pushed other data out of the database's memory; it takes under 50 ms now.
+- A rollback in chunks that are not loaded asks the server for the next chunk a tick earlier. On Folia one of 2,893
+  blocks took 6.0 s instead of 9.4 s.
 
 ### Tests
 

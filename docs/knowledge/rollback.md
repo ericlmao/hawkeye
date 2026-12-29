@@ -189,6 +189,13 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   may end in the middle of other work of the server. One that is loaded by then, or was from the start, is changed at
   once. No region waits for the disk, and the operation takes longer: on Folia 26.3 a rollback of 2,893 blocks took a
   median of 5.1 s after this and the other pacing changes and 4.3 s before (three runs each).
+- The chunk to load ahead is asked for by the task that finishes a chunk, not by the worker's next task a tick later
+  (`Job.next`). On Folia 26.3 a rollback of 5,000 cold positions with four workers (2,893 blocks and 170 entities, the
+  same in all 14 runs) went from a median of 9.4 s to 6.0 s, faster in seven of seven pairs (2026-12-29); the region's
+  TPS afterwards was 19.1 and 19.3. A worker still waits for one chunk and has one more loaded at most. Only that task
+  may ask: the thread that starts an operation and the one that ends a load may be in the middle of other work, so
+  the next chunk's own task asks after those. Nothing is gained where the chunks are loaded already, and one chunk per
+  worker and tick stays the limit.
 - The 20 ms of a tick (`ChunkApplier.TICK_NANOS`) are divided by the workers that are left, not by the ones the operation
   started with. With `concurrent-chunks: 64` on Folia 26.3 three runs took 2.7, 5.9 and 5.5 s, against 3.3, 2.6 and
   2.8 s before there was a time limit. In the slow ones every chunk was taken after 2 s, and at 4 s one or two of 236
