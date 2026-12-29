@@ -289,6 +289,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Fixed
 
+- A write that Hawkeye gave up on MySQL while another client held the table locked no longer keeps its connection on the
+  server until the lock is gone. Such a wait now ends after 45 seconds, and a stricter `lock_wait_timeout` or
+  `innodb_lock_wait_timeout` of the server still applies.
 - With `logging.hoppers` on, a transfer counts only what fits in the destination, and a try that moves nothing is not
   recorded. The server fires the move event also for those tries, so a full hopper minecart under a chest recorded two
   events for every slot of the chest every tick, items that never moved. On one server, a chest of bundles above a full

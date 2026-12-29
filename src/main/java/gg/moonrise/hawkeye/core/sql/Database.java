@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.sql;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
@@ -67,10 +68,12 @@ public final class Database implements AutoCloseable {
      * more. A connection on which the server is silent for longer fails and is closed. It shares the pool and
      * {@link #exclusive}. SQLite has no such connection and is not limited.
      *
-     * <p>PostgreSQL does not notice that a client is gone while its statement waits for a lock: every one given up
-     * would keep a connection of the server until the lock is free. So a {@link #transaction} ends such a statement on
-     * the server before the limit is reached. {@link #read} does not: nothing outside a transaction can be limited
-     * without changing the session, which a connection pooler hands to others.
+     * <p>PostgreSQL and MySQL do not notice that a client is gone while its statement waits for a lock: every one given
+     * up would keep a connection of the server until the lock is free. So a {@link #transaction} ends such a statement
+     * on the server before the limit is reached: PostgreSQL by a limit that belongs to the transaction, MySQL and
+     * MariaDB by the session's lock timeouts, which are set back afterwards. A stricter timeout stays as it is.
+     * {@link #read} does not: nothing outside a transaction can be limited without changing the session, which a
+     * connection pooler hands to others.
      *
      * <p>The limit counts while an answer is waited for. A statement that is still being sent into a dead connection
      * fails only when the system gives up.
@@ -161,7 +164,11 @@ public final class Database implements AutoCloseable {
         Lock shared = gate.readLock();
         shared.lock();
         try (Connection connection = connect()) {
-            return dialect == Dialect.SQLITE ? immediate(connection, work) : jdbc(connection, ends(work));
+            return switch (dialect) {
+                case SQLITE -> immediate(connection, work);
+                case POSTGRESQL -> jdbc(connection, ends(work));
+                case MYSQL -> answerMillis == 0 ? jdbc(connection, work) : endingLockWaits(connection, work);
+            };
         } finally {
             shared.unlock();
         }
@@ -209,13 +216,63 @@ public final class Database implements AutoCloseable {
 
     /** The work of a transaction, in which PostgreSQL ends a statement before {@link #answerMillis} are over. */
     private <T> @NotNull SqlWork<T> ends(@NotNull SqlWork<T> work) {
-        if (answerMillis == 0 || dialect != Dialect.POSTGRESQL) {
+        if (answerMillis == 0) {
             return work;
         }
         return connection -> {
             execute(connection, "SET LOCAL statement_timeout = " + answerMillis * 3L / 4);
             return work.run(connection);
         };
+    }
+
+    /**
+     * A transaction of MySQL or MariaDB in which a wait for a lock ends before {@link #answerMillis} are over. There is
+     * no such limit for one transaction, so the session's are lowered around it: the one for metadata locks (a table
+     * another client locked or alters, a year by default in MySQL) and the one for row locks. The commit is inside,
+     * because a server that is locked for a backup makes it wait too.
+     */
+    private <T> T endingLockWaits(@NotNull Connection connection, @NotNull SqlWork<T> work) throws SQLException {
+        // Both are whole seconds, and 0 would mean not to wait at all.
+        long most = Math.max(1, answerMillis * 3L / 4 / 1000);
+        long metadata;
+        long row;
+        try (Statement statement = connection.createStatement(); ResultSet usual = statement.executeQuery(
+                "SELECT @@SESSION.lock_wait_timeout, @@SESSION.innodb_lock_wait_timeout")) {
+            usual.next();
+            metadata = usual.getLong(1);
+            row = usual.getLong(2);
+        }
+        if (metadata <= most && row <= most) {
+            return jdbc(connection, work);
+        }
+        try {
+            lockTimeouts(connection, Math.min(metadata, most), Math.min(row, most));
+            return jdbc(connection, work);
+        } finally {
+            restoreLockTimeouts(connection, metadata, row);
+        }
+    }
+
+    /**
+     * Sets the lock timeouts back. When that fails the connection is closed, so that nobody gets a session with the
+     * lowered ones. The outcome of the transaction stands either way: it may be committed.
+     */
+    private void restoreLockTimeouts(@NotNull Connection connection, long metadata, long row) {
+        try {
+            lockTimeouts(connection, metadata, row);
+        } catch (SQLException e) {
+            log.debug("Could not set the lock timeouts of a {} connection back; it is closed", name, e);
+            try {
+                connection.abort(Runnable::run);
+            } catch (SQLException abort) {
+                log.debug("Could not close a {} connection", name, abort);
+            }
+        }
+    }
+
+    private static void lockTimeouts(@NotNull Connection connection, long metadata, long row) throws SQLException {
+        execute(connection, "SET SESSION lock_wait_timeout = " + metadata + ", SESSION innodb_lock_wait_timeout = "
+                + row);
     }
 
     private @NotNull Connection connect() throws SQLException {

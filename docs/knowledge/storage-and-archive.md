@@ -75,6 +75,11 @@
   ended in `FATAL: sorry, too many clients already` (18.6). So the writer's transactions set `statement_timeout` to three
   quarters of the network timeout, with `SET LOCAL`: a session setting would reach other clients through PgBouncer. MariaDB
   11.4 ends such a session by itself, with `LOCK TABLES … WRITE` and with `FLUSH TABLES WITH READ LOCK`.
+- MySQL 8.4 does not either (2026-12-29): an insert into a table under `LOCK TABLES … WRITE` still waited five seconds
+  after its client had closed the connection, and `lock_wait_timeout` is a year by default. `max_execution_time` ends
+  only `SELECT`, and there is no `SET LOCAL`. So `Database.answeringWithin` lowers the session's `lock_wait_timeout` and
+  `innodb_lock_wait_timeout` around a transaction, never raises one, and sets both back before the pool gets the
+  connection. If that fails the connection is closed. It costs three short statements a transaction.
 - Real server, 2026-12-28 (Paper 1.21.1, FastAsyncWorldEdit `//set` of 16,384 blocks a step, MariaDB 11.4): the
   database killed and the server then killed with `SIGKILL`; a start without the database; the database frozen for 87 s
   (`SIGSTOP`); an outage, a normal stop and a start. All 147,456 events were stored, each once, and a rollback of all of

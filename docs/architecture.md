@@ -987,8 +987,8 @@ after 15 seconds (`EventWriter.PATIENCE_MILLIS`; one second once an outage is kn
 a spool file of its own, which is deleted if the statement succeeds after all. Nothing else is asked until it is over.
 On MySQL, MariaDB and PostgreSQL the connection is given up after 60 seconds without an answer
 (`Database.answeringWithin`); one that dies while a batch is being sent lasts until the system gives it up. PostgreSQL
-ends a statement of the writer's transactions itself after 45 seconds, or its backend would wait for the lock without a
-client and keep its slot. A SQLite file reports a lock by itself. Only a write ends an outage: a full disk still answers
+ends a statement of the writer's transactions itself after 45 seconds, and MySQL and MariaDB end each wait for a lock
+after as long, or the server would wait for the lock without a client and keep the connection. A SQLite file reports a lock by itself. Only a write ends an outage: a full disk still answers
 reads.
 
 There is no second database to fall back to. SQLite as the fallback would need the same replay, resolve every

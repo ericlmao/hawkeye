@@ -67,6 +67,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -87,6 +88,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -183,6 +185,45 @@ public class ServerDatabaseIntegrationTest {
             } finally {
                 run(database, "DROP TABLE " + table);
             }
+        }
+    }
+
+    @Test
+    public void lockTimeoutsOfALimitedTransactionAreSetBackAndStricterOnesKept() throws Exception {
+        String url = System.getenv("HAWKEYE_TEST_MYSQL");
+        assumeTrue(url != null && !url.isBlank(), "HAWKEYE_TEST_MYSQL is not set");
+        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
+                settings(URI.create(url), "limit_"), folder)) {
+            Database limited = database.answeringWithin(Duration.ofSeconds(8));
+            List<Long> usual = database.read(ServerDatabaseIntegrationTest::session);
+            assertTrue(usual.get(1) > 6 && usual.get(2) > 6, "the server's own timeouts: " + usual);
+            List<Long> lowered = List.of(usual.getFirst(), 6L, 6L);
+            assertEquals(lowered, limited.transaction(ServerDatabaseIntegrationTest::session));
+            assertEquals(usual, database.read(ServerDatabaseIntegrationTest::session), "the next user of the connection");
+            assertThrows(SQLException.class, () -> limited.transaction(connection -> {
+                assertEquals(lowered, session(connection));
+                throw new SQLException("failed work");
+            }));
+            assertEquals(usual, database.read(ServerDatabaseIntegrationTest::session), "after a failure");
+
+            // An operator's own, stricter timeout of metadata locks.
+            database.read(connection -> {
+                try (Statement statement = connection.createStatement()) {
+                    return statement.execute("SET SESSION lock_wait_timeout = 2");
+                }
+            });
+            assertEquals(List.of(usual.getFirst(), 2L, 6L), limited.transaction(ServerDatabaseIntegrationTest::session));
+            assertEquals(List.of(usual.getFirst(), 2L, usual.get(2)),
+                    database.read(ServerDatabaseIntegrationTest::session));
+        }
+    }
+
+    /** The connection's id on the server and its timeouts for metadata and row locks. */
+    private static @NotNull List<Long> session(@NotNull Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(
+                "SELECT CONNECTION_ID(), @@SESSION.lock_wait_timeout, @@SESSION.innodb_lock_wait_timeout")) {
+            rows.next();
+            return List.of(rows.getLong(1), rows.getLong(2), rows.getLong(3));
         }
     }
 
