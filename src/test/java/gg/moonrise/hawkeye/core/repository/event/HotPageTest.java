@@ -1,0 +1,100 @@
+package gg.moonrise.hawkeye.core.repository.event;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import gg.moonrise.hawkeye.core.sql.Sql;
+import gg.moonrise.hawkeye.core.sql.SqliteHarness;
+import gg.moonrise.hawkeye.entity.query.RollbackState;
+import java.nio.file.Path;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** A search looks at every payload of a page, and the page may hold far more of them than fit into memory. */
+public class HotPageTest {
+
+    private static final int ROWS = 240;
+    private static final EventFilter ALL = new EventFilter(0, Long.MAX_VALUE, Set.of(), List.of(),
+            EventFilter.Bounds.NONE, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
+
+    @TempDir
+    private Path folder;
+
+    @Test
+    public void aPageOfLargePayloadsIsReadAFewMegabytesAtATime() throws SQLException {
+        try (SqliteHarness harness = SqliteHarness.open(folder)) {
+            EventRepository repository = new EventRepository();
+            Sql sql = harness.database().sql();
+            Random random = new Random(3);
+            List<EventRow> rows = new ArrayList<>();
+            for (int i = 0; i < ROWS; i++) {
+                // 18 MB in all: most rows large, some small and some without a payload.
+                byte[] data = i % 12 == 0 ? null : new byte[i % 12 == 1 ? 100 : 90_000];
+                if (data != null) {
+                    random.nextBytes(data);
+                }
+                rows.add(new EventRow(i + 1, 1, i, 1, 1, 1, 0, 0, 0, data));
+            }
+            harness.database().read(connection -> repository.insert(connection, sql, rows));
+
+            harness.database().read(connection -> {
+                BoundSql statement = EventSql.selectPage(sql.tables(), HotPage.Columns.ALL, ALL, 0, 1_000, false);
+                assertTrue(payloadBytes(connection.prepareStatement(statement.sql()), statement) <= HotPage.BYTES);
+
+                // The archiver takes row 200 while the search is at the first large one, long before it reads on that far.
+                List<EventRow> read = new ArrayList<>();
+                HotPage page = repository.scan(connection, sql, HotPage.Columns.ALL, ALL, 0, 1_000, false, row -> {
+                    if (read.size() == 2) {
+                        delete(harness, 200);
+                    }
+                    return read.add(row);
+                });
+                assertEquals(new HotPage(ROWS, ROWS - 1, ROWS), page, "where the next page goes on");
+                List<EventRow> expected = rows.stream().filter(row -> row.id() != 200).toList();
+                assertEquals(expected.stream().map(EventRow::id).toList(), read.stream().map(EventRow::id).toList());
+                for (int i = 0; i < expected.size(); i++) {
+                    assertArrayEquals(expected.get(i).data(), read.get(i).data(), "row " + expected.get(i).id());
+                }
+
+                List<Long> newest = new ArrayList<>();
+                repository.scan(connection, sql, HotPage.Columns.ALL, ALL, 0, 1_000, true, row -> {
+                    newest.add(row.id());
+                    return newest.size() < 3;
+                });
+                assertEquals(List.of(240L, 239L, 238L), newest, "it ends where the search has enough");
+                return null;
+            });
+        }
+    }
+
+    private static long payloadBytes(PreparedStatement statement, BoundSql query) throws SQLException {
+        try (statement) {
+            query.bind(statement);
+            long bytes = 0;
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    byte[] data = rows.getBytes(10);
+                    bytes += data == null ? 0 : data.length;
+                }
+            }
+            return bytes;
+        }
+    }
+
+    private static void delete(SqliteHarness harness, long id) {
+        try {
+            harness.database().read(connection -> new EventRepository().deleteIds(connection,
+                    harness.database().sql(), List.of(id)));
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

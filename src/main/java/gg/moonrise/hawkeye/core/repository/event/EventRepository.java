@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.core.repository.event;
 
 import gg.moonrise.hawkeye.core.sql.Dialect;
-import gg.moonrise.hawkeye.core.sql.Interruption;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.moss.spring.SpringComponent;
 import java.sql.Connection;
@@ -17,6 +16,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -116,19 +116,42 @@ public final class EventRepository {
     }
 
     /**
+     * Reads a page of events row by row, for a read that looks at many payloads and keeps few ({@link HotPage}).
+     *
+     * @param connection  the connection
+     * @param sql         the shard's SQL context
+     * @param columns     what to read of each event
+     * @param filter      the filter
+     * @param cursor      the exclusive keyset bound, 0 for the first page
+     * @param limit       the most rows
+     * @param newestFirst the order
+     * @param sink        receives each row in that order; {@code false} ends the page
+     * @return the page
+     * @throws SQLException when a query fails
+     */
+    public @NotNull HotPage scan(@NotNull Connection connection, @NotNull Sql sql, @NotNull HotPage.Columns columns,
+            @NotNull EventFilter filter, long cursor, int limit, boolean newestFirst, @NotNull Predicate<EventRow> sink)
+            throws SQLException {
+        return HotPage.read(connection, sql, columns,
+                EventSql.selectPage(sql.tables(), columns, filter, cursor, limit, newestFirst), limit, sink);
+    }
+
+    /**
      * Reads every event of a filter's area, in no useful order, in pages along the index on the position. Paging
-     * {@link #find} through a large area reads and sorts all of it for every page; this reads it once.
+     * {@link #scan} through a large area reads and sorts all of it for every page; this reads it once.
      *
      * @param connection the connection
      * @param sql        the shard's SQL context
+     * @param columns    what to read of each event
      * @param filter     a filter with an area
      * @param afterId    the exclusive lower id bound
      * @param pageSize   the most rows held at once
      * @param sink       receives each row; one that is stored while this reads may be missing
      * @throws SQLException when a query fails
      */
-    public void scanArea(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter, long afterId,
-            int pageSize, @NotNull Consumer<EventRow> sink) throws SQLException {
+    public void scanArea(@NotNull Connection connection, @NotNull Sql sql, @NotNull HotPage.Columns columns,
+            @NotNull EventFilter filter, long afterId, int pageSize, @NotNull Consumer<EventRow> sink)
+            throws SQLException {
         if (afterId >= filter.maxId()) {
             return;
         }
@@ -136,16 +159,16 @@ public final class EventRepository {
         for (EventFilter.WorldRange range : filter.positions()) {
             long from = range.from();
             while (true) {
-                List<EventRow> page = scan(connection, sql, filter.within(range.between(from, range.to()), minId),
+                HotPage page = scan(connection, sql, columns, filter.within(range.between(from, range.to()), minId),
                         pageSize, sink);
-                if (page.size() < pageSize) {
+                if (page.rows() < pageSize) {
                     break;
                 }
                 // The page can end within a position, which may hold more events than a page of its own.
-                long position = page.getLast().position();
-                while (page.size() == pageSize && page.getLast().id() < filter.maxId()) {
-                    page = scan(connection, sql, filter.within(range.between(position, position),
-                            page.getLast().id() + 1), pageSize, sink);
+                long position = page.position();
+                while (page.rows() == pageSize && page.id() < filter.maxId()) {
+                    page = scan(connection, sql, columns,
+                            filter.within(range.between(position, position), page.id() + 1), pageSize, sink);
                 }
                 // The last block of a world is Long.MAX_VALUE: there is no position after it.
                 if (position == range.to()) {
@@ -156,12 +179,14 @@ public final class EventRepository {
         }
     }
 
-    private static @NotNull List<EventRow> scan(@NotNull Connection connection, @NotNull Sql sql,
-            @NotNull EventFilter filter, int limit, @NotNull Consumer<EventRow> sink) throws SQLException {
-        Interruption.check();
-        List<EventRow> page = rows(connection, EventSql.selectByPosition(sql.tables(), filter, limit), limit);
-        page.forEach(sink);
-        return page;
+    private static @NotNull HotPage scan(@NotNull Connection connection, @NotNull Sql sql,
+            @NotNull HotPage.Columns columns, @NotNull EventFilter filter, int limit, @NotNull Consumer<EventRow> sink)
+            throws SQLException {
+        return HotPage.read(connection, sql, columns, EventSql.selectByPosition(sql.tables(), columns, filter, limit),
+                limit, row -> {
+                    sink.accept(row);
+                    return true;
+                });
     }
 
     private static @NotNull List<EventRow> rows(@NotNull Connection connection, @NotNull BoundSql query, int limit)
@@ -174,48 +199,6 @@ public final class EventRepository {
                     out.add(read(rows));
                 }
                 return out;
-            }
-        }
-    }
-
-    /** Receives the payload of one row read by {@link #scanData}. */
-    @FunctionalInterface
-    public interface PayloadSink {
-
-        /**
-         * One row.
-         *
-         * @param id   its id
-         * @param data its payload, or {@code null}
-         */
-        void accept(long id, byte @Nullable [] data);
-    }
-
-    /**
-     * Reads the ids and payloads of a page of events without building rows (two columns instead of ten).
-     *
-     * @param connection  the connection
-     * @param sql         the shard's SQL context
-     * @param filter      the filter
-     * @param cursor      the exclusive keyset bound, 0 for the first page
-     * @param limit       the most rows
-     * @param newestFirst the order
-     * @param sink        receives each row in that order
-     * @return how many rows were read
-     * @throws SQLException when the query fails
-     */
-    public int scanData(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter, long cursor,
-            int limit, boolean newestFirst, @NotNull PayloadSink sink) throws SQLException {
-        BoundSql query = EventSql.selectData(sql.tables(), filter, cursor, limit, newestFirst);
-        try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
-            query.bind(statement);
-            try (ResultSet rows = statement.executeQuery()) {
-                int read = 0;
-                while (rows.next()) {
-                    sink.accept(rows.getLong(1), rows.getBytes(2));
-                    read++;
-                }
-                return read;
             }
         }
     }
@@ -547,12 +530,10 @@ public final class EventRepository {
         List<Integer> indexes = List.copyOf(page.withheld().keySet());
         for (int from = 0; from < indexes.size(); from += IDS_PER_STATEMENT) {
             List<Integer> chunk = indexes.subList(from, Math.min(indexes.size(), from + IDS_PER_STATEMENT));
-            try (PreparedStatement statement = connection.prepareStatement("SELECT "
-                    + String.join(", ", EventSql.COLUMNS) + " FROM " + sql.tables().event() + " WHERE id IN ("
-                    + Dialect.placeholders(chunk.size()) + ") ORDER BY id")) {
-                for (int i = 0; i < chunk.size(); i++) {
-                    statement.setLong(i + 1, page.rows().get(chunk.get(i)).id());
-                }
+            BoundSql query = EventSql.selectIds(sql.tables(),
+                    chunk.stream().map(index -> page.rows().get(index).id()).toList());
+            try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
+                query.bind(statement);
                 try (ResultSet rows = statement.executeQuery()) {
                     for (int index : chunk) {
                         EventRow row = rows.next() ? read(rows) : null;
@@ -722,7 +703,7 @@ public final class EventRepository {
         }
     }
 
-    private static @NotNull EventRow read(@NotNull ResultSet rows) throws SQLException {
+    static @NotNull EventRow read(@NotNull ResultSet rows) throws SQLException {
         return new EventRow(rows.getLong(1), rows.getInt(2), rows.getLong(3), rows.getInt(4), rows.getInt(5),
                 rows.getInt(6), rows.getInt(7), rows.getInt(8), rows.getInt(9), rows.getBytes(10));
     }

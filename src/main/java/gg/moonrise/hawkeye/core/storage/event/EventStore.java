@@ -3,9 +3,9 @@ package gg.moonrise.hawkeye.core.storage.event;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
+import gg.moonrise.hawkeye.core.repository.event.HotPage;
 import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
-import gg.moonrise.hawkeye.core.sql.Interruption;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqlWork;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
@@ -41,6 +41,7 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.LongPredicate;
+import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 
@@ -63,6 +64,9 @@ public final class EventStore {
 
     /** The most hot rows read per statement while an item search is applied to them. */
     public static final int HOT_SCAN = 1_000;
+
+    /** The most hot rows read per statement while an item search is applied to an area. */
+    private static final int AREA_SCAN = 16_000;
 
     /** Hot rows the first statement of an item search reads at least. */
     public static final int FIRST_SCAN = 64;
@@ -376,7 +380,8 @@ public final class EventStore {
     /**
      * A page of hot events. With an item search the SQL keeps the rows with a payload and the search is
      * applied here, reading pages until the page is full or the rows end. The first is small, since a payload can be
-     * a whole inventory and a common match fills the page from a few rows; they grow to {@link #HOT_SCAN} rows.
+     * a whole inventory and a common match fills the page from a few rows; they grow to {@link #HOT_SCAN} rows, and
+     * over an area to {@link #AREA_SCAN}: every page of one has to read and sort the whole area again.
      */
     private @NotNull List<EventRow> hot(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter,
             long cursor, int limit, boolean newestFirst) throws SQLException {
@@ -385,60 +390,60 @@ public final class EventStore {
         }
         PayloadRule rule = filter.payloadRule();
         List<EventRow> out = new ArrayList<>();
+        Predicate<EventRow> search = row -> {
+            if (rule.test(row.data())) {
+                out.add(row);
+            }
+            return out.size() < limit;
+        };
+        int most = filter.hasArea() ? AREA_SCAN : HOT_SCAN;
         long at = cursor;
         for (int size = (int) Math.clamp((long) limit * FIRST_SCAN_FACTOR, FIRST_SCAN, HOT_SCAN); ;
-                size = Math.min(HOT_SCAN, size * SCAN_GROWTH)) {
-            Interruption.check();
-            List<EventRow> page = eventRepository.find(connection, sql, filter, at, size, newestFirst);
-            for (EventRow row : page) {
-                if (rule.test(row.data())) {
-                    out.add(row);
-                    if (out.size() >= limit) {
-                        return out;
-                    }
-                }
-            }
-            if (page.size() < size) {
+                size = Math.min(most, size * SCAN_GROWTH)) {
+            HotPage page = eventRepository.scan(connection, sql, HotPage.Columns.ALL, filter, at, size, newestFirst,
+                    search);
+            if (out.size() >= limit || page.rows() < size) {
                 return out;
             }
-            at = page.getLast().id();
+            at = page.id();
         }
     }
 
     /**
-     * Every hot event matching a filter whose id is wanted. The first page is read by id. When an area holds more, the
-     * rest of it is read by position, once; everything else is paged on by id, along the primary key or an actor.
+     * Hands on every hot event matching a filter, in no useful order, an item search not applied yet. The first page
+     * is read by id. When an area holds more, the rest of it is read by position, once; everything else is paged on by
+     * id, along the primary key or an actor.
      */
+    private void hotEach(@NotNull Connection connection, @NotNull Sql sql, @NotNull HotPage.Columns columns,
+            @NotNull EventFilter filter, @NotNull Consumer<EventRow> sink) throws SQLException {
+        int size = filter.filtersPayloads() ? HOT_SCAN : HOT_PAGE;
+        HotPage page = new HotPage(size, 0, 0);
+        while (page.rows() == size) {
+            page = eventRepository.scan(connection, sql, columns, filter, page.id(), size, false, row -> {
+                sink.accept(row);
+                return true;
+            });
+            if (filter.hasArea() && page.rows() == size) {
+                eventRepository.scanArea(connection, sql, columns, filter, page.id(), size, sink);
+                return;
+            }
+        }
+    }
+
+    /** Every hot event matching a filter whose id is wanted. */
     private @NotNull List<EventRow> hotAll(@NotNull Connection connection, @NotNull Sql sql,
             @NotNull EventFilter filter, @NotNull LongPredicate wanted) throws SQLException {
-        int size = filter.filtersPayloads() ? HOT_SCAN : HOT_PAGE;
         PayloadRule rule = filter.payloadRule();
         List<EventRow> out = new ArrayList<>();
-        Consumer<EventRow> keep = row -> {
+        hotEach(connection, sql, HotPage.Columns.ALL, filter, row -> {
             if (wanted.test(row.id()) && rule.test(row.data())) {
                 out.add(row);
             }
-        };
-        long at = 0;
-        while (true) {
-            Interruption.check();
-            List<EventRow> page = eventRepository.find(connection, sql, filter, at, size, false);
-            page.forEach(keep);
-            if (page.size() < size) {
-                return out;
-            }
-            at = page.getLast().id();
-            if (filter.hasArea()) {
-                eventRepository.scanArea(connection, sql, filter, at, size, keep);
-                return out;
-            }
-        }
+        });
+        return out;
     }
 
-    /**
-     * The hot events matching a filter, the item search applied to every row with a payload: pages of
-     * {@link #HOT_SCAN} ids and payloads, no rows built.
-     */
+    /** The hot events matching a filter: counted by the database, or here when an item search has to see them. */
     private long hotCount(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter)
             throws SQLException {
         if (!filter.filtersPayloads()) {
@@ -446,21 +451,12 @@ public final class EventStore {
         }
         PayloadRule rule = filter.payloadRule();
         long[] count = new long[1];
-        long[] last = new long[1];
-        long at = 0;
-        while (true) {
-            Interruption.check();
-            int read = eventRepository.scanData(connection, sql, filter, at, HOT_SCAN, true, (id, data) -> {
-                last[0] = id;
-                if (rule.test(data)) {
-                    count[0]++;
-                }
-            });
-            if (read < HOT_SCAN) {
-                return count[0];
+        hotEach(connection, sql, HotPage.Columns.PAYLOAD, filter, row -> {
+            if (rule.test(row.data())) {
+                count[0]++;
             }
-            at = last[0];
-        }
+        });
+        return count[0];
     }
 
     /**

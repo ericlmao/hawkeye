@@ -51,6 +51,14 @@
   store a part. `Archive.prepareAll` does the same for imports. `EventRepository.insert` ends a statement at 4 MiB of
   payloads for the same reason. Before (2026-12-29, MariaDB 11.4, also on 28f74bb), 48 MiB of payloads of which half
   compressed were tried again in every run, and a batch of 450 events of 50 KB was never stored.
+- An item or text search over a hot area must not page by id: each statement reads and sorts the whole area. 40,000
+  events in the area among 240,000 took 3 to 10 s to count on SQLite and 1.2 s on PostgreSQL 16; along the position
+  index it is 0.3 to 0.5 s. MySQL 8.4 and MariaDB 11.4 sort faster: 0.35 to 0.43 s before, 0.27 to 0.34 s now. A page
+  that matches nothing went from 3 s to 1 s on SQLite and from 0.9 to 0.45 s on MariaDB. PostgreSQL walks the
+  primary key instead once its statistics say that the area is a large part of the table, and gains nothing then.
+- MySQL and MariaDB fetch a whole payload to evaluate `data IS NOT NULL` or `LENGTH(data)`. 1,500 rows of 128 KiB at the
+  new end of the table cost every newest-first page of a search 3 s there, whatever is selected.
+- For a count, all ten columns instead of three take MariaDB 55 percent more time (`HotPage.Columns.PAYLOAD`).
 - Flagging archived events holds the write lock for the hot `UPDATE`s and one flag row a segment only
   (`Archive.locate` runs before): 6,144 events in 24 segments of 16,384 take 5 to 6 ms for the 13 updates that find
   nothing hot and 1 to 5 ms for the flag rows; mapping the ids takes 5 ms with warm caches and 30 ms cold, off the lock.

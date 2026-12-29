@@ -19,6 +19,7 @@ import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepositoryTest;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.repository.event.HotPage;
 import gg.moonrise.hawkeye.core.repository.importer.ImportStateRepository;
 import gg.moonrise.hawkeye.core.repository.index.PlaceIndexRepository;
 import gg.moonrise.hawkeye.core.repository.index.SegmentIndexRepository;
@@ -730,7 +731,7 @@ public class ServerDatabaseIntegrationTest {
         QueryResolver resolver = new QueryResolver(new DictionaryRepository(), new ActorRepository());
         List<Long> ids = new ArrayList<>();
         database.read(connection -> {
-            new EventRepository().scanArea(connection, database.sql(),
+            new EventRepository().scanArea(connection, database.sql(), HotPage.Columns.ALL,
                     resolver.resolve(connection, shard, query, scope).orElseThrow(), 0, 2, row -> ids.add(row.id()));
             return null;
         });

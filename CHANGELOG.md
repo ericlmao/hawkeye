@@ -309,6 +309,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
   no longer fit into it takes about half as long to put right.
 - An item or text search that many recent events match reads the contents of a few dozen of them for its first page
   instead of 1,000. With large contents (inventories) a page takes about an eighth of the time and memory.
+- An item or text search over an area with many recent events is several times faster when little or nothing matches, and
+  so is its count. It read and sorted the whole area again for every 1,000 events: a count over 40,000 of them took more
+  than 3 seconds on SQLite and takes less than half a second. It also no longer holds hundreds of megabytes in memory
+  when the area is full of large inventories: a statement returns at most 16 MB of contents.
 - An item or text search over events not archived yet stops soon after `lookup.timeout-seconds`. It used to read every
   one of them after its answer had been given up, with one of the four query threads and a database connection.
 - A burst of messages about network jobs on the Redis bus costs one read of the job table, not one for each message.

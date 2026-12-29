@@ -59,39 +59,58 @@ public final class EventSql {
     }
 
     /**
-     * The first events of one position range by position, then id: the order of the index on {@code (world, pos)}, so
-     * nothing is sorted. {@link #select} orders by id and has to read and sort the whole area for every page.
-     *
-     * @param tables the table names
-     * @param filter a filter with a single position range
-     * @param limit  the most rows
-     * @return the statement
-     */
-    public static @NotNull BoundSql selectByPosition(@NotNull Tables tables, @NotNull EventFilter filter, int limit) {
-        List<Object> parameters = new ArrayList<>();
-        String where = where(filter, 0, false, parameters);
-        parameters.add(limit);
-        return new BoundSql("SELECT " + SELECT + " FROM " + tables.event() + " WHERE " + where
-                + " ORDER BY pos, id LIMIT ?", parameters);
-    }
-
-    /**
-     * The ids and payloads of a page of events, nothing else: what an item search reads to test the hot rows.
+     * A page of events for a read that looks at every payload: {@link #select}, but a payload above
+     * {@link HotPage#share} stays behind, and its length follows the columns.
      *
      * @param tables      the table names
+     * @param columns     what to select
      * @param filter      the filter
      * @param cursor      exclusive keyset bound ({@link #select})
      * @param limit       the most rows
      * @param newestFirst the order
-     * @return the statement, selecting {@code id, data}
+     * @return the statement
      */
-    public static @NotNull BoundSql selectData(@NotNull Tables tables, @NotNull EventFilter filter, long cursor,
-            int limit, boolean newestFirst) {
+    public static @NotNull BoundSql selectPage(@NotNull Tables tables, @NotNull HotPage.Columns columns,
+            @NotNull EventFilter filter, long cursor, int limit, boolean newestFirst) {
+        return page(tables, columns, filter, cursor, limit, newestFirst, newestFirst ? "id DESC" : "id ASC");
+    }
+
+    /**
+     * The first events of one position range by position, then id: the order of the index on {@code (world, pos)}, so
+     * nothing is sorted. {@link #selectPage} orders by id and has to read and sort the whole area for every page.
+     *
+     * @param tables  the table names
+     * @param columns what to select
+     * @param filter  a filter with a single position range
+     * @param limit   the most rows
+     * @return the statement, with the columns of {@link #selectPage}
+     */
+    public static @NotNull BoundSql selectByPosition(@NotNull Tables tables, @NotNull HotPage.Columns columns,
+            @NotNull EventFilter filter, int limit) {
+        return page(tables, columns, filter, 0, limit, false, "pos, id");
+    }
+
+    private static @NotNull BoundSql page(@NotNull Tables tables, @NotNull HotPage.Columns columns,
+            @NotNull EventFilter filter, long cursor, int limit, boolean newestFirst, @NotNull String order) {
         List<Object> parameters = new ArrayList<>();
+        parameters.add(HotPage.share(limit));
         String where = where(filter, cursor, newestFirst, parameters);
         parameters.add(limit);
-        return new BoundSql("SELECT id, data FROM " + tables.event() + " WHERE " + where + " ORDER BY id "
-                + (newestFirst ? "DESC" : "ASC") + " LIMIT ?", parameters);
+        return new BoundSql("SELECT " + columns.select() + " FROM " + tables.event() + " WHERE " + where
+                + " ORDER BY " + order + " LIMIT ?", parameters);
+    }
+
+    /**
+     * Some events by id.
+     *
+     * @param tables the table names
+     * @param ids    the event ids
+     * @return the statement, oldest first
+     */
+    public static @NotNull BoundSql selectIds(@NotNull Tables tables, @NotNull Collection<Long> ids) {
+        List<Object> parameters = new ArrayList<>();
+        return new BoundSql("SELECT " + SELECT + " FROM " + tables.event() + " WHERE id IN (" + list(ids, parameters)
+                + ") ORDER BY id", parameters);
     }
 
     /**

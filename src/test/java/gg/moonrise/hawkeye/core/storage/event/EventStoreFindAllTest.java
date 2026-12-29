@@ -173,6 +173,7 @@ public class EventStoreFindAllTest {
                     Set<Long> some = Set.copyOf(expected.subList(700, expected.size() - 700));
                     assertEquals(expected.subList(700, expected.size() - 700),
                             ids(store.findAll(harness.shard(), query, ALL, some::contains)), name + ", some ids");
+                    assertEquals(expected.size(), store.count(harness.shard(), query, ALL), name + ", counted");
                 }
             }
 

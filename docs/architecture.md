@@ -253,13 +253,18 @@ rewrite of one writes format 3.
   Minecraft 1.21.5); a read remembers the plain text of each string component and the answer for each
   repeated payload, so a stack moved again and again is read once. The hot table keeps
   `data IS NOT NULL` in SQL and applies the search to the rows in Java, a thousand rows a statement (a
-  count reads only their ids and payloads). `EventFilter.matches` is the Java twin of the SQL predicate
+  count reads only their ids, positions and payloads). A statement of such a read (`HotPage`) returns at most 16 MiB
+  of payloads, on every engine: a payload above its share (16 MiB divided by the rows asked for) stays behind, and those
+  are read by id afterwards, 4 MiB at a time and only as far as the search gets. The drivers of the server engines keep
+  a whole result in memory, and 1,000 inventories can be hundreds of megabytes. `EventFilter.matches` is the Java twin of the SQL predicate
   (`EventFilterTest` checks they agree); both steps use its rule methods. A page stops reading segments
   once none can beat its worst event (by `first_id`/`last_id`). Planning a rollback reads every matching
   event in one pass (`EventStore.findAll`: the hot rows, then each candidate segment once, oldest
-  first), not page by page. The hot rows of an area come in statements of 5,000: the first by id, and when there are
-  more, the rest along the index on the position (`EventRepository.scanArea`), because a page by id has to read and
-  sort the whole area again.
+  first), not page by page. The hot rows of an area come in statements of 5,000 (1,000 with an item search): the first
+  by id, and when there are more, the rest along the index on the position (`EventRepository.scanArea`), because a page
+  by id has to read and sort the whole area again. A count with an item search reads an area the same way. A page of
+  a lookup needs its events by id, so there the statements over an area grow to 16,000 rows instead: a search that
+  matches little reads the area once per 16,000 events of it.
 - **Counting.** `Archive.count` takes a segment budget: it reads candidates newest first and counts
   at most that many segment bodies (a candidate whose header selects no unit costs nothing); when the
   budget is spent with a candidate left that has units to count, the count stops and is a lower bound
@@ -578,7 +583,7 @@ The hot table costs about 3 us a row for an item search (JDBC and the payload); 
 | Time only | primary key range |
 | Purge | primary key range delete, in batches; archive segments by `first_id`, deleted or rewritten whole |
 | Segment index | `world = ? AND region IN (...)` / `world = ? AND chunk IN (...)` / `actor IN (...)` on the primary keys; trimming `newest < ?` on `(newest)` of all three tables; candidates `id = ? OR id BETWEEN ? AND ? ...` on the segment primary key, or, for a set of more than 16 runs or 64 ids, `last_id >= ? AND first_id <= ?` answered by the covering index alone (newest first: in index order with `ORDER BY last_id DESC, id DESC LIMIT ?`, page by page), then `id IN (...)` on the primary key |
-| Item search | Hot: the rest of the filter plus `data IS NOT NULL`, the search applied in Java to pages of 1,000 rows; archive: `gram IN (...)` on the `text_segment` primary key, then the planned segments and units |
+| Item search | Hot: the rest of the filter plus `data IS NOT NULL`, the search applied in Java to pages of 1,000 rows (up to 16,000 of an area); archive: `gram IN (...)` on the `text_segment` primary key, then the planned segments and units |
 | Archive candidates | `last_id >= ? AND first_id <= ?` on `(last_id)` (newest first) or `(first_id)` (oldest first); a later page adds `last_id <= ?` so it seeks to where the previous one ended; the flag row by its primary key; the body by `substr` byte ranges |
 
 InnoDB and SQLite append the primary key to secondary indexes, so `(world, pos)` and `(actor)` are

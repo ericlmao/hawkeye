@@ -329,6 +329,12 @@ public class ArchivingServerDatabaseIntegrationTest {
                             "minecraft:air", 0, data));
                 }
                 assertEquals(450, store.write(shard, node, "survival", events), "22 MB in one batch");
+                List<StoredEvent> hot = store.findAll(shard, LookupQuery.at(new Area.Everywhere()),
+                        new ShardScope.All(), id -> true);
+                assertEquals(450, hot.size());
+                for (int i = 0; i < 450; i++) {
+                    assertArrayEquals(events.get(i).data(), hot.get(i).data(), "read by id after its row");
+                }
 
                 int packed = 0;
                 for (int pass = 0; pass < 10; pass++) {

@@ -95,10 +95,10 @@ public class EventSqlPlanTest {
 
     private void theRestOfALargeAreaIsReadInTheOrderOfItsIndex() throws SQLException {
         BlockPositions.Range column = BlockPositions.blockRanges(0, -20, 15, 20).getFirst();
-        String plan = explain(EventSql.selectByPosition(harness.database().tables(), filter(Set.of(), List.of(
-                new EventFilter.WorldRange(1, column.from(), column.to(), 3, 12)),
-                new EventFilter.Bounds(0, 100, -20, 20), Set.of()).within(new EventFilter.WorldRange(1, column.from(),
-                        column.to(), 3, 12), 4_000), 5_000));
+        EventFilter.WorldRange range = new EventFilter.WorldRange(1, column.from(), column.to(), 3, 12);
+        EventFilter area = filter(Set.of(), List.of(range), new EventFilter.Bounds(0, 100, -20, 20), Set.of());
+        String plan = explain(EventSql.selectByPosition(harness.database().tables(), HotPage.Columns.ALL,
+                area.within(range, 4_000), 5_000));
         assertTrue(plan.contains("USING INDEX hawkeye_event_pos (world=? AND pos>? AND pos<?)"), plan);
         assertTrue(!plan.contains("TEMP B-TREE"), "no sort: " + plan);
     }
