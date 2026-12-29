@@ -289,6 +289,63 @@ public class ServerDatabaseIntegrationTest {
         }
     }
 
+    /**
+     * PostgreSQL may use one plan for all values only for a statement the driver has prepared for good. For the count
+     * of an area that plan reads the whole table; for a page it is the fast one. The same connection runs both.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "5"})
+    public void onlyTheCountOfAnAreaIsPlannedForItsValuesUnlessTheOperatorSaysOtherwise(@NotNull String threshold)
+            throws Exception {
+        String url = System.getenv("HAWKEYE_TEST_POSTGRES");
+        assumeTrue(url != null && !url.isBlank(), "HAWKEYE_TEST_POSTGRES is not set");
+        StorageSettings settings = ServerDatabases.settings(URI.create(url),
+                "plan" + Long.toHexString(System.nanoTime()) + "_");
+        if (!threshold.isEmpty()) {
+            Field parameters = StorageSettings.class.getDeclaredField("parameters");
+            parameters.setAccessible(true);
+            parameters.set(settings, Map.of("prepareThreshold", threshold));
+        }
+        Database database = new DatabaseFactory(name -> Optional.empty()).open("it", settings, folder);
+        try {
+            ServerDatabases.migrate(database);
+            EventRepository repository = new EventRepository();
+            EventFilter area = area(1_000);
+            EventFilter block = area(0);
+            List<String> prepared = database.read(connection -> {
+                for (int run = 0; run < 12; run++) {
+                    assertEquals(0, repository.count(connection, database.sql(), area));
+                    assertEquals(0, repository.count(connection, database.sql(), block));
+                    assertEquals(List.of(), repository.find(connection, database.sql(), area, 0, 10, true));
+                }
+                List<String> statements = new ArrayList<>();
+                try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(
+                        "SELECT statement FROM pg_prepared_statements")) {
+                    while (rows.next()) {
+                        statements.add(rows.getString(1));
+                    }
+                }
+                return statements;
+            });
+            assertEquals(threshold.isEmpty() ? 0 : 1, prepared.stream().filter(sql -> sql.contains("COUNT(*)")
+                    && sql.contains("pos BETWEEN")).count(), "counts of an area: " + prepared);
+            assertEquals(1, prepared.stream().filter(sql -> sql.contains("COUNT(*)") && !sql.contains("pos BETWEEN"))
+                    .count(), "counts of a block: " + prepared);
+            assertEquals(1, prepared.stream().filter(sql -> sql.contains("ORDER BY id DESC")).count(),
+                    "pages: " + prepared);
+        } finally {
+            ServerDatabases.drop(database);
+            database.close();
+        }
+    }
+
+    /** The events of one world from one position to another one, or at one position. */
+    private static @NotNull EventFilter area(long length) {
+        return new EventFilter(0, Long.MAX_VALUE, Set.of(), List.of(EventFilter.WorldRange.of(1, 5_000,
+                5_000 + length)), EventFilter.Bounds.NONE, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(),
+                RollbackState.ANY);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
     public void theDiskIsMeasuredWithTheOperatorsQueryAndOtherwiseOnlyWhenTheServerTellsIt(@NotNull String variable)

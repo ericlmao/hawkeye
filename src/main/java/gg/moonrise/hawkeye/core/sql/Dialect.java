@@ -1,9 +1,13 @@
 package gg.moonrise.hawkeye.core.sql;
 
 import gg.moonrise.hawkeye.config.file.StorageType;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
+import org.postgresql.PGProperty;
+import org.postgresql.PGStatement;
 
 /**
  * The SQL differences between the supported engines. Everything else Hawkeye runs is portable SQL;
@@ -81,6 +85,27 @@ public enum Dialect {
      */
     public boolean lengthReadsTheValue() {
         return this == MYSQL;
+    }
+
+    /**
+     * Has the engine plan a statement for the values it is executed with, every time. PostgreSQL otherwise settles on
+     * one plan for all values once a connection has run a statement about ten times. That is right for a page, which
+     * ends after a few rows whatever the values are, but a count then reads the whole table for a small area. Changes
+     * this statement alone, and nothing on the other engines. Use {@link Sql#planForValues}, which knows whether the
+     * operator decided otherwise.
+     *
+     * @param statement the statement, before it is executed
+     * @throws SQLException when the statement is closed
+     */
+    void planForValues(@NotNull PreparedStatement statement) throws SQLException {
+        if (this != POSTGRESQL || !statement.isWrapperFor(PGStatement.class)) {
+            return;
+        }
+        PGStatement postgres = statement.unwrap(PGStatement.class);
+        String usual = PGProperty.PREPARE_THRESHOLD.getDefaultValue();
+        if (Integer.toString(postgres.getPrepareThreshold()).equals(usual)) {
+            postgres.setPrepareThreshold(0);
+        }
     }
 
     /**

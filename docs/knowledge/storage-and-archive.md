@@ -244,6 +244,21 @@
   them left the area empty. The build before lost the 16,384 events of the first step. A killed MariaDB is noticed
   only after `storage.connection-timeout-millis` (10 s), the time HikariCP looks for a connection.
 
+## Generic plans on PostgreSQL (verified 2026-12-29, PostgreSQL 16, pgJDBC 42.7)
+
+- After about ten runs on one connection PostgreSQL plans a statement without its values. `id BETWEEN $1 AND $2` then
+  looks selective, so a count walks the primary key through the whole table. Exact counts of 200,000 evenly spread hot
+  events, warm, before and with `Sql.planForValues`: radius 5: 3.1 and 3.9 ms, 25: 62 and 5.5, 100: 94 and 31, 250: 200
+  and 89. Counts of everything went from 90 to 42 ms, of one action from 69 to 40, of one block type from 59 to 35.
+- Planning costs up to 1.4 ms, which a count of one player or one block does not get back (4.5 to 6.0 and 1.7 to 2.1
+  ms), so those stay prepared (`EventFilter.seeksOneIndex`).
+- Never do the same for pages. Radius 100, page of 10: 1.4 ms with the general plan, 32 ms planned for its values. Every
+  event in pages of 5,000: 523 against 1,489 ms, because each page becomes a scan of the table and a sort. An area of
+  radius 25 would gain (94 to 18 ms), radius 100 and 250 lose 24 and 41%.
+- `PGStatement.setPrepareThreshold` holds for one statement object, so nothing leaks to other statements or to the next
+  user of the connection. It cannot tell a default 5 from one the operator set, so `DatabaseFactory` looks at the names
+  of the parameters.
+
 ## How full a database server's disk is (verified 2026-12-28)
 
 Hawkeye's design is in `docs/architecture.md`, "Disk monitor"; the setup for operators is on the wiki page "Disk space".

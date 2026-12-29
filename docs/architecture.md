@@ -631,6 +631,11 @@ The hot table costs about 3 us a row for an item search (JDBC and the payload); 
 InnoDB and SQLite append the primary key to secondary indexes, so `(world, pos)` and `(actor)` are
 already ordered by id within a key; PostgreSQL declares `id` explicitly.
 
+pgJDBC prepares a statement for good after five runs on a connection, and PostgreSQL then soon uses one plan for all
+values. Pages need that plan. The count of an area, or of a time or action without players, is planned for its values
+every time instead (`Sql.planForValues`), because the general plan reads the whole table for a small area. An operator
+who sets `prepareThreshold` in the storage `parameters`, to any value, keeps the driver's behavior everywhere.
+
 ### Imports
 
 `/hawkeye import coreprotect` copies a CoreProtect database (SQLite, MySQL/MariaDB, DuckDB or

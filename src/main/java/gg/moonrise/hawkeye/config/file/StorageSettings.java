@@ -316,6 +316,16 @@ public final class StorageSettings {
         }
     }
 
+    /**
+     * Whether the operator set an extra driver parameter. Its value is not looked at.
+     *
+     * @param name the parameter, in any case
+     * @return {@code true} when it is among them
+     */
+    public boolean setsParameter(@NotNull String name) {
+        return parameters().keySet().stream().anyMatch(name::equalsIgnoreCase);
+    }
+
     private @NotNull Map<String, String> parameters() {
         return Objects.requireNonNullElse(parameters, Map.of());
     }

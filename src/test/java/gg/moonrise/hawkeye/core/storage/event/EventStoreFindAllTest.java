@@ -87,6 +87,8 @@ public class EventStoreFindAllTest {
                 store.writeArchived(harness.shard(), node, "survival", numbered.subList(from, from + 2_500),
                         Archive.CALLING_THREAD);
             }
+            assertEquals(7_500, store.findAll(harness.shard(), LookupQuery.at(new Area.Everywhere()), ALL, id -> true)
+                    .size(), "everything is packed");
             store.write(harness.shard(), node, "survival", numbered.subList(7_500, numbered.size()));
             List<Long> rolledBack = numbered.stream().filter(event -> event.stamp() % 7 == 0)
                     .map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList();

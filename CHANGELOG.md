@@ -624,6 +624,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   no longer sorts every event of that world for each batch: 100,000 of 500,000 events take about 0.55 s instead of 0.72 s.
 - A CoreProtect import that runs while CoreProtect goes on logging no longer leaves a kill without the name of the
   player who died when that player joined after the import had started.
+- On PostgreSQL, counting the events of an area no longer gets slow once a connection has counted a few times. With
+  200,000 events that were not archived yet, a count within a radius of 25 took 62 ms instead of 5 ms, and one within
+  100 blocks 94 ms instead of 31 ms.
 
 ### Tests
 

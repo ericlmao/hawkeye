@@ -219,6 +219,15 @@ public record EventFilter(
     }
 
     /**
+     * Whether one index finds the events whatever the values are: those of single blocks, or of actors anywhere.
+     *
+     * @return {@code false} when the best way to read them depends on the area, the times or the actions
+     */
+    public boolean seeksOneIndex() {
+        return hasArea() ? positions.stream().allMatch(range -> range.from() == range.to()) : !actors.isEmpty();
+    }
+
+    /**
      * The place rule: inside a position range when there are any ({@link #inPositions}), else in a
      * listed world.
      *

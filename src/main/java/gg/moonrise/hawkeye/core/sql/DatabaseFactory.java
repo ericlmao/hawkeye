@@ -72,9 +72,11 @@ public final class DatabaseFactory {
      * @return the database
      */
     public @NotNull Database open(@NotNull String shard, @NotNull StorageSettings settings, @NotNull Path dataFolder) {
+        boolean ownPrepareThreshold = settings.type() == StorageType.POSTGRESQL
+                && settings.setsParameter("prepareThreshold");
         HikariDataSource dataSource = new HikariDataSource(config(shard, settings, dataFolder));
         return new Database(shard, Dialect.of(settings.type()), new Tables(settings.tablePrefix()), dataSource,
-                dataSource);
+                dataSource, ownPrepareThreshold);
     }
 
     /**

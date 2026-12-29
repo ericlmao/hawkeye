@@ -305,6 +305,9 @@ public final class EventRepository {
             throws SQLException {
         BoundSql query = EventSql.count(sql.tables(), filter);
         try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
+            if (!filter.seeksOneIndex()) {
+                sql.planForValues(statement);
+            }
             query.bind(statement);
             try (ResultSet rows = statement.executeQuery()) {
                 return rows.next() ? rows.getLong(1) : 0;

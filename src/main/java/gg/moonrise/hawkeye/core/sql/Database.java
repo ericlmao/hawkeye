@@ -38,6 +38,8 @@ public final class Database implements AutoCloseable {
     private final int answerMillis;
     /** Whether work in auto-commit mode is a transaction on PostgreSQL, where only those can be limited. */
     private final boolean brief;
+    /** {@link Sql#ownPrepareThreshold}. */
+    private final boolean ownPrepareThreshold;
 
     /**
      * Wraps a pool.
@@ -50,12 +52,18 @@ public final class Database implements AutoCloseable {
      */
     public Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
             @NotNull HikariDataSource dataSource, @NotNull AutoCloseable closer) {
-        this(name, dialect, tables, dataSource, closer, new ReentrantReadWriteLock(), 0, false);
+        this(name, dialect, tables, dataSource, closer, false);
+    }
+
+    /** Wraps a pool whose parameters may say when PostgreSQL prepares a statement for good. */
+    Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
+            @NotNull HikariDataSource dataSource, @NotNull AutoCloseable closer, boolean ownPrepareThreshold) {
+        this(name, dialect, tables, dataSource, closer, new ReentrantReadWriteLock(), 0, false, ownPrepareThreshold);
     }
 
     private Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
             @NotNull HikariDataSource dataSource, @NotNull AutoCloseable closer, @NotNull ReentrantReadWriteLock gate,
-            int answerMillis, boolean brief) {
+            int answerMillis, boolean brief, boolean ownPrepareThreshold) {
         this.name = name;
         this.dialect = dialect;
         this.tables = tables;
@@ -64,6 +72,7 @@ public final class Database implements AutoCloseable {
         this.gate = gate;
         this.answerMillis = answerMillis;
         this.brief = brief;
+        this.ownPrepareThreshold = ownPrepareThreshold;
     }
 
     /**
@@ -86,7 +95,8 @@ public final class Database implements AutoCloseable {
      * @return the limited view; closing it closes the pool
      */
     public @NotNull Database answeringWithin(@NotNull Duration limit) {
-        return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()), false);
+        return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()), false,
+                ownPrepareThreshold);
     }
 
     /**
@@ -108,7 +118,8 @@ public final class Database implements AutoCloseable {
      * @return the limited view; closing it closes the pool
      */
     public @NotNull Database housekeeping(@NotNull Duration limit) {
-        return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()), true);
+        return new Database(name, dialect, tables, dataSource, closer, gate, Math.toIntExact(limit.toMillis()), true,
+                ownPrepareThreshold);
     }
 
     /** Whether the other one uses the same pool: a view of a database with a time limit is that database. */
@@ -155,7 +166,7 @@ public final class Database implements AutoCloseable {
      * @return the SQL context
      */
     public @NotNull Sql sql() {
-        return new Sql(dialect, tables);
+        return new Sql(dialect, tables, ownPrepareThreshold);
     }
 
     /**
