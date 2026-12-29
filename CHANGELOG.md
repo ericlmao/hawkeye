@@ -632,6 +632,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   active or the reload failed, so scripts have to wait for it before the next command that needs them. Several reloads run
   one after the other. RCON, which cannot be answered later, gets the new `messages.yml` line `general.reload-started`
   instead of the outcome; the server log has the outcome (`Reload requested by Rcon done`, or `failed` and why).
+- A long queue costs the writer less while neither the database nor the disk takes events. It looked at every waiting
+  event about once a second to serialize items ahead; now it only does when more came since, and faster: with 1,000,000
+  events waiting about 36 ms each time before, and 0.01 ms (nothing new) or 8 ms now.
 
 ### Tests
 

@@ -71,6 +71,8 @@ public final class EventQueue {
     private final AtomicBoolean told = new AtomicBoolean();
     /** The edit whose events are being taken; used by the writer thread only. */
     private @Nullable QueuedEdit taking;
+    /** {@link #accepted} when {@link #prepare} last left nothing to encode; used by the writer thread only. */
+    private long prepared;
     /** What was taken of {@link #accepted}; written by the writer thread only. */
     private volatile long taken;
 
@@ -183,26 +185,53 @@ public final class EventQueue {
     /**
      * Encodes the payloads of queued events ahead of {@link #drain} ({@link QueuedEvent#prepare}), oldest first,
      * until the deadline or a {@link #wake()}: the writer calls it while it can neither write the events nor keep them
-     * on disk, so a long outage holds bytes, not item copies, and the shutdown spool has little left to encode.
+     * on disk, so a long outage holds bytes, not item copies, and the shutdown spool has little left to encode. It
+     * calls it about once a second, so a queue that was walked to its end is not walked again before more is queued.
      *
      * @param deadlineNanos when to stop, in {@link System#nanoTime()}
      */
     public void prepare(long deadlineNanos) {
-        for (Queued queued : events) {
-            if (woken || System.nanoTime() - deadlineNanos >= 0) {
+        // In this order: an event counts in size first, then in accepted, and is added last. One that is counted here
+        // but not added yet is missing below.
+        long queued = accepted.sum();
+        int waiting = size.get();
+        if (queued == prepared) {
+            return;
+        }
+        int met = 0;
+        for (Queued entry : events) {
+            if (woken) {
                 return;
             }
-            switch (queued) {
-                case QueuedEvent event -> event.prepare();
-                case QueuedPair pair -> {
-                    pair.first().prepare();
-                    pair.second().prepare();
+            // Not a switch over the types: the writer comes here too seldom for it to be compiled, and it costs more.
+            if (entry instanceof QueuedEvent event) {
+                if (!prepare(event, deadlineNanos)) {
+                    return;
                 }
-                case QueuedEdit ignored -> {
-                    // Holds no items.
+                met++;
+            } else if (entry instanceof QueuedPair pair) {
+                if (!prepare(pair.first(), deadlineNanos) || !prepare(pair.second(), deadlineNanos)) {
+                    return;
                 }
+                met += QueuedPair.EVENTS;
             }
+            // An edit holds no items.
         }
+        if (met >= waiting) {
+            prepared = queued;
+        }
+    }
+
+    /** Encodes one payload, unless the deadline has passed. Reading the clock costs more than passing an entry by. */
+    private static boolean prepare(@NotNull QueuedEvent event, long deadlineNanos) {
+        if (event.encoded()) {
+            return true;
+        }
+        if (System.nanoTime() - deadlineNanos >= 0) {
+            return false;
+        }
+        event.prepare();
+        return true;
     }
 
     /**

@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -110,6 +112,68 @@ public class EventQueueTest {
         assertNotNull(events.get(0).data(), "an encoded payload is kept");
         assertNull(events.get(1).data(), "past the deadline, a payload not encoded yet is left out");
         assertEquals(0, queue.size());
+    }
+
+    @Test
+    public void theQueueIsWalkedAgainOnlyWhenMoreCameOrSomethingWasLeftBehind() {
+        long inTime = System.nanoTime() + TimeUnit.MINUTES.toNanos(1);
+        PendingEvent plain = new Deferred(0).resolve();
+        Deferred first = new Deferred(1);
+        queue.offer(plain);
+        queue.offer(first);
+        queue.prepare(System.nanoTime());
+        queue.prepare(inTime);
+        assertTrue(first.encoded(), "left behind at the deadline");
+
+        int looks = first.looks;
+        queue.prepare(inTime);
+        assertEquals(looks, first.looks, "about once a second while a million events may wait");
+
+        queue.offer(new Edit(1, 5), true);
+        queue.prepare(inTime);
+        Deferred end = new Deferred(2);
+        queue.offer(new QueuedPair(plain, end));
+        queue.prepare(inTime);
+        assertTrue(end.encoded(), "only the second end of a transfer has items");
+
+        queue.drain(100);
+        Deferred late = new Deferred(3);
+        queue.offer(late);
+        queue.wake();
+        queue.prepare(inTime);
+        queue.clearWake();
+        queue.prepare(inTime);
+        assertTrue(late.encoded(), "left behind at a wake, with everything before it taken");
+    }
+
+    @Test
+    public void anEventQueuedDuringAWalkIsEncodedByTheNextOne() throws InterruptedException {
+        int rounds = 20_000;
+        AtomicInteger turn = new AtomicInteger();
+        AtomicReference<Deferred> offered = new AtomicReference<>();
+        Thread region = Thread.ofPlatform().daemon().start(() -> {
+            for (int round = 1; round <= rounds; round++) {
+                while (turn.get() < round) {
+                    Thread.onSpinWait();
+                }
+                Deferred event = new Deferred(round);
+                queue.offer(event);
+                offered.set(event);
+            }
+        });
+        long inTime = System.nanoTime() + TimeUnit.MINUTES.toNanos(1);
+        for (int round = 1; round <= rounds; round++) {
+            turn.set(round);
+            Deferred event;
+            do {
+                queue.prepare(inTime);
+                event = offered.getAndSet(null);
+            } while (event == null && region.isAlive());
+            queue.prepare(inTime);
+            assertTrue(event != null && event.encoded(), "round " + round);
+            queue.drain(1);
+        }
+        region.join();
     }
 
     @Test
@@ -367,6 +431,8 @@ public class EventQueueTest {
 
         private final int x;
         private boolean encoded;
+        /** How often it was asked. */
+        private int looks;
 
         private Deferred(int x) {
             this.x = x;
@@ -380,12 +446,14 @@ public class EventQueueTest {
 
         @Override
         public int prepare() {
+            looks++;
             encoded = true;
             return 1;
         }
 
         @Override
         public boolean encoded() {
+            looks++;
             return encoded;
         }
 

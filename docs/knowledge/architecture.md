@@ -509,6 +509,11 @@
   shorter scan would have to repeat its checks. Left as it is (2026-12-29).
 - A flush that meets the end of a failed attempt gets that attempt's answer, without another try. A test that needs one
   event stored after a failure asks again until it is.
+- `EventQueue.prepare` runs once or twice a second while events can go nowhere, too seldom to be compiled for a short
+  queue: a pattern switch over the entries then costs 0.2 ms more per 2,000 of them than `instanceof` (2026-12-29:
+  0.7 against 0.3 ms with new events, 0.01 with none). Whether a walk met everything is known from `accepted` and `size`,
+  read in that order. A count of deferred events kept by `offer` was tried and dropped: it cost every event about 2 ns
+  on its game thread.
 - The writer's two sleeps are different waits on `EventQueue`: `awaitWork` (ends at a full batch, a wake or the
   flush interval) and `pause` (ends at a wake or the delay only). A pause must never end on a full batch: the
   queue is not drained while the database is unreachable, so it stays full and the old code (back-off through
