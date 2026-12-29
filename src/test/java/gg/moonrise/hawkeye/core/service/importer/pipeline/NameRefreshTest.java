@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.service.importer.mapping.RowMapper;
+import gg.moonrise.hawkeye.core.service.importer.mapping.SourceNameResolver;
 import gg.moonrise.hawkeye.core.service.importer.mapping.block.ServerBlockDataDecoder;
 import gg.moonrise.hawkeye.core.service.importer.mapping.item.ItemDecoder;
 import gg.moonrise.hawkeye.entity.importer.source.SourceDictionary;
@@ -61,6 +62,33 @@ public class NameRefreshTest {
         assertTrue(mapper.knows(by(3)), "an id never seen before, after a question that found nothing");
     }
 
+    /** A broken source can lack a name for millions of ids, which must neither pile up nor hide one that comes late. */
+    @Test
+    public void howeverManyIdsAreMissingFewAreRememberedAndEachIsStillFoundLater() throws SQLException {
+        int missing = 20_000;
+        source.reads = 0;
+        for (int user = 1; user <= missing; user++) {
+            if (user % 500 == 1) {
+                names.batch();
+            }
+            names.before(by(user));
+            assertFalse(mapper.knows(by(user)));
+            assertTrue(mapper.missed().size() <= SourceNameResolver.MAX_MISSED, "after " + user);
+        }
+        assertEquals(missing / 500, source.reads, "once per batch, as each has new ids");
+
+        source.users.put(1, new SourceUser("#forgotten", null));
+        names.batch();
+        names.before(by(1));
+        assertTrue(mapper.knows(by(1)), "one forgotten long ago");
+
+        source.users.put(missing, new SourceUser("#remembered", null));
+        names.batch();
+        names.before(by(missing - 1));
+        assertTrue(mapper.knows(by(missing)), "one asked for by id");
+        assertTrue(source.mostAsked > 1 && source.mostAsked <= SourceNameResolver.MAX_MISSED, "" + source.mostAsked);
+    }
+
     private static @NotNull SourceRow by(int user) {
         return new SourceRow.Session(1, 1, user, SourceRow.NO_WORLD, 0, 0, 0, 1);
     }
@@ -71,6 +99,7 @@ public class NameRefreshTest {
         private final Map<Integer, SourceUser> users = new HashMap<>();
         private int reads;
         private int questions;
+        private int mostAsked;
 
         @Override
         public @NotNull SourceNames read() {
@@ -81,6 +110,7 @@ public class NameRefreshTest {
         @Override
         public boolean anyNamed(@NotNull Collection<SourceReference> references) {
             questions++;
+            mostAsked = Math.max(mostAsked, references.size());
             return references.stream().anyMatch(reference -> reference.dictionary() == SourceDictionary.USER
                     && users.containsKey(reference.id()));
         }

@@ -694,8 +694,9 @@ one `server` row and one `import_state` row per source.
   another event, unknown world/material/entity/position). When a row names an id missing from its
   snapshot of the source's dictionaries, the snapshot is re-read, at most once per batch (`NameRefresh`). CoreProtect
   can write a name at any time while the import reads, so every batch looks for missing ids again, however old its rows
-  are. Ids that were missing from the last snapshot are first asked for by id, all in one query per dictionary (up to
-  1,000 of them), and the whole snapshot is only re-read when one of them has a name now. Block states
+  are. Ids that were missing from the last snapshot are first asked for by id, all in one query per dictionary,
+  and the whole snapshot is only re-read when one of them has a name now. The newest 1,000 missing ids are remembered
+  (`SourceNameResolver.MAX_MISSED`); one that was forgotten has the snapshot re-read like a new one. Block states
   are rebuilt from `blockdata_map` tokens and normalised through `Bukkit.createBlockData` (cached), so
   imported and captured events share `type` rows. Sign rows carry no material: the mapper remembers
   each sign block's state per position, folds the "before" snapshot into the next edit and a broken

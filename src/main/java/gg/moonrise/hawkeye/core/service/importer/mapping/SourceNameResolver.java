@@ -9,9 +9,10 @@ import gg.moonrise.hawkeye.entity.importer.source.SourceReference;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceUser;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.SequencedSet;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
@@ -29,12 +30,18 @@ public final class SourceNameResolver {
     /** The namespace a CoreProtect name without one gets. */
     public static final String MINECRAFT = "minecraft:";
 
+    /**
+     * How many missing ids are remembered. A broken source can have millions. The oldest is forgotten first, and one
+     * that is forgotten has the dictionaries read again like one never seen.
+     */
+    public static final int MAX_MISSED = 1_000;
+
     private final @NotNull BlockStates blockStates;
     private final Map<Integer, Actor> actors = new HashMap<>();
     /** The players' names, filled when one is first asked for. */
     private final Map<UUID, String> players = new HashMap<>();
-    /** What the dictionaries lacked when they were last read. */
-    private final Set<SourceReference> missed = new HashSet<>();
+    /** What the dictionaries lacked when they were last read, the newest {@link #MAX_MISSED} of it in that order. */
+    private final SequencedSet<SourceReference> missed = new LinkedHashSet<>();
     private final Lookup known = this::known;
     private @NotNull SourceNames names;
 
@@ -80,8 +87,9 @@ public final class SourceNameResolver {
      */
     public void missed(@NotNull SourceRow row) {
         complete(row, (dictionary, id) -> {
-            if (!known(dictionary, id)) {
-                missed.add(new SourceReference(dictionary, id));
+            if (!known(dictionary, id) && missed.add(new SourceReference(dictionary, id))
+                    && missed.size() > MAX_MISSED) {
+                missed.removeFirst();
             }
             return true;
         });
@@ -101,7 +109,7 @@ public final class SourceNameResolver {
     /**
      * The ids missed before that the snapshot still lacks.
      *
-     * @return the ids
+     * @return the ids, at most {@link #MAX_MISSED}
      */
     public @NotNull Set<SourceReference> missed() {
         return Set.copyOf(missed);
