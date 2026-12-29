@@ -289,6 +289,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Fixed
 
+- A jump to a very deep page (`/hawkeye page 5000`) no longer copies the list of known page starts for every page it
+  passes: for page 40,000 that took 3.5 seconds of processor time and is 20 ms now. The jump also ends early when the
+  exact count shows the page does not exist, and when its sender has opened another lookup: only the newer one answers.
+  A page number above 268 million could show the events of another page; it is out of range now.
 - Tab completion of a parameter list offers names with the typed text in the middle (`t:1h i:diamond` offers
   `t:1h i:deepslate_diamond_ore`), and a name that more than 50 others contain is no longer lost among them: `i:stone`
   offered nothing. Names that begin with the typed text come first.

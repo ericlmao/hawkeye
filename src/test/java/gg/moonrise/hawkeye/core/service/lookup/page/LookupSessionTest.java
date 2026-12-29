@@ -10,6 +10,7 @@ import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 public class LookupSessionTest {
@@ -46,13 +47,18 @@ public class LookupSessionTest {
     public void onlyTheNextUnknownPageStartIsRecorded() {
         LookupSession session = new LookupSession(QUERY, 8, exact(30), List.of(new LookupCursor(100)));
 
-        LookupSession next = session.withStart(2, new LookupCursor(90));
+        LookupSession next = session.withStarts(2, List.of(new LookupCursor(90)));
         assertEquals(List.of(new LookupCursor(100), new LookupCursor(90)), next.starts());
         assertEquals(90L, next.start(2).id());
         assertEquals(2, next.knownPages());
 
-        assertSame(next, next.withStart(2, new LookupCursor(85)));
-        assertSame(next, next.withStart(5, new LookupCursor(40)));
+        assertSame(next, next.withStarts(2, List.of(new LookupCursor(85))));
+        assertSame(next, next.withStarts(5, List.of(new LookupCursor(40))));
+
+        // Two walks at once: what the slower one found again stays as it is, and what it found first is added.
+        assertEquals(Stream.of(100L, 90L, 80L, 70L).map(LookupCursor::new).toList(), next.withStarts(2,
+                Stream.of(85L, 80L, 70L).map(LookupCursor::new).toList()).starts());
+        assertSame(next, next.withStarts(3, List.of()));
     }
 
     private static LookupTotal exact(long events) {

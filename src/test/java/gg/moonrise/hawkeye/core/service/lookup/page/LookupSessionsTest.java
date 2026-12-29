@@ -77,13 +77,14 @@ public class LookupSessionsTest {
         sessions.put(alex, newer);
 
         assertEquals(Optional.empty(), sessions.update(alex, SESSION.query(),
-                session -> session.withStart(2, new LookupCursor(40))));
+                session -> session.withStarts(2, List.of(new LookupCursor(40)))));
         assertEquals(Optional.empty(), sessions.update(alex, LookupQuery.at(new Area.World("world")),
-                session -> session.withStart(2, new LookupCursor(40))), "an equal query of another lookup");
+                session -> session.withStarts(2, List.of(new LookupCursor(40)))), "an equal query of another lookup");
         assertEquals(Optional.of(newer), sessions.get(alex));
         LookupSession counted = newer.withTotal(new LookupTotal.Exact(30));
         sessions.put(alex, counted);
-        assertEquals(2, sessions.update(alex, newer.query(), session -> session.withStart(2, new LookupCursor(2)))
+        assertEquals(2, sessions.update(alex, newer.query(), session -> session.withStarts(2,
+                List.of(new LookupCursor(2))))
                 .orElseThrow().knownPages());
         assertEquals(new LookupTotal.Exact(30), sessions.get(alex).orElseThrow().total(),
                 "an update applies to the latest state of the same lookup");

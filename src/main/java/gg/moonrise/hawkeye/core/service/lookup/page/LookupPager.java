@@ -44,7 +44,8 @@ import org.jetbrains.annotations.Nullable;
  * from its known start, or walks forward from the last known page when {@code n} is further, recording
  * every page start it passes; past a lower bound it keeps walking until the rows end, and once they do
  * the session's total becomes exact. A walk reads up to {@link #WALK_ROWS} rows per query, so a long
- * jump costs a few queries rather than one per page. A shown page's player kills from before kills kept their
+ * jump costs a few queries rather than one per page, and it ends between two of them once its page is known not to
+ * exist (the exact count landed) or the sender opened another lookup. A shown page's player kills from before kills kept their
  * victim are named from the death snapshots next to them ({@link KillVictims}).
  */
 @Slf4j
@@ -318,17 +319,16 @@ public final class LookupPager {
         int pageSize = session.pageSize();
         List<StoredEvent> events = rows.events();
         long read = (long) (from - 1) * pageSize + events.size();
+        // Page from + j starts below the last event of page from + j - 1.
+        List<LookupCursor> starts = new ArrayList<>(events.size() / pageSize);
+        for (int end = pageSize; end < events.size() || end == events.size() && rows.hasMore(); end += pageSize) {
+            starts.add(LookupCursor.after(events.get(end - 1)));
+        }
         UnaryOperator<LookupSession> change = current -> {
             // Rows that end with a shard missing say nothing about the total.
             LookupSession next = rows.hasMore() || !rows.warnings().isEmpty() ? current
                     : current.withTotal(ended(current.total(), false, read));
-            // Page from + j starts below the last event of page from + j - 1.
-            for (int j = 1; j * pageSize <= events.size(); j++) {
-                if (j * pageSize < events.size() || rows.hasMore()) {
-                    next = next.withStart(from + j, LookupCursor.after(events.get(j * pageSize - 1)));
-                }
-            }
-            return next;
+            return next.withStarts(from + 1, starts);
         };
         // Read before the session: a count gives its total before it leaves, so a lower bound read after this
         // with no count running is one no count will replace.
@@ -338,8 +338,10 @@ public final class LookupPager {
             log.debug("A newer lookup replaced the session of {} during a page walk", sender.getName());
             return change.apply(session);
         });
-        int offset = (target - from) * pageSize;
-        if (offset < events.size() || (offset == 0 && target == 1)) {
+        // As a long: a page number is what somebody typed.
+        long skipped = (long) (target - from) * pageSize;
+        if (skipped < events.size() || (skipped == 0 && target == 1)) {
+            int offset = (int) skipped;
             int end = Math.min(events.size(), offset + pageSize);
             boolean hasMore = end < events.size() || rows.hasMore();
             return CompletableFuture.completedFuture(new PageResult.Shown(new PageView(session.query(), target,
@@ -350,6 +352,14 @@ public final class LookupPager {
             int last = from + Math.max(0, (events.size() + pageSize - 1) / pageSize - 1);
             return CompletableFuture.completedFuture(new PageResult.OutOfRange(events.isEmpty()
                     ? Math.max(1, from - 1) : last));
+        }
+        OptionalInt pages = updated.pages();
+        if (pages.isPresent() && target > pages.getAsInt()) {
+            return CompletableFuture.completedFuture(new PageResult.OutOfRange(pages.getAsInt()));
+        }
+        if (sessions.replaced(sender, session.query())) {
+            log.debug("Stopped walking to page {} for {}: they opened another lookup", target, sender.getName());
+            return CompletableFuture.completedFuture(new PageResult.Superseded());
         }
         int next = from + events.size() / pageSize;
         return walk(sender, updated, next, target);

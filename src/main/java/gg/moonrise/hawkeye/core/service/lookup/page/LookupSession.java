@@ -87,18 +87,20 @@ public record LookupSession(@NotNull LookupQuery query, int pageSize, @NotNull L
     }
 
     /**
-     * This session with the start of the page after the last known one.
+     * This session with the starts of pages that follow each other, added in one copy: a walk finds them by the hundred.
      *
-     * @param page   the page number
-     * @param cursor where it starts
-     * @return the copy, or this session when the page is not the next unknown one
+     * @param page    the page the first of them starts
+     * @param cursors where that page and the ones after it start
+     * @return the copy, or this session when it knows them all or a page before them is unknown
      */
-    public @NotNull LookupSession withStart(int page, @NotNull LookupCursor cursor) {
-        if (page != starts.size() + 1) {
+    public @NotNull LookupSession withStarts(int page, @NotNull List<LookupCursor> cursors) {
+        int known = starts.size() + 1 - page;
+        if (known < 0 || known >= cursors.size()) {
             return this;
         }
-        List<LookupCursor> more = new ArrayList<>(starts);
-        more.add(cursor);
+        List<LookupCursor> more = new ArrayList<>(starts.size() + cursors.size() - known);
+        more.addAll(starts);
+        more.addAll(cursors.subList(known, cursors.size()));
         return new LookupSession(query, pageSize, total, more);
     }
 }

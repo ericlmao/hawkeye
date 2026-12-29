@@ -92,6 +92,18 @@ public final class LookupSessions {
     }
 
     /**
+     * Whether a sender has opened another lookup since: {@code false} while theirs is still the one of {@code query},
+     * and when it expired or was cleared.
+     *
+     * @param sender the sender
+     * @param query  the query of the lookup (the same instance as its session's)
+     * @return {@code true} when their session is of another lookup
+     */
+    public boolean replaced(@NotNull CommandSender sender, @NotNull LookupQuery query) {
+        return get(sender).filter(session -> session.query() != query).isPresent();
+    }
+
+    /**
      * Forgets a sender's session.
      *
      * @param sender the sender

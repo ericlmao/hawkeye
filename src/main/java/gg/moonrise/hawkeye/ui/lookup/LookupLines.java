@@ -33,13 +33,14 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
      * The reply to opening or turning a page.
      *
      * @param result the page or why there is none
-     * @return the lines to send
+     * @return the lines to send; none for a page nobody waits for any more
      */
     public @NotNull List<Component> page(@NotNull PageResult result) {
         LookupMessages lookup = messages.getLookup();
         return switch (result) {
             case PageResult.Shown shown -> page(shown.view());
             case PageResult.NoSession noSession -> List.of(Message.of(lookup.getNoSession()).asComponent());
+            case PageResult.Superseded superseded -> List.of();
             case PageResult.OutOfRange outOfRange -> List.of(Message.of(lookup.getPageOutOfRange()).asComponent(
                     Placeholder.unparsed("pages", Integer.toString(outOfRange.pages()))));
             case PageResult.Unavailable unavailable -> List.of(problem(unavailable.problem()));

@@ -26,6 +26,10 @@ public sealed interface PageResult {
     record OutOfRange(int pages) implements PageResult {
     }
 
+    /** The sender opened another lookup while the walk to this page still had rows to read: nothing is shown. */
+    record Superseded() implements PageResult {
+    }
+
     /**
      * The lookup could not run.
      *

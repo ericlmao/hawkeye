@@ -89,6 +89,9 @@ public final class LookupDialogs {
     private void showWhenDone(@NotNull Player player, @NotNull CompletableFuture<PageResult> result,
             @NotNull LookupFilters filters) {
         result.whenComplete((page, error) -> {
+            if (page instanceof PageResult.Superseded) {
+                return;
+            }
             PageResult shown = error == null ? page : new PageResult.Unavailable(LookupReplies.failed(error));
             threads.runFor(player, () -> showPage(player, shown, filters));
         });

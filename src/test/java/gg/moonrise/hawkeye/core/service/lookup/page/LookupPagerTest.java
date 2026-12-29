@@ -7,8 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
+import gg.moonrise.hawkeye.core.service.lookup.LookupCursor;
 import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
 import gg.moonrise.hawkeye.core.service.lookup.LookupService;
@@ -36,9 +38,12 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
@@ -154,6 +159,54 @@ public class LookupPagerTest {
     }
 
     @Test
+    public void aLongJumpEndsBetweenBatchesOnceItsPageCannotExistOrAnotherLookupWasOpened() throws Exception {
+        boot();
+        LookupFixtures.breaks(Actors.NATURE, world, 1_200);
+        TestPlugins.flush();
+        LookupSessions sessions = TestPlugins.bean(LookupSessions.class);
+        shown(pager.open(console, EVERYWHERE, 1));
+        sessions.update(console, EVERYWHERE, session -> session.withTotal(new LookupTotal.AtLeast(2)));
+
+        // The exact count lands while the first batch is read.
+        CompletableFuture<PageResult> beyond = whileReading(() -> pager.page(console, 5_000),
+                () -> sessions.update(console, EVERYWHERE,
+                        session -> session.withTotal(new LookupTotal.Exact(1_200))));
+        assertEquals(new PageResult.OutOfRange(1_200), beyond.get(20, TimeUnit.SECONDS));
+        assertEquals(2 + LookupPager.WALK_ROWS, sessions.get(console).orElseThrow().knownPages(),
+                "the rows after the first batch were not read");
+
+        shown(pager.open(console, EVERYWHERE, 1));
+        LookupQuery other = LookupQuery.at(new Area.Everywhere());
+        LookupSession newer = new LookupSession(other, 1, new LookupTotal.Unknown(), List.of(new LookupCursor(0)));
+        CompletableFuture<PageResult> replaced = whileReading(() -> pager.page(console, 1_100),
+                () -> sessions.put(console, newer));
+        assertEquals(new PageResult.Superseded(), replaced.get(20, TimeUnit.SECONDS));
+        assertEquals(newer, sessions.get(console).orElseThrow());
+
+        shown(pager.open(console, EVERYWHERE, 1));
+        CompletableFuture<PageResult> forgotten = whileReading(() -> pager.page(console, 1_100),
+                () -> sessions.clear(console));
+        assertEquals(100, shown(forgotten).events().getFirst().x(), "a session that ran out replaces nothing");
+    }
+
+    /** Starts a page walk whose first read waits until {@code meanwhile} is done. */
+    private static @NotNull CompletableFuture<PageResult> whileReading(
+            @NotNull Supplier<CompletableFuture<PageResult>> walk, @NotNull Runnable meanwhile) {
+        ThreadPoolExecutor query = (ThreadPoolExecutor) TestPlugins.bean(HawkeyeExecutors.class).query();
+        CountDownLatch resume = new CountDownLatch(1);
+        try {
+            for (int i = 0; i < query.getMaximumPoolSize(); i++) {
+                query.execute(() -> awaitLatch(resume));
+            }
+            CompletableFuture<PageResult> page = walk.get();
+            meanwhile.run();
+            return page;
+        } finally {
+            resume.countDown();
+        }
+    }
+
+    @Test
     public void anItemSearchCountsFewerSegmentsWhenALookupOpens() throws Exception {
         boot();
         EventRecorder recorder = TestPlugins.bean(EventRecorder.class);
@@ -257,6 +310,9 @@ public class LookupPagerTest {
 
         assertEquals(new PageResult.OutOfRange(25), pager.page(console, 40).get(20, TimeUnit.SECONDS),
                 "walking beyond the end of a lower bound");
+        shown(pager.open(console, EVERYWHERE, 4));
+        // Four rows a page: as an int, the rows before this page are none.
+        assertEquals(new PageResult.OutOfRange(25), pager.page(console, (1 << 30) + 2).get(20, TimeUnit.SECONDS));
         assertEquals(OptionalInt.of(25), TestPlugins.bean(LookupSessions.class).get(console).orElseThrow().pages());
 
         PageView last = shown(pager.page(console, 25));
