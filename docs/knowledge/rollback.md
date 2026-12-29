@@ -185,6 +185,15 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   from any region (the server hands the load to the region of the chunk), and the entities of a chunk are read before
   the load ends, so a rollback finds the ones it has to remove. The load's ticket is gone when it ends. The chunk then
   stays for `delay-chunk-unloads-by` (10 s by default), so with 0 there the change can still have to wait for it.
+- A chunk whose load ends later is changed in a task of its own (`ChunkApplier.resume`), a tick after the load: the load
+  may end in the middle of other work of the server. One that is loaded by then, or was from the start, is changed at
+  once. No region waits for the disk, and the operation takes longer: on Folia 26.3 a rollback of 2,893 blocks took a
+  median of 5.1 s after this and the other pacing changes and 4.3 s before (three runs each).
+- `ChestHalves` looks at the chunk beside the one it changes, loaded or not, and that is safe on Folia. A region also
+  owns the chunks around those it ticks, in the bytecode of 1.21.4 and 26.3 (`ThreadedRegionizer`) at least eight to
+  each side, so the neighbour of a chunk a region changes is
+  always its own. Were it not, Folia's thread check would throw and the place be reported as failed. MockBukkit does not
+  implement `isOwnedByCurrentRegion(World, int, int)`, so a test cannot ask it for a loaded chunk.
 - A few waits remain on purpose: the other half of a double chest across a chunk border (`ChestHalves`), and the
   server's own look for comparators beside a container whose contents change.
 

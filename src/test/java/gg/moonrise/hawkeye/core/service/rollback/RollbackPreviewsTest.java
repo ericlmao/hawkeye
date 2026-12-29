@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.service.rollback;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
@@ -36,6 +37,7 @@ import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.command.CommandSender;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -263,6 +265,40 @@ public class RollbackPreviewsTest {
         alex.broken = chunkX -> false;
         previews.cancel(alex.getUniqueId());
         assertEquals(PER_TICK, sendAll(), "only what may have arrived is taken back");
+
+        // Nor does a chunk that never gets its real blocks back keep the last planned ones of a new preview away.
+        show(chunk(0, Material.STONE));
+        sendAll();
+        alex.broken = chunkX -> chunkX == 0;
+        show(chunk(1, Material.DIRT));
+        sendAll();
+        sendAll();
+        assertEquals(CHUNK, alex.sees().get(Material.DIRT));
+    }
+
+    @Test
+    public void aReplacementThatDoesNotGetThroughHidesNoBlockOfThePreviewBefore() {
+        show(chunk(0, Material.STONE));
+        sendAll();
+        alex.refused = Material.DIRT;
+        show(chunk(0, Material.DIRT));
+        sendAll();
+        assertEquals(Map.of(Material.GLASS, CHUNK), alex.sees(), "given up, and what was there before is taken back");
+        // Applied by someone else in between, so nothing changes in the world any more.
+        previews.applied(previews.take(alex.getUniqueId()).orElseThrow());
+        sendAll();
+        assertEquals(Map.of(Material.GLASS, CHUNK), alex.sees());
+
+        alex.refused = null;
+        show(chunk(0, Material.STONE));
+        sendAll();
+        alex.refused = Material.DIRT;
+        show(chunk(0, Material.DIRT));
+        tick();
+        tick();
+        alex.refused = null;
+        assertEquals(CHUNK, sendAll(), "no real block in between");
+        assertEquals(Map.of(Material.DIRT, CHUNK), alex.sees());
     }
 
     @Test
@@ -280,6 +316,24 @@ public class RollbackPreviewsTest {
         regions.runPlayer(1);
         alex.broken = chunkX -> false;
         regions.failing = 1;
+        regions.runAll();
+        assertEquals(Map.of(Material.GLASS, 2 * CHUNK), alex.sees());
+
+        // A new preview fails to cover blocks whose real ones are on their way: those have to arrive.
+        show(chunk(0, Material.STONE));
+        regions.runAll();
+        previews.cancel(alex.getUniqueId());
+        regions.runPlayer(1);
+        regions.runChunk();
+        Runnable sendReal = regions.player.remove();
+        alex.refused = Material.DIRT;
+        show(chunk(0, Material.DIRT));
+        regions.runPlayer(1);
+        sendReal.run();
+        regions.runAll();
+        assertNull(alex.sees().get(Material.STONE));
+        alex.refused = null;
+        previews.cancel(alex.getUniqueId());
         regions.runAll();
         assertEquals(Map.of(Material.GLASS, 2 * CHUNK), alex.sees());
 
@@ -348,6 +402,8 @@ public class RollbackPreviewsTest {
         private int attempts;
         /** Chunks whose blocks do not get through, as when a plugin that looks at packets fails. */
         private IntPredicate broken = chunkX -> false;
+        /** Blocks that do not get through, at least not all of them. */
+        private @Nullable Material refused;
 
         private Client(@NotNull ServerMock server) {
             super(server, "Alex", new UUID(0, 1));
@@ -364,7 +420,12 @@ public class RollbackPreviewsTest {
             if (changes.keySet().stream().anyMatch(position -> broken.test(position.blockX() >> 4))) {
                 throw new IllegalStateException("A packet listener failed");
             }
-            changes.forEach(this::receive);
+            boolean fails = changes.values().stream().anyMatch(block -> block.getMaterial() == refused);
+            changes.entrySet().stream().limit(fails ? changes.size() / 2 : changes.size())
+                    .forEach(change -> receive(change.getKey(), change.getValue()));
+            if (fails) {
+                throw new IllegalStateException("A packet listener failed halfway");
+            }
         }
 
         private void receive(@NotNull Position position, @NotNull BlockData block) {

@@ -8,6 +8,7 @@ import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import io.papermc.paper.math.BlockPosition;
 import io.papermc.paper.math.Position;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,6 +23,7 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.event.Level;
 
 /**
  * One player's preview and what their client shows of it. One task per tick on the player's thread sends the next
@@ -71,11 +73,12 @@ final class PreviewView {
     private List<ChunkPlan> chunks = List.of();
     private int nextChunk;
     private int nextChange;
-    /** The blocks the client shows of the preview, and those left over from earlier ones. */
+    /** The blocks the client shows of the preview, and those left over from earlier ones; no position is in both. */
     private final ShownBlocks shown = new ShownBlocks();
     private final ShownBlocks leftOver = new ShownBlocks();
-    /** Real blocks being read on other threads. */
+    /** Real blocks being read on other threads: how many, and the blocks left over that they take back. */
     private int reading;
+    private final ShownBlocks underway = new ShownBlocks();
     /** Those that were sent since the last task, and so perhaps in the tick of the next one. */
     private int sentSince;
     /** Counts the previews taken: a block read before the last one may have been changed by it. */
@@ -221,13 +224,15 @@ final class PreviewView {
         int most = Math.clamp(blocksPerTick.getAsInt(), 1, MOST_BLOCKS_PER_TICK);
         int chunkBefore = nextChunk;
         int changeBefore = nextChange;
+        Map<Column, List<Long>> covered = new LinkedHashMap<>();
         Map<Column, List<Long>> real = new LinkedHashMap<>();
         try {
             Map<BlockPosition, BlockData> blocks = new HashMap<>();
             // What is being read may arrive in this very tick.
-            int left = addPlanned(world, most - sentSince - reading, blocks);
+            int left = addPlanned(world, most - sentSince - reading, blocks, covered);
             sentSince = 0;
-            if (left > 0 && reading == 0 && applying == null) {
+            // After a failure not in one packet with planned blocks: a chunk that always fails would keep them back.
+            if (left > 0 && reading == 0 && applying == null && (failures == 0 || blocks.isEmpty())) {
                 takeReal(world, left, Math.max(1, most / 2), real);
             }
             real.forEach((column, positions) -> blocks.putAll(writer.current(world, positions)));
@@ -235,6 +240,7 @@ final class PreviewView {
         } catch (RuntimeException e) {
             nextChunk = chunkBefore;
             nextChange = changeBefore;
+            covered.forEach(this::uncover);
             real.forEach(this::putBack);
             fail(e);
         }
@@ -247,6 +253,15 @@ final class PreviewView {
         }
     }
 
+    /**
+     * Has blocks left over from earlier previews count as such again, whose planned blocks did not get through. The
+     * other planned blocks stay among those shown: some may have arrived, and are taken back in the end.
+     */
+    private void uncover(@NotNull Column column, @NotNull List<Long> positions) {
+        positions.forEach(position -> shown.remove(column, position));
+        putBack(column, positions);
+    }
+
     /** Has real blocks taken back later after all, except where the preview shows its own block by now. */
     private void putBack(@NotNull Column column, @NotNull List<Long> positions) {
         leftOver.addLast(column, positions.stream().filter(position -> !shown.contains(column, position)).toList());
@@ -257,7 +272,8 @@ final class PreviewView {
      * applied; when only real blocks are left, or they fail as often again, those are given up.
      */
     private void fail(@NotNull RuntimeException e) {
-        if (!failed) {
+        boolean again = failed;
+        if (!again) {
             failed = true;
             failures++;
         }
@@ -265,7 +281,9 @@ final class PreviewView {
             log.debug("Could not send blocks of a preview to {}, trying again", player.getName(), e);
             return;
         }
-        log.warn("Could not send the blocks of a preview to {}", player.getName(), e);
+        // Each chunk of another region fails on its own.
+        log.atLevel(again ? Level.DEBUG : Level.WARN).setCause(e)
+                .log("Could not send the blocks of a preview to {}", player.getName());
         if (hasUnsent()) {
             nextChunk = chunks.size();
             nextChange = 0;
@@ -278,8 +296,11 @@ final class PreviewView {
     /**
      * Adds the next planned blocks. A chunk that is passed over and a block that this server does not know count as
      * one. Returns how many are left, none when it stopped for having looked at enough.
+     *
+     * @param covered receives where the client still shows a block of an earlier preview
      */
-    private int addPlanned(@NotNull World world, int most, @NotNull Map<BlockPosition, BlockData> blocks) {
+    private int addPlanned(@NotNull World world, int most, @NotNull Map<BlockPosition, BlockData> blocks,
+            @NotNull Map<Column, List<Long>> covered) {
         int left = most;
         int look = most * PASSED_OVER_PER_BLOCK;
         while (left > 0 && onShow != null && nextChunk < chunks.size()) {
@@ -296,7 +317,9 @@ final class PreviewView {
                     writer.blockData(block.state()).ifPresent(data -> {
                         blocks.put(Position.block(block.x(), block.y(), block.z()), data);
                         shown.add(column, block.position());
-                        leftOver.remove(column, block.position());
+                        if (leftOver.remove(column, block.position()) || underway.contains(column, block.position())) {
+                            covered.computeIfAbsent(column, key -> new ArrayList<>()).add(block.position());
+                        }
                     });
                 } else if (--look <= 0) {
                     left = 0;
@@ -321,7 +344,8 @@ final class PreviewView {
         Map<Column, List<Long>> remote = new LinkedHashMap<>();
         int left = most;
         int away = 0;
-        // After a failure one chunk at a time, so that a chunk that always fails keeps no other from being sent.
+        // After a failure one chunk at a time, so that a chunk that always fails keeps no other from being sent. Those
+        // of other regions are sent one by one anyway.
         while (left > 0 && away < elsewhere && !leftOver.isEmpty() && (failures == 0 || here.isEmpty())) {
             Column column = leftOver.first().orElseThrow();
             if (!isLoaded(world, column)) {
@@ -334,6 +358,7 @@ final class PreviewView {
             } else {
                 List<Long> positions = leftOver.take(column, Math.min(left, elsewhere - away));
                 remote.put(column, positions);
+                positions.forEach(position -> underway.add(column, position));
                 away += positions.size();
                 left -= positions.size();
             }
@@ -362,7 +387,7 @@ final class PreviewView {
 
     private synchronized void notRead(@NotNull Column column, @NotNull List<Long> positions,
             @NotNull RuntimeException e) {
-        reading -= positions.size();
+        arrived(column, positions);
         if (!closed) {
             putBack(column, positions);
             fail(e);
@@ -370,10 +395,15 @@ final class PreviewView {
         }
     }
 
+    private void arrived(@NotNull Column column, @NotNull List<Long> positions) {
+        reading -= positions.size();
+        positions.forEach(position -> underway.remove(column, position));
+    }
+
     private void sendRead(@NotNull World world, @NotNull Column column, @NotNull List<Long> positions,
             @NotNull Map<BlockPosition, BlockData> real, int before) {
         synchronized (this) {
-            reading -= positions.size();
+            arrived(column, positions);
             if (closed) {
                 return;
             }

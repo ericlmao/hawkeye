@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
@@ -100,8 +101,8 @@ public class ChunkApplierTest {
                 new PlannedChange.RemoveEntity(BlockPositions.pack(1, 64, 0), zombie.getUniqueId(), 2),
                 new PlannedChange.RemoveEntity(BlockPositions.pack(1, 64, 0), UUID.randomUUID(), 3)))), 10, 1,
                 NOTHING, new UndoLimits());
-        server.getScheduler().performOneTick();
-        assertEquals(new ChunkApplier.Result(0, 1, 1, Unapplied.Report.NONE), mixed.get(1, TimeUnit.SECONDS));
+        // On a busy machine the first change can take the whole share of a tick.
+        assertEquals(new ChunkApplier.Result(0, 1, 1, Unapplied.Report.NONE), tickUntilDone(mixed));
         assertEquals(Material.MUSIC_DISC_CAT, ((Jukebox) world.getBlockAt(5, 64, 0).getState()).getRecord().getType());
         assertFalse(zombie.isValid());
     }
@@ -138,10 +139,11 @@ public class ChunkApplierTest {
 
     @Test
     public void aTaskEndsWhenItsShareOfTheTickIsSpent() throws Exception {
+        AtomicLong spin = new AtomicLong(ChunkApplier.TICK_NANOS / 3);
         WorldMock slow = new WorldMock(Material.AIR, 4) {
             @Override
             public BlockMock getBlockAt(int x, int y, int z) {
-                long until = System.nanoTime() + ChunkApplier.TICK_NANOS / 3;
+                long until = System.nanoTime() + spin.get();
                 while (System.nanoTime() < until) {
                     Thread.onSpinWait();
                 }
@@ -164,6 +166,19 @@ public class ChunkApplierTest {
         }
         assertEquals(new ChunkApplier.Result(8, 0, 0, Unapplied.Report.NONE), result.get(1, TimeUnit.SECONDS));
         assertEquals(List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L), settled);
+
+        // However many workers there are, they share the same time: with little for each, one change at a time.
+        settled.clear();
+        ChunkPlan[] chunks = IntStream.range(0, 64).mapToObj(x -> new ChunkPlan("slow", x, 0,
+                List.of(stone(x << 4), stone((x << 4) + 1)))).toArray(ChunkPlan[]::new);
+        IntStream.range(0, 64).forEach(x -> slow.loadChunk(x, 0));
+        CompletableFuture<ChunkApplier.Result> many = applier.apply(plan(chunks), 100, 64, settling(settled),
+                new UndoLimits());
+        spin.set(ChunkApplier.TICK_NANOS / 60);
+        server.getScheduler().performOneTick();
+        assertEquals(64, settled.size());
+        server.getScheduler().performOneTick();
+        assertEquals(128, many.get(1, TimeUnit.SECONDS).blocks());
     }
 
     @Test

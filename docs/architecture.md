@@ -847,7 +847,9 @@ step, in `core.service.rollback`:
   Folia, that is the player's, so they are read and sent in one go. Those read in another region follow a tick later:
   they count towards the limit of the tick they arrive in, are dropped where a newer preview shows its own block by now,
   and are read again when a preview was applied meanwhile. A send or read that fails (a plugin that looks at packets, for
-  example) is tried again in a later tick, after everything else and one chunk at a time. After three ticks in a row in
+  example) is tried again in a later tick, after everything else and one chunk at a time, never in one packet with
+  planned blocks. Planned blocks that did not get through hide nothing of an earlier preview: where the client may still
+  show a block of one, the real block stays owed (`PreviewView.uncover`). After three ticks in a row in
   which nothing got through, first the rest of the preview is given up and then what is left to take back, with a
   warning in the log; the preview can still be applied or cancelled.
 - **A preview is a picture.** Applying it reads its events again and drops those that another operation dealt with
@@ -918,7 +920,7 @@ step, in `core.service.rollback`:
 | Serializing items ahead of the writer (`core.queue.event.AheadEncoder`) | `Hawkeye-Encoder` threads (one or two), only while at least 1,000 events with items wait; they end after 30 s without work. The events stay in the queue: the writer takes them in order and waits for one that is being serialized |
 | Lookups, rollback planning, purge, jobs | The bounded `Hawkeye-Query` executor. A lookup past `lookup.timeout-seconds` interrupts its tasks; a read stops before its next segment or its next page of the hot table (`core.sql.Interruption`), never inside a statement |
 | Sending a preview or the real blocks after it | The player's thread, a bounded number of blocks per tick and player; real blocks of a chunk in another region are read there |
-| Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks and about 20 ms per tick (`ChunkApplier.TICK_NANOS`, shared by the tasks of one operation); a chunk that is not loaded is loaded by the server's own threads first, and ahead of its turn |
+| Applying a rollback/restore/preview | The region that owns each chunk (`core.service.thread.ServerThreads`), a bounded number of blocks and about 20 ms per tick (`ChunkApplier.TICK_NANOS`, shared equally by the tasks of one operation, each of which makes at least one change); a chunk that is not loaded is loaded by the server's own threads first, and ahead of its turn |
 | A CoreProtect import | One `Hawkeye-Import` thread per run (reading, mapping, writing) and a `Hawkeye-Import-Pack` pool of 3 that compresses segment frames; both end with the run |
 | Generating fake data (dev mode) | One `Hawkeye-Dev` thread per run (generating, numbering, writing) and a `Hawkeye-Dev-Pack` pool of 3 that compresses segment frames; both end with the run. The progress line is a fixed-delay task on the `Hawkeye-Maintenance` thread that exists only while a run is running |
 | Automatic updates (`core.service.update.AutoUpdater`) | One `Hawkeye-Update` thread, which looks at the settings every minute and only downloads when `auto-update` is on ([Automatic updates](#automatic-updates)) |

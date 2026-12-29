@@ -27,10 +27,10 @@ import org.slf4j.event.Level;
 /**
  * Applies a plan chunk by chunk on the region that owns each chunk. At most
  * {@code concurrentChunks} chunk tasks are in flight; each task makes at most {@code changesPerTask}
- * changes, or as many as its share of {@link #TICK_NANOS} allows, and schedules the rest of its chunk as a new
- * task, so a large rollback spreads over many ticks instead of stalling one. A chunk that is not loaded is loaded
- * without holding the server's thread up. Each task ends by reporting the events it settled, so an operation that is
- * cut short is known to the change.
+ * changes, or as many as its share of {@link #TICK_NANOS} allows but at least one, and schedules the rest of its chunk
+ * as a new task, so a large rollback spreads over many ticks instead of stalling one. A chunk that is not loaded is
+ * loaded without holding the server's thread up. Each task ends by reporting the events it settled, so an operation
+ * that is cut short is known to the change.
  */
 @Slf4j
 @SpringComponent
@@ -39,9 +39,6 @@ public final class ChunkApplier {
 
     /** The tasks of one plan that run in the same tick spend about this long on it together (a tick is 50 ms). */
     public static final long TICK_NANOS = TimeUnit.MILLISECONDS.toNanos(20);
-
-    /** With many tasks in flight each still gets this long. */
-    private static final long LEAST_TASK_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
 
     /** A load that has not ended by then, as in a world that was unloaded meanwhile, is not waited for any longer. */
     private static final long LOAD_MILLIS = TimeUnit.SECONDS.toMillis(30);
@@ -55,18 +52,20 @@ public final class ChunkApplier {
     private volatile boolean stopped;
     private volatile long loadMillis = LOAD_MILLIS;
 
-    /** Hears what a running operation does. Called on region threads, several at once on Folia. */
+    /** Hears what a running operation does, from several threads at once on Folia. It must not hold them up. */
     public interface Progress {
 
         /**
-         * Events the world now reflects, reported by the task that changed it, before it ends.
+         * Events the world now reflects, reported by the task that changed it, before it ends: on the thread of the
+         * chunk's region.
          *
          * @param events the event ids
          */
         void settled(@NotNull List<Long> events);
 
         /**
-         * A chunk is done.
+         * A chunk is done. Also called where its world turned out to be gone: on the thread that started the operation,
+         * on the one that ended a load, or on the JVM's own for time limits.
          *
          * @param done  chunks done so far
          * @param total chunks in the plan
@@ -166,7 +165,7 @@ public final class ChunkApplier {
             this.chunks = chunks;
             this.workers = workers;
             this.changesPerTask = changesPerTask;
-            this.taskNanos = Math.max(LEAST_TASK_NANOS, TICK_NANOS / workers);
+            this.taskNanos = TICK_NANOS / workers;
             this.progress = progress;
             this.run = run;
         }

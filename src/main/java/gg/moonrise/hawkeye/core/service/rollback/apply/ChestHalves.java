@@ -91,7 +91,10 @@ final class ChestHalves {
         return type == Chest.Type.LEFT ? Chest.Type.RIGHT : Chest.Type.LEFT;
     }
 
-    /** Whether this thread may look at a neighbour; its chunk is loaded when it may and is not yet. */
+    /**
+     * Whether this thread may look at a neighbour; its chunk is loaded when it may and is not yet. A loaded one is not
+     * asked about: a Folia region also owns the chunks around those it ticks, so the chunk beside this one is its own.
+     */
     private static boolean reachable(@NotNull Block block) {
         World world = block.getWorld();
         int chunkX = block.getX() >> 4;

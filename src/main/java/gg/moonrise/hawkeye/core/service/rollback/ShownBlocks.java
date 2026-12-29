@@ -71,10 +71,11 @@ final class ShownBlocks {
         return blocks != null && blocks.get(index(position));
     }
 
-    void remove(@NotNull Column column, long position) {
+    /** Takes a position out and returns whether it was in here. */
+    boolean remove(@NotNull Column column, long position) {
         BitSet blocks = blocks(column, position);
-        if (blocks == null) {
-            return;
+        if (blocks == null || !blocks.get(index(position))) {
+            return false;
         }
         blocks.clear(index(position));
         if (blocks.isEmpty()) {
@@ -84,6 +85,7 @@ final class ShownBlocks {
                 columns.remove(column);
             }
         }
+        return true;
     }
 
     void remove(@NotNull Column column) {

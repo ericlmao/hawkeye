@@ -496,6 +496,12 @@ second release in a quarter); a pre-release adds `-rc.1`.
   chests held comes back at once, most of it drops, and every dropped stack was looked for among everything that had come
   back. For 1,000 chests full of different items that took more than a minute in one tick, and for 1,000 with the same
   item about 4 seconds; now it takes about 0.1 second beside the dropping itself. The same items end up in the same places.
+- A preview that replaces another one and cannot be sent, because a plugin that looks at packets fails for example, no
+  longer leaves blocks of the first one on the player's screen after both are over. Blocks that were being read in
+  another region on Folia meanwhile stayed as well. Real blocks that keep failing no longer hold the last blocks of a
+  preview back, and the log has one warning for a tick in which several chunks fail, not one for each.
+- An operation that changes the regions of more than 20 threads at the same time on Folia keeps to about 20 ms per tick
+  in all. Each of its tasks took at least a millisecond before, 64 ms with 64 of them.
 - A hopper that moves items through a chest players have open no longer copies the chest for each of them, again for
   each of the others, at every move. With 50 players at one chest a move cost the server thread about 1 ms; now it is
   about 0.01 ms, and 0.004 ms instead of 0.013 with one.
