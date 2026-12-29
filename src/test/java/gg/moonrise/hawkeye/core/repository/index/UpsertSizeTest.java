@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
-import gg.moonrise.hawkeye.core.sql.StatementSizes;
+import gg.moonrise.hawkeye.core.sql.WatchedJdbc;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -34,7 +34,7 @@ public class UpsertSizeTest {
             PlaceIndexRepository places = new PlaceIndexRepository();
             ActorIndexRepository actors = new ActorIndexRepository();
             harness.database().transaction(connection -> {
-                Connection measured = StatementSizes.measured(connection, statements);
+                Connection measured = WatchedJdbc.measured(connection, statements);
                 places.write(measured, sql, PlaceIndexRepository.Kind.CHUNK, 1, IntStream.range(0, 25)
                         .mapToObj(key -> new PlaceIndexRepository.Row(key, 7, body(key))).toList());
                 actors.write(measured, sql, IntStream.range(0, 25)

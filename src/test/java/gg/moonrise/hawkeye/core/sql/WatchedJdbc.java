@@ -6,14 +6,14 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.util.List;
 
-/** Notes how many bytes each statement carries: MySQL and MariaDB refuse one above their packet size. */
-public final class StatementSizes {
+/** JDBC objects that note what is asked of them. */
+public final class WatchedJdbc {
 
-    private StatementSizes() {
+    private WatchedJdbc() {
     }
 
     /**
-     * Watches a connection.
+     * Notes how many bytes each statement carries: MySQL and MariaDB refuse one above their packet size.
      *
      * @param connection the connection to use
      * @param statements gets the sum of the byte arrays bound, per {@code executeUpdate}
@@ -37,7 +37,16 @@ public final class StatementSizes {
                         }));
     }
 
-    private static <T> T proxy(Class<T> type, T target, Watch watch) {
+    /**
+     * An object that shows each call to a watch.
+     *
+     * @param type   its interface
+     * @param target what answers the calls
+     * @param watch  sees them
+     * @param <T>    the interface
+     * @return the watched object
+     */
+    public static <T> T proxy(Class<T> type, T target, Watch watch) {
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
                 (proxy, method, arguments) -> {
                     try {
@@ -50,8 +59,16 @@ public final class StatementSizes {
 
     /** Sees each call after it returned. */
     @FunctionalInterface
-    private interface Watch {
+    public interface Watch {
 
+        /**
+         * A call has returned.
+         *
+         * @param method    the method's name
+         * @param arguments its arguments
+         * @param result    what it returned
+         * @return what the caller gets instead
+         */
         Object after(String method, Object[] arguments, Object result);
     }
 }

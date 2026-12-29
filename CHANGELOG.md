@@ -600,6 +600,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - The victim it wrote into an older kill is no longer lost when another server packs that kill at the same moment.
 - Archiving no longer writes up to 100 index rows of busy chunks in one statement whatever their size. MySQL and MariaDB
   refuse a statement above `max_allowed_packet`, and archiving would then have failed on every run.
+- Importing a CoreProtect database on MySQL or MariaDB no longer has the server send large blobs over and over. A page
+  stopped at 16 MiB, but the server went on to send all 4,096 rows it was asked for, and the next page asked for most of
+  them again. Reading 4,000 shulker boxes with 128 MB takes 4.6 s instead of 17 s on MySQL, and more is saved the larger
+  the table is.
 
 ### Tests
 

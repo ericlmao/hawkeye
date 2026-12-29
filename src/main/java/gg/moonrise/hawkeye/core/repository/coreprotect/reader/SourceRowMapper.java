@@ -65,10 +65,10 @@ public final class SourceRowMapper {
      *
      * @param table the table they are read from
      * @param rows  the result set, before its first row, selected with {@link #projection}
-     * @return the rows, empty only when the result set is
+     * @return the rows, none only when the result set is empty, and their blob bytes
      * @throws SQLException when reading fails
      */
-    public @NotNull List<SourceRow> page(@NotNull SourceTable table, @NotNull ResultSet rows) throws SQLException {
+    @NotNull Page page(@NotNull SourceTable table, @NotNull ResultSet rows) throws SQLException {
         List<SourceRow> page = new ArrayList<>();
         long bytes = 0;
         while (bytes < PAGE_BYTES && rows.next()) {
@@ -76,7 +76,16 @@ public final class SourceRowMapper {
             page.add(row);
             bytes += blobBytes(row);
         }
-        return page;
+        return new Page(page, bytes);
+    }
+
+    /**
+     * Rows read from one table.
+     *
+     * @param rows  the rows
+     * @param bytes the bytes of their blobs
+     */
+    record Page(@NotNull List<SourceRow> rows, long bytes) {
     }
 
     private static int blobBytes(@NotNull SourceRow row) {

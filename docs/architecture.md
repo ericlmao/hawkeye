@@ -643,7 +643,9 @@ one `server` row and one `import_state` row per source.
   opens one read-only connection (`CoreProtectSource`). SQLite, MySQL and DuckDB tables are walked by rowid
   in windows of row ids (`WHERE rowid > ? AND rowid <= ?`; an empty window is jumped with `MIN(rowid)`),
   ClickHouse by `(time, rowid)` keyset pages bounded to a month above the cursor (rowids are reserved in
-  blocks per writer there). Columns and optional tables an older CoreProtect lacks read as NULL or absent.
+  blocks per writer there). A page ends early at 16 MiB of blobs, but a server engine sends all that was asked for, so
+  the table is then asked for about as many rows as fitted, and for twice as many again while pages stay below half of
+  that (`PageWindow`). Columns and optional tables an older CoreProtect lacks read as NULL or absent.
   Whether a table exists comes from the engine's catalog (`sqlite_master`; `information_schema.tables` of
   the current database on MySQL and ClickHouse, where CoreProtect's tables are views, and of schema `main`
   on DuckDB); any other failed query is an error, never a missing table. A source without `block`, `user`

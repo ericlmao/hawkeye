@@ -14,7 +14,7 @@ import java.util.OptionalLong;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Rowid order (SQLite, MySQL, DuckDB): windows of {@code limit} row ids,
+ * Rowid order (SQLite, MySQL, DuckDB): windows of up to {@code limit} row ids ({@link PageWindow}),
  * {@code WHERE rowid > ? AND rowid <= ? ORDER BY rowid}, never {@code LIMIT} keyset pages. A window is a
  * range seek on SQLite's and MySQL's primary key and a zone-map skip on DuckDB, so every page costs the
  * same however far the table has been read. An empty window (rows deleted by a purge) is jumped with
@@ -34,6 +34,7 @@ public final class RowidScan implements TableScan {
     private final @NotNull Connection connection;
     private final @NotNull SourceSchema schema;
     private final @NotNull SourceRowMapper mapper;
+    private final PageWindow windows = new PageWindow();
 
     /**
      * A rowid scan.
@@ -59,10 +60,13 @@ public final class RowidScan implements TableScan {
                 + " WHERE rowid > ? AND rowid <= ? ORDER BY rowid";
         long from = after.rowId();
         while (true) {
-            List<SourceRow> rows = window(table, window, from, from > Long.MAX_VALUE - limit ? Long.MAX_VALUE
-                    : from + limit);
-            if (!rows.isEmpty()) {
-                return rows;
+            int asked = windows.rows(table, limit);
+            SourceRowMapper.Page page = window(table, window, from, from > Long.MAX_VALUE - asked ? Long.MAX_VALUE
+                    : from + asked);
+            windows.read(table, asked, page.rows().isEmpty() ? asked : page.rows().getLast().rowId() - from,
+                    page.bytes());
+            if (!page.rows().isEmpty()) {
+                return page.rows();
             }
             OptionalLong next = next(name, from);
             if (next.isEmpty()) {
@@ -105,7 +109,7 @@ public final class RowidScan implements TableScan {
         return new SourceCursor(cursor.time(), last.orElse(0));
     }
 
-    private @NotNull List<SourceRow> window(@NotNull SourceTable table, @NotNull String sql, long from, long to)
+    private @NotNull SourceRowMapper.Page window(@NotNull SourceTable table, @NotNull String sql, long from, long to)
             throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, from);

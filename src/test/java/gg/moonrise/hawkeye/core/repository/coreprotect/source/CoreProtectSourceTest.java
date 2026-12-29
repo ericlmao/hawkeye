@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.repository.coreprotect.reader.SourceRowMapper;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectFixture.Layout;
+import gg.moonrise.hawkeye.core.sql.WatchedJdbc;
 import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
 import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
@@ -20,8 +21,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.Driver;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -144,6 +148,42 @@ public class CoreProtectSourceTest {
             assertEquals(List.of(T + 2), source.read(SourceTable.BLOCK, page.getLast().cursor(), 10).stream()
                     .map(SourceRow::time).toList());
         }
+    }
+
+    /**
+     * A server engine sends all that a page asks for, also what no longer fits. Were every page to ask for the most
+     * rows, a table of large blobs would be sent many times over.
+     */
+    @Test
+    public void afterAPageOfLargeBlobsOnlyWhatFitsIsAskedForUntilTheRowsAreSmallAgain() throws SQLException {
+        Path file = folder.resolve("database.db");
+        List<Long> times = new ArrayList<>();
+        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
+            int world = db.world("world");
+            int box = db.material("minecraft:shulker_box");
+            for (int i = 0; i < 212; i++) {
+                if (i == 11) {
+                    db.skipRowIds("block", 1_000);
+                }
+                byte[] blob = i < 12 ? new byte[SourceRowMapper.PAGE_BYTES / 4] : null;
+                db.block(T + i, 1, at(world, i, 0, 0), box, 0, blob, null, 0, 0);
+                times.add(T + i);
+            }
+        }
+        List<Long> asked = new ArrayList<>();
+        List<Long> read = new ArrayList<>();
+        try (CoreProtectSource source = CoreProtectSource.open(SourceSettings.ofFile(SourceType.SQLITE, file),
+                asking(asked))) {
+            SourceCursor cursor = SourceCursor.START;
+            for (List<SourceRow> page = source.read(SourceTable.BLOCK, cursor, 100); !page.isEmpty();
+                    page = source.read(SourceTable.BLOCK, cursor, 100)) {
+                page.forEach(row -> read.add(row.time()));
+                cursor = page.getLast().cursor();
+            }
+        }
+        assertEquals(times, read, "every row once and in order, across the gap in the row ids");
+        assertEquals(List.of(100L, 4L, 4L), asked.subList(0, 3), "four of the large rows fit a page");
+        assertEquals(100L, asked.getLast(), "small rows are read by the hundred again");
     }
 
     @Test
@@ -305,6 +345,27 @@ public class CoreProtectSourceTest {
                 statement.execute(sql);
             }
         }
+    }
+
+    /** SQLite's driver, noting how many row ids each page of a scan covers. */
+    private static Driver asking(List<Long> asked) {
+        return WatchedJdbc.proxy(Driver.class, new JDBC(), (method, arguments, result) ->
+                !(result instanceof Connection connection) ? result : WatchedJdbc.proxy(Connection.class, connection,
+                        (called, sql, answer) -> !(answer instanceof PreparedStatement statement)
+                                || !sql[0].toString().contains("rowid <= ?") ? answer
+                                : WatchedJdbc.proxy(PreparedStatement.class, statement, window(asked))));
+    }
+
+    private static WatchedJdbc.Watch window(List<Long> asked) {
+        long[] bounds = new long[2];
+        return (method, arguments, result) -> {
+            if (method.equals("setLong")) {
+                bounds[(int) arguments[0] - 1] = (long) arguments[1];
+            } else if (method.equals("executeQuery")) {
+                asked.add(bounds[1] - bounds[0]);
+            }
+            return result;
+        };
     }
 
     private static CoreProtectSource open(Path file) throws SQLException {

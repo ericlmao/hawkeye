@@ -26,6 +26,7 @@ public final class TimeScan implements TableScan {
     private final @NotNull Connection connection;
     private final @NotNull SourceSchema schema;
     private final @NotNull SourceRowMapper mapper;
+    private final PageWindow windows = new PageWindow();
 
     /**
      * A time scan.
@@ -52,9 +53,11 @@ public final class TimeScan implements TableScan {
                 + " < ? AND (" + time + " > ? OR rowid > ?) ORDER BY " + time + ", rowid LIMIT ?";
         SourceCursor cursor = after;
         while (true) {
-            List<SourceRow> rows = page(table, page, cursor, limit);
-            if (!rows.isEmpty()) {
-                return rows;
+            int asked = windows.rows(table, limit);
+            SourceRowMapper.Page found = page(table, page, cursor, asked);
+            windows.read(table, asked, found.rows().size(), found.bytes());
+            if (!found.rows().isEmpty()) {
+                return found.rows();
             }
             OptionalLong next = next(name, time, cursor.time() + WINDOW_SECONDS);
             if (next.isEmpty()) {
@@ -85,7 +88,7 @@ public final class TimeScan implements TableScan {
         return cursor;
     }
 
-    private @NotNull List<SourceRow> page(@NotNull SourceTable table, @NotNull String sql,
+    private @NotNull SourceRowMapper.Page page(@NotNull SourceTable table, @NotNull String sql,
             @NotNull SourceCursor after, int limit) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setLong(1, after.time());

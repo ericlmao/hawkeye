@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.core.sql.Dialect;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
-import gg.moonrise.hawkeye.core.sql.StatementSizes;
+import gg.moonrise.hawkeye.core.sql.WatchedJdbc;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -78,7 +78,7 @@ public class EventRepositoryTest {
 
             int updated = harness.database().transaction(connection -> {
                 repository.insert(connection, sql, rows);
-                return repository.setData(StatementSizes.measured(connection, statements), sql, payloads);
+                return repository.setData(WatchedJdbc.measured(connection, statements), sql, payloads);
             });
 
             assertEquals(1_203, updated, "an event that is gone does not count");
