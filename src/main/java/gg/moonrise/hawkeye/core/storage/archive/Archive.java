@@ -9,6 +9,7 @@ import gg.moonrise.hawkeye.core.repository.event.ArchiveRows;
 import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRow;
+import gg.moonrise.hawkeye.core.repository.event.LockedRange;
 import gg.moonrise.hawkeye.core.repository.event.PayloadRule;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.Sql;
@@ -31,6 +32,7 @@ import gg.moonrise.hawkeye.entity.server.WorldKey;
 import gg.moonrise.hawkeye.entity.storage.SegmentTotals;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.moss.spring.SpringComponent;
+import java.io.Serial;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLTransactionRollbackException;
@@ -39,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -252,28 +255,41 @@ public final class Archive {
     /**
      * The second step of a packing pass, in one short transaction: locks the hot rows in the prepared id
      * range and checks every prepared row is still there with the same flags, then stores the segment and
-     * deletes the rows. A row written into the range after the read is not in the segment and stays hot.
+     * deletes the rows. A row written into the range after the read is not in the segment and stays hot. While
+     * there is none, one statement deletes the whole range, which is much faster than naming every row. On a server
+     * engine such a row can still arrive between the check and that statement; it is then deleted too, the numbers
+     * differ and the transaction is undone.
      *
      * @param shard    the shard
      * @param prepared what {@link #prepareCompaction} returned
      * @return {@code true} when stored; {@code false} when a row was deleted or its flags changed since it
-     *         was read (nothing is written)
+     *         was read, or one arrived during the transaction (nothing is written)
      * @throws SQLException when reading or writing fails (the transaction is rolled back)
      */
     public boolean commitCompaction(@NotNull Shard shard, @NotNull PreparedSegment prepared) throws SQLException {
         Sql sql = shard.database().sql();
         List<Long> ids = prepared.rows().stream().map(EventRow::id).toList();
-        return shard.database().transaction(connection -> {
-            if (!eventRepository.lockUnchanged(connection, sql, prepared.rows())) {
-                return false;
-            }
-            store(connection, shard, prepared);
-            int deleted = eventRepository.deleteIds(connection, sql, ids);
-            if (deleted != ids.size()) {
-                throw new SQLException("archiving deleted " + deleted + " of " + ids.size() + " locked hot rows");
-            }
-            return true;
-        });
+        try {
+            return shard.database().transaction(connection -> {
+                LockedRange locked = eventRepository.lockUnchanged(connection, sql, prepared.rows());
+                if (locked == LockedRange.CHANGED) {
+                    return false;
+                }
+                store(connection, shard, prepared);
+                boolean alone = locked == LockedRange.ALONE;
+                int deleted = alone ? eventRepository.deleteRange(connection, sql, Collections.min(ids),
+                        Collections.max(ids)) : eventRepository.deleteIds(connection, sql, ids);
+                if (alone && deleted > ids.size()) {
+                    throw new LateRowException();
+                }
+                if (deleted != ids.size()) {
+                    throw new SQLException("archiving deleted " + deleted + " of " + ids.size() + " locked hot rows");
+                }
+                return true;
+            });
+        } catch (LateRowException e) {
+            return false;
+        }
     }
 
     /**
@@ -744,5 +760,12 @@ public final class Archive {
 
     private static long oldBound(@NotNull ArchiveSettings settings, long nowMillis) {
         return EventIds.floor(nowMillis - Duration.ofHours(settings.afterHours()).toMillis());
+    }
+
+    /** Undoes an archiving transaction that deleted a row its segment does not hold. */
+    private static final class LateRowException extends SQLException {
+
+        @Serial
+        private static final long serialVersionUID = 1L;
     }
 }

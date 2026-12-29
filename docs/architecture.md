@@ -168,7 +168,9 @@ rewrite of one writes format 3.
   runs one short transaction (`Archive.commitCompaction`): it locks the hot rows in the packed id range
   (`FOR UPDATE` on MySQL and PostgreSQL) and checks that every packed row is still there with the same
   `flags`, then stores the segment and deletes the rows. A row written into the range after the read
-  is not in the segment and stays hot. When a packed row was deleted or flagged meanwhile (a purge, a
+  is not in the segment and stays hot. Without such a row one statement deletes the whole id range,
+  otherwise the rows go by id; if PostgreSQL let one in after the check, more rows go than were packed and
+  the transaction is undone. When a packed row was deleted or flagged meanwhile (a purge, a
   rollback), the transaction writes nothing and the pass reads again; after `COMPACT_ATTEMPTS` (3) such
   passes the run stops and the next one tries. So the event writer waits only for the short write of a
   pass, never for its compression. Packing compresses on the calling thread; a bulk import

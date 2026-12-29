@@ -459,6 +459,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   can write meanwhile. It happens before now: marking 6,144 events in 24 segments blocked another writer for 68 ms
   with cold caches and now for 8 to 19 ms. Counting all events, or those of a time window or of the
   worlds a segment holds, no longer reads the archive segments that match as a whole. The counts are the same.
+- Archiving holds its locks for less time. A pass deleted the events it packed 500 at a time by id; when nothing else is
+  in their range, which is nearly always, one statement deletes the range. For 65,536 events that takes 125 instead of
+  190 ms on SQLite, where every other write waits for it, and 50 instead of 700 ms on PostgreSQL.
 
 ### Tests
 

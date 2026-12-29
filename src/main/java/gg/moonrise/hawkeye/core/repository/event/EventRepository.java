@@ -552,13 +552,13 @@ public final class EventRepository {
      * @param connection a connection inside a transaction
      * @param sql        the shard's SQL context
      * @param rows       the rows read earlier, with distinct ids
-     * @return {@code true} when none of them was deleted or changed
+     * @return whether one of them was deleted or changed, and if not, whether others are in their range
      * @throws SQLException when the query fails
      */
-    public boolean lockUnchanged(@NotNull Connection connection, @NotNull Sql sql, @NotNull List<EventRow> rows)
-            throws SQLException {
+    public @NotNull LockedRange lockUnchanged(@NotNull Connection connection, @NotNull Sql sql,
+            @NotNull List<EventRow> rows) throws SQLException {
         if (rows.isEmpty()) {
-            return true;
+            return LockedRange.ALONE;
         }
         List<EventRow> sorted = rows.stream().sorted(Comparator.comparingLong(EventRow::id)).toList();
         String lock = sql.dialect() == Dialect.SQLITE ? "" : " FOR UPDATE";
@@ -568,20 +568,26 @@ public final class EventRepository {
             statement.setLong(2, sorted.getLast().id());
             try (ResultSet stored = statement.executeQuery()) {
                 int next = 0;
+                boolean others = false;
                 while (stored.next() && next < sorted.size()) {
                     long id = stored.getLong(1);
                     EventRow expected = sorted.get(next);
                     if (id > expected.id()) {
-                        return false;
+                        return LockedRange.CHANGED;
                     }
-                    if (id == expected.id()) {
-                        if (stored.getInt(2) != expected.flags()) {
-                            return false;
-                        }
-                        next++;
+                    if (id < expected.id()) {
+                        others = true;
+                        continue;
                     }
+                    if (stored.getInt(2) != expected.flags()) {
+                        return LockedRange.CHANGED;
+                    }
+                    next++;
                 }
-                return next == sorted.size();
+                if (next < sorted.size()) {
+                    return LockedRange.CHANGED;
+                }
+                return others ? LockedRange.SHARED : LockedRange.ALONE;
             }
         }
     }
@@ -610,6 +616,26 @@ public final class EventRepository {
             }
         }
         return deleted;
+    }
+
+    /**
+     * Deletes every event in an id range, in one statement.
+     *
+     * @param connection a connection
+     * @param sql        the shard's SQL context
+     * @param first      the smallest id
+     * @param last       the largest id
+     * @return the number deleted
+     * @throws SQLException when the statement fails
+     */
+    public int deleteRange(@NotNull Connection connection, @NotNull Sql sql, long first, long last)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("DELETE FROM " + sql.tables().event()
+                + " WHERE id BETWEEN ? AND ?")) {
+            statement.setLong(1, first);
+            statement.setLong(2, last);
+            return statement.executeUpdate();
+        }
     }
 
     private static int bind(@NotNull PreparedStatement statement, int start, @NotNull EventRow row)

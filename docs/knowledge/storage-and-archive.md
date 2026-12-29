@@ -30,6 +30,11 @@
 
 ## When nothing can be saved (verified 2026-12-23)
 
+- Deleting 65,536 packed rows (three rounds, engines on the same machine): by id, 500 a statement, 184 to 227 ms on
+  SQLite, 940 to 1,208 on MariaDB, 887 and more on MySQL, 673 to 1,110 on PostgreSQL; 5,000 a statement helps
+  PostgreSQL only (175 to 415); `id BETWEEN` 122 to 148, 610 to 678, 631 to 880 and 40 to 60. So
+  `Archive.commitCompaction` deletes the range when `lockUnchanged` saw nothing else in it. PostgreSQL's `FOR UPDATE`
+  does not keep new rows out of a range (InnoDB's does): the count of deleted rows tells, and the pass is undone.
 - Flagging archived events holds the write lock for the hot `UPDATE`s and one flag row a segment only
   (`Archive.locate` runs before): 6,144 events in 24 segments of 16,384 take 5 to 6 ms for the 13 updates that find
   nothing hot and 1 to 5 ms for the flag rows; mapping the ids takes 5 ms with warm caches and 30 ms cold, off the lock.

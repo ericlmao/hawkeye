@@ -39,6 +39,7 @@ import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
 import gg.moonrise.hawkeye.core.storage.importer.ImportStore;
 import gg.moonrise.hawkeye.core.storage.index.SegmentIndex;
 import gg.moonrise.hawkeye.core.storage.segment.ByteRange;
+import gg.moonrise.hawkeye.core.storage.segment.PackedSegment;
 import gg.moonrise.hawkeye.core.storage.shard.Dictionaries;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.entity.action.Action;
@@ -413,11 +414,7 @@ public class ServerDatabaseIntegrationTest {
         FutureTask<Integer> task = new FutureTask<>(() -> database.transaction(connection -> repository.insert(
                 connection, database.sql(), List.of(row))));
         Thread.ofPlatform().start(task);
-        try {
-            task.get(30, TimeUnit.SECONDS);
-        } catch (InterruptedException | ExecutionException | TimeoutException e) {
-            throw new SQLException(e);
-        }
+        finish(task);
     }
 
     /** The bytes this thread has allocated; fails on a JVM that does not count them. */
@@ -465,6 +462,79 @@ public class ServerDatabaseIntegrationTest {
                 query.set(settings, useless);
                 assertInstanceOf(DiskReading.Unavailable.class, probe.read(database, settings, folder), useless);
             }
+        }
+    }
+
+    /**
+     * An archiving pass deletes the range of the rows it packed. PostgreSQL lets an event into that range after the
+     * pass looked; MySQL makes it wait.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void anEventThatArrivesWhileItsRangeIsArchivedIsKept(@NotNull String variable) throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        String prefix = "late" + Long.toHexString(System.nanoTime()) + "_";
+        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
+                settings(URI.create(url), prefix), folder);
+                ExecutorService writer = Executors.newSingleThreadExecutor()) {
+            try {
+                migrate(database);
+                ServerRepository servers = new ServerRepository();
+                ServerNode node = database.read(connection -> servers.register(connection, database.sql(), "survival",
+                        "survival", T0));
+                Shard shard = new Shard("it", database, new Dictionaries(new DictionaryRepository(),
+                        new ActorRepository(), servers), true);
+                List<PendingEvent> events = new ArrayList<>();
+                for (int i = 0; i <= 100; i++) {
+                    events.add(new PendingEvent(EventIds.stamp(T0 + i * 1000L, 0), "world",
+                            BlockPositions.pack(i, 64, 0), Actor.source("tnt"), Action.BLOCK_BREAK, "minecraft:stone",
+                            "minecraft:air", 0, null));
+                }
+                PendingEvent late = events.remove(50);
+                List<Future<?>> arrivals = new ArrayList<>();
+                EventStore[] store = new EventStore[1];
+                Archive archive = Archives.create(new SegmentRepository() {
+                    @Override
+                    public long insert(@NotNull Connection connection, @NotNull Sql sql, @NotNull PackedSegment segment)
+                            throws SQLException {
+                        if (arrivals.isEmpty()) {
+                            Future<?> arrival = writer.submit(() -> {
+                                store[0].write(shard, node, "survival", List.of(late));
+                                return null;
+                            });
+                            arrivals.add(arrival);
+                            if (database.dialect() == Dialect.POSTGRESQL) {
+                                finish(arrival);
+                            }
+                        }
+                        return super.insert(connection, sql, segment);
+                    }
+                }, 2);
+                store[0] = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                        new ActorRepository()), archive);
+                store[0].write(shard, node, "survival", events);
+
+                assertEquals(100, archive.compact(shard, new ArchiveSettings().withPacking(100, 60, 1),
+                        T0 + 3_600_000));
+                finish(arrivals.getFirst());
+
+                List<Long> stored = ids(store[0].find(shard, LookupQuery.at(new Area.Everywhere()),
+                        new ShardScope.All(), 0, 1_000, false));
+                assertEquals(101, stored.size(), "every event once");
+                assertEquals(EventIds.fromStamp(late.stamp(), node.node()), stored.get(50));
+                assertEquals(100, archive.totals(shard).events());
+            } finally {
+                drop(database);
+            }
+        }
+    }
+
+    private static void finish(@NotNull Future<?> task) throws SQLException {
+        try {
+            task.get(30, TimeUnit.SECONDS);
+        } catch (InterruptedException | ExecutionException | TimeoutException e) {
+            throw new SQLException(e);
         }
     }
 
