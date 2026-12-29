@@ -53,6 +53,7 @@ public class EventSqlPlanTest {
         anActorUsesTheActorIndex();
         theRestOfALargeAreaIsReadInTheOrderOfItsIndex();
         blockStatesOfATypeSeekTheNameIndex();
+        aLaterBatchOfAPurgedWorldIsReadByIdWithoutASort();
     }
 
     @Test
@@ -108,6 +109,12 @@ public class EventSqlPlanTest {
                 "minecraft:oak_stairs")));
         assertTrue(plan.contains("(name>? AND name<?)"), plan);
         assertTrue(!plan.contains("SCAN"), plan);
+    }
+
+    private void aLaterBatchOfAPurgedWorldIsReadByIdWithoutASort() throws SQLException {
+        String plan = explain(EventSql.oldestOfWorlds(harness.database().tables(), 5, 9_000, List.of(1, 2), 200, 10));
+        assertTrue(plan.contains("USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)"), plan);
+        assertTrue(!plan.contains("hawkeye_event_pos") && !plan.contains("TEMP B-TREE"), "no sort: " + plan);
     }
 
     private void archiveCandidatesWalkTheLastIdIndexAndSeekTheirFlags() throws SQLException {

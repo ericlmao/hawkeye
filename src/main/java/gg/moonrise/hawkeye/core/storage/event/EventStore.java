@@ -400,6 +400,16 @@ public final class EventStore {
             if (hot >= limit) {
                 return new PurgeBatch(hot, PurgeCursor.START);
             }
+        } else if (from.atStart() && sql.dialect() == Dialect.SQLITE) {
+            // Found before the transaction, which every writer waits for, and looked for only once.
+            List<Long> ids = shard.database().read(connection -> eventRepository.oldestOfWorlds(connection, sql,
+                    from.hotId(), belowId, worlds, limit));
+            hot = ids.isEmpty() ? 0
+                    : shard.database().transaction(connection -> eventRepository.deleteIds(connection, sql, ids));
+            if (ids.size() == limit) {
+                // Like below: something else may have deleted or packed them first, so another walk looks again.
+                return new PurgeBatch(hot, from.found(true, false).fromHot(ids.getLast() + 1));
+            }
         } else if (from.atStart()) {
             OptionalLong last = shard.database().read(connection -> eventRepository.lastOfBatch(connection, sql,
                     from.hotId(), belowId, worlds, limit));

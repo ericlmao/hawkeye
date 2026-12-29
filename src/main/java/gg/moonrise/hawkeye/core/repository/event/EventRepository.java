@@ -46,6 +46,9 @@ public final class EventRepository {
     /** Ids per {@code IN} list of a flag update. */
     public static final int IDS_PER_STATEMENT = 500;
 
+    /** How many events of any world a batch of a purge by world looks at by id, for each one it may delete. */
+    private static final int PURGE_WINDOW = 10;
+
     /** Payloads per statement of {@link #setData}: each row is looked for among all of them. */
     static final int PAYLOADS_PER_STATEMENT = 100;
 
@@ -510,6 +513,46 @@ public final class EventRepository {
                 return row.next() ? OptionalLong.of(row.getLong(1)) : OptionalLong.empty();
             }
         }
+    }
+
+    /**
+     * The next events that a purge of some worlds deletes from a SQLite file. The first batch of a walk asks the index
+     * by world, where a world with few events or none is found at once. After that the table is read by id, as long as
+     * {@link #PURGE_WINDOW} times the limit is enough to find a full batch.
+     *
+     * @param connection the connection
+     * @param sql        the shard's SQL context
+     * @param fromId     the inclusive lower id bound, 0 at the start of a walk
+     * @param belowId    the exclusive upper id bound
+     * @param worlds     world ids to purge, at least one
+     * @param limit      the most ids
+     * @return their ids, the oldest first; fewer than {@code limit} only when no more are left
+     * @throws SQLException when a query fails
+     */
+    public @NotNull List<Long> oldestOfWorlds(@NotNull Connection connection, @NotNull Sql sql, long fromId,
+            long belowId, @NotNull Collection<Integer> worlds, int limit) throws SQLException {
+        if (fromId > 0) {
+            List<Long> near = ids(connection, EventSql.oldestOfWorlds(sql.tables(), fromId, belowId, worlds,
+                    (long) PURGE_WINDOW * limit, limit));
+            if (near.size() == limit) {
+                return near;
+            }
+        }
+        return ids(connection, EventSql.oldestOfWorlds(sql.tables(), fromId, belowId, worlds, 0, limit));
+    }
+
+    private static @NotNull List<Long> ids(@NotNull Connection connection, @NotNull BoundSql query)
+            throws SQLException {
+        List<Long> ids = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
+            query.bind(statement);
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    ids.add(rows.getLong(1));
+                }
+            }
+        }
+        return ids;
     }
 
     /**

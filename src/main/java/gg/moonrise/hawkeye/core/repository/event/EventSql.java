@@ -223,6 +223,35 @@ public final class EventSql {
     }
 
     /**
+     * The ids of the oldest events of some worlds between two ids. SQLite answers it from the index by world and place,
+     * and so sorts everything these worlds have. With a window it reads the table by id instead and ends there: that
+     * is quick where many events are of these worlds, and may find fewer than there are.
+     *
+     * @param tables  the table names
+     * @param fromId  the inclusive lower id bound
+     * @param belowId the exclusive upper id bound
+     * @param worlds  world ids, at least one
+     * @param window  the most events of any world to look at, 0 for no such bound
+     * @param limit   the most ids
+     * @return the query of ids, the oldest first
+     */
+    public static @NotNull BoundSql oldestOfWorlds(@NotNull Tables tables, long fromId, long belowId,
+            @NotNull Collection<Integer> worlds, long window, int limit) {
+        List<Object> parameters = new ArrayList<>(List.of(fromId, belowId));
+        String sql;
+        if (window > 0) {
+            parameters.add(window);
+            sql = "SELECT id FROM (SELECT id, world FROM " + tables.event()
+                    + " WHERE id >= ? AND id < ? ORDER BY id LIMIT ?) looked WHERE world IN (";
+        } else {
+            sql = "SELECT id FROM " + tables.event() + " WHERE id >= ? AND id < ? AND world IN (";
+        }
+        sql += list(worlds, parameters) + ") ORDER BY id LIMIT ?";
+        parameters.add(limit);
+        return new BoundSql(sql, parameters);
+    }
+
+    /**
      * Sets or clears the rolled-back flag of some events.
      *
      * @param tables     the table names

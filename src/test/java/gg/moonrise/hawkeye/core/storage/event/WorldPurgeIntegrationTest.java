@@ -114,6 +114,22 @@ public class WorldPurgeIntegrationTest {
         assertEquals(3, purge(first.next()));
     }
 
+    /** SQLite looks at only so many events by id before it asks the index by world. */
+    @ParameterizedTest
+    @ValueSource(strings = {"SQLITE", "HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    public void aBatchFindsEventsBehindManyOfAWorldThatStays(@NotNull String engine) throws SQLException {
+        open(engine);
+        write("nether", 3_000, LIMIT);
+        write("world", 10_000, 150);
+        write("nether", 30_000, 3);
+
+        PurgeBatch first = store.purgeBatch(shard, BEFORE, nether, LIMIT, PurgeCursor.START);
+        PurgeBatch second = store.purgeBatch(shard, BEFORE, nether, LIMIT, first.next());
+        assertEquals(LIMIT, first.deleted());
+        assertEquals(3, second.deleted());
+        assertEquals(170, count(new Area.World("world")), "every event of the other world");
+    }
+
     /** Has something happen between the two statements of the next batch, which borrows a connection for each. */
     private void betweenTheStatements(@NotNull Meanwhile action) {
         borrowed = 0;

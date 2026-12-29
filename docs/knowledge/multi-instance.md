@@ -23,9 +23,15 @@
   thousands of old events in between, so the bounds alone do not keep to `purge.batch-size`, and another server can have
   deleted the whole batch: 0 deleted is not the end of a walk that saw a full batch. `WorldPurgeIntegrationTest` puts
   both in between by counting borrowed connections. The limit has a price where it needs `id IN (SELECT ...)`: a batch
-  of 10,000 took 120 instead of 58 ms on PostgreSQL 16 and 85 instead of 60 ms on SQLite; MySQL and MariaDB no more
-  than before (2026-12-29). Comparing with the 10,000th id in a scalar subquery takes PostgreSQL half as long as the
-  locking form, but then counts events that another server is deleting, so the end of a walk proves nothing.
+  of 10,000 took 120 instead of 58 ms on PostgreSQL 16; MySQL and MariaDB no more than before
+  (2026-12-29). Comparing with the 10,000th id in a scalar subquery takes PostgreSQL half as long as the locking form,
+  but then counts events that another server is deleting, so the end of a walk proves nothing.
+- SQLite takes `event_pos` for `world IN (?) ... ORDER BY id LIMIT n` and sorts every event of the world for each batch;
+  `(world + 0) IN (?)` walks the primary key without a sort, but reads the whole table for a rare world (85 to 110 ms
+  instead of under 1 ms with 1 million rows). `EventRepository.oldestOfWorlds` therefore bounds that walk. Medians of 5
+  for 100,000 of 500,000 events: 723 to 729 ms with one sorted statement, 932 ms with two, 515 to 591 ms now; half of 1
+  million: 8.4 s before, about 3 s. For one event in 50 the bounded walk is wasted, about 10 ms a batch; the purge
+  still takes as long as with one sorted statement, but not with a bound of 20 times the limit (2026-12-29).
 - InnoDB's repeatable-read snapshot survives a locking read on the parent segment. A plain read of
   `segment_flag` can then return pre-lock flags. Both queries in `SegmentRepository.flagsForUpdate`
   must be locking reads. The MariaDB regression uses two pooled connections and one segment.
