@@ -150,7 +150,7 @@ public final class KillVictimMigration {
         List<DeathPairs.Moment<Place>> kills = new ArrayList<>();
         List<EventRow> deathRows = new ArrayList<>();
         for (EventRow row : rows) {
-            if (unnamed(row, codes)) {
+            if (row.action() == codes.kill() && row.subject() == codes.playerType() && row.data() == null) {
                 kills.add(new DeathPairs.Moment<>(row.id(), Place.of(row)));
             } else if (row.action() == codes.death()) {
                 deathRows.add(row);
@@ -187,30 +187,17 @@ public final class KillVictimMigration {
     public record Codes(int kill, int death, int playerType) {
     }
 
-    /** Whether a row is a kill of a player that does not say which. */
-    private static boolean unnamed(@NotNull EventRow row, @NotNull Codes codes) {
-        return row.action() == codes.kill() && row.subject() == codes.playerType() && row.data() == null;
-    }
-
     /** The hot table's kills, named in place; returns how many. */
     private int hot(@NotNull Shard shard, @NotNull Codes codes) throws SQLException {
         Database database = shard.database();
         Sql sql = database.sql();
-        EventFilter filter = filter(Set.of(codes.kill(), codes.death()), Set.of());
         List<EventRow> rows = new ArrayList<>();
         long cursor = 0;
         while (true) {
             long after = cursor;
-            List<EventRow> page = database.read(connection -> eventRepository.find(connection, sql, filter, after,
-                    HOT_PAGE, false));
-            // Only what pairing needs is kept: the kills of mobs are many, and a death snapshot is a whole inventory.
-            for (EventRow row : page) {
-                if (row.action() == codes.death()) {
-                    rows.add(row.withData(null));
-                } else if (unnamed(row, codes)) {
-                    rows.add(row);
-                }
-            }
+            List<EventRow> page = database.read(connection -> eventRepository.findUnnamedKills(connection, sql,
+                    codes.kill(), codes.playerType(), codes.death(), after, HOT_PAGE));
+            rows.addAll(page);
             if (page.size() < HOT_PAGE) {
                 break;
             }

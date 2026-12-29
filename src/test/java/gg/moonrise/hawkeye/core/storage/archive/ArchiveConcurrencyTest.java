@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -152,6 +153,13 @@ public class ArchiveConcurrencyTest {
         assertFalse(archive.commitCompaction(harness.shard(), stale), "the pass that saw the old flag stores nothing");
         assertEquals(0, archive.totals(harness.shard()).segments());
         assertEquals(600, store.count(harness.shard(), EVERYTHING, ALL));
+
+        // Nor is the victim of an older kill, which the data migration may write while another server packs.
+        PreparedSegment nameless = archive.prepareCompaction(harness.shard(), settings, NOW).orElseThrow();
+        int named = harness.database().transaction(connection -> new EventRepository().setData(connection,
+                harness.database().sql(), Map.of(flagged, new byte[] {1})));
+        assertEquals(1, named);
+        assertFalse(archive.commitCompaction(harness.shard(), nameless), "nor does the pass that saw no payload");
 
         assertEquals(500, archive.compact(harness.shard(), settings, NOW));
         assertEquals(500, archive.totals(harness.shard()).events());

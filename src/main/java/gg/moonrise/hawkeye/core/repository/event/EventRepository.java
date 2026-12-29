@@ -132,6 +132,35 @@ public final class EventRepository {
     }
 
     /**
+     * The kills of players that do not say who died, and the deaths ({@link EventSql#selectUnnamedKills}).
+     *
+     * @param connection the connection
+     * @param sql        the shard's SQL context
+     * @param kill       the action code of a kill
+     * @param victim     the type id of a player
+     * @param death      the action code of a death
+     * @param afterId    the exclusive lower id bound
+     * @param limit      the most rows
+     * @return the rows, oldest first, all without a payload
+     * @throws SQLException when the query fails
+     */
+    public @NotNull List<EventRow> findUnnamedKills(@NotNull Connection connection, @NotNull Sql sql, int kill,
+            int victim, int death, long afterId, int limit) throws SQLException {
+        BoundSql query = EventSql.selectUnnamedKills(sql.tables(), kill, victim, death, afterId, limit);
+        try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
+            query.bind(statement);
+            try (ResultSet rows = statement.executeQuery()) {
+                List<EventRow> out = new ArrayList<>();
+                while (rows.next()) {
+                    out.add(new EventRow(rows.getLong(1), rows.getInt(2), rows.getLong(3), rows.getInt(4),
+                            rows.getInt(5), rows.getInt(6), rows.getInt(7), rows.getInt(8), rows.getInt(9), null));
+                }
+                return out;
+            }
+        }
+    }
+
+    /**
      * Reads a page of events row by row, for a read that looks at many payloads and keeps few ({@link HotPage}).
      *
      * @param connection  the connection
@@ -597,8 +626,9 @@ public final class EventRepository {
 
     /**
      * Locks the hot rows in the id range of rows read earlier and tells whether every one of those rows is
-     * still there with the same flags, the only column a statement updates ({@link #setRolledBack}). Rows
-     * in the range that were not read (written later) are ignored. MySQL and PostgreSQL lock with
+     * still there with the same flags ({@link #setRolledBack}) and did not get a payload it had not
+     * ({@link #setData}): no statement updates anything else. Rows in the range that were not read (written later)
+     * are ignored. MySQL and PostgreSQL lock with
      * {@code FOR UPDATE} until the transaction ends; on SQLite the transaction already holds the database's
      * write lock ({@code Database#transaction}).
      *
@@ -615,7 +645,8 @@ public final class EventRepository {
         }
         List<EventRow> sorted = rows.stream().sorted(Comparator.comparingLong(EventRow::id)).toList();
         String lock = sql.dialect() == Dialect.SQLITE ? "" : " FOR UPDATE";
-        try (PreparedStatement statement = connection.prepareStatement("SELECT id, flags FROM " + sql.tables().event()
+        try (PreparedStatement statement = connection.prepareStatement("SELECT id, flags, "
+                + "CASE WHEN data IS NULL THEN 1 ELSE 0 END FROM " + sql.tables().event()
                 + " WHERE id BETWEEN ? AND ? ORDER BY id" + lock)) {
             statement.setLong(1, sorted.getFirst().id());
             statement.setLong(2, sorted.getLast().id());
@@ -632,7 +663,8 @@ public final class EventRepository {
                         others = true;
                         continue;
                     }
-                    if (stored.getInt(2) != expected.flags()) {
+                    if (stored.getInt(2) != expected.flags()
+                            || expected.data() == null && stored.getInt(3) == 0) {
                         return LockedRange.CHANGED;
                     }
                     next++;

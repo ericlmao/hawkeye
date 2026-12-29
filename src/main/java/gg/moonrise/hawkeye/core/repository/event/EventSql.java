@@ -114,6 +114,25 @@ public final class EventSql {
     }
 
     /**
+     * A page of the kills of players that do not say who died, and of the deaths they are paired with, oldest first.
+     * Without the payloads: the kills have none, and a death's is a whole inventory.
+     *
+     * @param tables  the table names
+     * @param kill    the action code of a kill
+     * @param victim  the type id of a player
+     * @param death   the action code of a death
+     * @param afterId the exclusive lower id bound
+     * @param limit   the most rows
+     * @return the statement, with every column but the last of {@link #COLUMNS}
+     */
+    public static @NotNull BoundSql selectUnnamedKills(@NotNull Tables tables, int kill, int victim, int death,
+            long afterId, int limit) {
+        return new BoundSql("SELECT " + String.join(", ", COLUMNS.subList(0, COLUMNS.size() - 1)) + " FROM "
+                + tables.event() + " WHERE id > ? AND (action = ? OR action = ? AND subject = ? AND data IS NULL)"
+                + " ORDER BY id LIMIT ?", List.of(afterId, death, kill, victim, limit));
+    }
+
+    /**
      * The ids and payloads of some events.
      *
      * @param tables the table names

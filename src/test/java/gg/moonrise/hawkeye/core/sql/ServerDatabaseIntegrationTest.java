@@ -586,6 +586,10 @@ public class ServerDatabaseIntegrationTest {
         assertFalse(archive.commitCompaction(shard, stale), "a changed flag makes the pass stale");
         assertEquals(0, archive.totals(shard).segments());
         store.setRolledBack(shard, changed, false);
+        PreparedSegment nameless = archive.prepareCompaction(shard, packing, now).orElseThrow();
+        database.transaction(connection -> new EventRepository().setData(connection, database.sql(),
+                Map.of(changed.getFirst(), new byte[] {1})));
+        assertFalse(archive.commitCompaction(shard, nameless), "a new payload makes the pass stale");
         int packed = 0;
         int pass;
         while ((pass = archive.compact(shard, packing, now)) > 0) {

@@ -447,7 +447,7 @@ public class ArchivingServerDatabaseIntegrationTest {
                     }
                     Future<Integer> started = archiver.submit(() -> archive.compact(shard,
                             new ArchiveSettings().withPacking(100, 60, 1), T0 + 3_600_000));
-                    until(() -> blocked(database, "SELECT id, flags FROM " + table) == 1);
+                    until(() -> blocked(database, "SELECT id, flags, CASE ") == 1);
                     Future<?> arrival = writer.submit(() -> {
                         store[0].write(shard, node, "survival", List.of(late));
                         return null;
