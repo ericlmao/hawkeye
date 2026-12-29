@@ -131,24 +131,30 @@ public class ArchivingServerDatabaseIntegrationTest {
                 assertFalse(small4.capped());
 
                 // 8 MiB commit among the rows of a page after it was measured, before its large rows are read. A server
-                // that takes less than that in a statement cannot have such a row.
-                byte[] late = new byte[8 * 1024 * 1024];
-                if (database.read(connection -> new SegmentRepository().maxStatementBytes(connection, database.sql()))
-                        > late.length + 1_024) {
-                    Arrays.fill(late, (byte) 'a');
-                    EventRow large8 = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, late);
-                    before = allocated();
-                    ArchiveRows raced = racing(database, repository, (small - 100) * 10L, 5L * payload, attempt -> {
-                        if (attempt == 1) {
-                            store(database, repository, large8);
-                        }
-                    });
-                    received = allocated() - before;
-                    assertTrue(received < 8L * 1024 * 1024, "the late row was received: allocated " + received);
-                    assertRows(rows.subList(small - 100, small + 4), raced);
-                    assertTrue(raced.capped());
-                    database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(large8.id())));
-                }
+                // that takes less than that in a statement gets three quarters of what it takes, which is still more
+                // than the pass may read.
+                long statement = database.read(connection -> new SegmentRepository().maxStatementBytes(connection,
+                        database.sql()));
+                byte[] late = new byte[(int) Math.min(8 * 1024 * 1024, statement / 4 * 3)];
+                assertTrue(late.length > 5L * payload, "a server that takes only " + statement);
+                Arrays.fill(late, (byte) 'a');
+                EventRow lateRow = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, late);
+                before = allocated();
+                racing(database, repository, (small - 100) * 10L, 5L * payload, attempt -> {
+                });
+                long undisturbed = allocated() - before;
+                before = allocated();
+                ArchiveRows raced = racing(database, repository, (small - 100) * 10L, 5L * payload, attempt -> {
+                    if (attempt == 1) {
+                        store(database, repository, lateRow);
+                    }
+                });
+                received = allocated() - before;
+                assertTrue(received < 8L * 1024 * 1024 && received < undisturbed + late.length / 2,
+                        "the late row was received: allocated " + received + " instead of " + undisturbed);
+                assertRows(rows.subList(small - 100, small + 4), raced);
+                assertTrue(raced.capped());
+                database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(lateRow.id())));
 
                 // A late row without a payload waits for the next pass too, and takes no measured row's place.
                 EventRow empty = new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, null);
@@ -356,6 +362,7 @@ public class ArchivingServerDatabaseIntegrationTest {
                     pass = archive.compact(shard, new ArchiveSettings().withPacking(10_000, 60, 1),
                             T0 + 3 * 3_600_000);
                     packed += pass;
+                    assertTrue(packed <= 450, "an event was packed twice: " + packed);
                 }
                 assertEquals(450, packed);
                 assertEquals(sizes.size(), archive.totals(shard).segments());
@@ -364,8 +371,11 @@ public class ArchivingServerDatabaseIntegrationTest {
                 assertTrue(sizes.stream().allMatch(size -> size <= usable), limit + ": " + sizes);
                 long fewest = Math.ceilDiv(22_500_000, usable);
                 assertTrue(sizes.size() >= fewest && sizes.size() <= Math.max(1, fewest * 2), limit + ": " + sizes);
-                if (limit >= 16 * 1024 * 1024) {
-                    assertEquals(limit < 22_500_000 ? 2 : 1, sizes.size(), "limit " + limit);
+                // Random bytes do not shrink, and escaping adds less than a million to them.
+                if (usable >= 23_500_000) {
+                    assertEquals(1, sizes.size(), "limit " + limit);
+                } else if (usable >= 14_000_000 && usable < 22_500_000) {
+                    assertEquals(2, sizes.size(), "limit " + limit);
                 }
                 List<StoredEvent> stored = store.find(shard, LookupQuery.at(new Area.Everywhere()),
                         new ShardScope.All(), 0, 1_000, false);

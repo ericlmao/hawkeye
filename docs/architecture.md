@@ -167,9 +167,10 @@ rewrite of one writes format 3.
   encodes them with no connection borrowed (`Archive.prepareCompaction`, `Archive.prepare`), and then
   runs one short transaction (`Archive.commitCompaction`): it locks the hot rows in the packed id range
   (`FOR UPDATE` on MySQL and PostgreSQL) and checks that every packed row is still there with the same
-  `flags` and has not been given a payload (the kill victims below), then deletes the rows and stores the segment. A row written into the range after the read
-  is not in the segment and stays hot. Without such a row one statement deletes the whole id range,
-  otherwise the rows go by id; if PostgreSQL let one in after the check, more rows go than were packed and
+  `flags` and has not been given a payload (the kill victims below), then deletes the rows and stores the
+  segment. A row written into the range after the read is not in the segment and stays hot. Without such a row
+  one statement deletes the whole id range, otherwise the rows go by id; if PostgreSQL let one in after the
+  check, more rows go than were packed and
   the transaction is undone. The rows go before the segment is stored, so that such an event has little time to come
   between and the segment index is locked for less of the transaction. When a packed row was deleted or flagged
   meanwhile (a purge, a rollback), the transaction writes nothing and the pass reads again; after `COMPACT_ATTEMPTS` (3) such
@@ -319,9 +320,10 @@ rewrite of one writes format 3.
   (`util.event.DeathPairs`) and gets an `EntityInfo` without a health (never kept). The `Archiver` runs it on the
   archive lease holder after packing and the index catch-up, for up to `Archiver.MIGRATION_TIME` (20 s) a run, and
   stops running it once the row says done. Phase 0 reads the hot table's kills without a victim and its deaths,
-  neither with a payload (a death's is a whole inventory), and updates the paired kills' `data` in place in one transaction; the largest segment id then becomes
-  `bound`. Phase 1 walks the segments from `next_segment` up to `bound` by id, 16 at a time, saving the position after
-  those (or where the time ran out): a segment whose header may hold a player kill and a death is read without a
+  neither with a payload (a death's is a whole inventory), and updates the paired kills' `data` in place in one
+  transaction; the largest segment id then becomes `bound`. Phase 1 walks the segments from `next_segment` up to
+  `bound` by id, 16 at a time, saving the position after those (or where the time ran out): a segment whose
+  header may hold a player kill and a death is read without a
   lock, paired within itself, and, when a kill pairs, encoded again with the payloads and swapped in like a purge
   rewrite (`Archive.replace`: a new segment id, the index moved to it); a rollback that changed the segment's
   flags meanwhile makes the run stop and read it again next time, a segment deleted meanwhile is skipped.
