@@ -199,7 +199,7 @@ The root command is `/hawkeye`, alias `/he`. Aliases in brackets can be changed 
 | `/he dev status`, `/he dev cancel` | `hawkeye.dev` | Shows or stops the running generation |
 | `/he status` | `hawkeye.admin` | Queue, writer and database health; the database's error, since when and how many events wait while they cannot be saved; on SQLite the file size and its free pages; the age of the oldest event waiting to be archived, the last successful archiving run and, when runs fail, how many in a row and the last error (`messages.yml` `status.status-database`, `status-archiving`, `status-archiving-failed`) |
 | `/he network` | `hawkeye.network` | Every server on the network and its heartbeat |
-| `/he reload` | `hawkeye.admin` | Reloads `config.yml` and `messages.yml` |
+| `/he reload` | `hawkeye.admin` | Reloads `config.yml` and `messages.yml`; the new values are active once the reply arrives |
 | `/he errors` | `hawkeye.errors` | Lists the [error and crash files](#error-and-crash-files) waiting for review |
 | `/he errors reviewed` | `hawkeye.errors` | Marks them reviewed (moves them to `reviewed/`) |
 | `/he settings` | `hawkeye.settings` | Edits the [global settings](#global-settings) every server on the database shares (a dialog) |
@@ -382,6 +382,10 @@ configuration. A start that finds one uses the defaults of all three files, SQLi
 fixed: check the log after editing `storage`. `/he reload` applies everything except `server`, `storage`,
 `writer`, `network` and `commands.yml`, which need a restart (the reply tells you), and
 `archive.interval-minutes`, which needs one too.
+
+The files are read in the background, so a slow disk does not stop the game. Wait for the reply before you edit a file
+again or run a command that needs the new values. RCON cannot be answered later: it is told that the reload started, and
+the server log says how it went.
 
 | Section | Highlights |
 |---|---|

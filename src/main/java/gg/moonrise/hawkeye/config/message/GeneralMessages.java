@@ -43,6 +43,10 @@ public final class GeneralMessages {
     @Comment("Reply to /hawkeye reload when a changed setting only applies after a restart. Placeholder: <settings>.")
     private String reloadRestartRequired = "<yellow>Restart the server to apply: <settings>";
 
+    @Comment({"Reply to /hawkeye reload over RCON, which cannot be answered later: the outcome is in the server log.",
+            "Everyone else gets one of the replies above once the reload is done."})
+    private String reloadStarted = "<gray>Reloading the configuration; the server log says how it went.";
+
     @Comment("Reply while the database is still connecting or is unreachable.")
     private String storageNotReady = "<red>Hawkeye's database is not ready yet; try again in a moment.";
 

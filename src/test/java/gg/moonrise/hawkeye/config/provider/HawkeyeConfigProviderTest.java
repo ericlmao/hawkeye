@@ -15,6 +15,7 @@ import gg.moonrise.hawkeye.config.file.StorageType;
 import gg.moonrise.hawkeye.config.message.InspectMessages;
 import gg.moonrise.hawkeye.config.message.LookupMessages;
 import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
+import gg.moonrise.hawkeye.support.HeldEnvironment;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -315,6 +316,32 @@ public class HawkeyeConfigProviderTest {
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertFalse(Files.exists(plugin.getDataPath().resolve(HawkeyeConfigProvider.GLOBAL_CACHE_FILE)),
                 "a reload with global settings off drops a cache that a start without readable files kept");
+    }
+
+    @Test
+    public void aSlowReloadKeepsGlobalSettingsMadeMeanwhileAndASecondOneWaitsForItsTurn() throws Exception {
+        HeldEnvironment disk = new HeldEnvironment();
+        HawkeyeConfigProvider slow = new HawkeyeConfigProvider(plugin, disk);
+        String shared = HeldEnvironment.CONFIG + "global-settings:\n  enabled: true\n";
+        write(HawkeyeConfigProvider.CONFIG_FILE, shared);
+        slow.load();
+        Map<String, String> table = new LinkedHashMap<>(slow.fileGlobalValues());
+
+        disk.hold();
+        Thread first = Thread.ofPlatform().start(slow::reloadConfig);
+        disk.awaitHeld();
+        table.put("lookup.page-size", "8");
+        assertInstanceOf(GlobalResult.Applied.class, slow.applyGlobal(table));
+        write(HawkeyeConfigProvider.CONFIG_FILE, shared + "auto-update: true\n");
+        Thread second = Thread.ofPlatform().start(slow::reload);
+        while (second.getState() != Thread.State.BLOCKED && second.isAlive()) {
+            Thread.onSpinWait();
+        }
+        disk.release();
+        first.join();
+        second.join();
+        assertEquals(8, slow.get().lookup().pageSize(), "the reload brought back the table as it was when it began");
+        assertTrue(slow.get().autoUpdate(), "the older files were published last");
     }
 
     @Test

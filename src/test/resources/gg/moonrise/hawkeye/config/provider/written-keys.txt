@@ -119,6 +119,7 @@ general.help
 general.reloaded
 general.reload-failed
 general.reload-restart-required
+general.reload-started
 general.storage-not-ready
 general.players-only
 general.invalid-parameters

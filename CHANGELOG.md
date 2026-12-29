@@ -627,6 +627,11 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - On PostgreSQL, counting the events of an area no longer gets slow once a connection has counted a few times. With
   200,000 events that were not archived yet, a count within a radius of 25 took 62 ms instead of 5 ms, and one within
   100 blocks 94 ms instead of 31 ms.
+- `/hawkeye reload` no longer reads and writes `config.yml`, `messages.yml` and `commands.yml` on the thread that runs the
+  game: that took about 10 ms, and as long as the disk did when it was slow. The reply still comes once the new values are
+  active or the reload failed, so scripts have to wait for it before the next command that needs them. Several reloads run
+  one after the other. RCON, which cannot be answered later, gets the new `messages.yml` line `general.reload-started`
+  instead of the outcome; the server log has the outcome (`Reload requested by Rcon done`, or `failed` and why).
 
 ### Tests
 

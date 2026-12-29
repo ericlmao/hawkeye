@@ -8,6 +8,7 @@ import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.provider.ReloadResult;
 import gg.moonrise.hawkeye.core.service.disk.DiskStatus;
+import gg.moonrise.hawkeye.core.service.settings.ConfigReloadService;
 import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.entity.disk.DiskReading;
@@ -21,11 +22,13 @@ import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.RemoteConsoleCommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.incendo.cloud.annotations.Command;
 import org.incendo.cloud.annotations.CommandDescription;
@@ -43,6 +46,7 @@ public final class HawkeyeCommand implements PaperCommand {
 
     private final @NotNull JavaPlugin plugin;
     private final @NotNull HawkeyeConfigProvider configProvider;
+    private final @NotNull ConfigReloadService reloadService;
     private final @NotNull StatusService statusService;
     private final @NotNull ServerThreads threads;
     private final @NotNull DiskNotices diskNotices;
@@ -72,7 +76,39 @@ public final class HawkeyeCommand implements PaperCommand {
     @Permission(Permissions.ADMIN)
     public void reload(@NotNull CommandSourceStack source) {
         CommandSender sender = source.getSender();
-        switch (configProvider.reloadConfig()) {
+        String name = sender.getName();
+        boolean remote = sender instanceof RemoteConsoleCommandSender;
+        CompletableFuture<ReloadResult> request = reloadService.reload();
+        if (remote) {
+            // RCON is sent what it was told when the command returns; a later reply would be lost, or be taken for
+            // the answer to its next command.
+            if (request.isDone()) {
+                tellReload(sender, request.join());
+            } else {
+                Message.of(general().getReloadStarted()).send(sender);
+            }
+        }
+        request.thenAccept(result -> {
+            logReload(name, remote, result);
+            if (!remote && plugin.isEnabled()) {
+                threads.runFor(sender, () -> tellReload(sender, result));
+            }
+        });
+    }
+
+    private static void logReload(@NotNull String name, boolean remote, @NotNull ReloadResult result) {
+        switch (result) {
+            case ReloadResult.Failed failed -> log.warn("Reload requested by {} failed: {}", name, failed.reason());
+            case ReloadResult.Reloaded reloaded when remote -> log.info("Reload requested by {} done{}", name,
+                    reloaded.restartRequired().isEmpty() ? ""
+                            : "; restart the server to apply: " + String.join(", ", reloaded.restartRequired()));
+            case ReloadResult.Reloaded reloaded -> {
+            }
+        }
+    }
+
+    private void tellReload(@NotNull CommandSender sender, @NotNull ReloadResult result) {
+        switch (result) {
             case ReloadResult.Reloaded reloaded -> {
                 Message.of(general().getReloaded()).send(sender);
                 if (!reloaded.restartRequired().isEmpty()) {
@@ -80,10 +116,8 @@ public final class HawkeyeCommand implements PaperCommand {
                             Placeholder.unparsed("settings", String.join(", ", reloaded.restartRequired())));
                 }
             }
-            case ReloadResult.Failed failed -> {
-                log.warn("Reload requested by {} failed: {}", sender.getName(), failed.reason());
-                Message.of(general().getReloadFailed()).send(sender, Placeholder.unparsed("reason", failed.reason()));
-            }
+            case ReloadResult.Failed failed -> Message.of(general().getReloadFailed()).send(sender,
+                    Placeholder.unparsed("reason", failed.reason()));
         }
     }
 

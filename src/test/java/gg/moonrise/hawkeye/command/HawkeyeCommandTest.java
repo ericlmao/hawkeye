@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.command;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.command.registry.BrigadierCommandManager;
@@ -9,22 +10,37 @@ import gg.moonrise.hawkeye.config.message.DevMessages;
 import gg.moonrise.hawkeye.config.message.GeneralMessages;
 import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.config.provider.ReloadResult;
+import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
+import gg.moonrise.hawkeye.core.service.settings.ConfigReloadService;
+import gg.moonrise.hawkeye.core.service.status.StatusService;
+import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.core.sql.Database;
+import gg.moonrise.hawkeye.support.HeldEnvironment;
 import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestCommandManager;
 import gg.moonrise.hawkeye.support.TestCommandSource;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.ui.disk.DiskNotices;
 import gg.moonrise.hawkeye.ui.lookup.AwaitReplies;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.config.Configurator;
+import org.bukkit.command.RemoteConsoleCommandSender;
 import org.incendo.cloud.internal.CommandNode;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
@@ -157,12 +173,12 @@ public class HawkeyeCommandTest {
     public void reloadReportsBothOutcomesNamesRestartOnlySectionsAndTheFileThatFailed() throws IOException {
         String valid = Files.readString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE));
         commands.run(console, "hawkeye reload");
-        assertEquals(List.of("Hawkeye configuration reloaded."), TestPlugins.drain(console));
+        assertEquals(List.of("Hawkeye configuration reloaded."), AwaitReplies.reply(server, console));
 
         TestPlugins.writeConfig(plugin, "server:\n  name: other\n");
         TestPlugins.writeFile(plugin, "commands.yml", "root-aliases: [co]\n");
         commands.run(console, "hawkeye reload");
-        List<String> restart = TestPlugins.drain(console);
+        List<String> restart = AwaitReplies.reply(server, console);
         assertEquals(2, restart.size(), restart.toString());
         assertTrue(restart.get(1).contains("server"), restart.get(1));
         assertEquals(TestPlugins.awaitStorage().node().scope(),
@@ -172,7 +188,7 @@ public class HawkeyeCommandTest {
 
         TestPlugins.writeConfig(plugin, "server:\n  name: 'Not Valid!'\n");
         commands.run(console, "hawkeye reload");
-        List<String> replies = TestPlugins.drain(console);
+        List<String> replies = AwaitReplies.reply(server, console);
         assertEquals(1, replies.size());
         assertTrue(replies.getFirst().startsWith("The configuration could not be reloaded"), replies.getFirst());
         assertTrue(replies.getFirst().contains("server.name"), replies.getFirst());
@@ -180,9 +196,50 @@ public class HawkeyeCommandTest {
         TestPlugins.writeConfig(plugin, valid);
         TestPlugins.writeFile(plugin, "commands.yml", "root-aliases: ['core protect']\n");
         commands.run(console, "hawkeye reload");
-        List<String> alias = TestPlugins.drain(console);
+        List<String> alias = AwaitReplies.reply(server, console);
         assertEquals(1, alias.size(), alias.toString());
         assertTrue(alias.getFirst().contains("commands.yml: root-aliases: 'core protect'"), alias.getFirst());
+    }
+
+    @Test
+    public void aReloadHeldUpByTheDiskLeavesTheServerThreadFreeAndAnswersThereOnceTheValuesAreActive() {
+        HeldEnvironment disk = new HeldEnvironment();
+        HawkeyeConfigProvider config = new HawkeyeConfigProvider(plugin, disk);
+        ConfigReloadService reloads = new ConfigReloadService(config);
+        HawkeyeCommand command = new HawkeyeCommand(plugin, config, reloads, TestPlugins.bean(StatusService.class),
+                TestPlugins.bean(ServerThreads.class), TestPlugins.bean(DiskNotices.class));
+        TestPlugins.writeConfig(plugin, HeldEnvironment.CONFIG);
+        config.load();
+        TestPlugins.writeConfig(plugin, HeldEnvironment.CONFIG + "lookup:\n  page-size: 20\n");
+        disk.hold();
+        command.reload(new TestCommandSource(console));
+        disk.awaitHeld();
+        server.getScheduler().performOneTick();
+        assertEquals(List.of(), TestPlugins.drain(console), "answered before the values are active");
+        disk.release();
+        // Taken after the first one is through, whose answer then waits for the sender's thread.
+        assertInstanceOf(ReloadResult.Reloaded.class, reloads.reload().join());
+        assertEquals(List.of(), TestPlugins.drain(console), "answered off the sender's thread");
+        assertEquals(20, config.get().lookup().pageSize());
+        assertEquals(List.of("Hawkeye configuration reloaded."), AwaitReplies.reply(server, console));
+
+        String logger = HawkeyeCommand.class.getName();
+        Level level = LogManager.getLogger(logger).getLevel();
+        Configurator.setLevel(logger, Level.INFO);
+        List<String> remote = new CopyOnWriteArrayList<>();
+        try (ConsoleLines log = ConsoleLines.attach()) {
+            command.reload(new TestCommandSource(rcon(remote)));
+            List<String> atOnce = List.copyOf(remote);
+            reloads.reload().join();
+            server.getScheduler().performOneTick();
+            assertEquals(List.of("Reloading the configuration; the server log says how it went."), atOnce);
+            assertEquals(atOnce, remote, "a late reply answers the next RCON command");
+            assertEquals(List.of("Reload requested by Rcon done"),
+                    log.of(logger).stream().map(event -> event.getMessage().getFormattedMessage()).toList());
+        } finally {
+            Configurator.setLevel(logger, level);
+        }
+        reloads.shutdown();
     }
 
     @Test
@@ -229,5 +286,16 @@ public class HawkeyeCommandTest {
         commands.run(console, "hawkeye status");
         return AwaitReplies.until(server, console,
                 received -> received.stream().anyMatch(line -> line.contains("Archiving:")));
+    }
+
+    /** MockBukkit has no remote console sender; this one has a name and keeps what it is told. */
+    private static @NotNull RemoteConsoleCommandSender rcon(@NotNull List<String> told) {
+        return (RemoteConsoleCommandSender) Proxy.newProxyInstance(HawkeyeCommandTest.class.getClassLoader(),
+                new Class<?>[] {RemoteConsoleCommandSender.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("sendMessage")) {
+                        told.add(PlainTextComponentSerializer.plainText().serialize((Component) args[0]));
+                    }
+                    return method.getName().equals("getName") ? "Rcon" : null;
+                });
     }
 }

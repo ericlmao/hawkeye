@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.SequencedMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -63,6 +64,9 @@ public final class HawkeyeConfigProvider implements Reloadable {
     /** The last global settings read from the database, used at startup until it answers. */
     public static final String GLOBAL_CACHE_FILE = "global-settings-cache.yml";
 
+    /** Why a reload that the end of the plugin overtook failed. */
+    public static final String STOPPING = "the plugin is shutting down";
+
     private static final String GLOBAL_CACHE_HEADER = """
             # Written by Hawkeye: the global settings last read from the database (config.yml global-settings),
             # used at startup until the database answers. Edit them with /hawkeye settings, not here.
@@ -88,6 +92,11 @@ public final class HawkeyeConfigProvider implements Reloadable {
     private final @NotNull JavaPlugin plugin;
     private final @NotNull Environment environment;
     private final AtomicReference<Snapshot> current = new AtomicReference<>();
+    /**
+     * Held for a whole {@link #reloadConfig()}, so two of them neither write the same file at once nor publish older
+     * values last. Taken before {@link #lock}, which so is never held while a file of the operator is read.
+     */
+    private final Object reloading = new Object();
     /** Guards every change of {@link #files}, {@link #global} and {@link #current}; reads take no lock. */
     private final Object lock = new Object();
     /** The files as last read successfully. */
@@ -153,11 +162,28 @@ public final class HawkeyeConfigProvider implements Reloadable {
     }
 
     /**
-     * Reads every file and, when all are valid, makes them the active snapshot.
+     * Reads every file and, when all are valid, makes them the active snapshot. This reads and writes files on the
+     * calling thread: on a running server ask {@code core.service.settings.ConfigReloadService} instead.
      *
      * @return whether the files were read, and which restart-only settings changed
      */
     public @NotNull ReloadResult reloadConfig() {
+        return reloadConfig(() -> false);
+    }
+
+    /**
+     * As {@link #reloadConfig()}, for a reload that may take longer than the plugin runs.
+     *
+     * @param stopped whether the plugin has stopped; asked last, so that nothing is published after it has
+     * @return whether the files were read, and which restart-only settings changed
+     */
+    public @NotNull ReloadResult reloadConfig(@NotNull BooleanSupplier stopped) {
+        synchronized (reloading) {
+            return readAndPublish(stopped);
+        }
+    }
+
+    private @NotNull ReloadResult readAndPublish(@NotNull BooleanSupplier stopped) {
         Path folder = plugin.getDataPath();
         try {
             HawkeyeConfig config = readConfig(folder);
@@ -179,6 +205,9 @@ public final class HawkeyeConfigProvider implements Reloadable {
             }
             Snapshot read = new Snapshot(config, messages, commands);
             synchronized (lock) {
+                if (stopped.getAsBoolean()) {
+                    return new ReloadResult.Failed(STOPPING);
+                }
                 Snapshot previous = current.get();
                 Snapshot next = withGlobal(read, global);
                 List<String> restart = previous == null ? List.of() : restartOnly(previous, next);

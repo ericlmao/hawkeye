@@ -126,8 +126,18 @@
   every section it shows. Each published snapshot keeps its own (`Snapshot.globalValues`, written when first asked for),
   so nothing has to be dropped after a change: a reload or a changed table publishes another snapshot. Measured on
   2026-12-29: the fields of a section 3.2 -> 0.30 ms, a poll that changes nothing 2.3 -> 0.02 ms.
-- `/hawkeye reload` reads three files on the thread of whoever runs it, about 10 ms on a warm server. Accepted: it is
-  typed by hand, and its reply and every caller expect the new values to be active when it returns.
+- `/hawkeye reload` runs on the `Hawkeye-Config` thread (`ConfigReloadService`), because ConfigLib reads and rewrites
+  all three files: about 10 ms on a warm server, without a limit on a disk that hangs. The new values are active when
+  the reply arrives, not when the command returns. Startup and `PaperPlugin.reload()` still read on their own thread
+  (`HawkeyeConfigProvider.load`, `reload`). Things to keep:
+  - A request never joins a reload that is running: that one may have read a file before the edit. Sixteen wait.
+  - `reloading` in `HawkeyeConfigProvider` covers a whole reload, `lock` only the change of the snapshot, so a slow disk
+    does not hold up global settings, and a table applied meanwhile is part of what the reload publishes.
+  - Never interrupt the thread. ConfigLib writes in place, and an interrupt closes the file half written. A stop waits up
+    to 30 seconds for the running reload, which then publishes nothing.
+  - RCON gets `general.reload-started` at once and the outcome in the log. `RconConsoleSource` is one buffer for all
+    commands, sent when the command returns and emptied before the next one, so a later reply is lost or ends up in the
+    answer to another command. That holds for every command that replies later (`/he status`, lookups).
 - A table problem names the key as the table does (`commands.root-aliases: ...`, `lookup.page-size must ...`):
   the dialog finds the broken fields by that prefix (`GlobalSettingsCodec.names`). `GlobalSettingsCodec.apply`
   stops at the first stage that fails (YAML, then config.yml, then commands.yml), so one broken key can hide
