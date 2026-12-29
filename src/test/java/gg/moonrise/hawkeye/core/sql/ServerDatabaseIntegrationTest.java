@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -66,6 +67,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -85,11 +87,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
@@ -196,30 +200,46 @@ public class ServerDatabaseIntegrationTest {
     public void lockTimeoutsOfALimitedTransactionAreSetBackAndStricterOnesKept() throws Exception {
         String url = System.getenv("HAWKEYE_TEST_MYSQL");
         assumeTrue(url != null && !url.isBlank(), "HAWKEYE_TEST_MYSQL is not set");
-        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                settings(URI.create(url), "limit_"), folder)) {
+        StorageSettings settings = settings(URI.create(url), "limit_");
+        // One connection, so each step sees what the one before left in the session.
+        Field size = StorageSettings.class.getDeclaredField("poolSize");
+        size.setAccessible(true);
+        size.setInt(settings, 1);
+        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it", settings, folder)) {
             Database limited = database.answeringWithin(Duration.ofSeconds(8));
-            List<Long> usual = database.read(ServerDatabaseIntegrationTest::session);
-            assertTrue(usual.get(1) > 6 && usual.get(2) > 6, "the server's own timeouts: " + usual);
-            List<Long> lowered = List.of(usual.getFirst(), 6L, 6L);
-            assertEquals(lowered, limited.transaction(ServerDatabaseIntegrationTest::session));
-            assertEquals(usual, database.read(ServerDatabaseIntegrationTest::session), "the next user of the connection");
-            assertThrows(SQLException.class, () -> limited.transaction(connection -> {
-                assertEquals(lowered, session(connection));
+            execute(database, "SET SESSION lock_wait_timeout = 100, SESSION innodb_lock_wait_timeout = 50");
+            long connection = database.read(ServerDatabaseIntegrationTest::session).getFirst();
+            assertEquals(List.of(connection, 6L, 6L), limited.transaction(ServerDatabaseIntegrationTest::session));
+            assertEquals(List.of(connection, 100L, 50L), database.read(ServerDatabaseIntegrationTest::session),
+                    "the next user of the connection");
+            assertThrows(SQLException.class, () -> limited.transaction(work -> {
                 throw new SQLException("failed work");
             }));
-            assertEquals(usual, database.read(ServerDatabaseIntegrationTest::session), "after a failure");
+            assertEquals(List.of(connection, 100L, 50L), database.read(ServerDatabaseIntegrationTest::session),
+                    "after a failure");
 
-            // An operator's own, stricter timeout of metadata locks.
-            database.read(connection -> {
-                try (Statement statement = connection.createStatement()) {
-                    return statement.execute("SET SESSION lock_wait_timeout = 2");
+            execute(database, "SET SESSION lock_wait_timeout = 2");
+            assertEquals(List.of(connection, 2L, 6L), limited.transaction(ServerDatabaseIntegrationTest::session),
+                    "a stricter timeout stays");
+            assertEquals(List.of(connection, 2L, 50L), database.read(ServerDatabaseIntegrationTest::session));
+
+            // Setting them back fails: the work stands, and nobody gets the session with the lowered timeouts.
+            assertEquals("done", limited.transaction(work -> {
+                try (Statement statement = work.createStatement()) {
+                    statement.execute("SET @hawkeye_metadata = 'lost'");
                 }
-            });
-            assertEquals(List.of(usual.getFirst(), 2L, 6L), limited.transaction(ServerDatabaseIntegrationTest::session));
-            assertEquals(List.of(usual.getFirst(), 2L, usual.get(2)),
-                    database.read(ServerDatabaseIntegrationTest::session));
+                return "done";
+            }));
+            assertNotEquals(connection, database.read(ServerDatabaseIntegrationTest::session).getFirst());
         }
+    }
+
+    private static void execute(@NotNull Database database, @NotNull String statementSql) throws SQLException {
+        database.read(connection -> {
+            try (Statement statement = connection.createStatement()) {
+                return statement.execute(statementSql);
+            }
+        });
     }
 
     /** The connection's id on the server and its timeouts for metadata and row locks. */
@@ -283,6 +303,21 @@ public class ServerDatabaseIntegrationTest {
                 ArchiveRows limited = oldest(database, repository, 10, 1_200, Long.MAX_VALUE / 2);
                 assertRows(rows.subList(1, 1_201), limited);
                 assertFalse(limited.capped());
+
+                // 8 MiB commit among the rows of a page after it was measured, before it is read.
+                byte[] late = new byte[8 * 1024 * 1024];
+                Arrays.fill(late, (byte) 'a');
+                before = thread.getCurrentThreadAllocatedBytes();
+                ArchiveRows raced = database.read(connection -> repository.oldestForArchive(afterMeasuring(connection,
+                        () -> database.transaction(other -> repository.insert(other, database.sql(), List.of(
+                                new EventRow(small * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0, late))))), database.sql(),
+                        (small - 100) * 10L, Long.MAX_VALUE, 10_000, 5L * payload));
+                received = thread.getCurrentThreadAllocatedBytes() - before;
+                assertTrue(received < 8L * 1024 * 1024, "the late row was received: allocated " + received);
+                assertRows(rows.subList(small - 100, small), raced);
+                assertTrue(raced.capped());
+                database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(small * 10L + 5)));
+
                 ArchiveRows all = oldest(database, repository, 0, 10_000, Long.MAX_VALUE / 2);
                 assertRows(rows, all);
                 assertFalse(all.capped());
@@ -290,6 +325,26 @@ public class ServerDatabaseIntegrationTest {
                 drop(database);
             }
         }
+    }
+
+    /** A connection on which something happens once, right after the first statement that asks for payload lengths. */
+    private static @NotNull Connection afterMeasuring(@NotNull Connection connection,
+            @NotNull Callable<Integer> happens) {
+        boolean[] measured = new boolean[2];
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class},
+                (proxy, method, arguments) -> {
+                    if (method.getName().equals("prepareStatement")) {
+                        if (measured[0] && !measured[1]) {
+                            measured[1] = true;
+                            // On a thread of its own, so what it allocates is not counted.
+                            FutureTask<Integer> task = new FutureTask<>(happens);
+                            Thread.ofPlatform().start(task);
+                            assertEquals(1, task.get(30, TimeUnit.SECONDS));
+                        }
+                        measured[0] |= arguments[0].toString().contains("LENGTH(data) FROM");
+                    }
+                    return method.invoke(connection, arguments);
+                });
     }
 
     private static @NotNull ArchiveRows oldest(@NotNull Database database, @NotNull EventRepository repository,

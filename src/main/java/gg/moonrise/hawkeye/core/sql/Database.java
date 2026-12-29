@@ -1,7 +1,7 @@
 package gg.moonrise.hawkeye.core.sql;
 
+import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
@@ -9,7 +9,6 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
-import javax.sql.DataSource;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 
@@ -30,7 +29,7 @@ public final class Database implements AutoCloseable {
     private final @NotNull String name;
     private final @NotNull Dialect dialect;
     private final @NotNull Tables tables;
-    private final @NotNull DataSource dataSource;
+    private final @NotNull HikariDataSource dataSource;
     private final @NotNull AutoCloseable closer;
     private final ReentrantReadWriteLock gate;
     /** The longest silence of the server before a connection is given up, in milliseconds; 0 for no limit. */
@@ -46,12 +45,12 @@ public final class Database implements AutoCloseable {
      * @param closer     closes the pool
      */
     public Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
-            @NotNull DataSource dataSource, @NotNull AutoCloseable closer) {
+            @NotNull HikariDataSource dataSource, @NotNull AutoCloseable closer) {
         this(name, dialect, tables, dataSource, closer, new ReentrantReadWriteLock(), 0);
     }
 
     private Database(@NotNull String name, @NotNull Dialect dialect, @NotNull Tables tables,
-            @NotNull DataSource dataSource, @NotNull AutoCloseable closer, @NotNull ReentrantReadWriteLock gate,
+            @NotNull HikariDataSource dataSource, @NotNull AutoCloseable closer, @NotNull ReentrantReadWriteLock gate,
             int answerMillis) {
         this.name = name;
         this.dialect = dialect;
@@ -234,45 +233,36 @@ public final class Database implements AutoCloseable {
     private <T> T endingLockWaits(@NotNull Connection connection, @NotNull SqlWork<T> work) throws SQLException {
         // Both are whole seconds, and 0 would mean not to wait at all.
         long most = Math.max(1, answerMillis * 3L / 4 / 1000);
-        long metadata;
-        long row;
-        try (Statement statement = connection.createStatement(); ResultSet usual = statement.executeQuery(
-                "SELECT @@SESSION.lock_wait_timeout, @@SESSION.innodb_lock_wait_timeout")) {
-            usual.next();
-            metadata = usual.getLong(1);
-            row = usual.getLong(2);
-        }
-        if (metadata <= most && row <= most) {
-            return jdbc(connection, work);
-        }
         try {
-            lockTimeouts(connection, Math.min(metadata, most), Math.min(row, most));
+            // The session remembers its own values, which saves asking for them first: this is around every batch.
+            // The cast keeps LEAST an integer; of a signed and an unsigned number MySQL makes a decimal, and refuses it.
+            String limit = "CAST(" + most + " AS UNSIGNED)";
+            execute(connection, "SET @hawkeye_metadata = @@SESSION.lock_wait_timeout, "
+                    + "@hawkeye_row = @@SESSION.innodb_lock_wait_timeout, "
+                    + "SESSION lock_wait_timeout = LEAST(@@SESSION.lock_wait_timeout, " + limit + "), "
+                    + "SESSION innodb_lock_wait_timeout = LEAST(@@SESSION.innodb_lock_wait_timeout, " + limit + ")");
             return jdbc(connection, work);
         } finally {
-            restoreLockTimeouts(connection, metadata, row);
+            restoreLockTimeouts(connection);
         }
     }
 
     /**
-     * Sets the lock timeouts back. When that fails the connection is closed, so that nobody gets a session with the
+     * Sets the lock timeouts back. When that fails the pool drops the connection, so nobody gets a session with the
      * lowered ones. The outcome of the transaction stands either way: it may be committed.
      */
-    private void restoreLockTimeouts(@NotNull Connection connection, long metadata, long row) {
+    private void restoreLockTimeouts(@NotNull Connection connection) throws SQLException {
         try {
-            lockTimeouts(connection, metadata, row);
+            execute(connection, "SET SESSION lock_wait_timeout = @hawkeye_metadata, SESSION innodb_lock_wait_timeout = "
+                    + "@hawkeye_row, @hawkeye_metadata = NULL, @hawkeye_row = NULL");
         } catch (SQLException e) {
-            log.debug("Could not set the lock timeouts of a {} connection back; it is closed", name, e);
-            try {
-                connection.abort(Runnable::run);
-            } catch (SQLException abort) {
-                log.debug("Could not close a {} connection", name, abort);
+            // Closed: the pool dropped it already, because the network failed or the server did not answer.
+            if (!connection.isClosed()) {
+                log.debug("Could not set the lock timeouts of a {} connection back; the pool drops it", name, e);
+                // The idle ones go too. Evicting only this one makes HikariCP 7 fail when it is given back.
+                dataSource.getHikariPoolMXBean().softEvictConnections();
             }
         }
-    }
-
-    private static void lockTimeouts(@NotNull Connection connection, long metadata, long row) throws SQLException {
-        execute(connection, "SET SESSION lock_wait_timeout = " + metadata + ", SESSION innodb_lock_wait_timeout = "
-                + row);
     }
 
     private @NotNull Connection connect() throws SQLException {

@@ -341,9 +341,9 @@ public final class EventRepository {
      * the segment and deletes them.
      *
      * <p>SQLite reads row by row, so the read ends where the budget does. The drivers of the server engines receive
-     * the whole result of a statement before they return its first row. There the rows are read in pages, and the
-     * lengths of a page's payloads are asked for first, so no payload beyond the budget is sent. A row written into
-     * a page that was read already is not returned and waits for the next pass.
+     * the whole result of a statement before they return its first row, so there the rows are read in pages, each
+     * only if it fits into the budget ({@link #fitting}). A row written into a page that was read already is not returned and waits for
+     * the next pass.
      *
      * @param connection a connection
      * @param sql        the shard's SQL context
@@ -357,59 +357,55 @@ public final class EventRepository {
      */
     public @NotNull ArchiveRows oldestForArchive(@NotNull Connection connection, @NotNull Sql sql, long afterId,
             long belowId, int limit, long maxDataBytes) throws SQLException {
-        ArchiveBudget budget = new ArchiveBudget(maxDataBytes);
         if (sql.dialect() == Dialect.SQLITE) {
-            List<EventRow> rows = oldest(connection, sql, afterId, belowId, limit, budget);
-            return new ArchiveRows(rows, budget.spent());
+            return rowByRow(connection, sql, afterId, belowId, limit, maxDataBytes);
         }
-        List<EventRow> rows = new ArrayList<>();
+        List<EventRow> out = new ArrayList<>();
+        long left = maxDataBytes;
         long at = afterId;
         int page = FIRST_ARCHIVE_PAGE;
-        while (rows.size() < limit && !budget.exceeded()) {
-            int wanted = Math.min(page, limit - rows.size());
-            ArchivePage measured = measure(connection, sql, at, belowId, wanted, budget);
-            if (measured.rows() > 0) {
-                rows.addAll(oldest(connection, sql, at, measured.lastId() + 1, measured.rows(), budget));
-                at = measured.lastId();
+        while (out.size() < limit) {
+            int wanted = Math.min(page, limit - out.size());
+            boolean capped = false;
+            List<EventRow> rows = fitting(connection, sql, at, belowId, wanted, left);
+            if (rows.isEmpty()) {
+                List<Long> lengths = lengths(connection, sql, at, belowId, wanted);
+                if (lengths.isEmpty()) {
+                    break;
+                }
+                int fits = prefix(lengths, left);
+                if (fits > 0) {
+                    rows = fitting(connection, sql, at, belowId, fits, left);
+                } else if (out.isEmpty()) {
+                    // One row above the budget is a pass of its own.
+                    rows = fitting(connection, sql, at, belowId, 1, Long.MAX_VALUE);
+                }
+                capped = fits < lengths.size();
+                if (rows.isEmpty()) {
+                    if (!out.isEmpty()) {
+                        return new ArchiveRows(out, true);
+                    }
+                    // A late event came between the two statements, or a purge took the rows: look again.
+                    continue;
+                }
             }
-            if (measured.capped()) {
-                return new ArchiveRows(rows, true);
+            out.addAll(rows);
+            at = rows.getLast().id();
+            left -= rows.stream().mapToLong(row -> row.data() == null ? 0 : row.data().length).sum();
+            if (capped) {
+                return new ArchiveRows(out, true);
             }
-            if (measured.rows() < wanted) {
+            if (rows.size() < wanted) {
                 break;
             }
             page = Math.min(page * 4, MAX_ARCHIVE_PAGE);
         }
-        return new ArchiveRows(rows, budget.spent());
+        return new ArchiveRows(out, left <= 0);
     }
 
-    /** How many of the oldest rows between two ids fit into what is left of a budget, by their lengths alone. */
-    private static @NotNull ArchivePage measure(@NotNull Connection connection, @NotNull Sql sql, long afterId,
-            long belowId, int limit, @NotNull ArchiveBudget budget) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement("SELECT id, LENGTH(data) FROM "
-                + sql.tables().event() + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?")) {
-            statement.setLong(1, afterId);
-            statement.setLong(2, belowId);
-            statement.setInt(3, limit);
-            ArchiveBudget left = budget.copy();
-            try (ResultSet lengths = statement.executeQuery()) {
-                int rows = 0;
-                long lastId = afterId;
-                while (lengths.next()) {
-                    if (!left.take(lengths.getLong(2))) {
-                        return new ArchivePage(rows, lastId, true);
-                    }
-                    rows++;
-                    lastId = lengths.getLong(1);
-                }
-                return new ArchivePage(rows, lastId, false);
-            }
-        }
-    }
-
-    /** The oldest rows between two ids, up to the one a budget has no room for. */
-    private static @NotNull List<EventRow> oldest(@NotNull Connection connection, @NotNull Sql sql, long afterId,
-            long belowId, int limit, @NotNull ArchiveBudget budget) throws SQLException {
+    /** {@link #oldestForArchive} on an engine whose driver steps through the rows. */
+    private static @NotNull ArchiveRows rowByRow(@NotNull Connection connection, @NotNull Sql sql, long afterId,
+            long belowId, int limit, long maxDataBytes) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT " + String.join(", ", EventSql.COLUMNS)
                 + " FROM " + sql.tables().event() + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?")) {
             statement.setLong(1, afterId);
@@ -417,26 +413,78 @@ public final class EventRepository {
             statement.setInt(3, limit);
             try (ResultSet rows = statement.executeQuery()) {
                 List<EventRow> out = new ArrayList<>(Math.min(limit, 1 << 16));
+                long dataBytes = 0;
                 while (rows.next()) {
                     EventRow row = read(rows);
-                    if (!budget.take(row.data() == null ? 0 : row.data().length)) {
-                        break;
+                    long size = row.data() == null ? 0 : row.data().length;
+                    if (!out.isEmpty() && dataBytes + size > maxDataBytes) {
+                        return new ArchiveRows(out, true);
                     }
+                    dataBytes += size;
                     out.add(row);
+                }
+                return new ArchiveRows(out, dataBytes >= maxDataBytes);
+            }
+        }
+    }
+
+    /**
+     * The {@code limit} oldest rows between two ids, or none when their payloads are larger than {@code maxDataBytes}.
+     * The server adds the lengths up in the same statement, so in the same snapshot: a large row that commits at that
+     * moment cannot be received unmeasured.
+     */
+    private static @NotNull List<EventRow> fitting(@NotNull Connection connection, @NotNull Sql sql, long afterId,
+            long belowId, int limit, long maxDataBytes) throws SQLException {
+        String event = sql.tables().event();
+        try (PreparedStatement statement = connection.prepareStatement("SELECT " + String.join(", ", EventSql.COLUMNS)
+                + " FROM " + event + " WHERE id > ? AND id < ? AND (SELECT COALESCE(SUM(size), 0) FROM (SELECT "
+                + "LENGTH(data) AS size FROM " + event + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?) AS page) <= ? "
+                + "ORDER BY id LIMIT ?")) {
+            statement.setLong(1, afterId);
+            statement.setLong(2, belowId);
+            statement.setLong(3, afterId);
+            statement.setLong(4, belowId);
+            statement.setInt(5, limit);
+            statement.setLong(6, maxDataBytes);
+            statement.setInt(7, limit);
+            try (ResultSet rows = statement.executeQuery()) {
+                List<EventRow> out = new ArrayList<>(limit);
+                while (rows.next()) {
+                    out.add(read(rows));
                 }
                 return out;
             }
         }
     }
 
-    /**
-     * The rows of a page an archiving pass takes.
-     *
-     * @param rows   how many
-     * @param lastId the id of the last one
-     * @param capped whether the budget had no room for the row after it
-     */
-    private record ArchivePage(int rows, long lastId, boolean capped) {
+    /** The payload bytes of the {@code limit} oldest rows between two ids, 0 for a row without a payload. */
+    private static @NotNull List<Long> lengths(@NotNull Connection connection, @NotNull Sql sql, long afterId,
+            long belowId, int limit) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT LENGTH(data) FROM "
+                + sql.tables().event() + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?")) {
+            statement.setLong(1, afterId);
+            statement.setLong(2, belowId);
+            statement.setInt(3, limit);
+            try (ResultSet rows = statement.executeQuery()) {
+                List<Long> out = new ArrayList<>(limit);
+                while (rows.next()) {
+                    out.add(rows.getLong(1));
+                }
+                return out;
+            }
+        }
+    }
+
+    /** How many of the first lengths add up to at most a number of bytes. */
+    private static int prefix(@NotNull List<Long> lengths, long maxDataBytes) {
+        long sum = 0;
+        for (int i = 0; i < lengths.size(); i++) {
+            sum += lengths.get(i);
+            if (sum > maxDataBytes) {
+                return i;
+            }
+        }
+        return lengths.size();
     }
 
     /**
