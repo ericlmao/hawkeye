@@ -22,6 +22,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -328,6 +329,7 @@ public class HawkeyeConfigProviderTest {
         Map<String, String> table = new LinkedHashMap<>(slow.fileGlobalValues());
 
         disk.hold();
+        // Should this fail, the reload that is held up goes on by itself after a while.
         Thread first = Thread.ofPlatform().start(slow::reloadConfig);
         disk.awaitHeld();
         table.put("lookup.page-size", "8");
@@ -338,8 +340,7 @@ public class HawkeyeConfigProviderTest {
             Thread.onSpinWait();
         }
         disk.release();
-        first.join();
-        second.join();
+        assertTrue(first.join(Duration.ofSeconds(20)) && second.join(Duration.ofSeconds(20)), "both end");
         assertEquals(8, slow.get().lookup().pageSize(), "the reload brought back the table as it was when it began");
         assertTrue(slow.get().autoUpdate(), "the older files were published last");
     }

@@ -1012,9 +1012,10 @@ the codec refuses an item, and for good once one of the first 64 items differs b
 A stack that cannot be serialized there is left out (a container slot, a snapshot slot and its items) or the event
 is written without the item's data; the writer goes on. While the writer can neither write nor keep events on disk it
 serializes queued copies ahead (`EventQueue.prepare`), so an outage holds bytes, not copies, and the shutdown spool
-has little left to serialize. It does not walk the queue again before more was queued. When the time for the [shutdown spool](#the-shutdown-spool) runs out, events are spooled
-without the items still unserialized (a snapshot keeps its detail; a broken container's contents are lost, so its
-rollback places it empty) and a warning counts them. A full queue drops
+has little left to serialize. It does not walk the queue again before more was queued. When the time for the [shutdown
+spool](#the-shutdown-spool) runs out, events are spooled without the items still unserialized (a snapshot keeps its
+detail; a broken container's contents are lost, so its rollback places it empty) and a warning counts them. A full
+queue drops
 the whole event before anything is copied or an entity is serialized (`EventQueue.dropWhenFull`, for a transfer with
 two recorded ends `dropPairWhenFull`), both ends of a transfer counted. What a broken container holds is copied first:
 its viewers have to be settled in any case. A transfer whose

@@ -11,7 +11,7 @@ import org.jetbrains.annotations.NotNull;
  * A reload that takes as long as the test wants, as on a slow disk. Validating {@link #CONFIG} looks a variable up,
  * after the files were read and before their values are published: {@link #hold} makes the next lookup wait.
  */
-public final class HeldEnvironment implements Environment {
+public final class HeldEnvironment implements Environment, AutoCloseable {
 
     /** A valid {@code config.yml} whose validation looks up a variable; keys can be appended. */
     public static final String CONFIG = """
@@ -25,12 +25,14 @@ public final class HeldEnvironment implements Environment {
     private static final long LIMIT_SECONDS = 20;
 
     private final AtomicReference<CountDownLatch> armed = new AtomicReference<>();
-    private final CountDownLatch held = new CountDownLatch(1);
-    private final CountDownLatch released = new CountDownLatch(1);
+    private volatile CountDownLatch held = new CountDownLatch(1);
+    private volatile CountDownLatch released = new CountDownLatch(1);
     private volatile boolean gaveUp;
 
-    /** Holds up the next lookup; once per environment. */
+    /** Holds up the next lookup, not those after it. */
     public void hold() {
+        held = new CountDownLatch(1);
+        released = new CountDownLatch(1);
         armed.set(released);
     }
 
@@ -47,6 +49,12 @@ public final class HeldEnvironment implements Environment {
         if (gaveUp) {
             throw new AssertionError("the test had to wait for the reload that was held up, or it was interrupted");
         }
+    }
+
+    /** Lets the reload go on whatever became of the test, so that its thread can end. */
+    @Override
+    public void close() {
+        released.countDown();
     }
 
     @Override

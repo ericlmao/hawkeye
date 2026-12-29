@@ -93,11 +93,19 @@ public final class HawkeyeCommand implements PaperCommand {
             if (!remote && plugin.isEnabled()) {
                 threads.runFor(sender, () -> tellReload(sender, result));
             }
+        }).exceptionally(error -> {
+            // A plugin that has just stopped cannot schedule anything any more.
+            if (plugin.isEnabled()) {
+                log.warn("Could not answer the reload requested by {}", name, error);
+            }
+            return null;
         });
     }
 
     private static void logReload(@NotNull String name, boolean remote, @NotNull ReloadResult result) {
         switch (result) {
+            case ReloadResult.Failed failed when failed.reason().equals(HawkeyeConfigProvider.STOPPING) ->
+                    log.info("Reload requested by {} not done: {}", name, failed.reason());
             case ReloadResult.Failed failed -> log.warn("Reload requested by {} failed: {}", name, failed.reason());
             case ReloadResult.Reloaded reloaded when remote -> log.info("Reload requested by {} done{}", name,
                     reloaded.restartRequired().isEmpty() ? ""

@@ -202,7 +202,8 @@ public class HawkeyeCommandTest {
     }
 
     @Test
-    public void aReloadHeldUpByTheDiskLeavesTheServerThreadFreeAndAnswersThereOnceTheValuesAreActive() {
+    public void aReloadHeldUpByTheDiskLeavesTheServerThreadFreeAndAnswersThereOnceTheValuesAreActive()
+            throws Exception {
         HeldEnvironment disk = new HeldEnvironment();
         HawkeyeConfigProvider config = new HawkeyeConfigProvider(plugin, disk);
         ConfigReloadService reloads = new ConfigReloadService(config);
@@ -211,35 +212,50 @@ public class HawkeyeCommandTest {
         TestPlugins.writeConfig(plugin, HeldEnvironment.CONFIG);
         config.load();
         TestPlugins.writeConfig(plugin, HeldEnvironment.CONFIG + "lookup:\n  page-size: 20\n");
-        disk.hold();
-        command.reload(new TestCommandSource(console));
-        disk.awaitHeld();
-        server.getScheduler().performOneTick();
-        assertEquals(List.of(), TestPlugins.drain(console), "answered before the values are active");
-        disk.release();
-        // Taken after the first one is through, whose answer then waits for the sender's thread.
-        assertInstanceOf(ReloadResult.Reloaded.class, reloads.reload().join());
-        assertEquals(List.of(), TestPlugins.drain(console), "answered off the sender's thread");
-        assertEquals(20, config.get().lookup().pageSize());
-        assertEquals(List.of("Hawkeye configuration reloaded."), AwaitReplies.reply(server, console));
-
         String logger = HawkeyeCommand.class.getName();
         Level level = LogManager.getLogger(logger).getLevel();
         Configurator.setLevel(logger, Level.INFO);
-        List<String> remote = new CopyOnWriteArrayList<>();
         try (ConsoleLines log = ConsoleLines.attach()) {
-            command.reload(new TestCommandSource(rcon(remote)));
-            List<String> atOnce = List.copyOf(remote);
-            reloads.reload().join();
+            disk.hold();
+            command.reload(new TestCommandSource(console));
+            disk.awaitHeld();
             server.getScheduler().performOneTick();
-            assertEquals(List.of("Reloading the configuration; the server log says how it went."), atOnce);
-            assertEquals(atOnce, remote, "a late reply answers the next RCON command");
-            assertEquals(List.of("Reload requested by Rcon done"),
-                    log.of(logger).stream().map(event -> event.getMessage().getFormattedMessage()).toList());
+            assertEquals(List.of(), TestPlugins.drain(console), "answered before the values are active");
+            disk.release();
+            awaitEarlier(reloads);
+            assertEquals(List.of(), TestPlugins.drain(console), "answered off the sender's thread");
+            assertEquals(20, config.get().lookup().pageSize());
+            assertEquals(List.of("Hawkeye configuration reloaded."), AwaitReplies.reply(server, console));
+
+            List<String> remote = new CopyOnWriteArrayList<>();
+            disk.hold();
+            command.reload(new TestCommandSource(rcon(remote)));
+            List<String> started = List.of("Reloading the configuration; the server log says how it went.");
+            assertEquals(started, remote);
+            disk.awaitHeld();
+            disk.release();
+            awaitEarlier(reloads);
+            server.getScheduler().performOneTick();
+            assertEquals(started, remote, "a late reply answers the next RCON command");
+
+            reloads.shutdown();
+            command.reload(new TestCommandSource(rcon(remote)));
+            assertEquals(2, remote.size(), remote.toString());
+            assertTrue(remote.getLast().startsWith("The configuration could not be reloaded"), "nothing was started");
+            assertEquals(List.of("INFO Reload requested by Rcon done",
+                    "INFO Reload requested by Rcon not done: the plugin is shutting down"), log.of(logger).stream()
+                    .map(event -> event.getLevel() + " " + event.getMessage().getFormattedMessage()).toList(),
+                    "a warning when the server stops would become an error report");
         } finally {
             Configurator.setLevel(logger, level);
+            disk.close();
+            reloads.shutdown();
         }
-        reloads.shutdown();
+    }
+
+    /** Reloads once more: by then the ones before are through, and their answers wait for the sender's thread. */
+    private static void awaitEarlier(@NotNull ConfigReloadService reloads) throws Exception {
+        assertInstanceOf(ReloadResult.Reloaded.class, reloads.reload().get(20, TimeUnit.SECONDS));
     }
 
     @Test

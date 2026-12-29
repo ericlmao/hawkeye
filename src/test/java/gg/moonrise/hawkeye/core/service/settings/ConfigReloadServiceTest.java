@@ -43,6 +43,7 @@ public final class ConfigReloadServiceTest {
 
     @AfterEach
     public void tearDown() {
+        disk.close();
         service.shutdown();
         MockBukkit.unmock();
     }
@@ -83,7 +84,11 @@ public final class ConfigReloadServiceTest {
             assertTrue(System.nanoTime() < deadline, "requests are still taken");
             Thread.onSpinWait();
         }
-        assertTrue(stop.isAlive(), "the server stops while a file may be half written");
+        while (stop.isAlive() && stop.getState() != Thread.State.TIMED_WAITING) {
+            assertTrue(System.nanoTime() < deadline, "neither waits nor ends");
+            Thread.onSpinWait();
+        }
+        assertEquals(Thread.State.TIMED_WAITING, stop.getState(), "a file may be half written; not waited for forever");
 
         disk.release();
         stop.join(TimeUnit.SECONDS.toMillis(20));
