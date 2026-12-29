@@ -67,13 +67,13 @@
   primary key instead once its statistics say that the area is a large part of the table, and gains nothing then.
 - MySQL and MariaDB fetch a whole payload to evaluate `data IS NOT NULL` or `LENGTH(data)`. 1,500 rows of 128 KiB at the
   new end of the table cost every newest-first page of a search 3 s there, whatever is selected.
-- `SELECT ... FOR UPDATE` and `DELETE` fetch the whole row there too, whatever they name: InnoDB reads every column under
-  an exclusive lock. So asking `data IS NULL` in `lockUnchanged` costs nothing on top. 1,500 rows of 128 KiB (every
-  fourth without a payload) in a buffer pool of 96 MiB took 2.0 s and 6,300 to 7,200 pages from the disk with
+- `SELECT ... FOR UPDATE` and `DELETE` fetch the whole row there too, whatever they name: InnoDB reads every column
+  under an exclusive lock. So asking `data IS NULL` in `lockUnchanged` costs nothing on top. 1,500 rows of 128 KiB
+  (every fourth without a payload) in a buffer pool of 96 MiB took 2.0 s and 6,300 to 7,200 pages from the disk with
   it and without it on MySQL 8.4, 2.2 s and 7,560 on MariaDB 11.4, and the `DELETE` after it as much again. A packing
   pass reads at most 48 MiB of payloads (`Archive.PAYLOAD_BUDGET`) just before, so they are still in memory: with 360
-  such rows both forms took 5 to 6 ms and read nothing. A shared lock reads no payload (2 to 4 ms for the 1,500), but two
-  transactions that both want to go on to an exclusive one end in a deadlock (2026-12-29, medians of four to six).
+  such rows both forms took 5 to 6 ms and read nothing. A shared lock reads no payload (2 to 4 ms for the 1,500), but
+  two transactions that both want to go on to an exclusive one end in a deadlock (2026-12-29, medians of four to six).
 - The same goes for `SUM(LENGTH(body))` over the segments, which `/hawkeye status` sent: InnoDB keeps a large value in
   pages of its own and follows all of them for its length. 40 segments of 6.9 MB (10.5 million events) in a buffer pool
   of 96 MB took 3.3 s and 13,600 pages from the disk on MySQL 8.4, 4.1 s and 14,500 on MariaDB 11.4. From the headers
