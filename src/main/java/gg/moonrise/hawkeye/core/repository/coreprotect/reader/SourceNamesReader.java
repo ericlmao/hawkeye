@@ -1,16 +1,22 @@
 package gg.moonrise.hawkeye.core.repository.coreprotect.reader;
 
 import gg.moonrise.hawkeye.core.repository.coreprotect.schema.SourceSchema;
+import gg.moonrise.hawkeye.entity.importer.source.SourceDictionary;
 import gg.moonrise.hawkeye.entity.importer.source.SourceNames;
+import gg.moonrise.hawkeye.entity.importer.source.SourceReference;
 import gg.moonrise.hawkeye.entity.importer.source.SourceUser;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -47,6 +53,31 @@ public final class SourceNamesReader {
     }
 
     /**
+     * Whether at least one of some ids has a name now, asked for by id.
+     *
+     * @param references the ids
+     * @return {@code true} when {@link #read()} would name one of them
+     * @throws SQLException when reading fails
+     */
+    public boolean anyNamed(@NotNull Collection<SourceReference> references) throws SQLException {
+        Map<SourceDictionary, List<Integer>> ids = references.stream().collect(Collectors.groupingBy(
+                SourceReference::dictionary, Collectors.mapping(SourceReference::id, Collectors.toList())));
+        for (Map.Entry<SourceDictionary, List<Integer>> wanted : ids.entrySet()) {
+            boolean named = switch (wanted.getKey()) {
+                case USER -> anyNamed("user", "rowid", "user", wanted.getValue());
+                case WORLD -> anyNamed("world", quotedId(), "world", wanted.getValue());
+                case MATERIAL -> anyNamed("material_map", quotedId(), "material", wanted.getValue());
+                case BLOCK_DATA -> anyNamed("blockdata_map", quotedId(), "data", wanted.getValue());
+                case ENTITY -> anyNamed("entity_map", quotedId(), "entity", wanted.getValue());
+            };
+            if (named) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * A UUID from CoreProtect's {@code user.uuid}, leniently.
      *
      * @param text the column, or {@code null}
@@ -61,6 +92,28 @@ public final class SourceNamesReader {
         } catch (IllegalArgumentException e) {
             return Optional.empty();
         }
+    }
+
+    private boolean anyNamed(@NotNull String table, @NotNull String id, @NotNull String column,
+            @NotNull List<Integer> ids) throws SQLException {
+        if (!id.equals("rowid") && !schema.has(table, "id") || !schema.has(table, column)) {
+            return false;
+        }
+        String sql = "SELECT 1 FROM " + schema.table(table) + " WHERE " + id + " IN ("
+                + String.join(", ", Collections.nCopies(ids.size(), "?")) + ") AND "
+                + schema.dialect().quote(column) + " IS NOT NULL LIMIT 1";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < ids.size(); i++) {
+                statement.setInt(i + 1, ids.get(i));
+            }
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next();
+            }
+        }
+    }
+
+    private @NotNull String quotedId() {
+        return schema.dialect().quote("id");
     }
 
     private @NotNull Map<Integer, SourceUser> users() throws SQLException {
@@ -87,7 +140,7 @@ public final class SourceNamesReader {
         if (!schema.has(table, "id") || !schema.has(table, column)) {
             return names;
         }
-        String sql = "SELECT " + schema.dialect().quote("id") + ", " + schema.dialect().quote(column) + " FROM "
+        String sql = "SELECT " + quotedId() + ", " + schema.dialect().quote(column) + " FROM "
                 + schema.table(table);
         try (PreparedStatement statement = connection.prepareStatement(sql);
                 ResultSet rows = statement.executeQuery()) {

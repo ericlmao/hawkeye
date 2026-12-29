@@ -12,7 +12,8 @@ import org.jetbrains.annotations.NotNull;
  * The run's estimate of the source rows still to read, for progress only: the rows counted last, less those read since.
  * Counting asks the source per table ({@code CoreProtectSource#remaining}). In rowid order that costs nothing, but on
  * ClickHouse it is a full count that can time out, so between two counts there, failed ones included, passes
- * {@link #TIME_ORDER_MILLIS}. A failure keeps the previous estimate (0 before the first) and never fails the import.
+ * {@link #TIME_ORDER_MILLIS}. Only the end of a run that leaves rows for the next one counts regardless
+ * ({@link #count}). A failure keeps the previous estimate (0 before the first) and never fails the import.
  * The first failure is logged at DEBUG, later ones are not. Used by the import thread only.
  */
 @Slf4j

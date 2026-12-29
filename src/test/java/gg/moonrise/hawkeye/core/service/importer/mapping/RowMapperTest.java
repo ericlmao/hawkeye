@@ -15,8 +15,10 @@ import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.importer.SkipReason;
+import gg.moonrise.hawkeye.entity.importer.source.SourceDictionary;
 import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
 import gg.moonrise.hawkeye.entity.importer.source.SourceNames;
+import gg.moonrise.hawkeye.entity.importer.source.SourceReference;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
 import gg.moonrise.hawkeye.entity.importer.source.SourceUser;
@@ -30,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import org.jetbrains.annotations.NotNull;
@@ -399,15 +402,24 @@ public class RowMapperTest {
                 NAMES.blockData(), NAMES.entities()));
         assertTrue(mapper.knows(new SourceRow.Session(1, T, USER, 9, 0, 0, 0, 1)));
 
-        // A user CoreProtect has no name for: known to be missing, but no other id is.
+        // A user the dictionaries lacked when they were read: still not known, and no other id was missed.
         SourceRow unknown = new SourceRow.Session(1, T, 77, WORLD, 0, 0, 0, 1);
-        mapper.giveUp(unknown);
-        assertTrue(mapper.knows(unknown));
-        assertFalse(mapper.knows(new SourceRow.Session(1, T, 78, WORLD, 0, 0, 0, 1)));
-        assertFalse(mapper.knows(block(77, new int[0], 0, 0)), "a material with the number of that user");
+        mapper.missed(unknown);
+        assertFalse(mapper.knows(unknown));
+        assertTrue(mapper.missedBefore(unknown));
+        assertFalse(mapper.missedBefore(new SourceRow.Session(1, T, 78, WORLD, 0, 0, 0, 1)));
+        assertFalse(mapper.missedBefore(block(77, new int[0], 0, 0)), "a material with the number of that user");
         SourceRow two = block(99, new int[] {EAST, 98}, 0, 0);
-        mapper.giveUp(two);
-        assertTrue(mapper.knows(two), "the material and the block data");
+        assertFalse(mapper.missedBefore(two));
+        mapper.missed(two);
+        assertTrue(mapper.missedBefore(two), "the material and the block data");
+        assertEquals(Set.of(new SourceReference(SourceDictionary.USER, 77),
+                new SourceReference(SourceDictionary.MATERIAL, 99),
+                new SourceReference(SourceDictionary.BLOCK_DATA, 98)), mapper.missed());
+        mapper.names(new SourceNames(Map.of(USER, new SourceUser("Alex", ALEX), 77, new SourceUser("#late", null)),
+                Map.of(WORLD, "world", 9, "world_nether"), NAMES.materials(), NAMES.blockData(), NAMES.entities()));
+        assertEquals("#late", actor(77).name());
+        assertEquals(2, mapper.missed().size(), "the user has a name now");
         assertEquals("world_nether", event(new SourceRow.Session(1, T, USER, 9, 0, 0, 0, 1)).world());
     }
 

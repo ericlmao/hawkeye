@@ -11,6 +11,7 @@ import gg.moonrise.hawkeye.core.repository.coreprotect.schema.SourceDialect;
 import gg.moonrise.hawkeye.core.repository.coreprotect.schema.SourceSchema;
 import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
 import gg.moonrise.hawkeye.entity.importer.source.SourceNames;
+import gg.moonrise.hawkeye.entity.importer.source.SourceReference;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceSettings;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
@@ -24,6 +25,7 @@ import java.sql.Driver;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -209,6 +211,17 @@ public final class CoreProtectSource implements AutoCloseable {
      */
     public @NotNull SourceNames names() throws SQLException {
         return names.read();
+    }
+
+    /**
+     * Whether at least one of some ids has a name now.
+     *
+     * @param references the ids
+     * @return {@code true} when {@link #names()} would have one of them
+     * @throws SQLException when reading fails
+     */
+    public boolean anyNamed(@NotNull Collection<SourceReference> references) throws SQLException {
+        return names.anyNamed(references);
     }
 
     /**

@@ -3,7 +3,9 @@ package gg.moonrise.hawkeye.core.service.importer.mapping;
 import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockRowMapper;
 import gg.moonrise.hawkeye.core.service.importer.mapping.block.BlockStates;
 import gg.moonrise.hawkeye.entity.actor.Actor;
+import gg.moonrise.hawkeye.entity.importer.source.SourceDictionary;
 import gg.moonrise.hawkeye.entity.importer.source.SourceNames;
+import gg.moonrise.hawkeye.entity.importer.source.SourceReference;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceUser;
 import java.util.HashMap;
@@ -31,8 +33,8 @@ public final class SourceNameResolver {
     private final Map<Integer, Actor> actors = new HashMap<>();
     /** The players' names, filled when one is first asked for. */
     private final Map<UUID, String> players = new HashMap<>();
-    /** What the dictionaries lacked when they were read for it, and are not read for again. */
-    private final Set<Reference> absent = new HashSet<>();
+    /** What the dictionaries lacked when they were last read. */
+    private final Set<SourceReference> missed = new HashSet<>();
     private final Lookup known = this::known;
     private @NotNull SourceNames names;
 
@@ -56,6 +58,7 @@ public final class SourceNameResolver {
         this.names = names;
         actors.clear();
         players.clear();
+        missed.removeIf(reference -> known(reference.dictionary(), reference.id()));
     }
 
     /**
@@ -70,37 +73,57 @@ public final class SourceNameResolver {
     }
 
     /**
-     * Takes every id of a row that the snapshot lacks for one CoreProtect has no name for, so that no later row makes
-     * the run read the dictionaries for it again. A snapshot that has it all the same is used.
+     * Remembers every id of a row that the snapshot lacks, so that the run first asks for just those ids when rows name
+     * them again, before it reads all dictionaries. They stay unknown until a snapshot has them.
      *
-     * @param row the row
+     * @param row a row the dictionaries were just read for
      */
-    public void giveUp(@NotNull SourceRow row) {
+    public void missed(@NotNull SourceRow row) {
         complete(row, (dictionary, id) -> {
             if (!known(dictionary, id)) {
-                absent.add(new Reference(dictionary, id));
+                missed.add(new SourceReference(dictionary, id));
             }
             return true;
         });
     }
 
+    /**
+     * Whether every id of a row that the snapshot lacks was missed before.
+     *
+     * @param row the row
+     * @return {@code false} when it names one that no dictionaries were read for yet
+     */
+    public boolean missedBefore(@NotNull SourceRow row) {
+        return complete(row, (dictionary, id) -> known(dictionary, id)
+                || missed.contains(new SourceReference(dictionary, id)));
+    }
+
+    /**
+     * The ids missed before that the snapshot still lacks.
+     *
+     * @return the ids
+     */
+    public @NotNull Set<SourceReference> missed() {
+        return Set.copyOf(missed);
+    }
+
     private boolean complete(@NotNull SourceRow row, @NotNull Lookup lookup) {
-        if (!lookup.knows(Dictionary.USER, row.user())
-                || row.world() != SourceRow.NO_WORLD && !lookup.knows(Dictionary.WORLD, row.world())) {
+        if (!lookup.knows(SourceDictionary.USER, row.user())
+                || row.world() != SourceRow.NO_WORLD && !lookup.knows(SourceDictionary.WORLD, row.world())) {
             return false;
         }
         return switch (row) {
             case SourceRow.Block block -> blockKnown(block, lookup);
-            case SourceRow.Container container -> lookup.knows(Dictionary.MATERIAL, container.type());
-            case SourceRow.Item item -> lookup.knows(Dictionary.MATERIAL, item.type());
-            case SourceRow.EntityInteraction interaction -> lookup.knows(Dictionary.ENTITY, interaction.type());
+            case SourceRow.Container container -> lookup.knows(SourceDictionary.MATERIAL, container.type());
+            case SourceRow.Item item -> lookup.knows(SourceDictionary.MATERIAL, item.type());
+            case SourceRow.EntityInteraction interaction -> lookup.knows(SourceDictionary.ENTITY, interaction.type());
             case SourceRow.Sign sign -> true;
             case SourceRow.Message message -> true;
             case SourceRow.Session session -> true;
         };
     }
 
-    private boolean known(@NotNull Dictionary dictionary, int id) {
+    private boolean known(@NotNull SourceDictionary dictionary, int id) {
         Map<Integer, ?> ids = switch (dictionary) {
             case USER -> names.users();
             case WORLD -> names.worlds();
@@ -108,7 +131,7 @@ public final class SourceNameResolver {
             case BLOCK_DATA -> names.blockData();
             case ENTITY -> names.entities();
         };
-        return ids.containsKey(id) || !absent.isEmpty() && absent.contains(new Reference(dictionary, id));
+        return ids.containsKey(id);
     }
 
     /**
@@ -202,21 +225,21 @@ public final class SourceNameResolver {
     private boolean blockKnown(@NotNull SourceRow.Block block, @NotNull Lookup lookup) {
         if (BlockRowMapper.namesEntity(block.action())) {
             return block.action() == BlockRowMapper.KILL && block.type() == 0
-                    || lookup.knows(Dictionary.ENTITY, block.type());
+                    || lookup.knows(SourceDictionary.ENTITY, block.type());
         }
-        if (!lookup.knows(Dictionary.MATERIAL, block.type()) || !blockDataKnown(block.blockData(), lookup)) {
+        if (!lookup.knows(SourceDictionary.MATERIAL, block.type()) || !blockDataKnown(block.blockData(), lookup)) {
             return false;
         }
         String material = names.materials().get(block.type());
         // A spawner's data is the id of its mob.
         return material == null || block.data() <= 0 || block.data() > Integer.MAX_VALUE
                 || !namespaced(material).equals(BlockRowMapper.SPAWNER)
-                || lookup.knows(Dictionary.ENTITY, (int) block.data());
+                || lookup.knows(SourceDictionary.ENTITY, (int) block.data());
     }
 
     private static boolean blockDataKnown(int @NotNull [] blockData, @NotNull Lookup lookup) {
         for (int id : blockData) {
-            if (!lookup.knows(Dictionary.BLOCK_DATA, id)) {
+            if (!lookup.knows(SourceDictionary.BLOCK_DATA, id)) {
                 return false;
             }
         }
@@ -246,24 +269,10 @@ public final class SourceNameResolver {
         return name.indexOf(':') >= 0 ? name : MINECRAFT + name;
     }
 
-    /** CoreProtect's tables of names. */
-    private enum Dictionary {
-        USER, WORLD, MATERIAL, BLOCK_DATA, ENTITY
-    }
-
-    /**
-     * An id a row names.
-     *
-     * @param dictionary the table it is in
-     * @param id         the id
-     */
-    private record Reference(@NotNull Dictionary dictionary, int id) {
-    }
-
     /** Whether an id is taken for known. */
     @FunctionalInterface
     private interface Lookup {
 
-        boolean knows(@NotNull Dictionary dictionary, int id);
+        boolean knows(@NotNull SourceDictionary dictionary, int id);
     }
 }

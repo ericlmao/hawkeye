@@ -11,7 +11,9 @@ import gg.moonrise.hawkeye.core.repository.coreprotect.reader.SourceRowMapper;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectFixture.Layout;
 import gg.moonrise.hawkeye.core.sql.WatchedJdbc;
 import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
+import gg.moonrise.hawkeye.entity.importer.source.SourceDictionary;
 import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
+import gg.moonrise.hawkeye.entity.importer.source.SourceReference;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceSettings;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
@@ -88,6 +90,9 @@ public class CoreProtectSourceTest {
             assertEquals(0, sign.face());
             assertEquals(0, sign.rolledBack());
             assertEquals(Map.of(), source.names().blockData());
+            assertFalse(source.anyNamed(List.of(new SourceReference(SourceDictionary.BLOCK_DATA, 1),
+                    new SourceReference(SourceDictionary.ENTITY, 1))), "no such tables");
+            assertTrue(source.anyNamed(List.of(new SourceReference(SourceDictionary.USER, 1))));
             assertFalse(source.migrating(), "no database_lock table");
             assertTrue(source.fingerprint().startsWith("location-"), "no version row");
             SourceRow.Block spawn = (SourceRow.Block) source.read(SourceTable.BLOCK, SourceCursor.START, 10).get(1);

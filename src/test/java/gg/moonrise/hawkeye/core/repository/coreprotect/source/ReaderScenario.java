@@ -1,13 +1,16 @@
 package gg.moonrise.hawkeye.core.repository.coreprotect.source;
 
 import static gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectFixture.at;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
+import gg.moonrise.hawkeye.entity.importer.source.SourceDictionary;
 import gg.moonrise.hawkeye.entity.importer.source.SourceHead;
 import gg.moonrise.hawkeye.entity.importer.source.SourceNames;
+import gg.moonrise.hawkeye.entity.importer.source.SourceReference;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
 import gg.moonrise.hawkeye.entity.importer.source.SourceUser;
@@ -18,6 +21,7 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 
@@ -158,6 +162,19 @@ public final class ReaderScenario {
         assertEquals(INSTALLED + ":25.0", source.fingerprint());
         assertFalse(source.migrating());
         assertEquals(expected.names(), source.names());
+        SourceNames names = expected.names();
+        Map<SourceDictionary, Set<Integer>> named = Map.of(SourceDictionary.USER, names.users().keySet(),
+                SourceDictionary.WORLD, names.worlds().keySet(), SourceDictionary.MATERIAL, names.materials().keySet(),
+                SourceDictionary.BLOCK_DATA, names.blockData().keySet(), SourceDictionary.ENTITY,
+                names.entities().keySet());
+        List<SourceReference> nameless = named.keySet().stream().map(dictionary -> new SourceReference(dictionary,
+                9_999)).toList();
+        assertFalse(source.anyNamed(nameless));
+        named.forEach((dictionary, ids) -> ids.forEach(id -> {
+            List<SourceReference> asked = new ArrayList<>(nameless);
+            asked.add(new SourceReference(dictionary, id));
+            assertTrue(assertDoesNotThrow(() -> source.anyNamed(asked)), dictionary + " " + id);
+        }));
         for (SourceTable table : SourceTable.values()) {
             List<String> rows = new ArrayList<>();
             SourceCursor cursor = SourceCursor.START;

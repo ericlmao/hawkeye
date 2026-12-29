@@ -34,12 +34,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
@@ -438,30 +439,42 @@ public class ImportServiceTest {
     }
 
     /**
-     * CoreProtect may write a name a moment after the rows that use it, and goes on writing while the import reads. But
-     * a user it has no name for must not have all its dictionaries read again for each segment of a long import.
+     * CoreProtect goes on writing while the import reads: a name that was missing for a long time, whatever the time of
+     * its rows, is there from the next batch on, and an id that never gets one does not hide it.
      */
     @ParameterizedTest
     @ValueSource(longs = {0, 1_000})
-    public void aNameWrittenWhileTheImportRunsIsFoundUnlessItWasMissingLongAfterItsRows(long settle)
-            throws Exception {
-        Path file = folder.resolve("cp").resolve("database.db");
-        Files.createDirectories(file.getParent());
+    public void aNameWrittenWhileTheImportRunsIsUsedFromTheNextBatchOn(long settle) throws Exception {
+        Path file = Files.createDirectories(folder.resolve("cp")).resolve("database.db");
         service.settle(settle);
         service.tune(4, ImportService.BATCH_BYTES, 0);
+        List<String> late = List.of("INSERT INTO co_user (rowid, time, user) VALUES (77, 1, '#late')",
+                "INSERT INTO co_material_map (id, material) VALUES (77, 'minecraft:dirt')",
+                "INSERT INTO co_blockdata_map (id, data) VALUES (77, 'facing=east')",
+                "INSERT INTO co_world (id, world) VALUES (77, 'late_world')");
+        // For each of them, how many rows were read before it was written.
+        List<Long> written = new ArrayList<>();
+        int rows = 100;
         try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
             int world = minimal(db);
-            for (int i = 0; i < 12; i++) {
-                db.chat(ImportScenario.T + 10 + i, i < 8 ? 77 : 78, at(world, 0, 64, 0), "row " + i);
+            int stairs = db.material("minecraft:oak_stairs");
+            for (int i = 0; i < rows; i++) {
+                long time = ImportScenario.T + 10 + i;
+                switch (i % 5) {
+                    case 0 -> db.chat(time, 77, at(world, i, 64, 0), "a user");
+                    case 1 -> db.block(time, 1, at(world, i, 64, 0), 77, 0, null, 1, 0);
+                    case 2 -> db.block(time, 1, at(world, i, 64, 0), stairs, 0, "77", 1, 0);
+                    case 3 -> db.chat(time, 1, at(77, i, 64, 0), "a world");
+                    default -> db.chat(time, 78, at(world, i, 64, 0), "a user without a name");
+                }
             }
-            AtomicBoolean written = new AtomicBoolean();
             assertInstanceOf(ImportOutcome.Finished.class, run(file.toString(), new ImportListener() {
                 @Override
                 public void progress(@NotNull ImportProgress progress) {
-                    if (progress.imported() >= 4 && written.compareAndSet(false, true)) {
+                    if (written.size() < late.size() && progress.imported() >= 8L * (written.size() + 1)) {
+                        written.add(progress.rowsRead());
                         try {
-                            db.execute("INSERT INTO co_user (rowid, time, user) VALUES (77, 1, '#late'), "
-                                    + "(78, 1, '#later')");
+                            db.execute(late.get(written.size() - 1));
                         } catch (SQLException e) {
                             throw new IllegalStateException(e);
                         }
@@ -469,8 +482,63 @@ public class ImportServiceTest {
                 }
             }));
         }
-        List<String> actors = ImportScenario.of(NODE).stream().map(event -> event.actor().name()).distinct().toList();
-        assertEquals(settle == 0 ? List.of("#unknown", "#late", "#later") : List.of("#unknown", "#later"), actors);
+
+        assertEquals(late.size(), written.size());
+        assertTrue(written.getFirst() > 5 && written.getLast() < rows - 5, "before and after each: " + written);
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < rows; i++) {
+            boolean named = i % 5 < late.size() && i >= written.get(i % 5);
+            switch (i % 5) {
+                case 0 -> expected.add(i + (named ? " #late" : " #unknown"));
+                case 1 -> expected.addAll(named ? List.of(i + " minecraft:dirt") : List.of());
+                case 2 -> expected.add(i + (named ? " east" : " any"));
+                case 3 -> expected.addAll(named ? List.of(i + " late_world") : List.of());
+                default -> expected.add(i + " #unknown");
+            }
+        }
+        assertEquals(expected, ImportScenario.of(NODE).stream().sorted(Comparator.comparing(StoredEvent::x))
+                .map(event -> event.x() + " " + switch (event.x() % 5) {
+                    case 1 -> event.subject();
+                    case 2 -> event.subject().contains("facing=east") ? "east" : "any";
+                    case 3 -> event.world();
+                    default -> event.actor().name();
+                }).toList());
+    }
+
+    /**
+     * An import that is stopped while it opens its source says so, also when there is nothing to import yet, and does
+     * not count the rows that are too new first (minutes on ClickHouse). The next one imports them.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 2})
+    public void anImportCancelledWhileItOpensIsNotReportedAsFinished(int tooNew) throws Exception {
+        Path file = Files.createDirectories(folder.resolve("cp")).resolve("database.db");
+        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
+            int world = minimal(db);
+            for (int i = 0; i < tooNew; i++) {
+                db.chat(System.currentTimeMillis() / 1000 - 30, 1, at(world, i, 64, 0), "just now");
+            }
+        }
+        service.settle(120);
+        CompletableFuture<ImportOutcome> running;
+        try (Connection lock = new JDBC().connect("jdbc:sqlite:" + file, new Properties());
+                Statement statement = lock.createStatement()) {
+            // The import waits for the lock as soon as it reads the file.
+            statement.execute("BEGIN EXCLUSIVE");
+            running = service.start(file.toString(), ImportListener.NONE);
+            assertTrue(service.cancel());
+            statement.execute("ROLLBACK");
+        }
+        ImportOutcome.Cancelled cancelled = assertInstanceOf(ImportOutcome.Cancelled.class,
+                running.get(30, TimeUnit.SECONDS));
+        assertEquals(0, cancelled.totals().rowsRead());
+        assertEquals(0, cancelled.totals().rowsRemaining(), "not counted");
+
+        service.settle(0);
+        ImportOutcome.Finished next = assertInstanceOf(ImportOutcome.Finished.class, run(file.toString(),
+                ImportListener.NONE));
+        assertEquals(tooNew, next.totals().imported());
+        assertEquals(tooNew, ImportScenario.all().size());
     }
 
     /** A folder holding the scenario as {@code database.db}. */

@@ -1,6 +1,5 @@
 package gg.moonrise.hawkeye.core.service.importer.pipeline;
 
-import gg.moonrise.hawkeye.core.repository.coreprotect.schema.SourceDialect;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectSource;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectSources;
 import gg.moonrise.hawkeye.core.service.importer.ImportListener;
@@ -18,6 +17,8 @@ import gg.moonrise.hawkeye.entity.importer.CheckpointResult;
 import gg.moonrise.hawkeye.entity.importer.ImportState;
 import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
 import gg.moonrise.hawkeye.entity.importer.source.SourceLocation;
+import gg.moonrise.hawkeye.entity.importer.source.SourceNames;
+import gg.moonrise.hawkeye.entity.importer.source.SourceReference;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceSettings;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
@@ -28,6 +29,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -189,8 +191,17 @@ public final class ImportRun {
                 Math.max(source.settleSeconds(), settings.settleSeconds()), source.timeOrder());
         RowMapper mapper = new RowMapper(source.names(), blockStates, items, blockData, horizon.lastMillis());
         SourceMerge merge = new SourceMerge(source::read, tables, tally::cursor, settings.pageRows(), horizon);
-        // Any later, and CoreProtect has written the names of every row up to the horizon.
-        long namesComplete = horizon.lastMillis() + SourceDialect.SERVER_SETTLE_SECONDS * 1000;
+        NameRefresh names = new NameRefresh(new NameRefresh.Names() {
+            @Override
+            public @NotNull SourceNames read() throws SQLException {
+                return source.names();
+            }
+
+            @Override
+            public boolean anyNamed(@NotNull Collection<SourceReference> references) throws SQLException {
+                return source.anyNamed(references);
+            }
+        }, mapper);
         RowEstimate estimate = new RowEstimate(source::remaining, description,
                 source.timeOrder() ? RowEstimate.TIME_ORDER_MILLIS : 0);
         if (resumed) {
@@ -208,12 +219,18 @@ public final class ImportRun {
             notify(() -> listener.started(first));
         }
         while (true) {
-            Batch batch = fill(source, merge, mapper, namesComplete, tally, () -> report(estimate, tables, tally,
-                    description, resumed));
+            Batch batch = fill(merge, mapper, names, tally, () -> report(estimate, tables, tally, description,
+                    resumed));
             if (writer.write(batch.events(), tally, batch.exhausted(), clock.millis())
                     instanceof CheckpointResult.Superseded) {
                 log.warn("The CoreProtect import from {} stopped: another run moved its checkpoint", description);
                 return new ImportOutcome.Superseded();
+            }
+            if (cancelled) {
+                // Also when nothing is left up to the horizon: rows after it are not counted for a run that shall stop.
+                ImportProgress totals = publish(tally, description, resumed, estimate.left(tally.rowsRead()));
+                logEnd("cancelled", description, totals);
+                return new ImportOutcome.Cancelled(totals);
             }
             if (batch.exhausted()) {
                 // Rows past the horizon stay for the next run: say how many, rather than nothing.
@@ -226,11 +243,6 @@ public final class ImportRun {
                             description, Instant.ofEpochSecond(horizon.seconds()));
                 }
                 return new ImportOutcome.Finished(totals);
-            }
-            if (cancelled) {
-                ImportProgress totals = publish(tally, description, resumed, estimate.left(tally.rowsRead()));
-                logEnd("cancelled", description, totals);
-                return new ImportOutcome.Cancelled(totals);
             }
             report(estimate, tables, tally, description, resumed);
         }
@@ -256,16 +268,14 @@ public final class ImportRun {
     }
 
     /**
-     * Consumes rows until the batch closes (see the class comment). The dictionaries are re-read at most once, for the
-     * first row that names an id they lack. An id that is missing even after CoreProtect had the time to write it
-     * ({@code namesComplete}) has no name: other rows with it do not have all dictionaries read again.
+     * Consumes rows until the batch closes (see the class comment). The dictionaries are re-read at most once, for a
+     * row that names an id they lack ({@link NameRefresh}).
      */
-    private @NotNull Batch fill(@NotNull CoreProtectSource source, @NotNull SourceMerge merge,
-            @NotNull RowMapper mapper, long namesComplete, @NotNull RunTally tally, @NotNull Reporter reporter)
-            throws SQLException {
+    private @NotNull Batch fill(@NotNull SourceMerge merge, @NotNull RowMapper mapper, @NotNull NameRefresh names,
+            @NotNull RunTally tally, @NotNull Reporter reporter) throws SQLException {
         List<PendingEvent> events = new ArrayList<>();
         long bytes = 0;
-        boolean refreshed = false;
+        names.batch();
         long lastTime = Long.MIN_VALUE;
         while (true) {
             Optional<SourceRow> head = merge.peek();
@@ -277,14 +287,7 @@ public final class ImportRun {
                 return new Batch(events, false);
             }
             SourceRow row = merge.next();
-            if (!refreshed && !mapper.knows(row)) {
-                boolean complete = clock.millis() >= namesComplete;
-                mapper.names(source.names());
-                if (complete) {
-                    mapper.giveUp(row);
-                }
-                refreshed = true;
-            }
+            names.before(row);
             switch (mapper.map(row)) {
                 case MappedRow.Mapped mapped -> {
                     events.add(mapped.event());

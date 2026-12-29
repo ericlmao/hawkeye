@@ -10,6 +10,7 @@ import gg.moonrise.hawkeye.core.service.importer.mapping.sign.SignRowMapper;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.importer.SkipReason;
 import gg.moonrise.hawkeye.entity.importer.source.SourceNames;
+import gg.moonrise.hawkeye.entity.importer.source.SourceReference;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceTable;
 import gg.moonrise.hawkeye.entity.payload.Payload;
@@ -17,6 +18,7 @@ import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -84,12 +86,31 @@ public final class RowMapper {
     }
 
     /**
-     * Takes the ids of a row that the dictionaries lack for ones that have no name.
+     * Remembers the ids of a row that the dictionaries lack.
      *
-     * @param row the row the dictionaries were re-read for
+     * @param row a row the dictionaries were just read for
      */
-    public void giveUp(@NotNull SourceRow row) {
-        names.giveUp(row);
+    public void missed(@NotNull SourceRow row) {
+        names.missed(row);
+    }
+
+    /**
+     * Whether every id of a row that the dictionaries lack was missed before.
+     *
+     * @param row the row
+     * @return {@code false} when it names one that no dictionaries were read for yet
+     */
+    public boolean missedBefore(@NotNull SourceRow row) {
+        return names.missedBefore(row);
+    }
+
+    /**
+     * The ids missed before that the dictionaries still lack.
+     *
+     * @return the ids
+     */
+    public @NotNull Set<SourceReference> missed() {
+        return names.missed();
     }
 
     /**
