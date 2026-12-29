@@ -156,7 +156,7 @@ public class WorldPurgeIntegrationTest {
         String url = System.getenv(engine);
         boolean server = !engine.equals("SQLITE");
         assumeTrue(!server || url != null && !url.isBlank(), engine + " is not set");
-        String prefix = "hk" + Long.toHexString(System.nanoTime()).substring(0, 6) + "_";
+        String prefix = "purge" + Long.toHexString(System.nanoTime()) + "_";
         StorageSettings settings = server ? ServerDatabases.settings(URI.create(url), prefix)
                 : new StorageSettings().withSqliteFile("hawkeye.db");
         HikariDataSource pool = new HikariDataSource(new DatabaseFactory(name -> Optional.empty()).config("it",

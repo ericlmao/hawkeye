@@ -109,6 +109,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.IntStream;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -136,7 +137,7 @@ public class ServerDatabaseIntegrationTest {
     public void storageWorksOnServerEngines(String variable) throws Exception {
         String url = System.getenv(variable);
         assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        String prefix = "hk" + Long.toHexString(System.nanoTime()).substring(0, 6) + "_";
+        String prefix = "hk" + Long.toHexString(System.nanoTime()) + "_";
         Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
                 ServerDatabases.settings(URI.create(url), prefix), folder);
         try {
@@ -328,6 +329,20 @@ public class ServerDatabaseIntegrationTest {
         });
     }
 
+    /**
+     * Waits until another session is stuck in a statement that begins like this. It has to be there twice in a row:
+     * one that does not wait for the caller's locks is over by then, and what follows would test nothing.
+     */
+    private static void awaitBlocked(@NotNull Database database, @NotNull String start) throws SQLException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        int seen = 0;
+        while (seen < 2 && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+            seen = waiting(database, start) > 0 ? seen + 1 : 0;
+        }
+        assertEquals(2, seen, "the other session waits for the lock");
+    }
+
     private static void run(@NotNull Database database, @NotNull String statementSql) throws SQLException {
         database.transaction(connection -> {
             try (Statement statement = connection.createStatement()) {
@@ -455,7 +470,7 @@ public class ServerDatabaseIntegrationTest {
             throws Exception {
         String url = System.getenv(variable);
         assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        String prefix = "hk" + Long.toHexString(System.nanoTime()).substring(0, 6) + "_";
+        String prefix = "race" + Long.toHexString(System.nanoTime()) + "_";
         Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
                 ServerDatabases.settings(URI.create(url), prefix), folder);
         try (ExecutorService other = Executors.newSingleThreadExecutor()) {
@@ -476,11 +491,7 @@ public class ServerDatabaseIntegrationTest {
                 assertEquals(2, new EventRepository().deleteBatch(connection, database.sql(), 0, Long.MAX_VALUE,
                         List.of(), 2));
                 Future<Integer> purge = other.submit(() -> store.purgeBatch(shard, T0 + 3_600_000, List.of(), 2));
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                while (waiting(database, "DELETE FROM " + database.tables().event()) == 0
-                        && System.nanoTime() < deadline) {
-                    Thread.onSpinWait();
-                }
+                awaitBlocked(database, "DELETE FROM " + database.tables().event());
                 return purge;
             });
             assertEquals(2, second.get(10, TimeUnit.SECONDS), "the next events, not none because the first are gone");
@@ -499,18 +510,16 @@ public class ServerDatabaseIntegrationTest {
                         EventIds.floor(T0 + 4_000), nether, 2));
                 Future<Integer> purge = other.submit(() -> {
                     int deleted = 0;
-                    for (PurgeCursor cursor = PurgeCursor.START; !cursor.done();) {
+                    int batches = 0;
+                    for (PurgeCursor cursor = PurgeCursor.START; !cursor.done(); batches++) {
+                        assertTrue(batches < 20, "the purge comes to an end");
                         PurgeBatch batch = store.purgeBatch(shard, T0 + 3_600_000, nether, 2, cursor);
                         deleted += batch.deleted();
                         cursor = batch.next();
                     }
                     return deleted;
                 });
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                while (waiting(database, "DELETE FROM " + database.tables().event()) == 0
-                        && System.nanoTime() < deadline) {
-                    Thread.onSpinWait();
-                }
+                awaitBlocked(database, "DELETE FROM " + database.tables().event());
                 return purge;
             });
             assertEquals(4, ofOneWorld.get(10, TimeUnit.SECONDS), "goes on after a batch another server deleted");
@@ -641,6 +650,7 @@ public class ServerDatabaseIntegrationTest {
         int pass;
         while ((pass = archive.compact(shard, packing, now)) > 0) {
             packed += pass;
+            assertTrue(packed <= 1_600, "packs no event twice");
         }
         assertEquals(1_600, packed, "four segments of 400 settled events");
         SegmentTotals totals = archive.totals(shard);
@@ -701,8 +711,9 @@ public class ServerDatabaseIntegrationTest {
         assertArrayEquals(Arrays.copyOfRange(body, 0, 3), ranges.get(1));
         assertArrayEquals(Arrays.copyOfRange(body, 40, 45), ranges.get(2));
 
-        while (store.purgeBatch(shard, T0 + 1_000_000, List.of(), 300) > 0) {
-            // Purge the oldest half: two whole segments, one straddling the bound.
+        // Purge the oldest half: two whole segments, one straddling the bound.
+        for (int batches = 0; store.purgeBatch(shard, T0 + 1_000_000, List.of(), 300) > 0; batches++) {
+            assertTrue(batches < 20, "the purge comes to an end");
         }
         assertEquals(1_000, store.count(shard, LookupQuery.at(new Area.Everywhere()), scope));
         assertEquals(before.stream().filter(id -> id >= EventIds.floor(T0 + 1_000_000)).count(),
@@ -854,6 +865,7 @@ public class ServerDatabaseIntegrationTest {
             List<SegmentRange> page = database.read(connection -> repository.newestRanges(connection, database.sql(),
                     everything, 0, from, 3));
             page.forEach(range -> walked.add(range.id()));
+            assertTrue(walked.size() <= 4, "each page goes on after the one before: " + walked);
             if (page.size() < 3) {
                 break;
             }
@@ -910,6 +922,8 @@ public class ServerDatabaseIntegrationTest {
         long cursor = 0;
         while (true) {
             List<StoredEvent> page = store.find(shard, query, scope, cursor, 37, true);
+            assertTrue(ids.isEmpty() || page.isEmpty() || page.getFirst().id() < ids.getLast(),
+                    "each page goes on after the one before");
             page.forEach(event -> ids.add(event.id()));
             if (page.size() < 37) {
                 return ids;
@@ -992,6 +1006,8 @@ public class ServerDatabaseIntegrationTest {
             page = database.read(connection -> repository.findPlayerKills(connection, sql, Action.ENTITY_KILL.code(),
                     type, Action.SNAPSHOT_DEATH.code(), after, 3));
             found.addAll(page);
+            assertTrue(found.size() <= 8, "each page goes on after the one before: " + found.size());
+            assertTrue(page.isEmpty() || page.getFirst().id() > after, "each page goes on after the one before");
         } while (page.size() == 3);
         assertEquals(IntStream.of(0, 1, 3, 4, 5, 6, 8, 9).mapToObj(i -> before.get(2_000 + i).withData(null)).toList(),
                 found, "deaths and kills of players only, without what they carry");
