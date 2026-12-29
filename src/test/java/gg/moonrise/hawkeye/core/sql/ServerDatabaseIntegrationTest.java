@@ -293,11 +293,16 @@ public class ServerDatabaseIntegrationTest {
                 EventRepository repository = new EventRepository();
                 // More small rows than the first page holds, then 16 MiB of payloads.
                 int small = 1_500;
+                int medium = 1_400;
                 int large = 64;
                 int payload = 256 * 1024;
                 List<EventRow> rows = new ArrayList<>();
                 for (int i = 1; i <= small + large; i++) {
                     byte[] data = i <= small ? i % 3 == 0 ? new byte[] {1, 2} : null : new byte[payload];
+                    if (i == medium) {
+                        data = new byte[2_000];
+                        Arrays.fill(data, (byte) 3);
+                    }
                     if (i > small) {
                         Arrays.fill(data, (byte) i);
                     }
@@ -307,7 +312,7 @@ public class ServerDatabaseIntegrationTest {
                     List<EventRow> batch = rows.subList(from, Math.min(rows.size(), from + (from < small ? small : 8)));
                     database.transaction(connection -> repository.insert(connection, database.sql(), batch));
                 }
-                long smallBytes = small / 3 * 2L;
+                long smallBytes = small / 3 * 2L + 2_000;
 
                 // Exactly four large payloads fit.
                 long before = allocated();
@@ -326,6 +331,12 @@ public class ServerDatabaseIntegrationTest {
                 ArchiveRows limited = oldest(database, repository, 10, 1_200, Long.MAX_VALUE / 2);
                 assertRows(rows.subList(1, 1_201), limited);
                 assertFalse(limited.capped());
+
+                // Among as many rows as the second page asks for, the one of 2,000 bytes is above its share of 4 MiB.
+                ArchiveRows small4 = database.read(connection -> repository.oldestForArchive(connection,
+                        database.sql(), 0, small * 10L + 1, 10_000, 4L * 1024 * 1024));
+                assertRows(rows.subList(0, small), small4);
+                assertFalse(small4.capped());
 
                 // 8 MiB commit among the rows of a page after it was measured, before it is read.
                 byte[] late = new byte[8 * 1024 * 1024];
@@ -356,12 +367,12 @@ public class ServerDatabaseIntegrationTest {
                 assertTrue(full.capped());
                 database.read(connection -> repository.deleteIds(connection, database.sql(), List.of(empty.id())));
 
-                // The rows change before every read: the pass is left to the next one, at once when it is interrupted.
+                // The large rows change before every read: the pass is left to the next one, at once when it is interrupted.
                 for (boolean interrupted : new boolean[] {false, true}) {
                     List<Long> added = new ArrayList<>();
-                    ArchiveRows changing = racing(database, repository, (small - 100) * 10L, 5L * payload, attempt -> {
+                    ArchiveRows changing = racing(database, repository, small * 10L, 5L * payload, attempt -> {
                         if (attempt <= 20) {
-                            EventRow next = new EventRow((small - attempt) * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0,
+                            EventRow next = new EventRow((small + 5 - attempt) * 10L + 5, 1, 1, 1, 1, 1, 0, 0, 0,
                                     new byte[6 * payload]);
                             store(database, repository, next);
                             added.add(next.id());

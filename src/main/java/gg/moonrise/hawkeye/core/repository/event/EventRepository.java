@@ -397,8 +397,9 @@ public final class EventRepository {
      * the segment and deletes them.
      *
      * <p>SQLite reads row by row, so the read ends where the budget does. The drivers of the server engines receive
-     * the whole result of a statement before they return its first row, so there the rows are read in pages, each
-     * only if it fits into the budget ({@link #fitting}). A row written into a page that was read already is not returned
+     * the whole result of a statement before they return its first row, so there the rows are read in pages that cannot
+     * exceed the budget: while payloads are small the server leaves out every one above its share ({@link #light}),
+     * and from a large one on it returns a page only if it fits as a whole ({@link #fitting}). A row written into a page that was read already is not returned
      * and waits for the next pass. When the rows keep changing, the read ends with what it has, and
      * {@link ArchiveRows#capped()} is {@code false}.
      *
@@ -418,8 +419,12 @@ public final class EventRepository {
             return rowByRow(connection, sql, afterId, belowId, limit, maxDataBytes);
         }
         List<EventRow> out = new ArrayList<>();
-        long left = maxDataBytes;
-        long at = afterId;
+        boolean light = light(connection, sql, afterId, belowId, limit, maxDataBytes, out);
+        long left = maxDataBytes - dataBytes(out);
+        if (light) {
+            return new ArchiveRows(out, left <= 0);
+        }
+        long at = out.isEmpty() ? afterId : out.getLast().id();
         int page = FIRST_ARCHIVE_PAGE;
         int misses = 0;
         while (out.size() < limit) {
@@ -448,7 +453,7 @@ public final class EventRepository {
             misses = 0;
             out.addAll(rows);
             at = rows.getLast().id();
-            left -= rows.stream().mapToLong(row -> row.data() == null ? 0 : row.data().length).sum();
+            left -= dataBytes(rows);
             if (whole && rows.size() < wanted) {
                 break;
             }
@@ -479,6 +484,78 @@ public final class EventRepository {
                     out.add(row);
                 }
                 return new ArchiveRows(out, dataBytes >= maxDataBytes);
+            }
+        }
+    }
+
+    private static long dataBytes(@NotNull List<EventRow> rows) {
+        return rows.stream().mapToLong(row -> row.data() == null ? 0 : row.data().length).sum();
+    }
+
+    /**
+     * Reads rows as long as their payloads are small, with one pass of the server over each page. Every payload may take
+     * an equal share of what is left of the budget; the server sends only the length of a larger one, so no page can
+     * exceed the budget, whatever commits meanwhile. The rows before such a payload are kept. The largest payload seen
+     * so far limits the pages, so that the next one of its kind fits its share.
+     *
+     * @param out receives the rows
+     * @return {@code true} when there are no more rows or the limit is reached; {@code false} when a payload is too large
+     *         for its share even of the smallest page
+     */
+    private static boolean light(@NotNull Connection connection, @NotNull Sql sql, long afterId, long belowId,
+            int limit, long maxDataBytes, @NotNull List<EventRow> out) throws SQLException {
+        long left = maxDataBytes;
+        long at = afterId;
+        int page = FIRST_ARCHIVE_PAGE;
+        long longest = 1;
+        while (out.size() < limit) {
+            int wanted = Math.min(page, limit - out.size());
+            List<EventRow> rows = new ArrayList<>(wanted);
+            long share = left / wanted;
+            long largest = lightPage(connection, sql, at, belowId, wanted, share, rows);
+            out.addAll(rows);
+            left -= dataBytes(rows);
+            longest = Math.max(longest, largest);
+            long most = Math.min(MAX_ARCHIVE_PAGE, left / longest);
+            if (largest > share) {
+                if (most < FIRST_ARCHIVE_PAGE) {
+                    return false;
+                }
+                page = (int) most;
+            } else if (rows.size() < wanted) {
+                return true;
+            } else {
+                page = (int) Math.max(FIRST_ARCHIVE_PAGE, Math.min(page * 4L, most));
+            }
+            at = rows.isEmpty() ? at : rows.getLast().id();
+        }
+        return true;
+    }
+
+    /**
+     * Reads the {@code limit} oldest rows between two ids up to the first whose payload is larger than {@code share}.
+     *
+     * @return the length of the largest payload among them, also of one that was left out; 0 without any
+     */
+    private static long lightPage(@NotNull Connection connection, @NotNull Sql sql, long afterId, long belowId,
+            int limit, long share, @NotNull List<EventRow> out) throws SQLException {
+        String columns = String.join(", ", EventSql.COLUMNS.subList(0, EventSql.COLUMNS.size() - 1));
+        try (PreparedStatement statement = connection.prepareStatement("SELECT " + columns
+                + ", CASE WHEN LENGTH(data) <= ? THEN data END, LENGTH(data) FROM " + sql.tables().event()
+                + " WHERE id > ? AND id < ? ORDER BY id LIMIT ?")) {
+            statement.setLong(1, share);
+            statement.setLong(2, afterId);
+            statement.setLong(3, belowId);
+            statement.setInt(4, limit);
+            try (ResultSet rows = statement.executeQuery()) {
+                long largest = 0;
+                while (rows.next()) {
+                    largest = Math.max(largest, rows.getLong(11));
+                    if (largest <= share) {
+                        out.add(read(rows));
+                    }
+                }
+                return largest;
             }
         }
     }

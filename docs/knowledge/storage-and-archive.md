@@ -94,17 +94,22 @@
   only `SELECT`, and there is no `SET LOCAL`. So `Database.answeringWithin` lowers the session's `lock_wait_timeout` and
   `innodb_lock_wait_timeout` around a transaction and around work in auto-commit mode (new dictionary names, leases),
   never raises one, and sets both back before the pool gets the connection. If that fails the pool drops the connection.
-  User variables of the session hold the values meanwhile, so it costs two short statements each time. PostgreSQL has a
+  User variables of the session hold the values meanwhile, so it costs two short statements each time (0.35 ms on the
+  same machine, otherwise two round trips for a batch of the writer). PostgreSQL has a
   limit in transactions only: a dictionary insert there that waits for a lock keeps its connection until the lock is free.
 - Connector/J and pgJDBC receive the whole result of a statement before the first row (no fetch size is set), so
   stopping early in Java saves nothing. An archiving pass with 96 MiB of payloads waiting and a budget of 4 MiB allocated
   102 MiB on MySQL and MariaDB and 204 MiB on PostgreSQL, against 4 MiB on SQLite. `EventRepository.oldestForArchive`
-  reads pages whose statement adds up the lengths itself (an uncorrelated subquery) and returns nothing when they are
+  gives each payload of a page an equal share of the budget and gets only the length of a larger one, which needs no
+  sum and is safe whatever commits meanwhile. Where payloads are too large for that, it reads pages whose statement adds up the lengths itself (an uncorrelated subquery) and returns nothing when they are
   too large. Asking for the lengths in a statement before would let a large event that commits in between come along. When
   a page is too large, the lengths tell how many rows fit. Rows can change before these are read, so the next row is asked
   for by itself before the pass counts as full, and after three misses in a row the pass is left to the next run.
-  With 262,144 events of which 5% have 300 bytes, a pass reads them in 526, 425 and 380 ms on MySQL, MariaDB and
-  PostgreSQL, against 316, 383 and 324 ms without the check; the whole pass takes several seconds.
+  With 262,144 events of which 5% have 300 bytes, a pass reads them in 482, 401 and 345 ms on MySQL, MariaDB and
+  PostgreSQL, against 568, 517 and 402 ms when every page adds its lengths up and 417, 353 and 307 ms without any check
+  (medians of 15 rounds in one JVM, the builds in turn; separate runs differed by more than that). The whole pass takes
+  several seconds. Streaming (`setFetchSize`) was faster on MariaDB, but a result given up halfway has to be received to
+  its end before the connection can be used again.
 - `SUM(LENGTH(data))` over a subquery that selects `data` makes the engines copy every payload. Over 250,000 rows it took
   230 ms on MySQL and 246 ms on MariaDB, against 107 and 82 ms with `LENGTH` directly on the table and no `LIMIT`
   (`EventRepository.payloadAtLeast`, which the archiver asks every minute).

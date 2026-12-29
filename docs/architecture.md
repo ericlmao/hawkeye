@@ -171,18 +171,18 @@ rewrite of one writes format 3.
   is not in the segment and stays hot. Without such a row one statement deletes the whole id range,
   otherwise the rows go by id; if PostgreSQL let one in after the check, more rows go than were packed and
   the transaction is undone. The rows go before the segment is stored, so that such an event has little time to come
-  between and the segment index is locked for less of the transaction. When a packed row was deleted or flagged meanwhile (a purge, a
-  rollback), the transaction writes nothing and the pass reads again; after `COMPACT_ATTEMPTS` (3) such
+  between and the segment index is locked for less of the transaction. When a packed row was deleted or flagged
+  meanwhile (a purge, a rollback), the transaction writes nothing and the pass reads again; after `COMPACT_ATTEMPTS` (3) such
   passes the run stops and the next one tries. So the event writer waits only for the short write of a
   pass, never for its compression. Packing compresses on the calling thread; a bulk import
   (`EventStore.writeArchived`) compresses on a pool, likewise before its transaction.
   A pass also stops reading before the row that would take its payload (`data`) bytes past
   `Archive.PAYLOAD_BUDGET` (48 MiB; at least one row), and such a pass counts as a full segment: a unit's
   payload frame can then never exceed the 64 MiB frame limit. SQLite reads the rows one by one. The drivers of the
-  server engines receive a whole result first, so there a pass reads pages of 1,024 to 16,384 rows, and a statement
-  returns its page only when the payloads fit into what is left of the budget. What is beyond it is never sent. When
-  a batch does not encode, its first half is
-  tried, and so on down to one row (`PrefixEncoding`); a single row that still fails stays in the hot table
+  server engines receive a whole result first, so there a pass reads pages of 1,024 to 16,384 rows that cannot exceed
+  what is left of the budget: the server sends a payload only when it is no larger than an equal share of that for
+  every row of the page. From a payload on that is too large for a share even of the smallest page, a statement returns
+  its page only when all its payloads fit. When a batch does not encode, its first half is tried, and so on down to one row (`PrefixEncoding`); a single row that still fails stays in the hot table
   (one WARN with its id) and later passes of this process read after it (an in-memory floor per shard; after a
   restart one pass finds it again). A zstd failure on a frame falls back to zstd level 3, deflate, then stored
   bytes (`Compression`, one WARN per start). `/hawkeye status` shows the archiver's last run and failures.
