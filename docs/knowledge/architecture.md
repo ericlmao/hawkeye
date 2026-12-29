@@ -484,6 +484,12 @@
 
 ## Concurrency facts (verified 2026-12-10)
 
+- The writer reads every spool file once before it stores anything, for the newest slot and the count; captured events
+  wait in the queue meanwhile. A million small events (500 files, 83 MB) take 0.25 to 0.6 s, 500 MB of events with
+  large items the time to read them. Most of the first is decoding, which is also what finds a damaged file, so a
+  shorter scan would have to repeat its checks. Left as it is (2026-12-29).
+- A flush that meets the end of a failed attempt gets that attempt's answer, without another try. A test that needs one
+  event stored after a failure asks again until it is.
 - The writer's two sleeps are different waits on `EventQueue`: `awaitWork` (ends at a full batch, a wake or the
   flush interval) and `pause` (ends at a wake or the delay only). A pause must never end on a full batch: the
   queue is not drained while the database is unreachable, so it stays full and the old code (back-off through
