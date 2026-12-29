@@ -241,13 +241,21 @@ public class WorldWriterTest {
                 new ContainerSwap.Span(Long.MIN_VALUE, broken));
         ItemStack diamond = new ItemStack(Material.DIAMOND);
 
+        RunState.Reach here = run.reach(List.of(half), diamond, half);
+        RunState.Reach there = run.reach(List.of(half), diamond, other);
         long sameSecond = EventIds.compose(second, 1, 3);
-        assertEquals(0, run.outOfReach(half, diamond, half, sameSecond), "at one position ids follow time");
-        assertEquals(10, run.outOfReach(half, diamond, other, sameSecond), "between two they follow the place");
-        assertEquals(0, run.elsewhere(half, diamond, other, sameSecond), "but nobody knows that it was elsewhere");
-        assertEquals(0, run.outOfReach(half, diamond, other, EventIds.compose(second - 1_000, 1, 9)));
-        assertEquals(10, run.outOfReach(half, diamond, other, EventIds.compose(second + 1_000, 1, 0)));
-        assertEquals(10, run.elsewhere(half, diamond, other, EventIds.compose(second + 1_000, 1, 0)));
+        assertEquals(0, here.outOfReach(sameSecond), "at one position ids follow time");
+        assertEquals(10, there.outOfReach(sameSecond), "between two they follow the place");
+        assertEquals(0, there.elsewhere(sameSecond), "but nobody knows that it was elsewhere");
+        assertEquals(0, there.outOfReach(EventIds.compose(second - 1_000, 1, 9)));
+        assertEquals(10, there.outOfReach(EventIds.compose(second + 1_000, 1, 0)));
+        assertEquals(10, there.elsewhere(EventIds.compose(second + 1_000, 1, 0)));
+
+        // What an event takes out again is in nobody's way, and no event takes the same item as another.
+        assertEquals(4, here.taken(sameSecond, 4));
+        assertEquals(6, here.taken(sameSecond, 9));
+        assertEquals(0, here.taken(sameSecond, 1));
+        assertEquals(0, run.reach(List.of(half), diamond, other).outOfReach(sameSecond));
     }
 
     @Test

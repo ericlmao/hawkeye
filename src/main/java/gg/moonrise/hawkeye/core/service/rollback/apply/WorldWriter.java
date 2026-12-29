@@ -27,7 +27,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
@@ -461,11 +460,10 @@ public final class WorldWriter {
         }
         Unapplied.Reason obstacle = adjust.delta() > 0 ? Unapplied.Reason.NO_ROOM : Unapplied.Reason.ITEMS_GONE;
         int arriving = adjust.changes().stream().mapToInt(event -> Math.max(0, event.delta())).sum();
-        ToIntFunction<PlannedChange.ItemEvent> outOfReach =
-                event -> run.outOfReach(block, kind.get(), block, event.event())
-                        + otherHalf.map(half -> run.outOfReach(half, kind.get(), block, event.event())).orElse(0);
+        RunState.Reach reach = run.reach(Stream.concat(Stream.of(block), otherHalf.stream()).toList(), kind.get(),
+                block);
         ItemSelection selection = ItemSelection.of(adjust.changes(), store.get().count(kind.get()),
-                store.get().room(kind.get(), arriving), outOfReach);
+                store.get().room(kind.get(), arriving), event -> reach.outOfReach(event.event()));
         if (selection.delta() != 0) {
             store.get().beforeChange(openContainers);
             int moved = store.get().move(kind.get(), selection.delta());
@@ -473,7 +471,7 @@ public final class WorldWriter {
                 store.get().move(kind.get(), selection.delta() > 0 ? -moved : moved);
                 return Outcome.left(obstacle, block.getWorld(), adjust);
             }
-            taken(block, otherHalf, kind.get(), selection, run);
+            taken(selection, reach);
         }
         Effect effect = selection.delta() == 0 ? Effect.NONE : Effect.ITEMS;
         List<Long> settled = selection.applied().stream().map(PlannedChange.ItemEvent::event).toList();
@@ -481,9 +479,8 @@ public final class WorldWriter {
             return new Outcome(effect, settled, null);
         }
         if (owed(selection.left()) <= 0 && selection.left().stream().filter(event -> event.delta() < 0)
-                .anyMatch(event -> outOfReach.applyAsInt(event) > 0 && outOfReach.applyAsInt(event)
-                        == run.elsewhere(block, kind.get(), block, event.event())
-                        + otherHalf.map(half -> run.elsewhere(half, kind.get(), block, event.event())).orElse(0))) {
+                .mapToLong(PlannedChange.ItemEvent::event).anyMatch(event -> reach.outOfReach(event) > 0
+                        && reach.outOfReach(event) == reach.elsewhere(event))) {
             // Gone before the ones that are here came back. The next run would not know that, and take these for them.
             return writtenOff(effect, adjust, selection.left(), run);
         }
@@ -493,17 +490,12 @@ public final class WorldWriter {
     }
 
     /** Notes which of the items put back by this run were just taken out again. */
-    private static void taken(@NotNull Block block, @NotNull Optional<Block> otherHalf, @NotNull ItemStack kind,
-            @NotNull ItemSelection selection, @NotNull RunState run) {
+    private static void taken(@NotNull ItemSelection selection, @NotNull RunState.Reach reach) {
         int left = -selection.delta();
         for (PlannedChange.ItemEvent event : selection.applied()) {
             int part = Math.min(left, -event.delta());
             if (part > 0) {
-                int rest = run.taken(block, kind, part, block, event.event());
-                if (otherHalf.isPresent()) {
-                    rest = run.taken(otherHalf.get(), kind, rest, block, event.event());
-                }
-                left -= part - rest;
+                left -= reach.taken(event.event(), part);
             }
         }
     }

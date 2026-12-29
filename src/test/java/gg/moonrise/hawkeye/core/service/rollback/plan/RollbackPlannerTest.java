@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.core.service.rollback.RollbackMode;
@@ -20,6 +21,7 @@ import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.util.codec.PayloadCodec;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -272,12 +274,44 @@ public class RollbackPlannerTest {
         assertTrue(changes.stream().filter(PlannedChange.SetBlock.class::isInstance)
                 .allMatch(change -> change.events().equals(List.of(3L))));
 
+        // Two minecarts, one before and one after a chest stood there; what went into the chest is the chest's.
+        List<StoredEvent> twice = List.of(
+                item(1, Action.CONTAINER_DEPOSIT, DIAMOND, 1, null),
+                entity(2, Action.ENTITY_REMOVE, "minecraft:chest_minecart", new Payload.Entity(minecart)),
+                item(3, Action.CONTAINER_DEPOSIT, DIAMOND, 2, null),
+                block(4, Action.BLOCK_PLACE, 0, 64, 0, CHEST, AIR),
+                item(5, Action.CONTAINER_DEPOSIT, DIAMOND, 4, null),
+                entity(6, Action.ENTITY_REMOVE, "minecraft:chest_minecart", new Payload.Entity(minecart)),
+                block(7, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR),
+                item(8, Action.CONTAINER_DEPOSIT, DIAMOND, 8, null),
+                entity(9, Action.ENTITY_REMOVE, "minecraft:chest_minecart", new Payload.Entity(minecart)));
+        assertEquals(adjust(DIAMOND, new PlannedChange.ItemEvent(1, -1), new PlannedChange.ItemEvent(8, -8)),
+                planner.plan(RollbackMode.ROLLBACK, twice, ALL).changes().toList().getLast());
+
         // A mob killed on a chest that someone set where the player had broken one held none of its items.
         List<StoredEvent> mob = List.of(block(1, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR),
                 item(2, Action.CONTAINER_DEPOSIT, DIAMOND, 3, null), kill(3, new Payload.Entity(new byte[] {5})),
                 block(4, Action.BLOCK_BREAK, 0, 64, 0, CHEST, AIR));
         assertEquals(List.of(1L, 4L, 2L), planner.plan(RollbackMode.ROLLBACK, mob, ALL).changes()
                 .filter(PlannedChange.SetBlock.class::isInstance).findFirst().orElseThrow().events());
+    }
+
+    @Test
+    public void aBusyMinecartIsPlannedInTimeThatGrowsWithItsEvents() {
+        List<StoredEvent> events = new ArrayList<>();
+        int moves = 60_000;
+        for (int i = 1; i <= moves; i++) {
+            events.add(item(i, Action.CONTAINER_DEPOSIT, DIAMOND, 1, null));
+        }
+        events.add(entity(moves + 1, Action.ENTITY_REMOVE, "minecraft:chest_minecart",
+                new Payload.Entity(new byte[] {4})));
+        events.add(block(moves + 2, Action.BLOCK_PLACE, 0, 64, 0, STONE, AIR));
+
+        // Milliseconds, where comparing every item event with every other one takes about 20 seconds.
+        RollbackPlan plan = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> planner.plan(RollbackMode.ROLLBACK, events, ALL));
+
+        assertEquals(moves + 2, plan.eventIds().size());
     }
 
     @Test

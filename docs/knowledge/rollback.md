@@ -158,6 +158,15 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - A preview shows block states only. A sign or head that a cancelled preview covered comes back without its text or
   owner until the client receives the chunk again.
 
+## What the reads and the work of one place cost
+
+- An operation counts its events, then reads them (`RollbackReader`): the count is what `max-events` is checked with and
+  what the player is told, before anything is held in memory. Reading first would make a refused request read up to
+  2,000,000 events for nothing.
+- The changes of one position are one step on its thread and cannot be split, because its events share what the
+  container holds. So their work must grow with the number of events: ids in sets, items counted once for all events
+  (`RunState.Reach`), and history walked through in order.
+
 ## MockBukkit
 
 - Blocks can be set and read in chunks that `World#isChunkLoaded` calls unloaded. Previews skip such chunks: call

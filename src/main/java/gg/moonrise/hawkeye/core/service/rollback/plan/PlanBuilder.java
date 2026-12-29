@@ -136,9 +136,10 @@ public final class PlanBuilder {
             return;
         }
         List<StoredEvent> ofEntities = heldByEntities(key, changes, items);
+        Set<Long> entityEvents = Set.copyOf(ids(ofEntities));
         chunk.entityItems().addAll(adjustments(position, ofEntities, false));
         ContainerHistory containers = ContainerHistory.of(mode, changes.stream().map(PlanBuilder::step).toList(),
-                items.stream().filter(item -> !ofEntities.contains(item)).toList(), itemBlocks);
+                items.stream().filter(item -> !entityEvents.contains(item.id())).toList(), itemBlocks);
         String standing = rollback ? after(changes.getLast()) : before(changes.getFirst());
         String recorded = rollback ? before(changes.getFirst()) : after(changes.getLast());
         Optional<UndoLimits.Displaced> displaced = limits.container(key.world(), position);
@@ -188,12 +189,22 @@ public final class PlanBuilder {
     private @NotNull List<StoredEvent> heldByEntities(@NotNull BlockKey key, @NotNull List<StoredEvent> changes,
             @NotNull List<StoredEvent> items) {
         List<StoredEvent> held = new ArrayList<>();
-        for (long until : removedEntities.getOrDefault(key, List.of())) {
-            Optional<StoredEvent> last = changes.stream().filter(change -> change.id() < until)
-                    .reduce((older, newer) -> newer);
-            if (!itemBlocks.holdsItems(last.map(PlanBuilder::after).orElseGet(() -> before(changes.getFirst())))) {
-                items.stream().filter(item -> item.id() < until && !held.contains(item)
-                        && last.stream().allMatch(change -> change.id() < item.id())).forEach(held::add);
+        // Removals, changes and items all go by time, so a place with very many of them is walked through once.
+        int change = 0;
+        int item = 0;
+        for (long until : removedEntities.getOrDefault(key, List.of()).stream().sorted().toList()) {
+            while (change < changes.size() && changes.get(change).id() < until) {
+                change++;
+            }
+            String standing = change == 0 ? before(changes.getFirst()) : after(changes.get(change - 1));
+            if (itemBlocks.holdsItems(standing)) {
+                continue;
+            }
+            long since = change == 0 ? Long.MIN_VALUE : changes.get(change - 1).id();
+            for (; item < items.size() && items.get(item).id() < until; item++) {
+                if (items.get(item).id() > since) {
+                    held.add(items.get(item));
+                }
             }
         }
         return held;

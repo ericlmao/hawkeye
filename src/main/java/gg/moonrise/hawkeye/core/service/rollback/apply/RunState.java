@@ -152,52 +152,15 @@ public final class RunState {
     }
 
     /**
-     * How much of a kind of item this run put into a container that an event cannot have moved, because it was
-     * elsewhere at the time.
+     * What this run put into a container, as the item events of one change see it.
      *
-     * @param block the container
-     * @param kind  the kind of item
-     * @param at    where the event happened: at the container, or at the other half of its double chest
-     * @param event the event id
-     * @return the amount
+     * @param containers the container, for a double chest both halves
+     * @param kind       the kind of item
+     * @param at         where the events happened: the half they are recorded at
+     * @return the items, good until something else arrives
      */
-    int outOfReach(@NotNull Block block, @NotNull ItemStack kind, @NotNull Block at, long event) {
-        return arrivals(block).filter(arrival -> !arrival.reaches(at, event))
-                .mapToInt(arrival -> arrival.count(kind)).sum();
-    }
-
-    /**
-     * How much of {@link #outOfReach} was elsewhere for sure; for the rest the event ids do not say.
-     *
-     * @param block the container
-     * @param kind  the kind of item
-     * @param at    where the event happened
-     * @param event the event id
-     * @return the amount
-     */
-    int elsewhere(@NotNull Block block, @NotNull ItemStack kind, @NotNull Block at, long event) {
-        return arrivals(block).filter(arrival -> arrival.isFrom(at) ? !arrival.span.contains(event)
-                : !arrival.joined && arrival.span.excludesElsewhere(event))
-                .mapToInt(arrival -> arrival.count(kind)).sum();
-    }
-
-    /**
-     * Notes that an event took items out again, first of those that it can have moved: they are not in the way of
-     * another event any more.
-     *
-     * @param block  the container
-     * @param kind   the kind of item
-     * @param amount how many it took
-     * @param at     where the event happened
-     * @param event  the event id
-     * @return how many of them this run had not put in
-     */
-    int taken(@NotNull Block block, @NotNull ItemStack kind, int amount, @NotNull Block at, long event) {
-        int left = amount;
-        for (Arrival arrival : arrivals(block).filter(arrival -> arrival.reaches(at, event)).toList()) {
-            left -= arrival.take(kind, left);
-        }
-        return left;
+    @NotNull Reach reach(@NotNull List<Block> containers, @NotNull ItemStack kind, @NotNull Block at) {
+        return new Reach(containers.stream().flatMap(this::arrivals).toList(), kind, Place.of(at));
     }
 
     private @NotNull Stream<Arrival> arrivals(@NotNull Block block) {
@@ -228,13 +191,9 @@ public final class RunState {
     private record Arrival(@NotNull Supplier<List<ItemStack>> items, boolean recorded, @NotNull Place from,
             boolean joined, ContainerSwap.@NotNull Span span) {
 
-        private boolean isFrom(@NotNull Block block) {
-            return from.equals(Place.of(block));
-        }
-
         /** Whether an event can have moved these items: they were in the container at that time. */
-        private boolean reaches(@NotNull Block at, long event) {
-            return isFrom(at) ? span.contains(event) : joined || span.containsElsewhere(event);
+        private boolean reaches(boolean here, long event) {
+            return here ? span.contains(event) : joined || span.containsElsewhere(event);
         }
 
         private int take(@NotNull ItemStack kind, int amount) {
@@ -254,6 +213,92 @@ public final class RunState {
 
         private int count(@NotNull ItemStack kind) {
             return items.get().stream().filter(kind::isSimilar).mapToInt(ItemStack::getAmount).sum();
+        }
+    }
+
+    /**
+     * The items of one kind that this run put into a container, for the many events one change can have: they are
+     * counted once, not for every event.
+     */
+    static final class Reach {
+
+        private final List<Arrival> arrivals;
+        private final ItemStack kind;
+        /** Per arrival: whether its items were in the container the events happened at. */
+        private final boolean[] here;
+        /** Per arrival: how many of the kind are left; -1 until an event asks, which reads recorded contents. */
+        private final int[] counts;
+
+        private Reach(@NotNull List<Arrival> arrivals, @NotNull ItemStack kind, @NotNull Place at) {
+            this.arrivals = arrivals;
+            this.kind = kind;
+            this.here = new boolean[arrivals.size()];
+            this.counts = new int[arrivals.size()];
+            for (int i = 0; i < here.length; i++) {
+                here[i] = arrivals.get(i).from().equals(at);
+                counts[i] = -1;
+            }
+        }
+
+        /**
+         * How many of the items an event cannot have moved, because they were elsewhere at the time.
+         *
+         * @param event the event id
+         * @return the amount
+         */
+        int outOfReach(long event) {
+            int sum = 0;
+            for (int i = 0; i < here.length; i++) {
+                if (!arrivals.get(i).reaches(here[i], event)) {
+                    sum += count(i);
+                }
+            }
+            return sum;
+        }
+
+        /**
+         * How many of {@link #outOfReach} were elsewhere for sure; for the rest the event ids do not say.
+         *
+         * @param event the event id
+         * @return the amount
+         */
+        int elsewhere(long event) {
+            int sum = 0;
+            for (int i = 0; i < here.length; i++) {
+                Arrival arrival = arrivals.get(i);
+                if (here[i] ? !arrival.span().contains(event)
+                        : !arrival.joined() && arrival.span().excludesElsewhere(event)) {
+                    sum += count(i);
+                }
+            }
+            return sum;
+        }
+
+        /**
+         * Notes that an event took items out again, first of those that it can have moved: they are not in the way of
+         * another event any more.
+         *
+         * @param event  the event id
+         * @param amount how many it took
+         * @return how many of them this run had put in
+         */
+        int taken(long event, int amount) {
+            int left = amount;
+            for (int i = 0; i < here.length && left > 0; i++) {
+                if (arrivals.get(i).reaches(here[i], event) && count(i) > 0) {
+                    int part = arrivals.get(i).take(kind, left);
+                    counts[i] -= part;
+                    left -= part;
+                }
+            }
+            return amount - left;
+        }
+
+        private int count(int arrival) {
+            if (counts[arrival] < 0) {
+                counts[arrival] = arrivals.get(arrival).count(kind);
+            }
+            return counts[arrival];
         }
     }
 

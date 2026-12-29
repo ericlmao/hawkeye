@@ -462,6 +462,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - Archiving holds its locks for less time. A pass deleted the events it packed 500 at a time by id; when nothing else is
   in their range, which is nearly always, one statement deletes the range. For 65,536 events that takes 125 instead of
   190 ms on SQLite, where every other write waits for it, and 50 instead of 700 ms on PostgreSQL.
+- A rollback of one very busy place no longer takes seconds. Planning compared every item event of a chest minecart that
+  comes back with every other one: 20,000 events took 2 seconds and now 16 ms. Putting the items of a chest back asked
+  for each event what the rollback had already put in there: with 20,000 events in one chest, the longest tick went from
+  765 to about 50 ms in the test server. What is planned and changed is the same.
 
 ### Tests
 
