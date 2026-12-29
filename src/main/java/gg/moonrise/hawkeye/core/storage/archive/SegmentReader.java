@@ -102,8 +102,12 @@ public final class SegmentReader {
                 }
                 SharedColumns shared = shared(connection, shard, segment, header);
                 LongPredicate idRule = idRule(segment, header, filter, cursor, newestFirst);
-                found.addAll(best == null ? match.rows(shared, wanted.and(idRule), items)
-                        : match.rows(shared, idRule, items, best));
+                if (best == null) {
+                    found.addAll(match.rows(shared, wanted.and(idRule), items));
+                } else {
+                    best.expect(segment.firstId(), segment.lastId());
+                    found.addAll(match.rows(shared, idRule, items, best));
+                }
             }
         }
     }

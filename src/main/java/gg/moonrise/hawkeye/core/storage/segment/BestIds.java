@@ -6,14 +6,22 @@ import java.util.Arrays;
  * The best ids a page read has seen, at most a limit of them: the newest for a newest-first page, the oldest
  * otherwise. A read offers every id it keeps (hot rows, then each segment's), and asks it whether an id can
  * still make the page ({@link #accepts}) before building a row for it. A binary heap of primitive ids with the
- * worst kept id on top; ids are distinct. Not thread-safe.
+ * worst kept id on top. Not thread-safe.
+ *
+ * <p>An event that is packed while a page is read is found twice, in the hot table and in its new segment. Taken for
+ * two, it would push another event off the page, so {@link #expect} is told the id range of every segment first: a
+ * kept id within it is not taken again.
  */
 public final class BestIds {
+
+    private static final long[] NONE = {};
 
     private final int limit;
     private final boolean newestFirst;
     private long[] heap;
     private int size;
+    /** The kept ids that the segment being read may hold too, sorted; empty for nearly every segment. */
+    private long[] known = NONE;
 
     /**
      * An empty set.
@@ -50,13 +58,24 @@ public final class BestIds {
     }
 
     /**
+     * Begins the next source of ids. Call it before the ids of a segment are offered.
+     *
+     * @param first the smallest id it holds
+     * @param last  the largest id it holds
+     */
+    public void expect(long first, long last) {
+        known = Arrays.stream(heap, 0, size).map(this::id).filter(id -> id >= first && id <= last).sorted().toArray();
+    }
+
+    /**
      * Whether an id would be kept if it were offered now.
      *
      * @param id the id
-     * @return {@code true} when there is room or it beats the worst kept id
+     * @return {@code true} when there is room or it beats the worst kept id, and it is not kept already
      */
     public boolean accepts(long id) {
-        return size < limit || limit > 0 && key(id) > heap[0];
+        return (size < limit || limit > 0 && key(id) > heap[0])
+                && (known.length == 0 || Arrays.binarySearch(known, id) < 0);
     }
 
     /**

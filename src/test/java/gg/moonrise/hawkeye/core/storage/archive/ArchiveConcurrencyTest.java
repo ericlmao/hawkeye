@@ -5,9 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
+import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
@@ -23,11 +27,14 @@ import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -188,6 +195,39 @@ public class ArchiveConcurrencyTest {
                 .map(StoredEvent::id).toList();
         assertEquals(501, found.size());
         assertEquals(1, found.stream().filter(id -> id == EventIds.fromStamp(late.stamp(), node.node())).count());
+    }
+
+    @Test
+    public void aPageReadWhileItsHotEventsAreArchivedIsStillFull() throws SQLException {
+        ArchiveSettings settings = new ArchiveSettings().withPacking(500, 60, 1);
+        // The events still hot are the newest when reading newest first, and the oldest after the cursor otherwise.
+        for (boolean newestFirst : new boolean[] {true, false}) {
+            long base = newestFirst ? T0 : T0 + 1_000_000;
+            long hot = newestFirst ? base + 100_000 : base;
+            Set<Long> ids = new TreeSet<>();
+            write(List.of(event(base + 50_000, 0), event(base + 50_010, 0)), ids);
+            assertEquals(2, archive.compact(harness.shard(), settings, NOW));
+            write(List.of(event(hot, 0), event(hot + 10, 0)), ids);
+            EventStore overtaken = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                    new ActorRepository()), Archives.create(new SegmentRepository() {
+                        @Override
+                        public List<SegmentRow> candidates(Connection connection, Sql sql, EventFilter filter,
+                                long cursor, SegmentRow after, int limit, boolean newest) throws SQLException {
+                            archive.compact(harness.shard(), settings, NOW);
+                            return super.candidates(connection, sql, filter, cursor, after, limit, newest);
+                        }
+                    }, 2));
+            List<Long> expected = new ArrayList<>(ids);
+            if (newestFirst) {
+                Collections.reverse(expected);
+            }
+
+            long cursor = newestFirst ? 0 : EventIds.floor(base - 1);
+            List<Long> page = overtaken.find(harness.shard(), EVERYTHING, ALL, cursor, 3, newestFirst).stream()
+                    .map(StoredEvent::id).toList();
+
+            assertEquals(expected.subList(0, 3), page, newestFirst ? "newest first" : "oldest first");
+        }
     }
 
     private void write(List<PendingEvent> batch, Set<Long> ids) throws SQLException {

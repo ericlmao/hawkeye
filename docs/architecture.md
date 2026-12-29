@@ -300,6 +300,10 @@ rewrite of one writes format 3.
   `logging.death-snapshots` off), keeps no payload; when a page shows such a kill, `LookupPager` still looks for
   the snapshot (`core.service.lookup.KillVictims`: one lookup per kill at its block within the second, the page's
   server scope, nothing written). `HawkeyeApi` lookups return the stored rows.
+- **Reading both tiers.** A lookup reads the hot table, then the archive, so events packed in between come back from
+  both. `BestIds` takes the ids the hot table gave and refuses the archive's copy of each, so a copy never takes a
+  place on the page; `EventStore` drops what is left. Packing cannot hide an event: the
+  transaction that removes it from the hot table stores its segment, and the archive is read after.
 - **Flags.** A rollback of archived events maps their ids to ordinals (from the shared frames) and
   rewrites the segment's `segment_flag` row under a lock on the segment row; a body is never rewritten
   for a flag.

@@ -451,6 +451,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   removed: 10,000 pieces allocate 0.38 GiB in about 2 seconds. The stored data is the same. A pass still reads and
   rewrites those rows, so its cost grows with the archive as before, at a tenth of the rate. Index rows are also
   written in statements of about 1 MiB at most; 200 large rows in one could pass MySQL's `max_allowed_packet`.
+- A lookup page read while its events are being archived is full again. The events came back from both the event table
+  and the archive, each copy took a place on the page, and the page ended short: a list could end early, with no next
+  page, although more events matched. Both orders and lookups through the API are fixed.
 
 ### Tests
 
