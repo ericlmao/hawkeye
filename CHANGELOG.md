@@ -311,6 +311,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   begins as soon as the first is over, and jobs of other players do not wait for either.
 - A rollback with very many changes for a world that is not loaded any more no longer holds the server up while it
   counts them.
+- A purge on PostgreSQL no longer reads the whole table of recent events for each batch. With 500,000 of them a batch
+  takes about 40 instead of 90 to 110 ms.
 - The cache of archive headers keeps to its 16 MiB also when the archive has segments of nothing but sessions, chat and
   commands, which counted for next to nothing.
 - A file without events in `plugins/Hawkeye/spool/` no longer keeps the writer busy and every rollback, restore and undo

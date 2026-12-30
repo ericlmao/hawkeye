@@ -16,16 +16,22 @@
 - PostgreSQL picks the rows of `DELETE ... WHERE id IN (SELECT id ... ORDER BY id LIMIT n)` before it waits for their
   locks: when another server deletes the same batch, the statement ends with 0 rows although more match, and a purge
   took that for the end. `FOR UPDATE` in the subselect (`EventSql.deleteBatch`) makes the limit count rows that are
-  still there. MySQL and MariaDB do that by themselves in `DELETE ... ORDER BY id LIMIT n`. Verified 2026-12-29 with two
-  connections, in `ServerDatabaseIntegrationTest`. Locking first costs 5 ms for 10,000 events
-  (41 to 46 ms, medians of 22).
+  still there. As `id IN (SELECT ...)` PostgreSQL 16 joins the ids with a scan of the whole table for every batch; as
+  `id = ANY(ARRAY(SELECT ... FOR UPDATE))` it looks them up in the primary key. A batch of 10,000 of 500,000 events took
+  107 ms before and 40 ms after in a fifth of the table, 87 and 34 ms in four fifths, 91 and 36 ms without a world
+  (medians, both forms in turn on one table, 2026-12-30). MySQL and MariaDB do that by themselves in `DELETE ... ORDER
+  BY id LIMIT n`. Verified 2026-12-29 with two connections, in `ServerDatabaseIntegrationTest`. Locking first costs 5 ms
+  for 10,000 events (41 to 46 ms, medians of 22).
 - A purge by world finds the last id of a batch and deletes up to it, on two connections. A replayed spool can store
   thousands of old events in between, so the bounds alone do not keep to `purge.batch-size`, and another server can have
   deleted the whole batch: 0 deleted is not the end of a walk that saw a full batch. `WorldPurgeIntegrationTest` puts
-  both in between by counting borrowed connections. The limit has a price where it needs `id IN (SELECT ...)`: a batch
-  of 10,000 took 120 instead of 58 ms on PostgreSQL 16; MySQL and MariaDB no more than before
-  (2026-12-29). Comparing with the 10,000th id in a scalar subquery takes PostgreSQL half as long as the locking form,
-  but then counts events that another server is deleting, so the end of a walk proves nothing.
+  both in between by counting borrowed connections. Comparing with the 10,000th id in a scalar subquery instead counts
+  events that another server is deleting, so the end of a walk proves nothing.
+- MySQL 8.4 finds the last id of a batch by sorting what the world has: 163 ms where the world has four fifths of
+  500,000 events, 17 ms where it has a fifth. A walk of the primary key bounded to ten times the batch (`FORCE INDEX
+  (PRIMARY)`, as on SQLite) took 37 and 35 ms, and 60 ms more where the events are too few to fill a batch. MariaDB 11.4
+  walks the key by itself (6 to 18 ms), and there the bound cost 28 ms and more in every case. Not used: it only helps
+  one engine, in its largest world, and slows down the others (2026-12-30).
 - SQLite takes `event_pos` for `world IN (?) ... ORDER BY id LIMIT n` and sorts every event of the world for each batch;
   `(world + 0) IN (?)` walks the primary key without a sort, but reads the whole table for a rare world (85 to 110 ms
   instead of under 1 ms with 1 million rows). `EventRepository.oldestOfWorlds` therefore bounds that walk. Medians of 5

@@ -208,11 +208,13 @@ public final class EventSql {
         parameters.add(limit);
         String sql = switch (dialect) {
             case MYSQL -> "DELETE FROM " + tables.event() + " WHERE " + condition + " ORDER BY id LIMIT ?";
+            case SQLITE -> "DELETE FROM " + tables.event() + " WHERE id IN (SELECT id FROM " + tables.event()
+                    + " WHERE " + condition + " ORDER BY id LIMIT ?)";
             // Locked, the limit counts only rows that are still there. Otherwise a batch that another server deletes
-            // meanwhile is waited for and then found gone, and the purge takes that for the end.
-            case SQLITE, POSTGRESQL -> "DELETE FROM " + tables.event() + " WHERE id IN (SELECT id FROM "
-                    + tables.event() + " WHERE " + condition + " ORDER BY id LIMIT ?"
-                    + (dialect == Dialect.POSTGRESQL ? " FOR UPDATE)" : ")");
+            // meanwhile is waited for and then found gone, and the purge takes that for the end. As an array the ids
+            // are looked up in the primary key; joined with them, the whole table is read for every batch.
+            case POSTGRESQL -> "DELETE FROM " + tables.event() + " WHERE id = ANY(ARRAY(SELECT id FROM "
+                    + tables.event() + " WHERE " + condition + " ORDER BY id LIMIT ? FOR UPDATE))";
         };
         return new BoundSql(sql, parameters);
     }
