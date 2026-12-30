@@ -206,7 +206,9 @@
   `crash/reviewed/` (`core.diagnostic.ReportFiles`). The move runs on the error log's writer thread, between two
   writes, and repoints the problems whose file moved: their repeats are appended to the reviewed file. Before that,
   a real server showed the gap: a database retry repeated two seconds after `/he errors reviewed` and recreated the
-  waiting file with only a repeat line (`0 problem(s)`). A file deleted by hand gets its header again on the next
+  waiting file with only a repeat line (`0 problem(s)`). Reviews and reports share one queue whose bound only reports
+  heed (`ErrorLog.offer`): a side queue for the reviews that found it full let a problem that was logged later go ahead
+  of them, as soon as the writer had taken one job, and it was moved unseen (until 2026-12-30). A file deleted by hand gets its header again on the next
   write. The webhook is read from `config.yml` in `onLoad` through
   `HawkeyeConfigProvider.readConfig` (the same ConfigLib mapping, no second parser), so a context that fails to
   start still reaches it; `core.service.diagnostic.ErrorReportService` then hands the error log the reloadable

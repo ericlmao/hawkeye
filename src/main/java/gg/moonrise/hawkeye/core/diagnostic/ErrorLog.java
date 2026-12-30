@@ -16,12 +16,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,7 +30,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
-import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -74,9 +71,11 @@ public final class ErrorLog {
     private final @NotNull ReportListener listener;
     private final Map<String, Tracked> tracked = new ConcurrentHashMap<>();
     private final AtomicInteger numbers = new AtomicInteger();
-    private final BlockingQueue<Job> queue = new LinkedBlockingQueue<>(QUEUE_CAPACITY);
-    /** The reviews that found the {@link #queue} full; each runs after what was in it then. */
-    private final Queue<Job.Review> reviews = new ConcurrentLinkedQueue<>();
+    /**
+     * Everything the writer has to do, in the order it was asked for. {@link #offer} limits what waits; a review and
+     * the stop always get in, and stay behind what was there before them.
+     */
+    private final BlockingQueue<Job> queue = new LinkedBlockingQueue<>();
     private final AtomicLong dropped = new AtomicLong();
     /** Calls between their {@link #open} check and their offer: close() waits for them before its Stop. */
     private final AtomicInteger inFlight = new AtomicInteger();
@@ -153,7 +152,7 @@ public final class ErrorLog {
             known = tracked.computeIfAbsent(key, ignored -> {
                 Tracked fresh = new Tracked(format.file(dataFolder, problem.kind(), problem.timeMillis()),
                         problem.kind(), numbers.incrementAndGet());
-                if (!queue.offer(new Job.First(fresh, problem))) {
+                if (!offer(new Job.First(fresh, problem))) {
                     return null;
                 }
                 created[0] = fresh;
@@ -168,7 +167,7 @@ public final class ErrorLog {
             }
         }
         long occurrence = known.occurrences.incrementAndGet();
-        if (!queue.offer(new Job.Repeat(known, problem, occurrence))) {
+        if (!offer(new Job.Repeat(known, problem, occurrence))) {
             dropped.incrementAndGet();
         }
         return new ReportResult.Repeat(known.file, known.number, occurrence);
@@ -237,10 +236,18 @@ public final class ErrorLog {
     private boolean offerWhileOpen(@NotNull Job job) {
         inFlight.incrementAndGet();
         try {
-            return open && (queue.offer(job) || job instanceof Job.Review review && reviews.add(review));
+            return open && (job instanceof Job.Review ? queue.add(job) : offer(job));
         } finally {
             inFlight.decrementAndGet();
         }
+    }
+
+    /**
+     * Queues a job unless {@link #QUEUE_CAPACITY} wait. Threads that ask at the same moment may each get in on the last
+     * place, so a few more can wait than that; a lock for the exact number would cost every report more.
+     */
+    private boolean offer(@NotNull Job job) {
+        return queue.size() < QUEUE_CAPACITY && queue.add(job);
     }
 
     /**
@@ -261,10 +268,8 @@ public final class ErrorLog {
             while (inFlight.get() > 0 && System.nanoTime() < deadline && !Thread.currentThread().isInterrupted()) {
                 LockSupport.parkNanos(IN_FLIGHT_POLL_NANOS);
             }
+            queue.add(new Job.Stop());
             // A full queue behind a stalled writer (a hung disk) must not hold the server's shutdown.
-            if (!queue.offer(new Job.Stop(), Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
-                throw new TimeoutException("the queue stayed full");
-            }
             stopped.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             writer.shutdown();
         } catch (InterruptedException e) {
@@ -282,13 +287,10 @@ public final class ErrorLog {
             while (!stopping) {
                 Job first = queue.poll(1, TimeUnit.SECONDS);
                 List<Job> jobs = new ArrayList<>();
-                // Taken before the queue is drained: what they come after is then in this batch, ahead of them.
-                List<Job> waiting = takeReviews();
                 if (first != null) {
                     jobs.add(first);
                 }
                 queue.drainTo(jobs);
-                jobs.addAll(waiting);
                 stopping = process(jobs, false);
             }
             // close() waits for the calls past their open check before it queues the Stop; one that outlasted
@@ -296,7 +298,6 @@ public final class ErrorLog {
             // line or nothing), so it is written too.
             List<Job> late = new ArrayList<>();
             queue.drainTo(late);
-            late.addAll(takeReviews());
             if (!late.isEmpty()) {
                 process(late, true);
             }
@@ -307,7 +308,7 @@ public final class ErrorLog {
             log.error(LogMarkers.REPORTED, "The error log stopped; problems are logged to the console as before", e);
         } finally {
             open = false;
-            Stream.concat(queue.stream(), reviews.stream()).forEach(job -> {
+            queue.forEach(job -> {
                 if (job instanceof Job.Flush flush) {
                     flush.done().complete(null);
                 } else if (job instanceof Job.Review review) {
@@ -316,15 +317,6 @@ public final class ErrorLog {
             });
             stopped.complete(null);
         }
-    }
-
-    /** The reviews that found the queue full, removed from {@link #reviews}. */
-    private @NotNull List<Job> takeReviews() {
-        List<Job> taken = new ArrayList<>();
-        for (Job job = reviews.poll(); job != null; job = reviews.poll()) {
-            taken.add(job);
-        }
-        return taken;
     }
 
     /**

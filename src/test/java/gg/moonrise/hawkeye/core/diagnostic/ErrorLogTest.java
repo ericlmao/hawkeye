@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.entity.diagnostic.PendingCount;
 import gg.moonrise.hawkeye.entity.diagnostic.ProblemKind;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,11 +18,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -250,6 +254,71 @@ public class ErrorLogTest {
         } finally {
             release.countDown();
             held.close(Duration.ofSeconds(5));
+        }
+    }
+
+    /** Whoever marked the files reviewed has not seen a problem that is new since. */
+    @Test
+    public void aProblemThatIsNewAfterAReviewOfAFullQueueStillWaits() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ErrorLog held = new ErrorLog(folder, Clock.fixed(Instant.ofEpochMilli(AT_14_03_05), ZoneOffset.UTC),
+                heldOnce(entered, release), written::add);
+        Field field = ErrorLog.class.getDeclaredField("queue");
+        field.setAccessible(true);
+        HeldQueue queue = new HeldQueue(((BlockingQueue<?>) field.get(held)).remainingCapacity());
+        field.set(held, queue);
+        held.start();
+        try {
+            held.report(problem(AT_14_03_05, "Could not write (attempt 1)", null));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            while (!held.flush().isDone()) {
+                // until the queue is full
+            }
+            CompletableFuture<Integer> reviewed = held.markReviewed(new ReportFiles(folder));
+            // The writer takes one job, which makes room, and then the others.
+            queue.holding = true;
+            release.countDown();
+            assertTrue(queue.taken.await(5, TimeUnit.SECONDS));
+            Problem unseen = other(AT_14_03_05 + 60_000, "Not seen yet");
+            ReportResult result = held.report(unseen);
+            queue.rest.countDown();
+            assertEquals(1, reviewed.get(5, TimeUnit.SECONDS));
+            if (result instanceof ReportResult.Untracked) {
+                // There was no room yet; the console got it. Once the queue is empty there is.
+                result = held.report(unseen);
+            }
+
+            assertInstanceOf(ReportResult.First.class, result);
+            held.flush().get(5, TimeUnit.SECONDS);
+            assertEquals(new PendingCount(0, 1), new ReportFiles(folder).waiting());
+        } finally {
+            release.countDown();
+            queue.rest.countDown();
+            held.close(Duration.ofSeconds(5));
+        }
+    }
+
+    /** Holds the writer, when asked to, between the job it waited for and those behind it. */
+    private static final class HeldQueue extends LinkedBlockingQueue<Object> {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient CountDownLatch taken = new CountDownLatch(1);
+        private final transient CountDownLatch rest = new CountDownLatch(1);
+        private volatile boolean holding;
+
+        private HeldQueue(int capacity) {
+            super(capacity);
+        }
+
+        @Override
+        public int drainTo(Collection<? super Object> jobs) {
+            if (holding) {
+                taken.countDown();
+                ErrorLogTest.await(rest);
+            }
+            return super.drainTo(jobs);
         }
     }
 
