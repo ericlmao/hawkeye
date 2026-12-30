@@ -145,7 +145,7 @@ public class NetworkJobServiceTest {
 
             @Override
             public Instant instant() {
-                registry.getAndSet(() -> { }).run();
+                registry.get().run();
                 return Instant.now();
             }
         };
@@ -161,6 +161,7 @@ public class NetworkJobServiceTest {
             CountDownLatch reading = new CountDownLatch(1);
             CountDownLatch answer = new CountDownLatch(1);
             registry.set(() -> {
+                registry.set(() -> { });
                 reading.countDown();
                 await(answer);
             });
@@ -174,8 +175,11 @@ public class NetworkJobServiceTest {
             assertEquals(List.of("ROLLBACK Steve", "ROLLBACK Alex", "RESTORE Alex"), stored(0));
 
             // Only so many wait, and one that fails lets the next one go on.
+            CountDownLatch failing = new CountDownLatch(1);
             CountDownLatch failure = new CountDownLatch(1);
             registry.set(() -> {
+                registry.set(() -> { });
+                failing.countDown();
                 await(failure);
                 throw new IllegalStateException("no list");
             });
@@ -186,6 +190,7 @@ public class NetworkJobServiceTest {
                 asked.add(dispatch(slow, kind, "Alex"));
                 expected.add(kind + " Alex");
             } while (!asked.getLast().isDone() && asked.size() < 1_000);
+            assertTrue(failing.await(10, TimeUnit.SECONDS));
             assertEquals(new DispatchOutcome.Failed("busy", false), asked.removeLast().get(10, TimeUnit.SECONDS));
             expected.removeLast();
             assertEquals(new DispatchOutcome.Dispatched(List.of("creative")),
@@ -226,6 +231,29 @@ public class NetworkJobServiceTest {
             }
             assertInstanceOf(DispatchOutcome.Dispatched.class,
                     dispatch(slow, JobKind.ROLLBACK, "Alex").get(10, TimeUnit.SECONDS));
+
+            // As many issuers as the pool has threads, all of them slow, leave room for lookups and rollback marks.
+            CountDownLatch lists = new CountDownLatch(1);
+            registry.set(() -> await(lists));
+            List<CompletableFuture<DispatchOutcome>> many = new ArrayList<>();
+            for (JobKind kind : List.of(JobKind.ROLLBACK, JobKind.RESTORE)) {
+                for (int i = 0; i < threads; i++) {
+                    many.add(dispatch(slow, kind, "Player" + i));
+                }
+            }
+            try {
+                executors.query().submit(() -> { }).get(10, TimeUnit.SECONDS);
+            } finally {
+                lists.countDown();
+            }
+            for (CompletableFuture<DispatchOutcome> one : many) {
+                assertInstanceOf(DispatchOutcome.Dispatched.class, one.get(10, TimeUnit.SECONDS));
+            }
+            for (int i = 0; i < threads; i++) {
+                String issuer = " Player" + i;
+                assertEquals(List.of("ROLLBACK" + issuer, "RESTORE" + issuer),
+                        stored(0).stream().filter(job -> job.endsWith(issuer)).toList());
+            }
         } finally {
             executors.shutdown();
         }

@@ -81,8 +81,14 @@ public final class NetworkJobService implements Enableable {
     private static final long FIRST_RETRY_MILLIS = 1_000;
     private static final long LAST_RETRY_MILLIS = 60_000;
 
-    /** How many dispatches may wait for an earlier one of their issuer. */
+    /** How many dispatches may wait for an earlier one of their issuer, or for a thread. */
     private static final int WAITING_DISPATCHES = 256;
+
+    /**
+     * How many of the four query threads dispatches take at most. A shard may keep each of them waiting, and lookups
+     * and the marks of rollbacks need the others. With one, a slow shard would hold up every issuer.
+     */
+    private static final int DISPATCH_THREADS = 2;
 
     /** The longest silence of a shard while a job is written to it: the issuer's later ones wait for this one. */
     private static final Duration DISPATCH_ANSWER = Duration.ofSeconds(60);
@@ -103,7 +109,7 @@ public final class NetworkJobService implements Enableable {
     private final @NotNull Clock clock;
     private final @NotNull ObjectProvider<JobRunner> runners;
 
-    private final IssuerQueue dispatches = new IssuerQueue(WAITING_DISPATCHES);
+    private final IssuerQueue dispatches = new IssuerQueue(WAITING_DISPATCHES, DISPATCH_THREADS);
     private final Map<WatchKey, Watched> watched = new ConcurrentHashMap<>();
     /** The jobs this server applies, and those it has applied until their result is written. */
     private final Set<Long> running = ConcurrentHashMap.newKeySet();
@@ -142,7 +148,8 @@ public final class NetworkJobService implements Enableable {
 
     /**
      * Writes a job for every server of a scope and watches for the results. The jobs of one issuer are written in the
-     * order of these calls, also when the first of two is still on its way; other issuers do not wait for it.
+     * order of these calls, also when the first of two is still on its way; other issuers
+     * wait only for a thread.
      *
      * @param kind    rollback or restore
      * @param query   the query; its server scope selects the targets, its other filters travel with the job

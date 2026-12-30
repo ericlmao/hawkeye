@@ -1248,9 +1248,11 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   reports progress and the result to the sender.
   The jobs of one issuer are inserted in the order of their commands (`IssuerQueue`): the target applies them by id, so
   an insert that overtakes another one would swap a rollback and its restore. The next dispatch of an issuer begins when
-  the one before it is over, stored or failed, on the same `Hawkeye-Query` thread. Those that wait hold no thread, and
-  above 256 of them, or with a full pool, the sender is told "busy". Other issuers go on meanwhile. Each statement gives
-  up after 60 seconds without an answer, since others may wait for it. A write can go through although its answer is
+  the one before it is over, stored or failed. Dispatches take two of the four `Hawkeye-Query` threads at most, however
+  many issuers there are and however slow a shard is: lookups and rollback marks need the others. Issuers without a
+  thread take turns, one dispatch each. Those that wait hold no thread and no place in the pool; above 256 of them, or
+  with a full pool, the sender is told "busy". Each statement gives up after 60 seconds without an answer, since others
+  may wait for it. A write can go through although its answer is
   lost, so a claim carries a random id of the server's run in `result`, which is unused until the job ends. A poll
   starts the pending jobs it can claim, and a running one only when it has this id and was not started yet. When a claim
   fails without telling whether it was taken, the poll ends there: a restore must not overtake the rollback that was
