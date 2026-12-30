@@ -196,7 +196,8 @@
   PostgreSQL has a limit in transactions only: a dictionary insert there that waits for a lock keeps its connection
   until the lock is free. What comes again every minute or oftener would take all connections that way, so
   `Database.housekeeping` runs its reads there in a transaction too (leases, network jobs, global settings, rollback
-  flags). `EventStore.setRolledBack` looks its events up in the archive before its transaction, so
+  flags), with `READ COMMITTED` whatever the server's default is ([multi-instance](multi-instance.md)).
+  `EventStore.setRolledBack` looks its events up in the archive before its transaction, so
   `Database.answeringWithin` alone left a session waiting at a locked `segment` table with every retry
   (`RollbackFlagsIntegrationTest`).
 - One `INSERT` of several rows is atomic in InnoDB without a transaction, so `EventStore.write` stores a batch that fits

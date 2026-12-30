@@ -46,11 +46,15 @@
   added meanwhile stays invisible without an error. Only a row it changed or deleted fails with 40001. Found 2026-12-30
   with 100 events stored twice and with a lost rollback mark; hence `Database.lockingTransaction`. Work that ends by
   changing a row it has read fails instead of going wrong: a schema migration that waited for another server's did, and
-  a purge that met another one, so both read what is committed too. Leases and network jobs are left as they are: a
-  refused statement means that another server has them, and they are asked for again.
-  `ArchivingServerDatabaseIntegrationTest` runs its races on PostgreSQL a second time with the driver parameter
-  `options: -c default_transaction_isolation=repeatable\ read`, so no second server is needed. Deadlock retries for flag
-  updates cover the SQL transaction only. Never retry block changes or item adjustments with it.
+  a purge that met another one, so both read what is committed too. Leases do not end that way (this file said so until
+  2026-12-30): `LeaseRepository.tryAcquire` updates, inserts and reads back. When the holder gives the lease back
+  between the first two, the insert goes through and the read still finds the holder, so the server that has the lease
+  is told that it has not, and never gives it back. `Database.housekeeping` reads, which were one transaction with the
+  server's isolation, therefore ask for `READ COMMITTED` together with their time limit. Global settings are saved
+  without: such a save can fail with 40001 and says so. `ArchivingServerDatabaseIntegrationTest` runs its races on
+  PostgreSQL a second time with the driver parameter `options: -c default_transaction_isolation=repeatable\ read`, so no
+  second server is needed. Deadlock retries for flag updates cover the SQL transaction only. Never retry block changes
+  or item adjustments with it.
 - Whoever deletes from `segment` and `segment_flag` takes every `segment` row first, one statement each, in
   `(first_id, id)` order (`SegmentRepository.delete`). With the flag rows first, a purge and a rollback in the same
   segments deadlocked on MariaDB 11.4, MySQL 8.4 and PostgreSQL 16. Flag rows are deleted one by one after that: InnoDB

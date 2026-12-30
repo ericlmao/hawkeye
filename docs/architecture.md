@@ -194,8 +194,9 @@ rewrite of one writes format 3.
   COMMITTED` before its first statement. That is the default there, but a server, database or role can be set to
   `REPEATABLE READ`, where the view of the first statement stays: an event sent again was stored twice, and a purge that
   cut a segment lost the marks of the rollback it had waited for. Neither the session nor the pool changes, and the
-  writer's ordinary batches ask for nothing. MySQL and MariaDB take their view at the first plain read, so such work
-  locks before it reads.
+  writer's ordinary batches ask for nothing. The reads of `Database.housekeeping`, one transaction there, ask for it in
+  the same round trip as for their time limit: a lease is updated, inserted and then read back. Saving global settings
+  does not. MySQL and MariaDB take their view at the first plain read, so such work locks before it reads.
 - **Transactions on SQLite.** Every write transaction (`Database.transaction`) begins with `BEGIN
   IMMEDIATE`, so it holds the database's write lock from its first statement, waiting for it under the
   busy timeout (15 s). A deferred transaction that reads first would fail its first write at once

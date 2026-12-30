@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.sql;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -591,6 +592,20 @@ public class ServerDatabaseIntegrationTest {
                         run(database, "DELETE FROM " + segment + " WHERE id = " + one(database, segment));
                         return null;
                     }), database.sql())));
+
+            // The other server gives a lease back after this one saw it taken. Told that it did not get it, this one
+            // would never give back what it has, and nobody could purge until it expires.
+            LeaseRepository leases = new LeaseRepository();
+            assertTrue(leases.tryAcquire(database, "purge", "creative", 1_000, 10_000));
+            assertTrue((boolean) database.housekeeping().read(connection -> leases.tryAcquire(WatchedJdbc.proxy(
+                    Connection.class, connection, (method, arguments, result) -> {
+                        if (method.equals("prepareStatement") && ((String) arguments[0]).startsWith("INSERT")) {
+                            assertTrue(assertDoesNotThrow(() -> leases.release(database, "purge", "creative", 11_000)));
+                        }
+                        return result;
+                    }), database.sql(), "purge", "survival", 2_000, 10_000)));
+            assertEquals(Optional.of("survival"), database.read(connection -> leases.holder(connection,
+                    database.sql(), "purge", 2_000)));
         } finally {
             ServerDatabases.drop(database);
             database.close();

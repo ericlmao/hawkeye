@@ -117,7 +117,8 @@ public final class Database implements AutoCloseable {
     /**
      * {@link #answeringWithin} for a few small statements. A {@link #read} is one transaction on PostgreSQL, so the
      * server ends its statements there too: given up every minute, they would take all its connections while a table is
-     * locked. Not for work whose statements have to be committed one by one.
+     * locked. Each statement sees what was committed before it ({@link #lockingTransaction}). Not for work whose
+     * statements have to be committed one by one.
      *
      * @param limit the longest silence
      * @return the limited view; closing it closes the pool
@@ -187,7 +188,8 @@ public final class Database implements AutoCloseable {
         shared.lock();
         try (Connection connection = connect()) {
             if (brief && dialect == Dialect.POSTGRESQL) {
-                return jdbc(connection, begins(work, false));
+                // Its statements see what others commit in between, as they would in auto-commit mode.
+                return jdbc(connection, begins(work, true));
             }
             return endsLockWaits() ? endingLockWaits(connection, work) : work.run(connection);
         } finally {
