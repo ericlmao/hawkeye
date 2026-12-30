@@ -264,14 +264,11 @@ public class CoreProtectSourceTest {
     }
 
     @Test
-    public void aMissingFileIsNotCreated() {
+    public void aMissingFileAndADatabaseWithoutCoreProtectsTablesAreRefused() throws SQLException, IOException {
         Path missing = folder.resolve("missing.db");
         assertThrows(SQLException.class, () -> open(missing).close());
         assertFalse(Files.exists(missing), "opened read-only");
-    }
 
-    @Test
-    public void aDatabaseWithoutCoreProtectsTablesIsRefused() throws SQLException, IOException {
         Path empty = Files.createFile(folder.resolve("empty.db"));
         SQLException failure = assertThrows(SQLException.class, () -> open(empty).close());
         assertTrue(failure.getMessage().startsWith("not a CoreProtect database: no table co_block"),

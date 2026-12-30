@@ -30,25 +30,10 @@ public class SqliteSpaceTest {
     private Path folder;
 
     @Test
-    public void aNewDatabaseStartsWithIncrementalAutoVacuum() throws SQLException {
+    public void aNewDatabaseIsIncrementalAndReleaseStepsThePragmaToTheEndAndFreesExactlyThatMany()
+            throws SQLException {
         try (SqliteHarness harness = SqliteHarness.open(folder)) {
             assertEquals(AutoVacuum.INCREMENTAL, harness.database().read(SqliteSpace::usage).autoVacuum());
-        }
-        assertEquals(2, SqliteFiles.pragma(folder, "auto_vacuum"), "stored in the file, read by any connection");
-    }
-
-    @Test
-    public void aDatabaseThatHoldsTablesKeepsItsMode() throws SQLException {
-        SqliteFiles.legacy(folder);
-        try (SqliteHarness harness = SqliteHarness.open(folder)) {
-            assertEquals(AutoVacuum.NONE, harness.database().read(SqliteSpace::usage).autoVacuum());
-            assertFalse(harness.database().read(SqliteSpace::initialize));
-        }
-    }
-
-    @Test
-    public void releaseStepsThePragmaToTheEndAndFreesExactlyThatMany() throws SQLException {
-        try (SqliteHarness harness = SqliteHarness.open(folder)) {
             SqliteFiles.bloat(harness.database(), 2_000, 2_000);
             long free = harness.database().read(SqliteSpace::usage).freePages();
             assertTrue(free > 1_000, "free pages: " + free);
@@ -58,12 +43,15 @@ public class SqliteSpaceTest {
             assertEquals(free - 100, (long) harness.database().<Long>read(connection -> SqliteSpace.release(connection, 1_000_000)));
             assertEquals(0, harness.database().read(SqliteSpace::usage).freePages());
         }
+        assertEquals(2, SqliteFiles.pragma(folder, "auto_vacuum"), "stored in the file, read by any connection");
     }
 
     @Test
     public void compactShrinksTheFileTurnsOnIncrementalModeAndResetsTheTemporaryFolder() throws Exception {
         SqliteFiles.legacy(folder);
         try (SqliteHarness harness = SqliteHarness.open(folder)) {
+            assertEquals(AutoVacuum.NONE, harness.database().read(SqliteSpace::usage).autoVacuum());
+            assertFalse(harness.database().read(SqliteSpace::initialize), "a database with tables keeps its mode");
             SqliteFiles.fill(harness.database(), 4_000, 2_000);
             SqliteFiles.bloat(harness.database(), 8_000, 2_000);
             long before = SqliteFiles.fileBytes(folder);

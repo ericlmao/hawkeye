@@ -147,14 +147,11 @@ public class RowMapperTest {
         assertEquals(used.subject(), used.secondary());
         assertEquals(SkipReason.NO_EQUIVALENT, skipped(block(STONE, new int[0], 4, 0)), "other actions");
         assertEquals(SkipReason.NO_EQUIVALENT, skipped(block(STONE, new int[0], 12, 0)));
-    }
 
-    @Test
-    public void blockStatesDropUnknownTokensAndGetANamespace() {
         assertEquals("minecraft:oak_stairs[half=bottom]#", event(block(STAIRS, new int[] {99, BOTTOM}, 0, 0))
-                .subject());
+                .subject(), "an unknown token is dropped");
         assertEquals("minecraft:stone#", event(block(STONE, new int[] {99}, 0, 0)).subject());
-        assertEquals("minecraft:chest#", event(block(CHEST, new int[0], 1, 0)).subject());
+        assertEquals("minecraft:chest#", event(block(CHEST, new int[0], 1, 0)).subject(), "a name gets its namespace");
     }
 
     @Test
@@ -213,26 +210,19 @@ public class RowMapperTest {
         assertNull(unknownVictim.data());
         assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(entityBlock(42, 3, null, 0)));
 
+        PendingEvent player = event(new SourceRow.Block(1, T, TNT, WORLD, 10, 64, -20, 0, USER, new int[0], 3, 0, null,
+                null, null));
+        assertEquals("minecraft:player", player.subject());
+        assertEquals("#tnt", player.actor().name());
+        assertEquals(new Payload.EntityInfo(ALEX, "Alex", 0), payload(player));
+        assertNull(event(killedPlayer(STEVE)).data(), "a victim without a UUID is no player: only the type is known");
+
         PendingEvent spawn = event(entityBlock(SHEEP, 13, ZOMBIE, 0));
         assertEquals(Action.ENTITY_SPAWN, spawn.action());
         assertEquals("minecraft:sheep", spawn.subject());
         assertEquals(new Payload.EntityRef(ZOMBIE), payload(spawn));
         assertNull(event(entityBlock(SHEEP, 13, null, 0)).data());
         assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(entityBlock(42, 13, null, 0)));
-    }
-
-    @Test
-    public void aKilledPlayerKeepsTheirNameAndUuid() {
-        PendingEvent kill = event(new SourceRow.Block(1, T, TNT, WORLD, 10, 64, -20, 0, USER, new int[0], 3, 0, null,
-                null, null));
-        assertEquals("minecraft:player", kill.subject());
-        assertEquals("#tnt", kill.actor().name());
-        assertEquals(new Payload.EntityInfo(ALEX, "Alex", 0), payload(kill));
-
-        // A victim without a UUID is not a player: nothing to show beyond the type.
-        assertNull(event(new SourceRow.Block(1, T, USER, WORLD, 10, 64, -20, 0, STEVE, new int[0], 3, 0, null, null,
-                null))
-                .data());
     }
 
     @Test
@@ -288,14 +278,11 @@ public class RowMapperTest {
         PendingEvent unseen = event(new SourceRow.Sign(1, T, USER, WORLD, 99, 70, 99, 2, 0,
                 List.of("a", "", "", "", "", "", "", ""), 0));
         assertEquals("minecraft:oak_sign#", unseen.subject(), "a sign whose block was never seen is an oak sign");
-    }
 
-    @Test
-    public void aSignBlockIsRememberedEvenWhenItsRowIsTooOld() {
-        assertEquals(SkipReason.BEFORE_EPOCH, mapper.map(block(SIGN, new int[] {EAST}, 1, 0, 1_600_000_000L, 5, 64, 5))
-                instanceof MappedRow.Skipped skipped ? skipped.reason() : null);
-        assertEquals("minecraft:oak_sign[facing=east]#", event(sign(2, List.of("a", "", "", "", "", "", "", ""), 0,
-                T + 2)).subject());
+        assertEquals(SkipReason.BEFORE_EPOCH, skipped(block(SIGN, new int[] {EAST}, 1, 0, 1_600_000_000L, 99, 70, 99)));
+        PendingEvent old = event(new SourceRow.Sign(1, T, USER, WORLD, 99, 70, 99, 2, 0,
+                List.of("a", "", "", "", "", "", "", ""), 0));
+        assertEquals("minecraft:oak_sign[facing=east]#", old.subject(), "seen in a row that is too old itself");
     }
 
     @Test
@@ -354,25 +341,23 @@ public class RowMapperTest {
     }
 
     @Test
-    public void rowsOutsideHawkeyesTimeAreSkipped() {
+    public void rowsOutsideHawkeyesTimeOrWithoutAKnownWorldPlaceOrMaterialAreSkipped() {
         long epoch = EventIds.EPOCH_MILLIS / 1000;
-        assertEquals(SkipReason.BEFORE_EPOCH, skipped(block(STONE, new int[0], 0, 0, epoch - 1, 0, 64, 0)));
-        assertEquals(Action.BLOCK_BREAK, event(block(STONE, new int[0], 0, 0, epoch, 0, 64, 0)).action());
-        assertEquals(SkipReason.BEFORE_EPOCH, skipped(block(STONE, new int[0], 0, 0, T + 10_001, 0, 64, 0)));
-        assertEquals(Action.BLOCK_BREAK, event(block(STONE, new int[0], 0, 0, T + 10_000, 0, 64, 0)).action());
-        assertEquals(SkipReason.BEFORE_EPOCH, skipped(new SourceRow.Message(SourceTable.CHAT, 1, 0, USER, WORLD, 0, 0,
-                0, "")));
-    }
-
-    @Test
-    public void unresolvableRowsAreUnknownReferences() {
-        assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(new SourceRow.Session(1, T, USER, 9, 0, 0, 0, 1)));
-        assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(new SourceRow.Session(1, T, USER, SourceRow.NO_WORLD, 0, 0,
-                0, 1)));
-        assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(new SourceRow.Session(1, T, USER, WORLD, 0, 5000, 0, 1)));
-        assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(new SourceRow.Session(1, T, USER, WORLD,
-                BlockPositions.MAX_HORIZONTAL + 1, 0, 0, 1)));
-        assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(block(99, new int[0], 0, 0)));
+        for (long time : new long[] {epoch, T + 10_000}) {
+            assertEquals(Action.BLOCK_BREAK, event(block(STONE, new int[0], 0, 0, time, 0, 64, 0)).action());
+        }
+        for (SourceRow row : List.of(block(STONE, new int[0], 0, 0, epoch - 1, 0, 64, 0),
+                block(STONE, new int[0], 0, 0, T + 10_001, 0, 64, 0),
+                new SourceRow.Message(SourceTable.CHAT, 1, 0, USER, WORLD, 0, 0, 0, ""))) {
+            assertEquals(SkipReason.BEFORE_EPOCH, skipped(row), row.toString());
+        }
+        for (SourceRow row : List.of(new SourceRow.Session(1, T, USER, 9, 0, 0, 0, 1),
+                new SourceRow.Session(1, T, USER, SourceRow.NO_WORLD, 0, 0, 0, 1),
+                new SourceRow.Session(1, T, USER, WORLD, 0, 5000, 0, 1),
+                new SourceRow.Session(1, T, USER, WORLD, BlockPositions.MAX_HORIZONTAL + 1, 0, 0, 1),
+                block(99, new int[0], 0, 0))) {
+            assertEquals(SkipReason.UNKNOWN_REFERENCE, skipped(row), row.toString());
+        }
     }
 
     @Test

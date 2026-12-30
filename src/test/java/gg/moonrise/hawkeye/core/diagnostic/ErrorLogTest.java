@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -69,14 +70,28 @@ public class ErrorLogTest {
     }
 
     @Test
-    public void aProblemIsWrittenToTheFileOfItsMinuteAfterTheServerHeader() throws IOException {
-        ReportResult result = errorLog.report(problem(AT_14_03_05, "Could not write 5 event(s) (attempt 1)",
+    public void aProblemIsWrittenToTheFileOfItsMinuteAfterTheServerHeaderAndItsRepeatsAsOneLineEach()
+            throws IOException {
+        ReportResult first = errorLog.report(problem(AT_14_03_05, "Could not write 5 event(s) (attempt 1)",
                 new SQLException("database is locked")));
+        long later = AT_14_03_05 + TimeUnit.MINUTES.toMillis(7);
+        ReportResult second = errorLog.report(problem(later, "Could not write 9 event(s) (attempt 2)",
+                new SQLException("busy")));
+        ReportResult third = errorLog.report(problem(later + 1000, "Could not write 9 event(s) (attempt 3)",
+                new SQLException("busy")));
 
         Path file = folder.resolve("errors").resolve("Error-2026-11-25-14-03.txt");
-        assertEquals(new ReportResult.First(file, 1), result);
+        assertEquals(new ReportResult.First(file, 1), first);
+        assertEquals(new ReportResult.Repeat(file, 1, 2), second);
+        assertEquals(new ReportResult.Repeat(file, 1, 3), third);
+        assertFalse(Files.exists(folder.resolve("errors").resolve("Error-2026-11-25-14-10.txt")));
         String text = close(file);
         assertTrue(text.startsWith("Hawkeye error report, started 2026-11-25 14:03:05.000 +00:00"), text);
+        assertEquals(1, count(text, "java.sql.SQLException"), "the stack trace is written once");
+        assertFalse(text.contains("were not written"), "a repeat that is written is not left out: " + text);
+        try (Stream<Path> files = Files.list(folder.resolve("errors"))) {
+            assertEquals(List.of(file), files.toList(), "what is left out may get a file of its own");
+        }
         assertContainsInOrder(text, "Server", "  Minecraft version: 1.21.1", "  Server type: Paper",
                 "  Server: Paper 1.21.1-133-a1b2c3d (MC: 1.21.1)",
                 "  Java: 21.0.5 (Eclipse Adoptium, OpenJDK 64-Bit Server VM)", "  Operating system: Linux 6.8 (amd64)",
@@ -85,25 +100,7 @@ public class ErrorLogTest {
                 "#1 WARN at 2026-11-25 14:03:05.000 +00:00", "Logger: gg.moonrise.hawkeye.core.queue.event.EventWriter",
                 "Thread: Hawkeye-Writer", "Could not write 5 event(s) (attempt 1)",
                 "java.sql.SQLException: database is locked",
-                "\tat gg.moonrise.hawkeye.core.diagnostic.ErrorLogTest.");
-    }
-
-    @Test
-    public void repeatsGoToTheFileOfTheFirstTimeAsOneLineEach() throws IOException {
-        errorLog.report(problem(AT_14_03_05, "Could not write 5 event(s) (attempt 1)", new SQLException("locked")));
-        long later = AT_14_03_05 + TimeUnit.MINUTES.toMillis(7);
-        ReportResult second = errorLog.report(problem(later, "Could not write 9 event(s) (attempt 2)",
-                new SQLException("busy")));
-        ReportResult third = errorLog.report(problem(later + 1000, "Could not write 9 event(s) (attempt 3)",
-                new SQLException("busy")));
-
-        Path file = folder.resolve("errors").resolve("Error-2026-11-25-14-03.txt");
-        assertEquals(new ReportResult.Repeat(file, 1, 2), second);
-        assertEquals(new ReportResult.Repeat(file, 1, 3), third);
-        assertFalse(Files.exists(folder.resolve("errors").resolve("Error-2026-11-25-14-10.txt")));
-        String text = close(file);
-        assertEquals(1, count(text, "java.sql.SQLException"), "the stack trace is written once");
-        assertContainsInOrder(text,
+                "\tat gg.moonrise.hawkeye.core.diagnostic.ErrorLogTest.",
                 "[2026-11-25 14:10:05.000 +00:00] #1 again (2 times): Could not write 9 event(s) (attempt 2): "
                         + "SQLException: busy",
                 "[2026-11-25 14:10:06.000 +00:00] #1 again (3 times): Could not write 9 event(s) (attempt 3): "
@@ -134,21 +131,6 @@ public class ErrorLogTest {
     }
 
     @Test
-    public void aCrashGoesToTheCrashFolder() throws IOException {
-        ReportResult result = errorLog.report(new Problem(AT_14_03_05, ProblemKind.CRASH, "ERROR",
-                "gg.moonrise.hawkeye.HawkeyePlugin", "Server thread", "Hawkeye could not {} and is disabled",
-                "Hawkeye could not load and is disabled", new IllegalStateException("broken settings")));
-
-        Path file = folder.resolve("crash").resolve("Crash-2026-11-25-14-03.txt");
-        assertEquals(new ReportResult.First(file, 1), result);
-        String text = close(file);
-        assertTrue(text.startsWith("Hawkeye crash report, started 2026-11-25 14:03:05.000 +00:00"), text);
-        assertContainsInOrder(text, "  Minecraft version: 1.21.1", "Plugins (3)", "#1 ERROR",
-                "Hawkeye could not load and is disabled", "java.lang.IllegalStateException: broken settings");
-        assertFalse(Files.exists(folder.resolve("errors")));
-    }
-
-    @Test
     public void repeatsPastTheLimitAreCountedOnOneLine() throws IOException {
         int repeats = ErrorLog.REPEAT_LINES + 50;
         for (int i = 0; i <= repeats; i++) {
@@ -176,20 +158,31 @@ public class ErrorLogTest {
     }
 
     @Test
-    public void theListenerHearsOfEachFirstTimeOnceItsFileIsWritten() throws Exception {
+    public void aCrashGoesToTheCrashFolderAndTheListenerHearsOfEachFirstTimeOnceItsFileIsWritten() throws Exception {
+        ReportResult result = errorLog.report(new Problem(AT_14_03_05, ProblemKind.CRASH, "ERROR",
+                "gg.moonrise.hawkeye.HawkeyePlugin", "Server thread", "Hawkeye could not {} and is disabled",
+                "Hawkeye could not load and is disabled", new IllegalStateException("broken settings")));
+        errorLog.flush().get(5, TimeUnit.SECONDS);
+
+        Path file = folder.resolve("crash").resolve("Crash-2026-11-25-14-03.txt");
+        assertEquals(new ReportResult.First(file, 1), result);
+        String text = Files.readString(file).replace(System.lineSeparator(), "\n");
+        assertTrue(text.startsWith("Hawkeye crash report, started 2026-11-25 14:03:05.000 +00:00"), text);
+        assertContainsInOrder(text, "  Minecraft version: 1.21.1", "Plugins (3)", "#1 ERROR",
+                "Hawkeye could not load and is disabled", "java.lang.IllegalStateException: broken settings");
+        assertFalse(Files.exists(folder.resolve("errors")));
+
         errorLog.report(problem(AT_14_03_05, "Could not write (attempt 1)", new SQLException("locked")));
         errorLog.report(problem(AT_14_03_05 + 1000, "Could not write (attempt 2)", new SQLException("locked")));
-        errorLog.report(new Problem(AT_14_03_05, ProblemKind.CRASH, "ERROR", "gg.moonrise.hawkeye.HawkeyePlugin",
-                "Server thread", "Hawkeye could not {}", "Hawkeye could not load", null));
         errorLog.flush().get(5, TimeUnit.SECONDS);
 
         assertEquals(2, written.size(), "repeats are not told: " + written);
-        WrittenReport error = written.getFirst();
-        assertEquals(new WrittenReport(1, ProblemKind.ERROR, "WARN",
+        assertEquals(ProblemKind.CRASH, written.getFirst().kind());
+        WrittenReport error = written.getLast();
+        assertEquals(new WrittenReport(2, ProblemKind.ERROR, "WARN",
                 "Could not write (attempt 1): SQLException: locked",
                 folder.resolve("errors").resolve("Error-2026-11-25-14-03.txt"), AT_14_03_05), error);
         assertTrue(Files.isRegularFile(error.file()), "the file exists when the listener hears of it");
-        assertEquals(ProblemKind.CRASH, written.get(1).kind());
     }
 
     @Test

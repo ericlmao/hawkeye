@@ -48,21 +48,11 @@ public class ErrorReportServiceTest {
     }
 
     @Test
-    public void theWaitingFilesAreCountedFromTheFolders() throws Exception {
-        Files.writeString(Files.createDirectories(plugin.getDataPath().resolve("crash"))
-                .resolve("Crash-2026-11-25-14-03.txt"), "not read");
-        Path errors = Files.createDirectories(plugin.getDataPath().resolve("errors"));
-        Files.writeString(errors.resolve("Error-2026-11-25-14-03.txt"), "not read");
-        Files.writeString(errors.resolve("Error-2026-11-25-14-05.txt"), "not read");
-
-        assertEquals(new PendingCount(1, 2), reports.pendingCount().get(5, TimeUnit.SECONDS));
-    }
-
-    @Test
-    public void withTheErrorLogClosedFilesAreMovedOffTheCallingThread() throws Exception {
+    public void withTheErrorLogClosedWaitingFilesAreCountedAndMovedOffTheCallingThread() throws Exception {
         diagnostics.errorLog().close(Duration.ofSeconds(5));
         Path errors = Files.createDirectories(plugin.getDataPath().resolve("errors"));
         Path waiting = Files.writeString(errors.resolve("Error-2026-11-25-14-03.txt"), "waiting");
+        assertEquals(new PendingCount(0, 1), reports.pendingCount().get(5, TimeUnit.SECONDS));
         // Every query thread waits, so work handed to the pool cannot start before the latch opens.
         ExecutorService query = TestPlugins.bean(HawkeyeExecutors.class).query();
         CountDownLatch busy = new CountDownLatch(QUERY_THREADS);

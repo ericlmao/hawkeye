@@ -439,7 +439,7 @@ public class RollbackPlannerTest {
     }
 
     @Test
-    public void containerChangesAreReversedAndMergedPerItem() {
+    public void containerChangesAreReversedAndMergedPerItemUnlessTurnedOff() {
         byte[] named = {9, 9, 9};
         List<StoredEvent> events = List.of(
                 item(1, Action.CONTAINER_DEPOSIT, DIAMOND, 5, null),
@@ -465,6 +465,13 @@ public class RollbackPlannerTest {
                 adjust(DIAMOND, new PlannedChange.ItemEvent(1, 5), new PlannedChange.ItemEvent(2, -2)),
                 adjust("minecraft:stick", new PlannedChange.ItemEvent(4, 3), new PlannedChange.ItemEvent(5, -3))),
                 restore.changes().toList(), "what comes out makes room for what goes in");
+
+        PlanOptions blocksOnly = new PlanOptions(false, true, null);
+        assertTrue(planner.plan(RollbackMode.ROLLBACK, events, blocksOnly).isEmpty());
+        LookupQuery query = planner.query(LookupQuery.at(new Area.Everywhere()), RollbackMode.ROLLBACK, blocksOnly)
+                .orElseThrow();
+        assertFalse(query.actions().contains(Action.CONTAINER_DEPOSIT));
+        assertTrue(query.actions().contains(Action.BLOCK_BREAK));
     }
 
     @Test
@@ -485,18 +492,6 @@ public class RollbackPlannerTest {
         assertEquals(Set.of(Action.CONTAINER_DEPOSIT, Action.CONTAINER_WITHDRAW), query.actions());
         assertTrue(planner.query(LookupQuery.at(new Area.Everywhere()).withActions(EnumSet.of(Action.VIRTUAL_DEPOSIT,
                 Action.VIRTUAL_WITHDRAW)), RollbackMode.RESTORE, ALL).isEmpty());
-    }
-
-    @Test
-    public void containerChangesCanBeTurnedOff() {
-        PlanOptions blocksOnly = new PlanOptions(false, true, null);
-        RollbackPlan plan = planner.plan(RollbackMode.ROLLBACK,
-                List.of(item(1, Action.CONTAINER_DEPOSIT, DIAMOND, 5, null)), blocksOnly);
-        assertTrue(plan.isEmpty());
-        LookupQuery query = planner.query(LookupQuery.at(new Area.Everywhere()), RollbackMode.ROLLBACK, blocksOnly)
-                .orElseThrow();
-        assertFalse(query.actions().contains(Action.CONTAINER_DEPOSIT));
-        assertTrue(query.actions().contains(Action.BLOCK_BREAK));
     }
 
     @Test

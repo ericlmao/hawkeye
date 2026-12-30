@@ -33,12 +33,7 @@ public class ArchitectureTest {
     private static final JavaClasses CLASSES = PluginClasses.imported();
 
     @Test
-    public void layersOnlyUseTheLayersBelowThem() {
-        architecture().check(CLASSES);
-    }
-
-    @Test
-    public void everyClassSitsInALayer() {
+    public void everyClassSitsInALayerAndUsesOnlyTheLayersBelowIt() {
         architecture().ensureAllClassesAreContainedInArchitecture().check(CLASSES);
     }
 

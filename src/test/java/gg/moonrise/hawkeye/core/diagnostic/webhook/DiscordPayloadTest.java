@@ -48,10 +48,14 @@ public class DiscordPayloadTest {
     @Test
     public void textCannotCloseTheCodeBlockOrOverflowTheEmbed() {
         String message = "```@everyone``` " + "x".repeat(5000);
+        // "Error on " is 9 characters, so the smiley's first half is the 253rd: the last one kept before "...".
+        String serverName = "s".repeat(243) + "\uD83D\uDE00" + "more";
 
-        JsonObject embed = embed(DiscordPayload.json(report(ProblemKind.ERROR, "ERROR", message), "lobby", "Paper",
+        JsonObject embed = embed(DiscordPayload.json(report(ProblemKind.ERROR, "ERROR", message), serverName, "Paper",
                 "errors/Error.txt", false, 3));
 
+        assertEquals("Error on " + "s".repeat(243) + "...", embed.get("title").getAsString(),
+                "a cut does not split a surrogate pair");
         String description = embed.get("description").getAsString();
         assertTrue(description.length() <= 4096, Integer.toString(description.length()));
         assertTrue(description.startsWith("```\n`\u200b`\u200b`\u200b@everyone`\u200b`\u200b`\u200b x"),
@@ -62,18 +66,6 @@ public class DiscordPayloadTest {
                 .endsWith("(too large to attach)"));
         assertTrue(embed.getAsJsonArray("fields").get(2).getAsJsonObject().get("value").getAsString()
                 .startsWith("3 earlier report(s)"));
-    }
-
-    @Test
-    public void aCutTitleDoesNotSplitASurrogatePair() {
-        String smiley = "\uD83D\uDE00";
-        // "Error on " is 9 characters, so the smiley's first half is the 253rd: the last one kept before "...".
-        String serverName = "s".repeat(243) + smiley + "more";
-
-        JsonObject embed = embed(DiscordPayload.json(report(ProblemKind.ERROR, "ERROR", "Failed"), serverName,
-                "Paper", "errors/Error.txt", true, 0));
-
-        assertEquals("Error on " + "s".repeat(243) + "...", embed.get("title").getAsString());
     }
 
     @Test

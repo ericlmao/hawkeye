@@ -15,16 +15,11 @@ public class ProblemTest {
     private static final String TEMPLATE = "The writer loop failed (attempt {}), retrying";
 
     @Test
-    public void theSameRetryWithOtherParametersIsTheSameProblem() {
-        Problem third = problem("The writer loop failed (attempt 3), retrying", new SQLException("locked"));
-        Problem fourth = problem("The writer loop failed (attempt 4), retrying", new SQLException("busy"));
-
-        assertEquals(third.fingerprint(), fourth.fingerprint());
-    }
-
-    @Test
-    public void anotherExceptionAtTheSamePlaceIsAnotherProblem() {
+    public void theSameRetryWithOtherParametersIsTheSameProblemAndAnotherExceptionAnotherOne() {
         Problem sql = problem("The writer loop failed (attempt 3), retrying", new SQLException("locked"));
+        Problem retried = problem("The writer loop failed (attempt 4), retrying", new SQLException("busy"));
+        assertEquals(sql.fingerprint(), retried.fingerprint());
+
         Problem bug = problem("The writer loop failed (attempt 3), retrying", new NullPointerException());
         Problem wrapped = problem("The writer loop failed (attempt 3), retrying",
                 new CompletionException(new SQLException("locked")));
@@ -39,7 +34,7 @@ public class ProblemTest {
     }
 
     @Test
-    public void theHeadlineNamesTheInnermostCauseOnOneLine() {
+    public void theHeadlineNamesTheInnermostCauseOnOneLineAndCutsALongReasonBeforeASurrogatePair() {
         Problem wrapped = problem("The writer loop failed (attempt 3), retrying",
                 new CompletionException(new SQLException("database is\nlocked")));
 
@@ -47,6 +42,9 @@ public class ProblemTest {
                 wrapped.headline());
         assertEquals("Could not connect", problem("Could not connect", null).headline());
         assertEquals("Failed: NullPointerException", problem("Failed", new NullPointerException()).headline());
+        String smiley = "\uD83D\uDE00";
+        assertEquals("Failed: IllegalStateException: " + "x".repeat(299) + "...",
+                problem("Failed", new IllegalStateException("x".repeat(299) + smiley + "tail")).headline());
     }
 
     @Test
@@ -59,14 +57,6 @@ public class ProblemTest {
 
         assertEquals(looped.fingerprint(), problem("Looped", first).fingerprint());
         assertEquals("Looped: Exception: first", looped.headline());
-    }
-
-    @Test
-    public void aLongReasonIsCutBeforeASurrogatePair() {
-        String smiley = "\uD83D\uDE00";
-        Problem problem = problem("Failed", new IllegalStateException("x".repeat(299) + smiley + "tail"));
-
-        assertEquals("Failed: IllegalStateException: " + "x".repeat(299) + "...", problem.headline());
     }
 
     private static @NotNull Problem problem(@NotNull String message, @Nullable Throwable thrown) {

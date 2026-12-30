@@ -51,19 +51,6 @@ public class DatabaseTest {
     }
 
     @Test
-    public void anErrorRollsTheTransactionBackBeforeAutoCommitIsRestored() throws SQLException {
-        Failure failure = new Failure();
-        assertSame(failure, assertThrows(Failure.class, () -> harness.database().transaction(connection -> {
-            insert(connection);
-            throw failure;
-        })));
-
-        assertEquals(0, rows(), "restoring auto-commit must not commit the insert");
-        harness.database().transaction(DatabaseTest::insert);
-        assertEquals(1, rows(), "the pooled connection still works");
-    }
-
-    @Test
     public void aTransactionThatReadsFirstHoldsTheWriteLockSoAnotherWriterWaitsInsteadOfMakingItStale()
             throws Exception {
         ExecutorService other = Executors.newSingleThreadExecutor();
@@ -85,8 +72,16 @@ public class DatabaseTest {
     }
 
     @Test
-    public void everyTransactionLeavesItsPooledConnectionInAutoCommitModeAndUsable() throws SQLException {
+    public void whatFailsIsRolledBackAndEveryTransactionLeavesItsPooledConnectionInAutoCommitModeAndUsable()
+            throws SQLException {
+        Failure failure = new Failure();
+        assertSame(failure, assertThrows(Failure.class, () -> harness.database().transaction(connection -> {
+            insert(connection);
+            throw failure;
+        })));
+        assertEquals(0, rows(), "restoring auto-commit must not commit the insert");
         harness.database().transaction(DatabaseTest::insert);
+        assertEquals(1, rows(), "the pooled connection still works");
         assertThrows(IllegalStateException.class, () -> harness.database().transaction(connection -> {
             insert(connection, 2);
             throw new IllegalStateException("broken");

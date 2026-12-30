@@ -29,25 +29,17 @@ public class NameRefreshTest {
 
     /** All names of a large server take longer to read than a batch to write. */
     @Test
-    public void idsWithoutANameCostABatchOneQuestionInsteadOfAllNames() throws SQLException {
+    public void idsWithoutANameCostABatchOneQuestionAndAreFoundInTheBatchAfterTheirNameWasWritten()
+            throws SQLException {
         source.reads = 0;
-        for (int batch = 0; batch < 10; batch++) {
+        for (int batch = 1; batch <= 50; batch++) {
             names.batch();
             for (int row = 0; row < 5; row++) {
                 names.before(by(1));
                 names.before(by(2));
             }
-        }
-        assertEquals(1, source.reads);
-        assertEquals(9, source.questions);
-    }
-
-    @Test
-    public void aNameIsFoundInTheBatchAfterItWasWrittenHoweverLongItWasMissing() throws SQLException {
-        for (int batch = 0; batch < 50; batch++) {
-            names.batch();
-            names.before(by(1));
-            names.before(by(2));
+            assertEquals(1, source.reads, "all names, in the first batch only");
+            assertEquals(batch - 1, source.questions, "one in every batch after it");
         }
         source.users.put(2, new SourceUser("#late", null));
         names.batch();
@@ -65,7 +57,7 @@ public class NameRefreshTest {
     /** A broken source can lack a name for millions of ids, which must neither pile up nor hide one that comes late. */
     @Test
     public void howeverManyIdsAreMissingFewAreRememberedAndEachIsStillFoundLater() throws SQLException {
-        int missing = 20_000;
+        int missing = 3 * SourceNameResolver.MAX_MISSED;
         source.reads = 0;
         for (int user = 1; user <= missing; user++) {
             if (user % 500 == 1) {

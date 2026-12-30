@@ -39,14 +39,6 @@ public class SourceMergeTest {
     }
 
     @Test
-    public void eachTableKeepsItsOwnOrder() throws SQLException {
-        rows(SourceTable.BLOCK, 10, 30, 20);
-        rows(SourceTable.ITEM, 15, 25);
-
-        assertEquals(List.of("block@10", "item@15", "item@25", "block@30", "block@20"), drain(merge(Map.of(), 1)));
-    }
-
-    @Test
     public void tablesAreReadInPagesUntilAReadIsEmpty() throws SQLException {
         rows(SourceTable.BLOCK, 1, 2, 3, 4, 5);
         rows(SourceTable.SIGN);
@@ -80,7 +72,7 @@ public class SourceMergeTest {
         rows(SourceTable.BLOCK, 10, CEILING, 20);
         rows(SourceTable.CHAT, 15);
         assertEquals(List.of("block@10", "chat@15", "block@" + CEILING, "block@20"), drain(merge(Map.of(), 1)),
-                "a row at the ceiling keeps its place");
+                "a row at the ceiling keeps its place, and the one behind it does not overtake it");
     }
 
     @Test

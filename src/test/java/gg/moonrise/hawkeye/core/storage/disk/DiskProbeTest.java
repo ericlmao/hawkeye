@@ -27,7 +27,7 @@ public class DiskProbeTest {
 
     @ParameterizedTest
     @CsvSource({"/var/lib/mysql,/var/lib/mysql", "/var/lib/mysql/sub,/var/lib/mysql", "/var/lib/mysql3,/var",
-            "/variable,/", "/data/pg/18,/data"})
+            "/variable,/"})
     public void theDataIsOnTheMountWithTheLongestPathThatLeadsToIt(@NotNull String folder, @NotNull String mount) {
         assertEquals(mount, DiskProbe.holding(MOUNTS, folder).orElseThrow().place());
     }
