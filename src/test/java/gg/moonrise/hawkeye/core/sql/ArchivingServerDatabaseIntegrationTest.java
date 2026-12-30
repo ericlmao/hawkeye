@@ -405,7 +405,8 @@ public class ArchivingServerDatabaseIntegrationTest {
      * looks, when PostgreSQL has already decided what it sees.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES", "HAWKEYE_TEST_POSTGRES repeatable read"})
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_MARIADB snapshot isolation", "HAWKEYE_TEST_POSTGRES",
+            "HAWKEYE_TEST_POSTGRES repeatable read"})
     public void anEventThatArrivesWhileItsRangeIsArchivedIsKept(@NotNull String engine) throws Exception {
         String prefix = "late" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
@@ -491,7 +492,8 @@ public class ArchivingServerDatabaseIntegrationTest {
      * while the purge is about to swap in the part of it that stays.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES", "HAWKEYE_TEST_POSTGRES repeatable read"})
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_MARIADB snapshot isolation", "HAWKEYE_TEST_POSTGRES",
+            "HAWKEYE_TEST_POSTGRES repeatable read"})
     public void aPurgeWaitsForARollbackThatMarksTheSameSegments(@NotNull String engine) throws Exception {
         String prefix = "marks" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
@@ -560,8 +562,8 @@ public class ArchivingServerDatabaseIntegrationTest {
      * waits for the packing and then found no row, so the events were in both.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_MARIADB", "HAWKEYE_TEST_POSTGRES",
-            "HAWKEYE_TEST_POSTGRES repeatable read"})
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_MARIADB", "HAWKEYE_TEST_MARIADB snapshot isolation",
+            "HAWKEYE_TEST_POSTGRES", "HAWKEYE_TEST_POSTGRES repeatable read"})
     public void aBatchSentAgainWhileItIsPackedIsStoredOnce(@NotNull String engine) throws Exception {
         String prefix = "again" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",

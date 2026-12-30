@@ -90,6 +90,12 @@ public final class EventStore {
     /** Hot rows read per statement by {@link #findAll}. */
     public static final int HOT_PAGE = 5_000;
 
+    /** How often a transaction begins that another one gets in the way of. */
+    private static final int CONFLICT_ATTEMPTS = 3;
+
+    /** MariaDB's {@code ER_CHECKREAD}, "Record has changed since last read in table". */
+    private static final int CHANGED_SINCE_READ = 1020;
+
     private final @NotNull EventRepository eventRepository;
     private final @NotNull QueryResolver queryResolver;
     private final @NotNull Archive archive;
@@ -148,7 +154,7 @@ public final class EventStore {
         Sql sql = database.sql();
         List<EventRow> rows = resolve(home, node, scope, events, true);
         FlagTargets targets = new FlagTargets(rows.stream().map(EventRow::id).toList());
-        retryDeadlocks(() -> {
+        retryConflicts(() -> {
             // Before the transaction, which every writer waits for on SQLite: reading a segment takes a while.
             database.read(connection -> archive.locate(connection, home, targets));
             return database.lockingTransaction(connection -> {
@@ -401,10 +407,11 @@ public final class EventStore {
             return 0;
         }
         Sql sql = shard.database().sql();
-        // A second zone can contend on a flag row or its insertion gap, and the archiver can replace a segment
-        // while this waits for it. Repeat only the database transaction, never the already applied world edits.
+        // A second zone can contend on a flag row or its insertion gap, or change it after this listed the segments,
+        // and the archiver can replace a segment while this waits for it. Repeat only the database transaction, never
+        // the already applied world edits.
         FlagTargets targets = new FlagTargets(ids);
-        return retryDeadlocks(() -> {
+        return retryConflicts(() -> {
             // Before the transaction: other writers wait for it, all of them on SQLite.
             shard.database().read(connection -> archive.locate(connection, shard, targets));
             return shard.database().lockingTransaction(connection -> {
@@ -630,7 +637,7 @@ public final class EventStore {
         }
         // Concurrent first use of the same types can deadlock even in a single InnoDB multi-row
         // upsert. Only retry dictionary resolution, whose successful statements are auto-committed.
-        return rows(retryDeadlocks(() -> home.database().read(connection ->
+        return rows(retryConflicts(() -> home.database().read(connection ->
                 dictionaries.intern(connection, home.database().sql(), scope, names, rename))), node, events);
     }
 
@@ -639,16 +646,28 @@ public final class EventStore {
         @NotNull T run() throws SQLException;
     }
 
-    private static <T> @NotNull T retryDeadlocks(@NotNull Attempt<T> work) throws SQLException {
+    private static <T> @NotNull T retryConflicts(@NotNull Attempt<T> work) throws SQLException {
         for (int attempt = 1; ; attempt++) {
             try {
                 return work.run();
             } catch (SQLException e) {
-                if (attempt >= 3 || !("40001".equals(e.getSQLState()) || "40P01".equals(e.getSQLState()))) {
+                if (attempt >= CONFLICT_ATTEMPTS || !conflicted(e)) {
                     throw e;
                 }
             }
         }
+    }
+
+    /**
+     * Whether the server undid a transaction because of what another one did, so that the same work can go through when
+     * it begins again. MariaDB with {@code innodb_snapshot_isolation}, its default since 11.6.2, also undoes one that
+     * locks or changes a row which was changed since the transaction took its view. It reports that with the state of
+     * every other error, a wait for a lock that took too long among them, so only its own code tells.
+     */
+    private static boolean conflicted(@NotNull SQLException failure) {
+        String state = failure.getSQLState();
+        return "40001".equals(state) || "40P01".equals(state)
+                || failure.getErrorCode() == CHANGED_SINCE_READ && "HY000".equals(state);
     }
 
     private static @NotNull DictionaryNames names(@NotNull List<PendingEvent> events) {

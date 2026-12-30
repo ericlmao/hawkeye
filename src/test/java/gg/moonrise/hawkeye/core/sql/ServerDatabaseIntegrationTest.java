@@ -93,8 +93,10 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -134,13 +136,11 @@ public class ServerDatabaseIntegrationTest {
     private Path folder;
 
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
-    public void storageWorksOnServerEngines(String variable) throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_MARIADB snapshot isolation", "HAWKEYE_TEST_POSTGRES"})
+    public void storageWorksOnServerEngines(@NotNull String engine) throws Exception {
         String prefix = "hk" + Long.toHexString(System.nanoTime()) + "_";
         Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                ServerDatabases.settings(URI.create(url), prefix), folder);
+                ServerDatabases.settings(engine, prefix), folder);
         try {
             run(database);
         } finally {
@@ -521,7 +521,8 @@ public class ServerDatabaseIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES", "HAWKEYE_TEST_POSTGRES repeatable read"})
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_MARIADB snapshot isolation", "HAWKEYE_TEST_POSTGRES",
+            "HAWKEYE_TEST_POSTGRES repeatable read"})
     public void workOfAnotherServerMeanwhileNeitherEndsAPurgeNorSplitsTheTotals(@NotNull String engine)
             throws Exception {
         String prefix = "race" + Long.toHexString(System.nanoTime()) + "_";
@@ -732,32 +733,33 @@ public class ServerDatabaseIntegrationTest {
         assertPlaceIndex(database, shard, store, archive, scope, events);
         assertRangeWalk(database);
 
-        // One zone has already read candidates when another commits its flags for the same segment.
+        // One zone has listed the segments when another commits its flags for the same one, and then again when the
+        // archiver replaces it.
         List<Long> pair = ids(store.find(shard, LookupQuery.at(new Area.Everywhere()), scope, 0, 2, false));
-        database.lockingTransaction(connection -> {
-            new SegmentRepository().candidates(connection, database.sql(), EventFilter.everything(0, Long.MAX_VALUE),
-                    0, null, 1, false);
-            assertEquals(1, store.setRolledBack(shard, List.of(pair.getFirst()), true));
-            assertEquals(1, archive.setRolledBack(connection, shard, List.of(pair.getLast()), true));
-            return null;
-        });
+        Deque<SqlWork<Integer>> meanwhile = new ArrayDeque<>();
+        EventStore overtaken = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), Archives.create(new SegmentRepository() {
+                    @Override
+                    public @NotNull Optional<int[]> flagsForUpdate(@NotNull Connection connection, @NotNull Sql sql,
+                            long segment) throws SQLException {
+                        if (!meanwhile.isEmpty()) {
+                            assertEquals(1, database.read(meanwhile.pop()));
+                        }
+                        return super.flagsForUpdate(connection, sql, segment);
+                    }
+                }, 2));
+        meanwhile.add(connection -> store.setRolledBack(shard, List.of(pair.getFirst()), true));
+        assertEquals(1, overtaken.setRolledBack(shard, List.of(pair.getLast()), true));
         assertEquals(2, store.setRolledBack(shard, pair, false), "neither rollback may overwrite the other");
-
-        // The archiver replaces a segment another server has just listed: its flags go to the new one, or the
-        // transaction has to run again, but they are never dropped.
-        database.transaction(connection -> {
+        meanwhile.add(connection -> {
             SegmentRow listed = new SegmentRepository().candidates(connection, database.sql(),
                     EventFilter.everything(0, Long.MAX_VALUE), 0, null, 1, false).getFirst();
-            assertTrue(archive.replace(shard, listed, archive.rows(shard, listed,
-                    EventFilter.everything(0, Long.MAX_VALUE)).orElseThrow()));
-            try {
-                assertEquals(1, archive.setRolledBack(connection, shard, List.of(pair.getFirst()), true));
-            } catch (SQLException e) {
-                assertEquals("40001", e.getSQLState());
-            }
-            return null;
+            return archive.replace(shard, listed, archive.rows(shard, listed,
+                    EventFilter.everything(0, Long.MAX_VALUE)).orElseThrow()) ? 1 : 0;
         });
-        store.setRolledBack(shard, List.of(pair.getFirst()), false);
+        assertEquals(1, overtaken.setRolledBack(shard, List.of(pair.getFirst()), true));
+        assertTrue(meanwhile.isEmpty());
+        assertEquals(1, store.setRolledBack(shard, pair, false), "the flag is in the segment that took over");
 
         assertEquals(before.size(), store.setRolledBack(shard, before, true));
         assertEquals(before.size(), store.count(shard, box.withRollbackState(RollbackState.ROLLED_BACK), scope));

@@ -181,9 +181,11 @@
   test.
 - `ServerDatabaseIntegrationTest` (and `ArchivingServerDatabaseIntegrationTest` for what an archiving pass reads and
   deletes) runs the storage scenarios on real servers when
-  `HAWKEYE_TEST_MYSQL` / `HAWKEYE_TEST_POSTGRES` hold `scheme://user:password@host:port/database`;
-  otherwise it is skipped. Without Docker, real servers come from Maven Central binaries: PostgreSQL
-  from `io.zonky.test.postgres:embedded-postgres-binaries-linux-amd64` (a `.txz` with `initdb` and
+  `HAWKEYE_TEST_MYSQL` / `HAWKEYE_TEST_MARIADB` / `HAWKEYE_TEST_POSTGRES` hold
+  `scheme://user:password@host:port/database`; otherwise it is skipped. The first also takes a MariaDB. A change to a
+  transaction is run with MariaDB before and after 11.6.2, which differ ([multi-instance](multi-instance.md)). Without
+  Docker, real servers come from Maven Central binaries: PostgreSQL from
+  `io.zonky.test.postgres:embedded-postgres-binaries-linux-amd64` (a `.txz` with `initdb` and
   `pg_ctl`) and MariaDB from `ch.vorburger.mariaDB4j:mariaDB4j-db-linux64` (`scripts/mariadb-install-db`
   and `bin/mariadbd`), unpacked under `~/.cache` and started on local ports. Verified 2026-11-16 on
   MariaDB 11.4.5 and PostgreSQL 18.6.

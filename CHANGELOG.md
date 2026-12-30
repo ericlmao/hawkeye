@@ -309,6 +309,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
   longer depend on that setting.
 - On such a server a purge or archive lease that another server gave back at the wrong moment went to a server that did
   not know it: nobody could purge or archive until the lease expired, about twelve hours later for a purge.
+- MariaDB 11.6.2 and later refuses a change when another server changed the same row a moment before (error 1020,
+  "Record has changed since last read"). When that met a rollback, restore or undo, Hawkeye logged a warning and stored
+  its marks some seconds later, and a server that was just stopping lost them, so the same rollback could be applied a
+  second time. Hawkeye begins such a write again at once now, up to twice.
 - A rollback and a restore of other servers that the same player sends one right after the other are both applied, in
   that order. The second failed with "another job from this issuer is running" when both reached the server together. It
   begins as soon as the first is over, and jobs of other players do not wait for either.

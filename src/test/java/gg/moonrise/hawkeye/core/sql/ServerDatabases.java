@@ -35,9 +35,9 @@ public final class ServerDatabases {
     }
 
     /**
-     * Settings of the engine that an environment variable names; the test is skipped without it. With
-     * " repeatable read" after the name, PostgreSQL begins transactions as an operator can set it up for a server or a
-     * role.
+     * Settings of the engine that an environment variable names; the test is skipped without it. After the name of
+     * PostgreSQL's, " repeatable read" begins transactions as an operator can set it up for a server or a role; after
+     * MariaDB's, " snapshot isolation" gives an older server the default of 11.6.2 and later.
      */
     public static @NotNull StorageSettings settings(@NotNull String engine, @NotNull String prefix) throws Exception {
         String variable = engine.split(" ")[0];
@@ -49,7 +49,9 @@ public final class ServerDatabases {
         }
         Field parameters = StorageSettings.class.getDeclaredField("parameters");
         parameters.setAccessible(true);
-        parameters.set(settings, Map.of("options", "-c default_transaction_isolation=repeatable\\ read"));
+        parameters.set(settings, engine.endsWith(" snapshot isolation")
+                ? Map.of("sessionVariables", "innodb_snapshot_isolation=ON")
+                : Map.of("options", "-c default_transaction_isolation=repeatable\\ read"));
         return settings;
     }
 

@@ -37,7 +37,9 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -346,16 +348,17 @@ public class EventStoreTest {
         assertEquals(1, leases("empty"));
 
         // A deadlock can abort a flag write after the blocks have already changed. Retry only the SQL.
+        // MariaDB tells of a lost one with a code of its own and the state of every other error.
+        Deque<SQLException> failures = new ArrayDeque<>(List.of(new SQLException("deadlock", "40001"),
+                new SQLException("Record has changed since last read in table", "HY000", 1020)));
         SegmentRepository contested = new SegmentRepository() {
-            private boolean first = true;
 
             @Override
             public void writeFlags(@NotNull Connection connection, @NotNull Sql sql, long segment,
                     int @NotNull [] ordinals) throws SQLException {
                 super.writeFlags(connection, sql, segment, ordinals);
-                if (first) {
-                    first = false;
-                    throw new SQLException("deadlock", "40001");
+                if (!failures.isEmpty()) {
+                    throw failures.pop();
                 }
             }
         };
@@ -367,6 +370,10 @@ public class EventStoreTest {
         List<Long> ids = find(query).stream().map(StoredEvent::id).toList();
         assertEquals(2, other.setRolledBack(harness.shard(), ids, true));
         assertEquals(2, find(query.withRollbackState(RollbackState.ROLLED_BACK)).size());
+
+        failures.add(new SQLException("Lock wait timeout exceeded; try restarting transaction", "HY000", 1205));
+        assertThrows(SQLException.class, () -> other.setRolledBack(harness.shard(), ids, false));
+        assertEquals(2, find(query.withRollbackState(RollbackState.ROLLED_BACK)).size(), "waited for once, not again");
     }
 
     private static void insertLease(Connection connection, Tables tables, String name) throws SQLException {

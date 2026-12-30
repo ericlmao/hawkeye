@@ -197,6 +197,9 @@ rewrite of one writes format 3.
   writer's ordinary batches ask for nothing. The reads of `Database.housekeeping`, one transaction there, ask for it in
   the same round trip as for their time limit: a lease is updated, inserted and then read back. Saving global settings
   does not. MySQL and MariaDB take their view at the first plain read, so such work locks before it reads.
+  Two transactions cannot: rollback flags list the segments first, and events that are sent again look for themselves in
+  the archive. MariaDB with `innodb_snapshot_isolation`, its default since 11.6.2, undoes them when what they lock then
+  was changed since they read (error 1020), and `EventStore` runs them again, three times in all, as after a deadlock.
 - **Transactions on SQLite.** Every write transaction (`Database.transaction`) begins with `BEGIN
   IMMEDIATE`, so it holds the database's write lock from its first statement, waiting for it under the
   busy timeout (15 s). A deferred transaction that reads first would fail its first write at once
@@ -1205,11 +1208,11 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   the version. This prevents a late starter replaying early DDL. Dictionary resolution can retry a
   deadlock up to twice before handing the failure back to the writer. The same limit applies to the
   database-only flag transaction of a rollback, which also repeats when the archiver replaced a segment it was
-  about to flag. InnoDB uses locking reads of both the segment and
-  its flags to pick up other owners' recently committed changes. A flag change locks a segment, then its flag row,
-  and takes several segments in the order of their first event id; a purge deletes them in the same order, all
-  segments before the first flag row, so the two wait for each other and never end in a deadlock. Server and network settings stay
-  fixed across reloads so the writer, job runner and renderer share one identity.
+  about to flag, and when MariaDB 11.6.2 or later finds that another server changed its flags first. InnoDB uses locking
+  reads of both the segment and its flags to pick up other owners' recently committed changes. A flag change locks a
+  segment, then its flag row, and takes several segments in the order of their first event id; a purge deletes them in
+  the same order, all segments before the first flag row, so the two wait for each other and never end in a deadlock.
+  Server and network settings stay fixed across reloads so the writer, job runner and renderer share one identity.
 - **Shards.** A large network splits servers over several databases. A server writes only to its
   home shard (`storage`) and lists the other shards under `network.shards` (read access plus job writes for remote rollbacks). Lookups
   with `s:<server>` or `s:#network` run on every shard that holds those servers, in parallel, and

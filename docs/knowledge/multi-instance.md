@@ -55,6 +55,17 @@
   PostgreSQL a second time with the driver parameter `options: -c default_transaction_isolation=repeatable\ read`, so no
   second server is needed. Deadlock retries for flag updates cover the SQL transaction only. Never retry block changes
   or item adjustments with it.
+- MariaDB has `innodb_snapshot_isolation` on by default since 11.6.2. A statement that locks, changes or deletes a row
+  which another transaction changed, inserted or deleted after the view was taken then fails with error 1020, "Record
+  has changed since last read". The SQL state is `HY000`, which a lock wait timeout (1205) has too, so only the code
+  tells. The server undoes the whole transaction, not only the statement: `@@in_transaction` is 0 and rows it had
+  inserted are gone (11.8.10 with the MariaDB driver and Connector/J, 11.4.14 with the setting on, 2026-12-30). Without
+  it, and on MySQL 8.4, the same statements read or change the newest row. Only `EventStore.setRolledBack` and
+  `writeAgain` read before they lock, and `EventStore.retryConflicts` repeats them. Packing, replacing and purging
+  segments and the segment index lock first, so they cannot meet it. An import's checkpoint can, when a second run of
+  the same source moves it while a segment is stored: that run ends with the error instead of "another run", and nothing
+  of its segment stays. Older servers take the setting for one session, so the tests need no second MariaDB:
+  `HAWKEYE_TEST_MARIADB snapshot isolation` in `ServerDatabases.settings`.
 - Whoever deletes from `segment` and `segment_flag` takes every `segment` row first, one statement each, in
   `(first_id, id)` order (`SegmentRepository.delete`). With the flag rows first, a purge and a rollback in the same
   segments deadlocked on MariaDB 11.4, MySQL 8.4 and PostgreSQL 16. Flag rows are deleted one by one after that: InnoDB
