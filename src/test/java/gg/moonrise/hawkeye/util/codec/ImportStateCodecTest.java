@@ -21,7 +21,7 @@ public class ImportStateCodecTest {
             1_767_225_600_000L, 1_767_225_700_000L);
 
     @Test
-    public void roundTripsEveryFieldAsReadableLines() {
+    public void roundTripsEveryFieldAsReadableLinesAndIgnoresUnknownOnes() {
         String text = ImportStateCodec.encode(STATE);
         assertEquals(STATE, ImportStateCodec.decode(text, 7, 1_767_225_700_000L));
         // The stored text is the import_state format: these keys are read back by every later version.
@@ -30,14 +30,11 @@ public class ImportStateCodecTest {
         assertTrue(text.contains("\nskipped.no_equivalent=3\n"), text);
         assertTrue(text.contains("\ncomplete=true\n"), text);
 
+        String later = text + "\nfuture-field=1\ncursor.hologram=5:6\nskipped.later=4\n\n";
+        assertEquals(STATE, ImportStateCodec.decode(later, 7, 1_767_225_700_000L), "a key, table and reason not known");
+
         ImportState fresh = ImportState.fresh("creative-coreprotect", "time", 42);
         assertEquals(fresh, ImportStateCodec.decode(ImportStateCodec.encode(fresh), 1, 42));
-    }
-
-    @Test
-    public void unknownKeysTablesAndReasonsAreIgnored() {
-        String text = ImportStateCodec.encode(STATE) + "\nfuture-field=1\ncursor.hologram=5:6\nskipped.later=4\n\n";
-        assertEquals(STATE, ImportStateCodec.decode(text, 7, 1_767_225_700_000L));
     }
 
     @Test

@@ -68,30 +68,15 @@ public class EntitySnapshotsTest {
     }
 
     @Test
-    public void randomSpawnBonusesGoOtherModifiersStay() {
+    public void attributesAreSortedByIdAndLoseOnlyRandomSpawnBonuses() {
         NbtList attributes = (NbtList) EntitySnapshots.normalize(zombie(20f, 1), true, true).compound()
                 .get("attributes").orElseThrow();
+        assertEquals(List.of("minecraft:follow_range", "minecraft:max_health"), ids(attributes));
         NbtCompound followRange = (NbtCompound) attributes.values().get(0);
         assertFalse(followRange.values().containsKey("modifiers"));
         assertEquals(new NbtDouble(Double.doubleToRawLongBits(35.0)), followRange.get("base").orElseThrow());
         NbtCompound health = (NbtCompound) attributes.values().get(1);
-        NbtList modifiers = (NbtList) health.get("modifiers").orElseThrow();
-        assertEquals(List.of("minecraft:leader_zombie_bonus"), modifiers.values().stream()
-                .map(modifier -> ((NbtString) ((NbtCompound) modifier).get("id").orElseThrow()).value()).toList());
-    }
-
-    @Test
-    public void attributesAreSortedById() {
-        NbtRoot shuffled = new NbtRoot("", compound("attributes", NbtList.of(NbtTag.COMPOUND,
-                compound("id", new NbtString("minecraft:movement_speed"), "base", NbtDouble.of(0.23)),
-                compound("id", new NbtString("minecraft:armor"), "base", NbtDouble.of(2)),
-                compound("id", new NbtString("minecraft:max_health"), "base", NbtDouble.of(20)))));
-        NbtList attributes = (NbtList) EntitySnapshots.normalize(shuffled, true, false).compound().get("attributes")
-                .orElseThrow();
-        assertEquals(List.of("minecraft:armor", "minecraft:max_health", "minecraft:movement_speed"),
-                attributes.values().stream()
-                        .map(attribute -> ((NbtString) ((NbtCompound) attribute).get("id").orElseThrow()).value())
-                        .toList());
+        assertEquals(List.of("minecraft:leader_zombie_bonus"), ids((NbtList) health.get("modifiers").orElseThrow()));
     }
 
     @Test
@@ -99,6 +84,11 @@ public class EntitySnapshotsTest {
         byte[] first = EntitySnapshots.normalize(zombie(0f, 1), true, true).write();
         byte[] second = EntitySnapshots.normalize(zombie(0f, 2), true, true).write();
         assertArrayEquals(first, second);
+    }
+
+    private static List<String> ids(NbtList compounds) {
+        return compounds.values().stream()
+                .map(compound -> ((NbtString) ((NbtCompound) compound).get("id").orElseThrow()).value()).toList();
     }
 
     /** A zombie as Paper serializes it; {@code seed} varies every field that differs between two zombies. */
@@ -147,7 +137,7 @@ public class EntitySnapshotsTest {
                 "HurtTime", new NbtShort((short) seed),
                 "HurtByTimestamp", new NbtInt(seed * 7),
                 "DeathTime", new NbtShort((short) seed),
-                "attributes", NbtList.of(NbtTag.COMPOUND, followRange, maxHealth),
+                "attributes", NbtList.of(NbtTag.COMPOUND, maxHealth, followRange),
                 "active_effects", NbtList.of(NbtTag.COMPOUND, compound("id", new NbtString("minecraft:speed"))),
                 "equipment", compound("head", compound("id", new NbtString("minecraft:diamond_helmet"))),
                 "drop_chances", compound("head", NbtFloat.of(0f)),

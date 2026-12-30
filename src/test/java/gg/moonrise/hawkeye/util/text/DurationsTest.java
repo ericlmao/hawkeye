@@ -9,15 +9,11 @@ import org.junit.jupiter.api.Test;
 public class DurationsTest {
 
     @Test
-    public void parsesCompoundAndDecimalDurations() {
+    public void parsesCompoundAndDecimalDurationsAndNothingElse() {
         assertEquals(Optional.of(Duration.ofDays(17).plusHours(3)), Durations.parse("2w3d3h"));
         assertEquals(Optional.of(Duration.ofMinutes(90)), Durations.parse("1.5h"));
         assertEquals(Optional.of(Duration.ofSeconds(45)), Durations.parse("45"));
         assertEquals(Optional.of(Duration.ofMinutes(5)), Durations.parse("5M"));
-    }
-
-    @Test
-    public void rejectsAnythingElse() {
         for (String input : new String[] {"", "h", "-1h", "1x", "1..5h", "0s", "abc"}) {
             assertEquals(Optional.empty(), Durations.parse(input), input);
         }

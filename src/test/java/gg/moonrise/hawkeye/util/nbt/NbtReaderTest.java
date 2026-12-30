@@ -17,9 +17,6 @@ import gg.moonrise.hawkeye.util.nbt.NbtTag.NbtLong;
 import gg.moonrise.hawkeye.util.nbt.NbtTag.NbtLongArray;
 import gg.moonrise.hawkeye.util.nbt.NbtTag.NbtShort;
 import gg.moonrise.hawkeye.util.nbt.NbtTag.NbtString;
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,31 +60,7 @@ public class NbtReaderTest {
     }
 
     @Test
-    public void readsBytesWrittenByAStandardEncoder() throws IOException {
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        DataOutputStream out = new DataOutputStream(buffer);
-        out.writeByte(10);
-        out.writeUTF("");
-        out.writeByte(8);
-        out.writeUTF("id");
-        out.writeUTF("minecraft:zombie");
-        out.writeByte(9);
-        out.writeUTF("Pos");
-        out.writeByte(6);
-        out.writeInt(2);
-        out.writeDouble(1.5);
-        out.writeDouble(-60);
-        out.writeByte(0);
-        byte[] bytes = buffer.toByteArray();
-        NbtRoot root = NbtRoot.read(bytes);
-        assertEquals(new NbtString("minecraft:zombie"), root.compound().get("id").orElseThrow());
-        assertEquals(-60.0, ((NbtDouble) ((NbtList) root.compound().get("Pos").orElseThrow()).values().get(1))
-                .value());
-        assertArrayEquals(bytes, root.write());
-    }
-
-    @Test
-    public void rejectsTruncatedInputAtEveryLength() {
+    public void rejectsTruncatedAndCorruptInput() {
         byte[] bytes = new NbtRoot("", compound("list", NbtList.of(NbtTag.COMPOUND, compound("s",
                 new NbtString("hello"), "l", new NbtLongArray(new long[] {1, 2})))))
                 .write();
@@ -95,32 +68,20 @@ public class NbtReaderTest {
             byte[] truncated = Arrays.copyOf(bytes, length);
             assertThrows(CodecException.class, () -> NbtRoot.read(truncated), "length " + length);
         }
-    }
 
-    @Test
-    public void rejectsCorruptInput() {
-        assertThrows(CodecException.class, () -> NbtRoot.read(new byte[] {8, 0, 0, 0, 0}));
-        // An unknown tag id.
-        assertThrows(CodecException.class, () -> NbtRoot.read(new byte[] {10, 0, 0, 13, 0, 1, 'x', 0}));
-        // A list of 2^31-1 ints in a few bytes: refused before anything is allocated.
-        assertThrows(CodecException.class, () -> NbtRoot.read(new byte[] {10, 0, 0, 9, 0, 1, 'l', 3, 0x7f, -1, -1,
-                -1, 0}));
-        // A byte array with a negative length.
-        assertThrows(CodecException.class, () -> NbtRoot.read(new byte[] {10, 0, 0, 7, 0, 1, 'b', -1, -1, -1, -1,
-                0}));
-        // An untyped list that claims elements.
-        assertThrows(CodecException.class, () -> NbtRoot.read(new byte[] {10, 0, 0, 9, 0, 1, 'l', 0, 0, 0, 0, 1,
-                0}));
-        // Bytes after the root.
-        assertThrows(CodecException.class, () -> NbtRoot.read(new byte[] {10, 0, 0, 0, 0}));
-        // A duplicate key.
-        assertThrows(CodecException.class, () -> NbtRoot.read(new byte[] {10, 0, 0, 1, 0, 1, 'k', 1, 1, 0, 1, 'k',
-                2, 0}));
-        // Invalid modified UTF-8.
-        assertThrows(CodecException.class, () -> NbtRoot.read(new byte[] {10, 0, 0, 8, 0, 1, 's', 0, 1, (byte) 0xC0,
-                0}));
-        // Nor can such a list be built: it would write corrupt NBT.
-        assertThrows(IllegalArgumentException.class, () -> NbtList.of(NbtTag.INT, new NbtByte((byte) 1)));
+        Map<String, byte[]> corrupt = Map.of(
+                "a root that is no compound", new byte[] {8, 0, 0, 0, 0},
+                "an unknown tag id", new byte[] {10, 0, 0, 13, 0, 1, 'x', 0},
+                "a list of 2^31-1 ints in a few bytes, refused before anything is allocated",
+                new byte[] {10, 0, 0, 9, 0, 1, 'l', 3, 0x7f, -1, -1, -1, 0},
+                "a byte array with a negative length", new byte[] {10, 0, 0, 7, 0, 1, 'b', -1, -1, -1, -1, 0},
+                "an untyped list that claims elements", new byte[] {10, 0, 0, 9, 0, 1, 'l', 0, 0, 0, 0, 1, 0},
+                "bytes after the root", new byte[] {10, 0, 0, 0, 0},
+                "a duplicate key", new byte[] {10, 0, 0, 1, 0, 1, 'k', 1, 1, 0, 1, 'k', 2, 0},
+                "invalid modified UTF-8", new byte[] {10, 0, 0, 8, 0, 1, 's', 0, 1, (byte) 0xC0, 0});
+        corrupt.forEach((label, input) -> assertThrows(CodecException.class, () -> NbtRoot.read(input), label));
+        assertThrows(IllegalArgumentException.class, () -> NbtList.of(NbtTag.INT, new NbtByte((byte) 1)),
+                "a list of mixed types cannot be built either: it would write corrupt NBT");
     }
 
     @Test

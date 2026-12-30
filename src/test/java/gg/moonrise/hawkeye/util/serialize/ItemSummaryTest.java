@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 public class ItemSummaryTest {
 
     @Test
-    public void readsTheMaterialAndCountOfRawAndGzipItemNbtAndAMissingCountIsOne() {
+    public void readsTheMaterialAndCountOfItemNbtAndNothingFromOtherBytes() {
         byte[] raw = item("minecraft:diamond", 12);
         assertEquals(Optional.of(new ItemSummary("minecraft:diamond", 12)), ItemSummary.of(raw));
         assertEquals(Optional.of(new ItemSummary("minecraft:diamond", 12)), ItemSummary.of(NbtGzip.gzip(raw)));
@@ -25,10 +25,7 @@ public class ItemSummaryTest {
         values.put("DataVersion", new NbtTag.NbtInt(4800));
         byte[] bytes = new NbtRoot("", new NbtTag.NbtCompound(values)).write();
         assertEquals(Optional.of(new ItemSummary("minecraft:elytra", 1)), ItemSummary.of(bytes), "a missing count");
-    }
 
-    @Test
-    public void bytesThatAreNotItemNbtHaveNoSummary() {
         assertTrue(ItemSummary.of(new byte[] {(byte) 0xac, (byte) 0xed, 0, 5}).isEmpty(), "Java serialization");
         assertTrue(ItemSummary.of(new byte[] {10, 0}).isEmpty(), "truncated NBT");
         assertTrue(ItemSummary.of(new byte[0]).isEmpty(), "no bytes");

@@ -32,12 +32,16 @@ public class CompressionTest {
     }
 
     @Test
-    public void preferredCodecIsZstd() {
+    public void compressesWithZstdAndReadsTheFrameAloneAndInsideALargerArray() {
         byte[] raw = repetitive(10_000);
         byte[] frame = Compression.compress(raw);
         assertEquals(Compression.ZSTD, frame[0]);
         assertTrue(frame.length < raw.length / 10);
         assertArrayEquals(raw, roundTrip(frame));
+
+        byte[] padded = new byte[frame.length + 20];
+        System.arraycopy(frame, 0, padded, 7, frame.length);
+        assertArrayEquals(raw, Compression.decompress(padded, 7, frame.length));
     }
 
     @Test
@@ -53,44 +57,29 @@ public class CompressionTest {
     }
 
     @Test
-    public void readsAFrameInsideALargerArray() {
-        byte[] raw = repetitive(5000);
-        byte[] frame = Compression.compress(raw);
-        byte[] padded = new byte[frame.length + 20];
-        System.arraycopy(frame, 0, padded, 7, frame.length);
-        assertArrayEquals(raw, Compression.decompress(padded, 7, frame.length));
-    }
-
-    @Test
-    public void rejectsAnUnknownCodecAnOversizedRawLengthAndASliceOutsideTheArray() {
-        byte[] frame = Compression.compress(repetitive(100));
-        assertThrows(CodecException.class, () -> Compression.decompress(frame, 1, frame.length));
-        frame[0] = 9;
-        assertThrows(CodecException.class, () -> roundTrip(frame));
-        assertThrows(IllegalArgumentException.class, () -> Compression.compress(new byte[1], 9));
-
-        ByteWriter out = new ByteWriter(16);
-        out.writeByte(Compression.STORED).writeVarLong(Compression.MAX_RAW_BYTES + 1L);
-        byte[] oversized = out.toByteArray();
-        assertThrows(CodecException.class, () -> roundTrip(oversized));
-    }
-
-    @Test
-    public void rejectsAWrongRawLength() {
+    public void rejectsAHeaderThatDoesNotMatchItsFrame() {
         for (int codec : new int[] {Compression.ZSTD, Compression.DEFLATE}) {
             byte[] frame = Compression.compress(repetitive(1000), codec);
-            byte[] longer = frame.clone();
-            // the raw length 1000 is a two-byte varint at offset 1
-            longer[1] = (byte) ((1001 & 0x7F) | 0x80);
-            assertThrows(CodecException.class, () -> roundTrip(longer));
-            byte[] shorter = frame.clone();
-            shorter[1] = (byte) ((999 & 0x7F) | 0x80);
-            assertThrows(CodecException.class, () -> roundTrip(shorter));
+            for (int length : new int[] {999, 1001}) {
+                byte[] wrong = frame.clone();
+                // the raw length 1000 is a two-byte varint at offset 1
+                wrong[1] = (byte) ((length & 0x7F) | 0x80);
+                assertThrows(CodecException.class, () -> roundTrip(wrong), "codec " + codec + ", length " + length);
+            }
         }
         byte[] stored = Compression.compress(random(100, 2));
-        byte[] wrong = stored.clone();
-        wrong[1] = 99;
-        assertThrows(CodecException.class, () -> roundTrip(wrong));
+        stored[1] = 99;
+        assertThrows(CodecException.class, () -> roundTrip(stored), "a stored frame of another length");
+        byte[] oversized = new ByteWriter(16).writeByte(Compression.STORED)
+                .writeVarLong(Compression.MAX_RAW_BYTES + 1L).toByteArray();
+        assertThrows(CodecException.class, () -> roundTrip(oversized), "an oversized raw length");
+
+        byte[] frame = Compression.compress(repetitive(100));
+        assertThrows(CodecException.class, () -> Compression.decompress(frame, 1, frame.length),
+                "a slice outside the array");
+        frame[0] = 9;
+        assertThrows(CodecException.class, () -> roundTrip(frame), "an unknown codec");
+        assertThrows(IllegalArgumentException.class, () -> Compression.compress(new byte[1], 9));
     }
 
     @Test
@@ -118,39 +107,30 @@ public class CompressionTest {
     }
 
     @Test
-    public void aZstdFailureFallsBackToALowerLevelAndTheFrameReadsBack() {
+    public void aZstdFailureFallsBackToALowerLevelAndThenToDeflate() {
         byte[] raw = repetitive(20_000);
         Compression.ZstdCall real = Compression.zstd;
-        List<Integer> levels = new ArrayList<>();
-        Compression.zstd = (bytes, level) -> {
-            levels.add(level);
-            if (level == 19) {
-                throw new IllegalStateException("Allocation error : not enough memory");
-            }
-            return real.compress(bytes, level);
-        };
         try {
-            byte[] frame = Compression.compress(raw, Compression.ZSTD);
-            assertEquals(Compression.ZSTD, frame[0]);
+            List<Integer> levels = new ArrayList<>();
+            Compression.zstd = (bytes, level) -> {
+                levels.add(level);
+                if (level == 19) {
+                    throw new IllegalStateException("Allocation error : not enough memory");
+                }
+                return real.compress(bytes, level);
+            };
+            byte[] lower = Compression.compress(raw, Compression.ZSTD);
+            assertEquals(Compression.ZSTD, lower[0]);
             assertEquals(List.of(19, 3), levels);
-            assertArrayEquals(raw, Compression.decompress(frame, 0, frame.length));
-        } finally {
-            Compression.zstd = real;
-        }
-    }
+            assertArrayEquals(raw, roundTrip(lower));
 
-    @Test
-    public void zstdFailingAtEveryLevelFallsBackToDeflateForBothEntryPoints() {
-        byte[] raw = repetitive(20_000);
-        Compression.ZstdCall real = Compression.zstd;
-        Compression.zstd = (bytes, level) -> {
-            throw new IllegalStateException("broken");
-        };
-        try {
+            Compression.zstd = (bytes, level) -> {
+                throw new IllegalStateException("broken");
+            };
             for (byte[] frame : List.of(Compression.compress(raw), Compression.compressAt(raw, 9),
                     Compression.compressAt(raw, 3))) {
                 assertEquals(Compression.DEFLATE, frame[0]);
-                assertArrayEquals(raw, Compression.decompress(frame, 0, frame.length));
+                assertArrayEquals(raw, roundTrip(frame));
             }
         } finally {
             Compression.zstd = real;

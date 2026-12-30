@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.util.serialize;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -18,16 +19,34 @@ public class JsonTextTest {
                 + "[1,2.5e3,true,null]}]}"), "translations contribute nothing");
         assertEquals(Optional.of("12true"), JsonText.plain(" [12, true , null] "));
         assertEquals(Optional.of(""), JsonText.plain("[]"));
+        assertEquals(Optional.of("Excalibur"), JsonText.plain("{\"te\\u0078t\":\"Excalibur\"}"), "an escaped key");
+        assertEquals(Optional.of("ab"), JsonText.plain("{\"\\u0065xtra\":[\"b\"],\"text\":\"a\"}"));
+        assertEquals(Optional.of("a"), JsonText.plain(
+                "{\"text\":\"a\",\"color\":\"\\u0067old \\\"x\\\"\",\"texts\":\"no\",\"tex\":\"no\",\"\":\"no\"}"),
+                "keys that only start like text, and escapes inside skipped strings");
+        assertEquals(Optional.of("atrue"), JsonText.plain("{\"text\":\"a\",\"extra\":[true,null],\"bold\":false}"));
+        assertEquals(Optional.of("1.5"), JsonText.plain("{\"text\":1.5,\"italic\":false,\"n\":-2e3}"));
     }
 
+    /** Values that contribute nothing are skipped without being built, and checked as strictly as read ones. */
     @Test
-    public void refusesWhatIsNotStrictJson() {
-        assertEquals(Optional.empty(), JsonText.plain("[Chapter one]"));
-        assertEquals(Optional.empty(), JsonText.plain("{text:\"a\"}"));
-        assertEquals(Optional.empty(), JsonText.plain("{\"text\":\"a\"} trailing"));
-        assertEquals(Optional.empty(), JsonText.plain("\"unterminated"));
-        assertEquals(Optional.empty(), JsonText.plain("\"bad \\x escape\""));
-        assertEquals(Optional.empty(), JsonText.plain("[".repeat(100) + "]".repeat(100)), "too deep");
-        assertEquals(Optional.empty(), JsonText.plain("{\"text\":\"a\",}"));
+    public void refusesWhatIsNotStrictJsonInReadAndInSkippedValues() {
+        for (String input : List.of(
+                "[Chapter one]",
+                "{text:\"a\"}",
+                "{\"text\":\"a\"} trailing",
+                "\"unterminated",
+                "\"bad \\x escape\"",
+                "[".repeat(100) + "]".repeat(100),
+                "{\"text\":\"a\",}",
+                "{\"te\\qt\":\"a\"}",
+                "{\"text\":\"a\",\"color\":\"bad \\x\"}",
+                "{\"text\":\"a\",\"color\":\"\\u12\"}",
+                "{\"text\":\"a\",\"color\":\"\\uzzzz\"}",
+                "{\"text\":\"a\",\"bold\":tru}",
+                "{\"text\":\"a\",\"x\":[1,nul]}",
+                "{\"text\":\"a\",\"x\":.5}")) {
+            assertEquals(Optional.empty(), JsonText.plain(input), input);
+        }
     }
 }

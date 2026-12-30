@@ -44,13 +44,21 @@ public class ItemTextsTest {
                             "italic", new NbtTag.NbtByte((byte) 0)))));
 
     @Test
-    public void readsNamesAndLoreInEveryStoredShape() {
+    public void readsNamesAndLoreInEveryStoredShapeForCaseInsensitiveContainsSearches() {
         assertEquals(List.of(new ItemText(List.of("excalibur"), List.of("forged in fire", "[plain] line"))),
                 ItemTexts.of(JSON_SHAPES), "JSON strings, a blank line left out, text that only looks like JSON");
         assertEquals(List.of(new ItemText(List.of("frost axe", "ice"), List.of("soulbound", "owner: alex"))),
                 ItemTexts.of(NBT_SHAPES), "a gradient reads as one word");
         assertEquals(ItemTexts.of(NBT_SHAPES), ItemTexts.of(NbtGzip.gzip(NBT_SHAPES)), "gzip NBT reads the same");
         assertEquals(List.of(), ItemTexts.of(item("minecraft:stone", compound())));
+
+        List<ItemText> axe = ItemTexts.of(NBT_SHAPES);
+        assertTrue(new ItemSearch(Set.of("ICE"), Set.of()).matches(axe));
+        assertTrue(new ItemSearch(Set.of("rost ax"), Set.of()).matches(axe), "the item name component counts");
+        assertTrue(new ItemSearch(Set.of("nothing", "ice"), Set.of("owner: al")).matches(axe), "any needle");
+        assertFalse(new ItemSearch(Set.of("excalibur"), Set.of()).matches(axe));
+        assertFalse(new ItemSearch(Set.of(), Set.of("ice")).matches(axe), "a name is not lore");
+        assertTrue(ItemSearch.NONE.matches(List.of()));
     }
 
     @Test
@@ -167,16 +175,5 @@ public class ItemTextsTest {
         assertEquals(List.of(), PayloadTexts.of(chat), "only items are searched, never chat");
         assertFalse(PayloadCodec.holdsItems(chat));
         assertTrue(PayloadCodec.holdsItems(PayloadCodec.encode(new Payload.Item(plain))));
-    }
-
-    @Test
-    public void searchesAreCaseInsensitiveContainsOnPlainText() {
-        List<ItemText> axe = ItemTexts.of(NBT_SHAPES);
-        assertTrue(new ItemSearch(Set.of("ICE"), Set.of()).matches(axe));
-        assertTrue(new ItemSearch(Set.of("rost ax"), Set.of()).matches(axe), "the item name component counts");
-        assertTrue(new ItemSearch(Set.of("nothing", "ice"), Set.of("owner: al")).matches(axe), "any needle");
-        assertFalse(new ItemSearch(Set.of("excalibur"), Set.of()).matches(axe));
-        assertFalse(new ItemSearch(Set.of(), Set.of("ice")).matches(axe), "a name is not lore");
-        assertTrue(ItemSearch.NONE.matches(List.of()));
     }
 }

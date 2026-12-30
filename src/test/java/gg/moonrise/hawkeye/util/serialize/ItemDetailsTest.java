@@ -20,9 +20,12 @@ import org.junit.jupiter.api.Test;
 
 public class ItemDetailsTest {
 
+    private static final String WRITTEN_BOOK = "minecraft:written_book";
+    private static final String WRITTEN_CONTENT = "minecraft:written_book_content";
+
     @Test
-    public void aWrittenBookHasItsTitleAuthorAndPagesInEveryStoredForm() {
-        NbtTag.NbtCompound content = compound(
+    public void aBookHasItsTitleAuthorAndPagesInEveryStoredForm() {
+        byte[] bytes = item(WRITTEN_BOOK, compound(WRITTEN_CONTENT, compound(
                 "pages", list(NbtTag.COMPOUND,
                         compound("raw", compound("text", str("Chapter one"), "color", str("red"),
                                 "bold", new NbtTag.NbtByte((byte) 1))),
@@ -32,135 +35,119 @@ public class ItemDetailsTest {
                 "title", compound("raw", str("Diary")),
                 "author", str("Alex"),
                 "generation", new NbtTag.NbtInt(0),
-                "resolved", new NbtTag.NbtByte((byte) 1));
-        byte[] bytes = item("minecraft:written_book", compound("minecraft:written_book_content", content));
-
+                "resolved", new NbtTag.NbtByte((byte) 1))));
         ItemDetails details = ItemDetails.of(bytes).orElseThrow();
         ItemDetails.BookContent book = details.book().orElseThrow();
         assertTrue(book.signed());
         assertEquals("Diary", book.title());
         assertEquals("Alex", book.author());
-        assertEquals(List.of("Chapter one", "Plain [two]", "Bare compound!", "Wrapped string"),
-                book.pages().stream().map(ItemDetailsTest::plain).toList());
+        assertEquals(List.of("Chapter one", "Plain [two]", "Bare compound!", "Wrapped string"), plainPages(book));
         Component first = book.pages().getFirst();
         assertEquals(NamedTextColor.RED, first.color());
         assertEquals(TextDecoration.State.TRUE, first.decoration(TextDecoration.BOLD));
         assertFalse(details.isEmpty());
         assertEquals(details, ItemDetails.of(NbtGzip.gzip(bytes)).orElseThrow(), "gzip NBT reads the same");
 
-        NbtTag.NbtCompound bare = compound(
+        ItemDetails.BookContent strings = book(WRITTEN_BOOK, WRITTEN_CONTENT, compound(
                 "pages", list(NbtTag.STRING, str("first"), str("{\"text\":\"json\",\"italic\":true}")),
                 "title", str("Notes"),
-                "author", str("Steve"));
-        ItemDetails.BookContent strings = ItemDetails.of(item("minecraft:written_book",
-                compound("minecraft:written_book_content", bare))).orElseThrow().book().orElseThrow();
+                "author", str("Steve")));
         assertEquals("Notes", strings.title(), "a bare title");
-        assertEquals(List.of("first", "json"), strings.pages().stream().map(ItemDetailsTest::plain).toList());
+        assertEquals(List.of("first", "json"), plainPages(strings));
         assertEquals(TextDecoration.State.TRUE, strings.pages().get(1).decoration(TextDecoration.ITALIC));
+
+        ItemDetails.BookContent draft = book("minecraft:writable_book", "minecraft:writable_book_content", compound(
+                "pages", list(NbtTag.COMPOUND, compound("raw", str("draft {not json")),
+                        compound("", str("[Chapter]")))));
+        assertFalse(draft.signed(), "a book and quill");
+        assertEquals("", draft.title());
+        assertEquals("", draft.author());
+        assertEquals(List.of(Component.text("draft {not json"), Component.text("[Chapter]")), draft.pages());
     }
 
     @Test
     public void clickEventsInPagesAreDropped() {
-        NbtTag.NbtCompound content = compound(
+        ItemDetails.BookContent book = book(WRITTEN_BOOK, WRITTEN_CONTENT, compound(
                 "pages", list(NbtTag.COMPOUND,
                         compound("text", str("click me"), "click_event",
                                 compound("action", str("run_command"), "command", str("/op Griefer"))),
                         compound("raw", str("{\"text\":\"old\",\"clickEvent\":{\"action\":\"run_command\","
                                 + "\"value\":\"/op Griefer\"}}"))),
                 "title", str("Trap"),
-                "author", str("Griefer"));
-        ItemDetails.BookContent book = ItemDetails.of(item("minecraft:written_book",
-                compound("minecraft:written_book_content", content))).orElseThrow().book().orElseThrow();
-        assertEquals(List.of("click me", "old"), book.pages().stream().map(ItemDetailsTest::plain).toList());
+                "author", str("Griefer")));
+        assertEquals(List.of("click me", "old"), plainPages(book));
         book.pages().forEach(page -> assertNull(page.clickEvent(), page.toString()));
     }
 
     @Test
-    public void aBookAndQuillHasPlainPagesAndNoTitle() {
-        NbtTag.NbtCompound content = compound("pages", list(NbtTag.COMPOUND,
-                compound("raw", str("draft {not json")),
-                compound("", str("[Chapter]"))));
-        ItemDetails.BookContent book = ItemDetails.of(item("minecraft:writable_book",
-                compound("minecraft:writable_book_content", content))).orElseThrow().book().orElseThrow();
-        assertFalse(book.signed());
-        assertEquals("", book.title());
-        assertEquals("", book.author());
-        assertEquals(List.of(Component.text("draft {not json"), Component.text("[Chapter]")), book.pages());
-    }
-
-    @Test
     public void aCustomNameIsATextComponent() {
-        ItemDetails compound = ItemDetails.of(item("minecraft:diamond_sword", compound("minecraft:custom_name",
-                compound("text", str("Excalibur"), "color", str("gold"))))).orElseThrow();
-        assertEquals("Excalibur", plain(compound.name().orElseThrow()));
-        assertEquals(NamedTextColor.GOLD, compound.name().orElseThrow().color());
-
-        ItemDetails string = ItemDetails.of(item("minecraft:stick", compound("minecraft:custom_name",
-                str("Wand")))).orElseThrow();
-        assertEquals(Component.text("Wand"), string.name().orElseThrow());
-
-        ItemDetails list = ItemDetails.of(item("minecraft:stick", compound("minecraft:custom_name",
-                list(NbtTag.STRING, str("Big "), str("Stick"))))).orElseThrow();
-        assertEquals("Big Stick", plain(list.name().orElseThrow()));
-
-        ItemDetails legacy = ItemDetails.of(item("minecraft:stick", compound("minecraft:custom_name",
-                str("{\"text\":\"Old\",\"color\":\"aqua\"}")))).orElseThrow();
-        assertEquals("Old", plain(legacy.name().orElseThrow()));
-        assertEquals(NamedTextColor.AQUA, legacy.name().orElseThrow().color());
+        Component compound = name(compound("text", str("Excalibur"), "color", str("gold")));
+        assertEquals("Excalibur", plain(compound));
+        assertEquals(NamedTextColor.GOLD, compound.color());
+        assertEquals(Component.text("Wand"), name(str("Wand")));
+        assertEquals("Big Stick", plain(name(list(NbtTag.STRING, str("Big "), str("Stick")))));
+        Component legacy = name(str("{\"text\":\"Old\",\"color\":\"aqua\"}"));
+        assertEquals("Old", plain(legacy));
+        assertEquals(NamedTextColor.AQUA, legacy.color());
     }
 
     @Test
     public void enchantmentsAndStoredEnchantmentsAreReadInTheNewAndTheOldForm() {
-        ItemDetails current = ItemDetails.of(item("minecraft:diamond_sword", compound("minecraft:enchantments",
-                compound("minecraft:sharpness", new NbtTag.NbtInt(5), "minecraft:unbreaking",
-                        new NbtTag.NbtInt(3))))).orElseThrow();
         assertEquals(List.of(new ItemDetails.Enchantment("minecraft:sharpness", 5),
-                new ItemDetails.Enchantment("minecraft:unbreaking", 3)), current.enchantments());
+                new ItemDetails.Enchantment("minecraft:unbreaking", 3)),
+                details("minecraft:diamond_sword", "minecraft:enchantments", compound("minecraft:sharpness",
+                        new NbtTag.NbtInt(5), "minecraft:unbreaking", new NbtTag.NbtInt(3))).enchantments());
+        assertEquals(List.of(new ItemDetails.Enchantment("minecraft:power", 4)),
+                details("minecraft:bow", "minecraft:enchantments", compound("levels", compound("minecraft:power",
+                        new NbtTag.NbtInt(4)), "show_in_tooltip", new NbtTag.NbtByte((byte) 0))).enchantments());
 
-        ItemDetails old = ItemDetails.of(item("minecraft:bow", compound("minecraft:enchantments",
-                compound("levels", compound("minecraft:power", new NbtTag.NbtInt(4)),
-                        "show_in_tooltip", new NbtTag.NbtByte((byte) 0))))).orElseThrow();
-        assertEquals(List.of(new ItemDetails.Enchantment("minecraft:power", 4)), old.enchantments());
-
-        ItemDetails book = ItemDetails.of(item("minecraft:enchanted_book", compound(
-                "minecraft:stored_enchantments", compound("minecraft:mending", new NbtTag.NbtInt(1)))))
-                .orElseThrow();
+        ItemDetails book = details("minecraft:enchanted_book", "minecraft:stored_enchantments",
+                compound("minecraft:mending", new NbtTag.NbtInt(1)));
         assertEquals(List.of(new ItemDetails.Enchantment("minecraft:mending", 1)), book.enchantments());
         assertTrue(book.book().isEmpty(), "an enchanted book is not a written book");
     }
 
     @Test
-    public void malformedComponentsDegradeInsteadOfThrowing() {
-        ItemDetails details = ItemDetails.of(item("minecraft:written_book", compound(
+    public void malformedComponentsDegradeAndBytesThatAreNotItemNbtHaveNoDetails() {
+        ItemDetails details = details(WRITTEN_BOOK,
                 "minecraft:custom_name", new NbtTag.NbtInt(7),
                 "minecraft:enchantments", compound("minecraft:sharpness", str("five")),
-                "minecraft:written_book_content", compound(
+                WRITTEN_CONTENT, compound(
                         "pages", list(NbtTag.INT, new NbtTag.NbtInt(1)),
-                        "title", new NbtTag.NbtInt(3))))).orElseThrow();
+                        "title", new NbtTag.NbtInt(3)));
         assertTrue(details.name().isEmpty());
         assertTrue(details.enchantments().isEmpty());
         ItemDetails.BookContent book = details.book().orElseThrow();
         assertEquals("", book.title());
         assertEquals(List.of(Component.empty()), book.pages());
+        assertEquals(List.of("kept"), plainPages(book(WRITTEN_BOOK, WRITTEN_CONTENT, compound("pages",
+                list(NbtTag.COMPOUND, compound("text", str("kept"), "color", new NbtTag.NbtInt(-1),
+                        "hover_event", compound("action", str("nonsense"))))))), "an unreadable style");
 
-        ItemDetails unreadable = ItemDetails.of(item("minecraft:written_book", compound(
-                "minecraft:written_book_content", compound("pages", list(NbtTag.COMPOUND,
-                        compound("text", str("kept"), "color", new NbtTag.NbtInt(-1),
-                                "hover_event", compound("action", str("nonsense")))))))).orElseThrow();
-        assertEquals("kept", plain(unreadable.book().orElseThrow().pages().getFirst()));
-    }
-
-    @Test
-    public void itemsWithoutShownComponentsAndBytesThatAreNotItemNbtHaveNoDetails() {
-        ItemDetails plain = ItemDetails.of(ItemSummaryTest.item("minecraft:stone", 64)).orElseThrow();
-        assertTrue(plain.isEmpty());
-        ItemDetails other = ItemDetails.of(item("minecraft:leather_helmet", compound("minecraft:dyed_color",
-                new NbtTag.NbtInt(0xff0000)))).orElseThrow();
-        assertTrue(other.isEmpty(), "components that show nothing here");
+        assertTrue(ItemDetails.of(ItemSummaryTest.item("minecraft:stone", 64)).orElseThrow().isEmpty());
+        assertTrue(details("minecraft:leather_helmet", "minecraft:dyed_color", new NbtTag.NbtInt(0xff0000)).isEmpty(),
+                "components that show nothing here");
         assertTrue(ItemDetails.of(new byte[] {(byte) 0xac, (byte) 0xed, 0, 5}).isEmpty(), "Java serialization");
         assertTrue(ItemDetails.of(new byte[] {10, 0}).isEmpty(), "truncated NBT");
         assertTrue(ItemDetails.of(new byte[0]).isEmpty(), "no bytes");
         assertTrue(ItemDetails.of(new byte[] {1, 2, 3, 4, 5, 6}).isEmpty(), "garbage");
+    }
+
+    private static @NotNull ItemDetails details(@NotNull String id, @NotNull Object... components) {
+        return ItemDetails.of(item(id, compound(components))).orElseThrow();
+    }
+
+    private static @NotNull ItemDetails.BookContent book(@NotNull String id, @NotNull String component,
+            @NotNull NbtTag.NbtCompound content) {
+        return details(id, component, content).book().orElseThrow();
+    }
+
+    private static @NotNull Component name(@NotNull NbtTag stored) {
+        return details("minecraft:stick", "minecraft:custom_name", stored).name().orElseThrow();
+    }
+
+    private static @NotNull List<String> plainPages(@NotNull ItemDetails.BookContent book) {
+        return book.pages().stream().map(ItemDetailsTest::plain).toList();
     }
 
     /**

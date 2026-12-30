@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 public class SpoolCodecTest {
 
     @Test
-    public void roundTripsEventsWithAndWithoutOptionalParts() {
+    public void roundTripsEventsWithAndWithoutOptionalPartsAndRejectsOtherFiles() {
         PendingEvent full = new PendingEvent(123_456L, "world_nether", BlockPositions.pack(-5, 70, 9),
                 Actor.player(UUID.randomUUID(), "Alex"), Action.BLOCK_BREAK, "minecraft:chest[facing=north]",
                 "minecraft:air", 0, new byte[] {1, 2, 3});
@@ -38,10 +38,7 @@ public class SpoolCodecTest {
         assertNull(second.secondary());
         assertNull(second.data());
         assertEquals(64, second.amount());
-    }
 
-    @Test
-    public void rejectsOtherFiles() {
         assertThrows(CodecException.class, () -> SpoolCodec.decode("hello".getBytes()));
     }
 }

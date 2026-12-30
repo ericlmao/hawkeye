@@ -13,16 +13,7 @@ import org.junit.jupiter.api.Test;
 public class ActionTest {
 
     @Test
-    public void everyCodeRoundTrips() {
-        for (Action action : Action.values()) {
-            assertEquals(Optional.of(action), Action.byCode(action.code()));
-        }
-        assertEquals(Optional.empty(), Action.byCode(63));
-        assertEquals(Optional.empty(), Action.byCode(-1));
-    }
-
-    @Test
-    public void storedCodesNeverChange() {
+    public void storedCodesNeverChangeAndReadBackToTheirAction() {
         assertEquals(1, Action.BLOCK_BREAK.code());
         assertEquals(2, Action.BLOCK_PLACE.code());
         assertEquals(10, Action.CONTAINER_DEPOSIT.code());
@@ -35,6 +26,11 @@ public class ActionTest {
         assertEquals(53, Action.SNAPSHOT_QUIT.code());
         assertEquals(54, Action.SNAPSHOT_TELEPORT.code());
         assertEquals(55, Action.SNAPSHOT_DEATH.code());
+        for (Action action : Action.values()) {
+            assertEquals(Optional.of(action), Action.byCode(action.code()));
+        }
+        assertEquals(Optional.empty(), Action.byCode(63));
+        assertEquals(Optional.empty(), Action.byCode(-1));
     }
 
     @Test

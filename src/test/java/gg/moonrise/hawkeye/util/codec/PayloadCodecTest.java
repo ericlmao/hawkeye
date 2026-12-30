@@ -42,6 +42,7 @@ public class PayloadCodecTest {
                 new Payload.Snapshot("", List.of(new Payload.Slot(36, new byte[] {1}))),
                 new Payload.Snapshot("", List.of()),
                 new Payload.VirtualItem("ender_chest (Steve)", new byte[] {10, 0, 0, 8}),
+                new Payload.VirtualItem("x".repeat(300), new byte[] {10, 0, 0, 8}),
                 new Payload.VirtualItem("Vault #1", new byte[0]),
                 new Payload.VirtualItem("", new byte[0]),
                 new Payload.EntityInfo(UUID.fromString("0f8fad5b-d9cb-469f-a165-70867728950e"), "august4496", 20),
@@ -82,14 +83,8 @@ public class PayloadCodecTest {
         assertTrue(encoded.length > 300 + 2 * item.length, "not deflated: " + encoded.length + " bytes");
         assertArrayEquals(new byte[] {7, 0, 0}, PayloadCodec.encode(new Payload.Snapshot("", List.of())));
 
-        // A virtual item is tag 8, the label, then the raw item: never deflated either.
-        encoded = PayloadCodec.encode(new Payload.VirtualItem("ec", item));
-        assertArrayEquals(new byte[] {8, 2, 'e', 'c'}, PayloadCodec.encode(new Payload.VirtualItem("ec", new byte[0])));
-        assertEquals(8, encoded[0]);
-        assertEquals(4 + item.length, encoded.length, "not deflated");
-        assertEquals(new Payload.VirtualItem("ec", item), PayloadCodec.decode(encoded));
-        assertEquals(new Payload.VirtualItem("x".repeat(300), item),
-                PayloadCodec.decode(PayloadCodec.encode(new Payload.VirtualItem("x".repeat(300), item))));
+        assertArrayEquals(new byte[] {8, 2, 'e', 'c', 10, 0, 0, 8, 0, 2, 'i', 'd', 0, 1, 'x', 0},
+                PayloadCodec.encode(new Payload.VirtualItem("ec", item)), "the tag, the label, then the raw item");
     }
 
     @Test

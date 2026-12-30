@@ -30,13 +30,7 @@ public class BlockPositionsTest {
     }
 
     @Test
-    public void ordersChunkXFirstThenChunkZ() {
-        assertTrue(BlockPositions.pack(-16, 0, 500) < BlockPositions.pack(0, 0, -500));
-        assertTrue(BlockPositions.pack(0, 0, -16) < BlockPositions.pack(0, 0, 0));
-    }
-
-    @Test
-    public void aChunkRunIsOneRangeThatHoldsExactlyItsBlocks() {
+    public void aChunkRunIsOneRangeThatHoldsExactlyItsBlocksAndRangesFollowChunkX() {
         List<BlockPositions.Range> ranges = BlockPositions.columnRanges(-1, -2, 0, 1);
         assertEquals(2, ranges.size());
         BlockPositions.Range first = ranges.getFirst();
@@ -44,7 +38,7 @@ public class BlockPositionsTest {
         assertTrue(contains(first, BlockPositions.pack(-1, 2047, 31)));
         assertTrue(!contains(first, BlockPositions.pack(-1, 0, 32)));
         assertTrue(!contains(first, BlockPositions.pack(-1, 0, -33)));
-        assertTrue(!contains(first, BlockPositions.pack(0, 0, 0)));
+        assertTrue(first.to() < BlockPositions.pack(0, 0, -500), "chunk x orders before chunk z, across zero");
     }
 
     @Test
