@@ -1,5 +1,8 @@
 package gg.moonrise.hawkeye.core.service.rollback;
 
+import gg.moonrise.hawkeye.core.service.rollback.plan.ChunkPlan;
+import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
+import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlan;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import java.util.Arrays;
@@ -27,6 +30,26 @@ public final class EventIdSet {
      */
     public static @NotNull EventIdSet of(@NotNull Collection<Long> ids) {
         return new EventIdSet(ids.stream().mapToLong(Long::longValue).sorted().toArray());
+    }
+
+    /**
+     * The events of a plan.
+     *
+     * @param plan the plan
+     * @return the set
+     */
+    public static @NotNull EventIdSet of(@NotNull RollbackPlan plan) {
+        long[] ids = new long[plan.events()];
+        int count = 0;
+        for (ChunkPlan chunk : plan.chunks()) {
+            for (PlannedChange change : chunk.changes()) {
+                for (long id : change.events()) {
+                    ids[count++] = id;
+                }
+            }
+        }
+        Arrays.sort(ids);
+        return new EventIdSet(ids);
     }
 
     /**

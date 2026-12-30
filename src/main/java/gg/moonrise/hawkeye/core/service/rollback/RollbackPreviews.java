@@ -67,7 +67,7 @@ public final class RollbackPreviews implements Disableable {
     public @NotNull Preview show(@NotNull RollbackRequest request, @NotNull RollbackPlan plan, @NotNull Player player,
             int minutes) {
         // The ids are collected here, off the server thread: there can be millions.
-        Preview preview = new Preview(request, plan, EventIdSet.of(plan.eventIds()), player,
+        Preview preview = new Preview(request, plan, EventIdSet.of(plan), player,
                 clock.millis() + TimeUnit.MINUTES.toMillis(minutes), numbers.incrementAndGet());
         PreviewView own = new PreviewView(player, threads, writer,
                 () -> configProvider.get().rollback().blocksPerTick(), () -> dropWhenOver(player.getUniqueId()));

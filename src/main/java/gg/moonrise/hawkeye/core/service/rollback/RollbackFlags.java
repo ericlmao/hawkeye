@@ -19,6 +19,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Stores the rolled-back flags of an operation while it runs, so the database never lags far behind the world:
@@ -91,10 +92,12 @@ public final class RollbackFlags {
         private final ConcurrentLinkedQueue<List<Long>> waiting = new ConcurrentLinkedQueue<>();
         private final AtomicBoolean scheduled = new AtomicBoolean();
         private final CompletableFuture<EventIdSet> done = new CompletableFuture<>();
-        /** Held while writing; guards the two lists. */
+        /** Held while writing; guards the two lists and {@link #flagged}. */
         private final ReentrantLock writing = new ReentrantLock();
         private final List<Long> unsaved = new ArrayList<>();
         private final List<Long> saved = new ArrayList<>();
+        /** What {@link #saved} holds, once the operation is over. */
+        private @Nullable EventIdSet flagged;
         private volatile long pauseMillis = INTERVAL_MILLIS;
         private volatile boolean finishing;
         private volatile boolean storedLast;
@@ -194,11 +197,15 @@ public final class RollbackFlags {
             return true;
         }
 
+        /** Every write that finds the operation over ends it: the one {@link #finish} asks for and one still due. */
         private void end() {
             EventIdSet events;
             writing.lock();
             try {
-                events = EventIdSet.of(saved);
+                if (flagged == null) {
+                    flagged = EventIdSet.of(saved);
+                }
+                events = flagged;
             } finally {
                 writing.unlock();
             }
