@@ -93,10 +93,20 @@ public final class RollbackService implements Disableable {
      */
     @Override
     public void onDisable() {
+        // First: whoever hears that the running operation ended must not begin another ({@link #stopped()}).
         stopped = true;
         applier.stop();
         reclaimer.stop();
         flags.close();
+    }
+
+    /**
+     * Whether the server stops. No operation begins any more; this is so before the running one ends.
+     *
+     * @return {@code true} from the start of {@link #onDisable}
+     */
+    public boolean stopped() {
+        return stopped;
     }
 
     /**

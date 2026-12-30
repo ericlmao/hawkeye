@@ -1251,7 +1251,10 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   restore must not overtake the rollback that was asked for before it. A job that another run claimed is left alone and
   the next one is started. The jobs of one issuer are applied one after another, in the order they were asked for: while
   one is applied, the later ones are not claimed, and the poll that starts the next begins as soon as it is over,
-  whether its result could be written or not. The jobs of others do not wait. The end is written only while the job runs
+  whether its result could be written or not. The jobs of others do not wait. A stopping server claims nothing: the
+  polls go on until its threads end, and the job that the stop cuts short wakes one, so every claim first asks
+  `JobRunner.accepting`, which is false before that job ends. What was not claimed runs after the next start. The end is
+  written only while the job runs
   under this id, so repeating it is harmless, and it is repeated (after 1 second, doubling up to 60) until the database
   has it. Until then the job counts as running and the issuer hears nothing. A running job of this server with any other
   id was claimed by an earlier run, because two live servers never share a name. It is never started, as the world may

@@ -19,4 +19,14 @@ public interface JobRunner {
      */
     @NotNull CompletableFuture<JobResult> run(@NotNull JobKind kind, @NotNull LookupQuery query,
             @NotNull String issuer);
+
+    /**
+     * Whether it can still begin a job. One that a stopping server has not begun stays pending for the server's next
+     * run, so this turns false before the stop ends the job that is being applied. Asked before every claim.
+     *
+     * @return {@code false} once the server stops
+     */
+    default boolean accepting() {
+        return true;
+    }
 }

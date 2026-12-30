@@ -40,6 +40,11 @@ public final class RollbackJobRunner implements JobRunner {
                         + error.getMessage()));
     }
 
+    @Override
+    public boolean accepting() {
+        return !rollbackService.stopped();
+    }
+
     private static @NotNull JobResult result(@NotNull RollbackOutcome outcome) {
         return switch (outcome) {
             case RollbackOutcome.Applied applied -> new JobResult.Applied(applied.blocks(), applied.items(),

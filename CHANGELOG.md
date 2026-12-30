@@ -302,6 +302,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   a file in `plugins/Hawkeye/spool/` could not be deleted, or an answer of the database got lost, and the events were
   archived before they were sent again: they came back as events that nobody had rolled back. Hawkeye looks for them in
   the archive now. Events that are stored twice already are marked together by the next rollback, restore or undo.
+- Stopping a server while it applies a network rollback or restore no longer makes the jobs that wait behind it fail. They
+  were started during the stop and ended at once; now they stay pending and run when the server is back.
 - On PostgreSQL, events that are sent again while the archive is locked by another client no longer use up the server's
   connections. Every attempt left one behind that waited until the lock was gone.
 - On a PostgreSQL server, database or role whose default isolation is `repeatable read`, events could still be stored

@@ -36,6 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.jetbrains.annotations.NotNull;
@@ -43,6 +44,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
+import org.springframework.beans.factory.BeanCreationNotAllowedException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 /**
@@ -149,12 +152,21 @@ public class NetworkJobFinishTest {
             return run;
         };
         List<JobResult> told = new CopyOnWriteArrayList<>();
+        AtomicBoolean closing = new AtomicBoolean();
+        ObjectProvider<JobRunner> runners = new ObjectProvider<>() {
+            @Override
+            public JobRunner getIfAvailable() {
+                if (closing.get()) {
+                    throw new BeanCreationNotAllowedException("runner", "the context is closing");
+                }
+                return runner;
+            }
+        };
         HawkeyeExecutors executors = new HawkeyeExecutors();
         NetworkJobService service = new NetworkJobService(TestPlugins.bean(StorageManager.class),
                 TestPlugins.bean(QueryTargets.class), TestPlugins.bean(JobRepository.class),
                 TestPlugins.bean(SyncBus.class), executors, TestPlugins.bean(HawkeyeConfigProvider.class),
-                TestPlugins.bean(Clock.class),
-                new StaticListableBeanFactory(Map.of("runner", runner)).getBeanProvider(JobRunner.class));
+                TestPlugins.bean(Clock.class), runners);
         LookupQuery query = new LookupQuery(new ServerScope.Named(Set.of("server")), new Area.Everywhere(),
                 new TimeWindow(0, System.currentTimeMillis()), Set.of("alex"), Set.of(), Set.of(), Set.of(), Set.of(),
                 RollbackState.ANY);
@@ -207,8 +219,15 @@ public class NetworkJobFinishTest {
             }
             assertEquals(0, service.runningJobs());
 
-            // A run that ends while the server stops: the thread that ended it writes nothing, the last step does.
+            // Nothing is claimed for a runner that is gone already.
+            closing.set(true);
             service.dispatch(JobKind.ROLLBACK, query, "Alex", (server, result) -> { }).get(10, TimeUnit.SECONDS);
+            polled(executors);
+            assertEquals(JobStatus.PENDING, status(ready, newestJob(ready)));
+            closing.set(false);
+
+            // A run that ends while the server stops: the thread that ended it writes nothing, the last step does.
+            service.pollSoon();
             polled(executors);
             assertEquals(4, runs.size());
             executors.shutdown();

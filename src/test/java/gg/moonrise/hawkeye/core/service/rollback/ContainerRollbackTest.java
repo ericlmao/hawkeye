@@ -6,24 +6,42 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.command.RollbackTestSupport;
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.bus.SyncBus;
+import gg.moonrise.hawkeye.core.repository.network.JobRepository;
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.capture.block.BlockCapture;
+import gg.moonrise.hawkeye.core.service.network.JobRunner;
+import gg.moonrise.hawkeye.core.service.network.NetworkJobService;
+import gg.moonrise.hawkeye.core.service.query.QueryTargets;
+import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
+import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
+import gg.moonrise.hawkeye.entity.job.JobKind;
+import gg.moonrise.hawkeye.entity.job.JobResult;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
+import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.listener.HeldInventories;
 import gg.moonrise.hawkeye.support.ChestWorld;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.moss.paper.MossPaper;
 import gg.moonrise.moss.spring.Disableable;
+import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -40,6 +58,7 @@ import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 /**
  * Containers through rollback, restore, preview and undo: no item is added twice, lost without a word or
@@ -86,11 +105,7 @@ public class ContainerRollbackTest {
                 everywhere());
         RollbackTestSupport.tickUntil(server, () -> barrels.stream().anyMatch(barrel -> diamonds(barrel) > 0),
                 () -> "no barrel was refilled");
-        // What the server does to the plugin on /stop, before it saves the worlds.
-        MossPaper.CONTEXT.getBeansOfType(Disableable.class).values().stream()
-                .filter(bean -> bean.getClass().getPackageName()
-                        .startsWith("gg.moonrise.hawkeye.core.service.rollback"))
-                .forEach(Disableable::onDisable);
+        stop();
 
         assertInstanceOf(RollbackOutcome.Failed.class, outcome.get());
         int refilled = 0;
@@ -100,6 +115,69 @@ public class ContainerRollbackTest {
             refilled += diamonds(barrel) / 10;
         }
         assertEquals(1, refilled, "one change per tick, stopped after the first");
+    }
+
+    /** What has not begun when the server stops is left to its next run, which does it once. */
+    @Test
+    public void aStopLeavesTheNetworkJobsBehindTheOneItCutsShortWaiting() throws Exception {
+        TestPlugins.writeConfig(plugin, "rollback:\n  blocks-per-tick: 1\n  concurrent-chunks: 1\n");
+        TestPlugins.reload();
+        List<Block> barrels = List.of(barrel(1), barrel(2), barrel(3));
+        barrels.forEach(barrel -> withdrew(alex, barrel, 10));
+        TestPlugins.flush();
+        NetworkJobService jobs = TestPlugins.bean(NetworkJobService.class);
+        HawkeyeExecutors executors = TestPlugins.bean(HawkeyeExecutors.class);
+        LookupQuery query = new LookupQuery(new ServerScope.Named(Set.of("server")), new Area.World("world"),
+                TimeWindow.ALL, Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
+
+        CompletableFuture<JobResult> cut = new CompletableFuture<>();
+        jobs.dispatch(JobKind.ROLLBACK, query, "Alex", (name, result) -> cut.complete(result))
+                .get(10, TimeUnit.SECONDS);
+        jobs.dispatch(JobKind.RESTORE, query, "Alex", (name, result) -> { }).get(10, TimeUnit.SECONDS);
+        RollbackTestSupport.tickUntil(server, () -> barrels.stream().anyMatch(barrel -> diamonds(barrel) > 0),
+                () -> "no barrel was refilled");
+        stop();
+        // Its end wakes a poll, and the threads for it are there until every Disableable is through.
+        assertInstanceOf(JobResult.Failed.class, cut.get(10, TimeUnit.SECONDS));
+        jobs.dispatch(JobKind.ROLLBACK, query, "Steve", (name, result) -> { }).get(10, TimeUnit.SECONDS);
+        executors.maintenance().submit(() -> { }).get(10, TimeUnit.SECONDS);
+        assertEquals(List.of("RESTORE Alex PENDING", "ROLLBACK Steve PENDING"), openJobs());
+
+        List<String> begun = new CopyOnWriteArrayList<>();
+        JobRunner runner = (kind, asked, issuer) -> {
+            begun.add(kind + " " + issuer);
+            return CompletableFuture.completedFuture(new JobResult.Applied(1, 0, 0, 5, 0));
+        };
+        HawkeyeExecutors nextRun = new HawkeyeExecutors();
+        try {
+            NetworkJobService next = new NetworkJobService(TestPlugins.bean(StorageManager.class),
+                    TestPlugins.bean(QueryTargets.class), TestPlugins.bean(JobRepository.class),
+                    TestPlugins.bean(SyncBus.class), nextRun, TestPlugins.bean(HawkeyeConfigProvider.class),
+                    TestPlugins.bean(Clock.class),
+                    new StaticListableBeanFactory(Map.of("runner", runner)).getBeanProvider(JobRunner.class));
+            for (int i = 0; i < 3; i++) {
+                next.pollSoon();
+                nextRun.maintenance().submit(() -> { }).get(10, TimeUnit.SECONDS);
+            }
+            assertEquals(List.of("RESTORE Alex@server", "ROLLBACK Steve@server"), begun);
+            assertEquals(List.of(), openJobs());
+        } finally {
+            nextRun.shutdown();
+        }
+    }
+
+    /** What the server does to the plugin on /stop, before it saves the worlds. */
+    private static void stop() {
+        MossPaper.CONTEXT.getBeansOfType(Disableable.class).values().stream()
+                .filter(bean -> bean.getClass().getPackageName()
+                        .startsWith("gg.moonrise.hawkeye.core.service.rollback"))
+                .forEach(Disableable::onDisable);
+    }
+
+    private static List<String> openJobs() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        return database.read(connection -> TestPlugins.bean(JobRepository.class).open(connection, database.sql(),
+                "server")).stream().map(job -> job.kind() + " " + job.issuer() + " " + job.status()).toList();
     }
 
     @Test

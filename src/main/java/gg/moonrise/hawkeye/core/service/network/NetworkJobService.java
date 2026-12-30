@@ -46,6 +46,7 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
+import org.springframework.beans.factory.BeanCreationNotAllowedException;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
@@ -62,7 +63,8 @@ import org.springframework.beans.factory.ObjectProvider;
  * failed at its next start.
  *
  * <p>The jobs of one issuer are applied one after another, in the order they were asked for: a job is not even claimed
- * while an earlier one of its issuer is being applied, so it is still pending should the server stop.
+ * while an earlier one of its issuer is being applied. A server that stops claims no further
+ * job, so whatever it has not begun is still pending at its next start.
  */
 @Slf4j
 @SpringComponent
@@ -81,6 +83,10 @@ public final class NetworkJobService implements Enableable {
 
     /** How long a stopping server waits for the results it has not written yet. */
     private static final Duration LAST_RESULTS_LIMIT = Duration.ofSeconds(3);
+
+    /** Answers for a server that has nothing to apply jobs with. */
+    private static final JobRunner NO_RUNNER = (kind, query, issuer) -> CompletableFuture.completedFuture(
+            new JobResult.Failed("this server cannot apply rollbacks"));
 
     private final @NotNull StorageManager storage;
     private final @NotNull QueryTargets targets;
@@ -284,6 +290,7 @@ public final class NetworkJobService implements Enableable {
         if (open.stream().anyMatch(this::leftBehind)) {
             abandon(ready);
         }
+        Optional<JobRunner> runner = runner();
         // An issuer whose job has to wait has their later ones wait too, whatever ends while this goes on.
         Set<String> waiting = new HashSet<>();
         for (NetworkJob job : open) {
@@ -294,6 +301,10 @@ public final class NetworkJobService implements Enableable {
             if (waiting.contains(issuer) || applying.contains(issuer)) {
                 waiting.add(issuer);
                 continue;
+            }
+            // Asked for every job: the server can begin to stop, and end the job before, while this goes on.
+            if (runner.isEmpty() || !runner.get().accepting()) {
+                return;
             }
             // One that runs under this claim and is not known here was claimed, but the answer was lost.
             if (job.status() == JobStatus.PENDING) {
@@ -311,7 +322,7 @@ public final class NetworkJobService implements Enableable {
             running.add(job.id());
             applying.add(issuer);
             log.info("Applying network {} #{} from {} on {}", job.kind(), job.id(), job.issuer(), job.issuerServer());
-            run(job).whenComplete((result, error) -> {
+            run(runner.get(), job).whenComplete((result, error) -> {
                 Ended ended = new Ended(home, job, error == null ? result : new JobResult.Failed(reason(error)));
                 unwritten.put(job.id(), ended);
                 applying.remove(issuer);
@@ -353,11 +364,17 @@ public final class NetworkJobService implements Enableable {
         }
     }
 
-    private @NotNull CompletableFuture<JobResult> run(@NotNull NetworkJob job) {
-        JobRunner runner = runners.getIfAvailable();
-        if (runner == null) {
-            return CompletableFuture.completedFuture(new JobResult.Failed("this server cannot apply rollbacks"));
+    /** Who applies jobs here, or empty when the server stops and the runner is gone already. */
+    private @NotNull Optional<JobRunner> runner() {
+        try {
+            return Optional.of(runners.getIfAvailable(() -> NO_RUNNER));
+        } catch (BeanCreationNotAllowedException | IllegalStateException e) {
+            log.debug("Not claiming network jobs: shutting down", e);
+            return Optional.empty();
         }
+    }
+
+    private @NotNull CompletableFuture<JobResult> run(@NotNull JobRunner runner, @NotNull NetworkJob job) {
         try {
             String ownership = ZoneQueries.ownership(configProvider.get().network(), storage.worldScope());
             return runner.run(job.kind(), QueryCodec.decode(job.query(), ownership), issuer(job));
