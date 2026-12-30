@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.command.query.QueryInput;
+import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.lookup.LookupCursor;
@@ -33,6 +34,7 @@ import java.util.concurrent.TimeUnit;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
+import org.bukkit.permissions.PermissionAttachment;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -271,6 +273,31 @@ public class LookupDialogsTest {
 
         assertTrue(AwaitReplies.quiet(server, alex).isEmpty());
         assertEquals(shown, alex.dialogCount());
+    }
+
+    @Test
+    public void theOtherPagesOfANetworkLookupNeedItsPermissionStill() {
+        LookupFixtures.breaks(Actors.NATURE, world, 20);
+        alex.setOp(false);
+        alex.addAttachment(plugin, Permissions.LOOKUP, true);
+        PermissionAttachment network = alex.addAttachment(plugin, Permissions.NETWORK, true);
+        commands.run(alex, "hawkeye lookup s:#network");
+        ShownDialog first = alex.awaitDialog(server);
+        assertTrue(first.plainBody().getFirst().startsWith("Page 1/3, 20 events"), first.plainBody().getFirst());
+        alex.removeAttachment(network);
+
+        String refusal = "You may not read or change other servers (s:).";
+        ShownDialog refused = press(first, "Next >", Map.of(), Map.of());
+        assertEquals(refusal, refused.plainBody().getFirst());
+        assertFalse(refused.textInitials().containsKey(LookupFilters.SERVERS));
+        for (int page : List.of(1, 2, 9)) {
+            commands.run(alex, "hawkeye page " + page);
+            assertEquals(List.of(refusal), AwaitReplies.reply(server, alex));
+        }
+
+        commands.run(alex, "hawkeye lookup");
+        ShownDialog second = press(alex.awaitDialog(server), "Next >", Map.of(), Map.of());
+        assertTrue(second.plainBody().getFirst().startsWith("Page 2/3"), "this server's own pages still turn");
     }
 
     @Test

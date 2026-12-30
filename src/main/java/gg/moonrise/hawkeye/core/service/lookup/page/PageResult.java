@@ -18,6 +18,10 @@ public sealed interface PageResult {
     record NoSession() implements PageResult {
     }
 
+    /** The lookup reads other servers, and the sender lost the permission for that since they opened it. */
+    record NetworkNotAllowed() implements PageResult {
+    }
+
     /**
      * The page is beyond the last one.
      *

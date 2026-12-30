@@ -135,7 +135,7 @@
   found, a count, a refused parameter from Search, no session, a failed lookup) is the form with the chat line
   above it. `after_action` is CLOSE, so a press closes the dialog and the server shows a fresh one; the one-use
   callbacks capture only the player, a `LookupFilters` and a page number, and every handler first hops with
-  `ServerThreads.runFor` and re-checks `hawkeye.lookup`. A dialog that cannot be shown falls back to the chat
+  `ServerThreads.runFor` and re-checks `hawkeye.lookup`. The pager re-checks `hawkeye.network` for a lookup with `s:`. A dialog that cannot be shown falls back to the chat
   lines. `LookupFilters` fields hold no whitespace, so a field cannot add a second parameter.
   Not yet checked on a real client (2026-11-27):
   - that click events inside a dialog's body text (teleport `run_command`, the book callback) fire, and close the

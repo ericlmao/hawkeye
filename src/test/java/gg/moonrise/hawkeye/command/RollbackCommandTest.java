@@ -32,6 +32,7 @@ import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.permissions.PermissionAttachment;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -324,6 +325,31 @@ public class RollbackCommandTest {
     }
 
     @Test
+    public void aConfirmationNeedsTheNetworkPermissionStillButOnlyForOtherServers() throws Exception {
+        TestPlugins.writeConfig(plugin, "rollback:\n  default-radius: 0\n");
+        TestPlugins.reload();
+        Block block = broken(alex, 3, 64, 2, "minecraft:stone");
+        TestPlugins.flush();
+        PermissionAttachment network = alex.addAttachment(plugin, Permissions.NETWORK, true);
+        commands.run(alex, "hawkeye rollback t:1h s:#network");
+        RollbackTestSupport.tickUntilReply(server, alex, "Run /hawkeye confirm");
+        alex.removeAttachment(network);
+
+        commands.run(alex, "hawkeye confirm");
+        assertEquals(List.of("You may not read or change other servers (s:)."), TestPlugins.drain(alex));
+
+        assertEquals(0, jobs());
+        commands.run(alex, "hawkeye confirm");
+        assertEquals(List.of("You have no rollback or restore to confirm."), TestPlugins.drain(alex));
+        assertEquals(Material.AIR, block.getType());
+        commands.run(alex, "hawkeye rollback t:1h");
+        RollbackTestSupport.tickUntilReply(server, alex, "Run /hawkeye confirm");
+        commands.run(alex, "hawkeye confirm");
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback: 1 block(s)");
+        assertEquals(Material.STONE, block.getType());
+    }
+
+    @Test
     public void whatCouldNotBeAppliedOrWasAlreadyDoneIsSaid() throws Exception {
         PlayerMock steve = server.addPlayer("Steve");
         broken(alex, 3, 64, 2, "minecraft:stone");
@@ -365,6 +391,16 @@ public class RollbackCommandTest {
                 long before = row.next() ? row.getLong(1) : 0;
                 statement.executeUpdate("UPDATE " + table + " SET last_seen = " + millis);
                 return before;
+            }
+        });
+    }
+
+    private long jobs() throws Exception {
+        return storage.home().database().read(connection -> {
+            try (Statement statement = connection.createStatement(); ResultSet row = statement.executeQuery(
+                    "SELECT count(*) FROM " + storage.home().database().sql().tables().job())) {
+                row.next();
+                return row.getLong(1);
             }
         });
     }

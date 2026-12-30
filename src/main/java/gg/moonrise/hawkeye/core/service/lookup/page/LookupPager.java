@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.service.lookup.page;
 
+import gg.moonrise.hawkeye.config.permission.Permissions;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.service.lookup.KillVictims;
 import gg.moonrise.hawkeye.core.service.lookup.LookupOutcome;
@@ -10,6 +11,7 @@ import gg.moonrise.hawkeye.core.service.lookup.LookupWarning;
 import gg.moonrise.hawkeye.core.service.query.QueryTargets;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.moss.spring.SpringComponent;
 import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
@@ -98,9 +100,9 @@ public final class LookupPager {
     }
 
     /**
-     * Shows a page of the sender's last lookup.
+     * Shows a page of the sender's last lookup. One of other servers needs the permission for them each time.
      *
-     * @param sender who asks
+     * @param sender who asks, on their own thread
      * @param number the page number; below 1 means page 1
      * @return the page, or why there is none
      */
@@ -110,9 +112,10 @@ public final class LookupPager {
     }
 
     /**
-     * Shows another page of a lookup the sender has on their screen, unless it is not their last one any more.
+     * Shows another page of a lookup the sender has on their screen, like {@link #page(CommandSender, int)}, unless it
+     * is not their last one any more.
      *
-     * @param sender who asks
+     * @param sender who asks, on their own thread
      * @param shown  the page on the screen
      * @param number the page number; below 1 means page 1
      * @return the page, or why there is none
@@ -126,6 +129,10 @@ public final class LookupPager {
 
     private @NotNull CompletableFuture<PageResult> page(@NotNull CommandSender sender, @NotNull LookupSession session,
             int number) {
+        // As for a lookup that is typed again. This runs on the sender's own thread, where permissions may be asked.
+        if (!(session.query().servers() instanceof ServerScope.Local) && !sender.hasPermission(Permissions.NETWORK)) {
+            return CompletableFuture.completedFuture(new PageResult.NetworkNotAllowed());
+        }
         int target = Math.max(1, number);
         OptionalInt pages = session.pages();
         if (pages.isPresent() && target > pages.getAsInt()) {

@@ -304,7 +304,8 @@ rewrite of one writes format 3.
   ("out of range"), or when the sender opened another lookup (`PageResult.Superseded`, no reply: the newer lookup is the
   answer, also when the last query was running already); a dialog asks once more on the player's thread, right before it
   is shown, and `/hawkeye page` right before it is sent (`LookupPager.superseded`). The page buttons of a dialog turn
-  the pages of its own lookup only (`LookupPager.turn`). A lookup or inspection answered in chat is always sent. A
+  the pages of its own lookup only (`LookupPager.turn`). A page of a lookup with `s:` needs `hawkeye.network` each time
+  (`PageResult.NetworkNotAllowed`), like a rollback with `s:` that waits for `/hawkeye confirm`. A lookup or inspection answered in chat is always sent. A
   session that expired or was cleared replaces nothing. The walk's page starts join the session once per query, not
   once per page. `#count` and `HawkeyeApi#count` count
   every segment.

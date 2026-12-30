@@ -40,6 +40,8 @@ public record LookupLines(@NotNull MessagesConfig messages, @NotNull EventLines 
         return switch (result) {
             case PageResult.Shown shown -> page(shown.view());
             case PageResult.NoSession noSession -> List.of(Message.of(lookup.getNoSession()).asComponent());
+            case PageResult.NetworkNotAllowed refused ->
+                    List.of(Message.of(messages.getQuery().getNetworkNotAllowed()).asComponent());
             case PageResult.Superseded superseded -> List.of();
             case PageResult.OutOfRange outOfRange -> List.of(Message.of(lookup.getPageOutOfRange()).asComponent(
                     Placeholder.unparsed("pages", Integer.toString(outOfRange.pages()))));

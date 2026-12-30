@@ -148,6 +148,7 @@ public record LookupDialogLayout(@NotNull LookupDialogMessages messages, @NotNul
                     actions);
             case PageResult.Shown shown -> form(lines.page(shown), filters, network, actions);
             case PageResult.NoSession noSession -> form(lines.page(noSession), filters, network, actions);
+            case PageResult.NetworkNotAllowed refused -> form(lines.page(refused), filters, network, actions);
             case PageResult.Superseded superseded -> form(lines.page(superseded), filters, network, actions);
             case PageResult.OutOfRange outOfRange -> form(lines.page(outOfRange), filters, network, actions);
             case PageResult.Unavailable unavailable -> form(lines.page(unavailable), filters, network, actions);

@@ -27,6 +27,7 @@ import gg.moonrise.hawkeye.entity.job.JobKind;
 import gg.moonrise.hawkeye.entity.job.JobResult;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.moss.spring.SpringComponent;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import java.util.Locale;
@@ -97,7 +98,13 @@ public final class RollbackCommand implements PaperCommand {
             Message.of(messages().getNothingToConfirm()).send(sender);
             return;
         }
-        run(sender, waiting.get().mode(), waiting.get().query(), false);
+        RollbackConfirmations.Pending pending = waiting.get();
+        // The permission may be gone since the command was typed.
+        if (!(pending.query().servers() instanceof ServerScope.Local) && !sender.hasPermission(Permissions.NETWORK)) {
+            Message.of(configProvider.messages().getQuery().getNetworkNotAllowed()).send(sender);
+            return;
+        }
+        run(sender, pending.mode(), pending.query(), false);
     }
 
     @Command(Permissions.ROOT + " apply")

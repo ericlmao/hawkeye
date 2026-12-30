@@ -302,6 +302,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   a file in `plugins/Hawkeye/spool/` could not be deleted, or an answer of the database got lost, and the events were
   archived before they were sent again: they came back as events that nobody had rolled back. Hawkeye looks for them in
   the archive now. Events that are stored twice already are marked together by the next rollback, restore or undo.
+- A player who lost the permission `hawkeye.network` can no longer confirm a rollback or restore of other servers they
+  typed before, nor turn the pages of such a lookup, in chat or in a dialog. They are told so.
 - A slow database gets a large spool file once. When it took longer than 15 seconds for a part of the file, Hawkeye sent
   that part again and again, and `/hawkeye status` counted its events each time. The same held for new events
   while `writer.max-spool-megabytes` is 0 or the disk takes no files.
