@@ -163,6 +163,10 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - An operation counts its events, then reads them (`RollbackReader`): the count is what `max-events` is checked with and
   what the player is told, before anything is held in memory. Reading first would make a refused request read up to
   2,000,000 events for nothing.
+- The count can be wrong by the time of the read (fixed 2026-12-30). Another server's spool or an import adds events, so
+  `max-events` is checked again with what was read, before anything is planned or changed. And a count that meets a
+  segment a purge is just replacing misses what the purge keeps, while the read finds it (`SegmentReader.readAll`):
+  a count of 0 only ends the operation when no segment was stored since it began.
 - The changes of one position are one step on its thread and cannot be split, because its events share what the
   container holds. So their work must grow with the number of events: ids in sets, items counted once for all events
   (`RunState.Reach`), and history walked through in order.

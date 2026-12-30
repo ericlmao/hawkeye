@@ -366,6 +366,18 @@ public final class EventStore {
     }
 
     /**
+     * The newest archive segment. While it stays the same, no segment was stored and none was replaced by another, so
+     * a count in between missed nothing.
+     *
+     * @param shard the shard
+     * @return the segment id, 0 without segments
+     * @throws SQLException when reading fails
+     */
+    public long newestSegment(@NotNull Shard shard) throws SQLException {
+        return shard.database().read(connection -> archive.newestSegment(connection, shard.database().sql()));
+    }
+
+    /**
      * Sets or clears the rolled-back flag of events, in one transaction, in whichever tier holds them, and in every
      * copy of an event that is stored twice (older builds did that to a spool file that could not be deleted).
      *

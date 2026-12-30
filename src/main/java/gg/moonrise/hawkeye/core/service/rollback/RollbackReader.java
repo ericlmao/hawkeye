@@ -11,6 +11,7 @@ import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
+import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.moss.spring.SpringComponent;
@@ -75,25 +76,44 @@ public final class RollbackReader {
         ShardScope scope = new ShardScope.Scopes(Set.of(storage.worldScope()));
         List<LookupQuery> owned = ZoneQueries.owned(configProvider.get().network(), storage.worldScope(),
                 configProvider.get().server().name(), query.get());
+        long max = only == null && settings.maxEvents() > 0 ? settings.maxEvents() : Long.MAX_VALUE;
+        long count = 0;
         if (only == null) {
-            long count = count(home, owned, scope);
-            if (count == 0) {
+            long newest = store.newestSegment(home);
+            count = count(home, owned, scope);
+            // A purge replaces a segment it takes a part of, and a count that meets it then misses the rest. Only the
+            // read below is sure to find that.
+            if (count == 0 && store.newestSegment(home) == newest) {
                 return new Planning.Refused(new RollbackOutcome.NothingToDo(mode));
             }
-            if (settings.maxEvents() > 0 && count > settings.maxEvents()) {
+            if (count > max) {
                 // Events the archiver moves between the counts of the two tiers are counted twice; not twice in a row.
                 count = Math.min(count, count(home, owned, scope));
             }
-            if (settings.maxEvents() > 0 && count > settings.maxEvents()) {
+            if (count > max) {
                 return new Planning.Refused(new RollbackOutcome.TooLarge(count, settings.maxEvents()));
             }
-            request.listener().started(mode, count);
+            if (count > 0) {
+                request.listener().started(mode, count);
+            }
         }
         // The time around an earlier operation can hold far more events than the operation itself was allowed.
         LongPredicate wanted = only == null ? id -> true : id -> only.contains(id) && !limits.skips(id);
         PlanBuilder builder = planner.builder(mode, options, limits);
+        long read = 0;
         for (LookupQuery part : owned) {
-            store.findAll(home, part, scope, wanted).forEach(builder::add);
+            List<StoredEvent> events = store.findAll(home, part, scope, wanted);
+            read += events.size();
+            if (read <= max) {
+                events.forEach(builder::add);
+            }
+        }
+        if (read > max) {
+            // Events were stored after the count: by this server, by an import or from the spool of another one.
+            return new Planning.Refused(new RollbackOutcome.TooLarge(read, settings.maxEvents()));
+        }
+        if (only == null && count == 0 && read > 0) {
+            request.listener().started(mode, read);
         }
         RollbackPlan plan = builder.build();
         return plan.isEmpty() ? new Planning.Refused(new RollbackOutcome.NothingToDo(mode))

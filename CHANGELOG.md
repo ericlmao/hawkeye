@@ -304,6 +304,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
   the archive now. Events that are stored twice already are marked together by the next rollback, restore or undo.
 - A player who lost the permission `hawkeye.network` can no longer confirm a rollback or restore of other servers they
   typed before, nor turn the pages of such a lookup, in chat or in a dialog. They are told so.
+- `rollback.max-events` also holds when events are added while a rollback is being prepared, for example by an import. It
+  was only compared with a count made before, and the rollback changed more than allowed.
+- A rollback no longer answers that there is nothing to do when a purge replaces the only part of the archive with
+  matching events at that moment.
 - A slow database gets a large spool file once. When it took longer than 15 seconds for a part of the file, Hawkeye sent
   that part again and again, and `/hawkeye status` counted its events each time. The same held for new events
   while `writer.max-spool-megabytes` is 0 or the disk takes no files.
