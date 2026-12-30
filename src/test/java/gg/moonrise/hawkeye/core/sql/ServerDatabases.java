@@ -1,5 +1,7 @@
 package gg.moonrise.hawkeye.core.sql;
 
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
 import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.config.file.StorageType;
 import java.lang.reflect.Field;
@@ -32,8 +34,19 @@ public final class ServerDatabases {
                 user.length > 1 ? user[1] : "", prefix);
     }
 
-    /** Settings whose PostgreSQL sessions begin transactions as an operator can set it up for a server or a role. */
-    public static @NotNull StorageSettings repeatableRead(@NotNull StorageSettings settings) throws Exception {
+    /**
+     * Settings of the engine that an environment variable names; the test is skipped without it. With
+     * " repeatable read" after the name, PostgreSQL begins transactions as an operator can set it up for a server or a
+     * role.
+     */
+    public static @NotNull StorageSettings settings(@NotNull String engine, @NotNull String prefix) throws Exception {
+        String variable = engine.split(" ")[0];
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        StorageSettings settings = settings(URI.create(url), prefix);
+        if (variable.equals(engine)) {
+            return settings;
+        }
         Field parameters = StorageSettings.class.getDeclaredField("parameters");
         parameters.setAccessible(true);
         parameters.set(settings, Map.of("options", "-c default_transaction_isolation=repeatable\\ read"));

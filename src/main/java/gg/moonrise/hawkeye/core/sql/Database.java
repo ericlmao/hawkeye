@@ -28,6 +28,9 @@ import org.jetbrains.annotations.NotNull;
 @Slf4j
 public final class Database implements AutoCloseable {
 
+    /** What a transaction on PostgreSQL begins with when it reads after it waited ({@link #lockingTransaction}). */
+    static final String READ_COMMITTED = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED";
+
     private static final Duration HOUSEKEEPING_ANSWER = Duration.ofSeconds(60);
 
     private final @NotNull String name;
@@ -296,7 +299,7 @@ public final class Database implements AutoCloseable {
     private <T> @NotNull SqlWork<T> begins(@NotNull SqlWork<T> work, boolean locking) {
         List<String> settings = new ArrayList<>();
         if (locking) {
-            settings.add("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+            settings.add(READ_COMMITTED);
         }
         if (answerMillis > 0) {
             settings.add("SET LOCAL statement_timeout = " + answerMillis * 3L / 4);

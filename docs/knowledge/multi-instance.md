@@ -39,8 +39,9 @@
   read helps: the view is that of the first statement, even of an insert that waited, and a row another transaction
   added meanwhile stays invisible without an error. Only a row it changed or deleted fails with 40001. Found 2026-12-30
   with 100 events stored twice and with a lost rollback mark; hence `Database.lockingTransaction`. Work that ends by
-  changing the row it read fails instead and is tried again: leases, network jobs, and a schema migration that waited
-  for another server's (its tables are rolled back with it).
+  changing a row it has read fails instead of going wrong: a schema migration that waited for another server's did, and
+  a purge that met another one, so both read what is committed too. Leases and network jobs are left as they are: a
+  refused statement means that another server has them, and they are asked for again.
   `ArchivingServerDatabaseIntegrationTest` runs its races on PostgreSQL a second time with the driver parameter
   `options: -c default_transaction_isolation=repeatable\ read`, so no second server is needed. Deadlock retries for flag
   updates cover the SQL transaction only. Never retry block changes or item adjustments with it.

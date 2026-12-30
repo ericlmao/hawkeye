@@ -40,6 +40,10 @@ public final class Migrations {
         return switch (dialect) {
             case SQLITE -> migrate(connection, dialect, tables);
             case POSTGRESQL -> Database.jdbc(connection, transaction -> {
+                try (Statement isolation = transaction.createStatement()) {
+                    // The version read below is not the one from before the wait for the lock.
+                    isolation.execute(Database.READ_COMMITTED);
+                }
                 try (PreparedStatement lock = transaction.prepareStatement(
                         "SELECT pg_advisory_xact_lock(hashtext(?))")) {
                     lock.setString(1, "hawkeye:" + tables.schemaVersion());

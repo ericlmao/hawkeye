@@ -419,13 +419,11 @@ public class ServerDatabaseIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
-    public void fifteenInstancesStartingTogetherMigrateOnceAndShareOnlyTheirOwnWorlds(@NotNull String variable)
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES", "HAWKEYE_TEST_POSTGRES repeatable read"})
+    public void fifteenInstancesStartingTogetherMigrateOnceAndShareOnlyTheirOwnWorlds(@NotNull String engine)
             throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
         String prefix = "zones" + Long.toHexString(System.nanoTime()) + "_";
-        StorageSettings settings = ServerDatabases.settings(URI.create(url), prefix);
+        StorageSettings settings = ServerDatabases.settings(engine, prefix);
         DatabaseFactory factory = new DatabaseFactory(name -> Optional.empty());
         ServerRepository servers = new ServerRepository();
         EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
@@ -522,14 +520,12 @@ public class ServerDatabaseIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
-    public void workOfAnotherServerMeanwhileNeitherEndsAPurgeNorSplitsTheTotals(@NotNull String variable)
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES", "HAWKEYE_TEST_POSTGRES repeatable read"})
+    public void workOfAnotherServerMeanwhileNeitherEndsAPurgeNorSplitsTheTotals(@NotNull String engine)
             throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
         String prefix = "race" + Long.toHexString(System.nanoTime()) + "_";
         Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                ServerDatabases.settings(URI.create(url), prefix), folder);
+                ServerDatabases.settings(engine, prefix), folder);
         try (ExecutorService other = Executors.newSingleThreadExecutor()) {
             ServerDatabases.migrate(database);
             Shard shard = new Shard("it", database, new Dictionaries(new DictionaryRepository(), new ActorRepository(),
@@ -723,7 +719,7 @@ public class ServerDatabaseIntegrationTest {
 
         // One zone has already read candidates when another commits its flags for the same segment.
         List<Long> pair = ids(store.find(shard, LookupQuery.at(new Area.Everywhere()), scope, 0, 2, false));
-        database.transaction(connection -> {
+        database.lockingTransaction(connection -> {
             new SegmentRepository().candidates(connection, database.sql(), EventFilter.everything(0, Long.MAX_VALUE),
                     0, null, 1, false);
             assertEquals(1, store.setRolledBack(shard, List.of(pair.getFirst()), true));

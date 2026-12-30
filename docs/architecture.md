@@ -189,12 +189,13 @@ rewrite of one writes format 3.
   passes of this process read after it (an in-memory floor per shard; after a restart one pass finds it again). A zstd failure on a frame falls back to zstd level 3, deflate, then stored
   bytes (`Compression`, one WARN per start). `/hawkeye status` shows the archiver's last run and failures.
 - **Lock, then read.** A transaction that waits for a lock and then reads what its holder changed runs in
-  `Database.lockingTransaction`: storing, replacing and purging segments, the segment index, rollback flags, and events
-  that are sent again. On PostgreSQL it asks for `READ COMMITTED` before its first statement. That is the default there,
-  but a server, database or role can be set to `REPEATABLE READ`, where the view of the first statement stays: an event
-  sent again was stored twice, and a purge that cut a segment lost the marks of the rollback it had waited for. Neither
-  the session nor the pool changes, and the writer's ordinary batches ask for nothing. MySQL and MariaDB take their view
-  at the first plain read, so such work locks before it reads.
+  `Database.lockingTransaction`: storing, replacing and purging segments, the segment index, rollback flags, the deletes
+  of a purge, and events that are sent again (`Migrations` does the same itself). On PostgreSQL it asks for `READ
+  COMMITTED` before its first statement. That is the default there, but a server, database or role can be set to
+  `REPEATABLE READ`, where the view of the first statement stays: an event sent again was stored twice, and a purge that
+  cut a segment lost the marks of the rollback it had waited for. Neither the session nor the pool changes, and the
+  writer's ordinary batches ask for nothing. MySQL and MariaDB take their view at the first plain read, so such work
+  locks before it reads.
 - **Transactions on SQLite.** Every write transaction (`Database.transaction`) begins with `BEGIN
   IMMEDIATE`, so it holds the database's write lock from its first statement, waiting for it under the
   busy timeout (15 s). A deferred transaction that reads first would fail its first write at once

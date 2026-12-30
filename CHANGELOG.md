@@ -304,7 +304,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   the archive now. Events that are stored twice already are marked together by the next rollback, restore or undo.
 - On a PostgreSQL server, database or role whose default isolation is `repeatable read`, events could still be stored
   twice when they were sent again while they were being archived, and a purge could forget which events a rollback had
-  just undone. Hawkeye no longer depends on that setting.
+  just undone. Purges that met each other ended with an error, and so did the first connection of servers that started
+  together on a new database. Hawkeye no longer depends on that setting.
 - A file without events in `plugins/Hawkeye/spool/` no longer keeps the writer busy and every rollback, restore and undo
   waiting.
 - A player who lost the permission `hawkeye.network` can no longer confirm a rollback or restore of other servers they

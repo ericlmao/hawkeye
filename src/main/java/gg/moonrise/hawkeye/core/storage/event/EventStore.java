@@ -434,8 +434,7 @@ public final class EventStore {
             throws SQLException {
         long belowId = EventIds.floor(beforeMillis);
         Sql sql = shard.database().sql();
-        int hot = shard.database().read(connection -> eventRepository.deleteBatch(connection, sql, 0, belowId, worlds,
-                limit));
+        int hot = deleteHot(shard, 0, belowId, worlds, limit);
         if (hot >= limit) {
             return hot;
         }
@@ -462,8 +461,7 @@ public final class EventStore {
         // Every walk of the archive begins with the hot tier, and the last one finds nothing in either.
         int hot = 0;
         if (from.atStart() && worlds.isEmpty()) {
-            hot = shard.database().read(connection -> eventRepository.deleteBatch(connection, sql, 0, belowId, worlds,
-                    limit));
+            hot = deleteHot(shard, 0, belowId, worlds, limit);
             if (hot >= limit) {
                 return new PurgeBatch(hot, PurgeCursor.START);
             }
@@ -483,8 +481,7 @@ public final class EventStore {
             long end = last.isPresent() ? last.getAsLong() + 1 : belowId;
             // Events can come in between the two statements, so this one has the limit too. What it leaves behind the
             // cursor is for the next walk.
-            hot = shard.database().read(connection -> eventRepository.deleteBatch(connection, sql, from.hotId(), end,
-                    worlds, limit));
+            hot = deleteHot(shard, from.hotId(), end, worlds, limit);
             if (last.isPresent()) {
                 // Counts as deleted even if another server was faster: only a walk that sees nothing is the last one.
                 return new PurgeBatch(hot, from.found(true, false).fromHot(end));
@@ -496,6 +493,18 @@ public final class EventStore {
         PurgeBatch archived = archive.purge(shard, belowId, worlds, PURGE_SEGMENTS, PURGE_LOOKS,
                 from.found(hot > 0, false));
         return new PurgeBatch(hot + archived.deleted(), archived.next());
+    }
+
+    /**
+     * Deletes the oldest hot events of a range. The statement waits for events that another server is deleting and goes
+     * on with the next ones, which PostgreSQL only allows in a transaction that sees them gone.
+     */
+    private int deleteHot(@NotNull Shard shard, long fromId, long belowId, @NotNull Collection<Integer> worlds,
+            int limit) throws SQLException {
+        Database database = shard.database();
+        SqlWork<Integer> delete = connection -> eventRepository.deleteBatch(connection, database.sql(), fromId,
+                belowId, worlds, limit);
+        return database.dialect() == Dialect.POSTGRESQL ? database.lockingTransaction(delete) : database.read(delete);
     }
 
     /**

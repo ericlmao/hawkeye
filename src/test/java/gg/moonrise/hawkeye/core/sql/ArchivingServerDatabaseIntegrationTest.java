@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.sun.management.ThreadMXBean;
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
-import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
@@ -410,7 +409,7 @@ public class ArchivingServerDatabaseIntegrationTest {
     public void anEventThatArrivesWhileItsRangeIsArchivedIsKept(@NotNull String engine) throws Exception {
         String prefix = "late" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                settings(engine, prefix), folder);
+                ServerDatabases.settings(engine, prefix), folder);
                 ExecutorService writer = Executors.newSingleThreadExecutor();
                 ExecutorService archiver = Executors.newSingleThreadExecutor()) {
             try {
@@ -496,7 +495,7 @@ public class ArchivingServerDatabaseIntegrationTest {
     public void aPurgeWaitsForARollbackThatMarksTheSameSegments(@NotNull String engine) throws Exception {
         String prefix = "marks" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                settings(engine, prefix), folder);
+                ServerDatabases.settings(engine, prefix), folder);
                 ExecutorService purger = Executors.newSingleThreadExecutor()) {
             try {
                 ServerDatabases.migrate(database);
@@ -566,7 +565,7 @@ public class ArchivingServerDatabaseIntegrationTest {
     public void aBatchSentAgainWhileItIsPackedIsStoredOnce(@NotNull String engine) throws Exception {
         String prefix = "again" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                settings(engine, prefix), folder);
+                ServerDatabases.settings(engine, prefix), folder);
                 ExecutorService writer = Executors.newSingleThreadExecutor()) {
             try {
                 ServerDatabases.migrate(database);
@@ -627,15 +626,6 @@ public class ArchivingServerDatabaseIntegrationTest {
                 ServerDatabases.drop(database);
             }
         }
-    }
-
-    /** The settings of the engine that a variable names, if it is set, with the isolation that may follow the name. */
-    private static @NotNull StorageSettings settings(@NotNull String engine, @NotNull String prefix) throws Exception {
-        String variable = engine.split(" ")[0];
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        StorageSettings settings = ServerDatabases.settings(URI.create(url), prefix);
-        return variable.equals(engine) ? settings : ServerDatabases.repeatableRead(settings);
     }
 
     private static int count(@NotNull Database database, @NotNull String table) throws SQLException {
