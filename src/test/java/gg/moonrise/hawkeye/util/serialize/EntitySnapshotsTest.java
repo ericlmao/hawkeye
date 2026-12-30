@@ -56,8 +56,10 @@ public class EntitySnapshotsTest {
 
         NbtRoot minimal = new NbtRoot("", compound("id", new NbtString("minecraft:armor_stand"),
                 "Pos", NbtList.of(NbtTag.DOUBLE, NbtDouble.of(1.3), NbtDouble.of(-60), NbtDouble.of(2.7))));
-        assertArrayEquals(minimal.write(), EntitySnapshots.normalize(minimal, false, true).write(),
-                "an untouched snapshot stays byte identical");
+        for (boolean dying : new boolean[] {false, true}) {
+            assertArrayEquals(minimal.write(), EntitySnapshots.normalize(minimal, false, dying).write(),
+                    "an untouched snapshot stays byte identical, also without Health; dying: " + dying);
+        }
     }
 
     @Test
@@ -71,12 +73,15 @@ public class EntitySnapshotsTest {
     public void attributesAreSortedByIdAndLoseOnlyRandomSpawnBonuses() {
         NbtList attributes = (NbtList) EntitySnapshots.normalize(zombie(20f, 1), true, true).compound()
                 .get("attributes").orElseThrow();
-        assertEquals(List.of("minecraft:follow_range", "minecraft:max_health"), ids(attributes));
+        assertEquals(List.of("minecraft:follow_range", "minecraft:max_health", "minecraft:movement_speed"),
+                ids(attributes));
         NbtCompound followRange = (NbtCompound) attributes.values().get(0);
         assertFalse(followRange.values().containsKey("modifiers"));
         assertEquals(new NbtDouble(Double.doubleToRawLongBits(35.0)), followRange.get("base").orElseThrow());
         NbtCompound health = (NbtCompound) attributes.values().get(1);
         assertEquals(List.of("minecraft:leader_zombie_bonus"), ids((NbtList) health.get("modifiers").orElseThrow()));
+        assertEquals(compound("id", new NbtString("minecraft:movement_speed"), "base", NbtDouble.of(0.23)),
+                attributes.values().get(2), "an attribute without modifiers");
     }
 
     @Test
@@ -101,6 +106,7 @@ public class EntitySnapshotsTest {
                         "amount", NbtDouble.of(0.5), "operation", new NbtString("add_multiplied_total")),
                         compound("id", new NbtString("minecraft:random_spawn_bonus"), "amount", NbtDouble.of(seed),
                                 "operation", new NbtString("add_value"))));
+        NbtCompound speed = compound("id", new NbtString("minecraft:movement_speed"), "base", NbtDouble.of(0.23));
         return new NbtRoot("", compound(
                 "DataVersion", new NbtInt(4700),
                 "id", new NbtString("minecraft:zombie"),
@@ -137,7 +143,7 @@ public class EntitySnapshotsTest {
                 "HurtTime", new NbtShort((short) seed),
                 "HurtByTimestamp", new NbtInt(seed * 7),
                 "DeathTime", new NbtShort((short) seed),
-                "attributes", NbtList.of(NbtTag.COMPOUND, maxHealth, followRange),
+                "attributes", NbtList.of(NbtTag.COMPOUND, speed, maxHealth, followRange),
                 "active_effects", NbtList.of(NbtTag.COMPOUND, compound("id", new NbtString("minecraft:speed"))),
                 "equipment", compound("head", compound("id", new NbtString("minecraft:diamond_helmet"))),
                 "drop_chances", compound("head", NbtFloat.of(0f)),
