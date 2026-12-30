@@ -77,9 +77,14 @@
   303 s wall; purged suite, 699 methods (652 kept from the old suite plus later regression and format tests),
   median 143 s. Coverage went from 89.8% to 90.3% for lines and from 81.3% to 82.1% for branches. The figures and
   the PIT comparison are in `docs/testing.md`.
-- PIT on this project: pass system properties through `JAVA_TOOL_OPTIONS`, because PIT's `--jvmArgs` splits on
-  commas and breaks a class path. Add commons-text and commons-lang3 to PIT's class path, since
-  pitest-junit5-plugin 1.2.3 needs them. A full-codebase run takes many hours: plugin-boot tests cover most
+- PIT on this project: `scripts/tests/pit.init.gradle.kts` writes the JDK, class path, JVM arguments and test classes
+  of the `test` task to `build/pit/`, and `pit.sh` starts PIT with them. Never list them a second time: a list by hand
+  missed re2j and the two Netty class paths, and the tests that need those failed before the first mutant. The
+  arguments go in as `--jvmArgs @file`, since PIT splits that option at commas. PIT takes every class that matches
+  the tests glob for a test, so the script excludes all but the compiled tests: the WorldEdit classes, which cannot
+  load there, ended the run. To run PIT on a commit from before this, copy `pit.sh` and `pit.init.gradle.kts` into its
+  checkout. PIT's class path has commons-text and commons-lang3 because pitest-junit5-plugin 1.2.3 needs them.
+  A full-codebase run takes many hours: plugin-boot tests cover most
   classes, so every surviving mutant re-runs hundreds of tests. Scope runs with `scripts/tests/pit.sh`, or sample
   with `--features=+CLASSLIMIT(limit[6])`.
 - CI pins `gradle/actions/setup-gradle@v5` on purpose. v6 (2026-03) moved caching into the closed-source

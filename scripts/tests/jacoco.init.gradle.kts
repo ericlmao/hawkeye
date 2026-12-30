@@ -14,12 +14,4 @@ allprojects {
             html.required.set(false)
         }
     }
-    // pit.sh reads the test class path from here.
-    tasks.register("printTestClasspath") {
-        val sourceSets = project.extensions.getByType<SourceSetContainer>()
-        val classpath = sourceSets["test"].runtimeClasspath
-        val out = project.layout.buildDirectory.file("test-classpath.txt")
-        dependsOn("testClasses")
-        doLast { out.get().asFile.writeText(classpath.asPath + "\n") }
-    }
 }

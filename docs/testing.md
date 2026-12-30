@@ -81,7 +81,9 @@ Removing a test, merging it or shrinking its data must not lose signal. Prove it
    `python3 scripts/tests/coverage_diff.py <before.xml> <after.xml>`. Restore every lost line or branch unless it
    is a trivial accessor, a guard against programmer error, or timing-dependent coverage.
 2. **Mutation testing on the classes you touched:** `scripts/tests/pit.sh <out-dir> '<classes glob>' '<tests glob>'`
-   on both commits. A mutant killed before and surviving after is lost signal: restore the assertion that killed it.
+   on both commits. The tests get the settings of Gradle's `test` task, and benchmarks never run. All tests must pass
+   without a mutant first. A mutant killed before and surviving after is lost signal: restore the assertion that
+   killed it.
    A full-codebase run is impractical: every surviving mutant re-runs every covering test, and plugin-boot tests
    cover most classes. Scope the run to the classes the changed tests cover.
 3. **Time:** `python3 scripts/tests/test_times.py build/test-results/test` lists the per-class time. This host is

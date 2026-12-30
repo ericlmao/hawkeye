@@ -665,6 +665,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   down to 143 s for `./gradlew test --rerun`. Coverage rose and a mutation comparison found no lost signal. The
   policy behind the cut, and the rules for new tests, are in `docs/testing.md`, the `test-review` skill and
   `AGENTS.md`. `scripts/tests/` holds the coverage diff, the PIT runner and the per-class timing tools.
+- `scripts/tests/pit.sh` takes the JDK, class path and JVM arguments of the tests from Gradle's `test` task. Its own
+  list missed re2j and Netty, so no run that included the tests of those got as far as a mutant. It also no longer
+  opens the plugin's own classes as tests, which ended every run with all tests.
 
 ## [26.4] - 2026-11-26
 
