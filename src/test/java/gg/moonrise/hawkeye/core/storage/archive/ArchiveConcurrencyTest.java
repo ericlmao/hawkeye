@@ -248,8 +248,19 @@ public class ArchiveConcurrencyTest {
         assertEquals(500, archive.compact(harness.shard(), settings, NOW));
         write(List.of(event(T0 + 10_000, 0), event(T0 + 10_010, 0)), ids);
         AtomicInteger listings = new AtomicInteger();
+        AtomicBoolean pack = new AtomicBoolean();
         EventStore overtaken = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
                 new ActorRepository()), Archives.create(new SegmentRepository() {
+                    @Override
+                    public List<SegmentRange> overlapping(Connection connection, Sql sql, long minId, long maxId,
+                            Predicate<SegmentRange> wanted) throws SQLException {
+                        List<SegmentRange> listed = super.overlapping(connection, sql, minId, maxId, wanted);
+                        if (pack.getAndSet(false)) {
+                            assertEquals(1, archive.compact(harness.shard(), settings, NOW));
+                        }
+                        return listed;
+                    }
+
                     @Override
                     public List<SegmentRow> rows(Connection connection, Sql sql, List<Long> segments)
                             throws SQLException {
@@ -269,6 +280,17 @@ public class ArchiveConcurrencyTest {
 
         assertTrue(listings.get() > 1, "the new segments were read too");
         assertEquals(502, store.count(harness.shard(), EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK), ALL));
+
+        // An id that is given twice is found twice in the event table, once by each of two statements. That does not
+        // stand for the other event, which was packed after the archive was asked.
+        Set<Long> later = new TreeSet<>();
+        write(List.of(event(T0 + 10_020, 0), event(NOW, 0)), later);
+        List<Long> given = new ArrayList<>(Collections.nCopies(501, Collections.max(later)));
+        given.add(Collections.min(later));
+        pack.set(true);
+        assertEquals(2, overtaken.setRolledBack(harness.shard(), given, true));
+        assertFalse(pack.get());
+        assertEquals(504, store.count(harness.shard(), EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK), ALL));
     }
 
     /**

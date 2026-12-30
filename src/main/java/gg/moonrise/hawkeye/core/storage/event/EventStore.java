@@ -416,8 +416,9 @@ public final class EventStore {
             shard.database().read(connection -> archive.locate(connection, shard, targets));
             return shard.database().lockingTransaction(connection -> {
                 int hot = eventRepository.setRolledBack(connection, sql, ids, rolledBack);
-                if (hot == targets.size() && !targets.mayBeArchived()) {
-                    // All are in the event table, and locked there now: none can have been packed since the look.
+                if (hot == targets.size() && hot == ids.size() && !targets.mayBeArchived()) {
+                    // All are in the event table, and locked there now: none can have been packed since the look. An id
+                    // that was given twice can count twice, in place of one that is not there.
                     return hot;
                 }
                 return Math.min(targets.size(),
