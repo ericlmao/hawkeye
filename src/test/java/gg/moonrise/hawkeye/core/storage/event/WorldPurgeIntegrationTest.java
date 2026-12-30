@@ -38,12 +38,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * A purge of one world finds the end of a batch in one statement and deletes in the next. Here something else always
@@ -68,6 +69,13 @@ public class WorldPurgeIntegrationTest {
     private int borrowed;
     private int sequence;
 
+    /** SQLite always; a server when a variable names it, or all of them when none may be left out. */
+    private static @NotNull Stream<String> engines() {
+        boolean all = "1".equals(System.getenv("HAWKEYE_TEST_ALL"));
+        return Stream.of("SQLITE", "HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES")
+                .filter(engine -> all || engine.equals("SQLITE") || System.getenv(engine) != null);
+    }
+
     @AfterEach
     public void tearDown() throws SQLException {
         if (database != null) {
@@ -79,7 +87,7 @@ public class WorldPurgeIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"SQLITE", "HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    @MethodSource("engines")
     public void eventsThatComeInAfterALastBatchWasFoundDoNotMakeItLargerThanTheLimit(@NotNull String engine)
             throws SQLException {
         open(engine);
@@ -90,7 +98,7 @@ public class WorldPurgeIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"SQLITE", "HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    @MethodSource("engines")
     public void eventsThatComeInBetweenThoseOfAFullBatchDoNotMakeItLargerThanTheLimit(@NotNull String engine)
             throws SQLException {
         open(engine);
@@ -101,7 +109,7 @@ public class WorldPurgeIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"SQLITE", "HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    @MethodSource("engines")
     public void aBatchThatAnotherServerDeletedFirstDoesNotHideWhatCameInBeforeIt(@NotNull String engine)
             throws SQLException {
         open(engine);
@@ -116,7 +124,7 @@ public class WorldPurgeIntegrationTest {
 
     /** SQLite looks at only so many events by id before it asks the index by world. */
     @ParameterizedTest
-    @ValueSource(strings = {"SQLITE", "HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
+    @MethodSource("engines")
     public void aBatchFindsEventsBehindManyOfAWorldThatStays(@NotNull String engine) throws SQLException {
         open(engine);
         write("nether", 3_000, LIMIT);

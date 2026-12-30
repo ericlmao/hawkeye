@@ -37,6 +37,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mariadb.jdbc.MariaDbDataSource;
@@ -53,6 +54,7 @@ import org.mockbukkit.mockbukkit.command.ConsoleCommandSenderMock;
  * found through a CoreProtect {@code config.yml}, as on a real server. The on-demand drivers come from the
  * plugin's own {@code drivers} folder, linked from {@code ~/.cache/hawkeye-ref/drivers} when cached there.
  */
+@Tag("engines")
 public class ImportServiceIntegrationTest {
 
     @TempDir

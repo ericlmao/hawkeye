@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.storage.benchmark;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
@@ -36,6 +37,7 @@ import java.util.Set;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
@@ -49,6 +51,7 @@ import org.mockbukkit.mockbukkit.MockBukkit;
  * there (name, median ms, runs, note); the note of each "plan" line describes the plan, so two builds can be
  * compared by it.
  */
+@Order(2)
 public class RollbackPlanBenchmark {
 
     private static final ShardScope SCOPE = new ShardScope.All();
@@ -71,7 +74,7 @@ public class RollbackPlanBenchmark {
         assumeTrue(directory != null && !directory.isBlank(), "HAWKEYE_BENCH_ARCHIVE is not set");
         Path folder = Path.of(directory);
         Path databaseFolder = folder.resolve("archive-read");
-        assumeTrue(Files.exists(databaseFolder.resolve(ArchiveReadBenchmark.TARGETS)),
+        assertTrue(Files.exists(databaseFolder.resolve(ArchiveReadBenchmark.TARGETS)),
                 "run ArchiveReadBenchmark first: no kept database in " + databaseFolder);
         Properties targets = ArchiveReadBenchmark.targets(databaseFolder);
         BenchResults results = new BenchResults(folder.resolve("rollback-plan.tsv"));

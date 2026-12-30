@@ -85,8 +85,8 @@ public class TextIndexPackBenchmark {
     @Test
     public void oneMoreSegmentJoinsEveryRow() throws Exception {
         Path folder = Path.of(System.getenv("HAWKEYE_BENCH_TEXT_PACK"));
-        int segments = number("HAWKEYE_BENCH_TEXT_PACK_SEGMENTS", 5_500);
-        int passes = number("HAWKEYE_BENCH_TEXT_PACK_PASSES", 4);
+        int segments = BenchResults.setting("HAWKEYE_BENCH_TEXT_PACK_SEGMENTS", 5_500);
+        int passes = BenchResults.setting("HAWKEYE_BENCH_TEXT_PACK_PASSES", 4);
         String label = System.getenv().getOrDefault("HAWKEYE_BENCH_TEXT_PACK_LABEL", "run");
         AtomicLong afterCollection = new AtomicLong();
         watchCollections(afterCollection);
@@ -309,11 +309,6 @@ public class TextIndexPackBenchmark {
 
     private static long gram(int index) {
         return (index + 1L) * GRAM_STEP;
-    }
-
-    private static int number(@NotNull String name, int fallback) {
-        String value = System.getenv(name);
-        return value == null || value.isBlank() ? fallback : Integer.parseInt(value.trim());
     }
 
     private static @NotNull MessageDigest sha256() {

@@ -34,6 +34,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -49,6 +50,7 @@ import org.junit.jupiter.api.Test;
  * segments, spread evenly over the ids; 10 by default), {@code HAWKEYE_BENCH_REPACK_OUT=<folder>}: results are
  * appended to {@code segment-repack.tsv} there. Use {@code HAWKEYE_TEST_HEAP=4g}.
  */
+@Order(2)
 public class SegmentRepackBenchmark {
 
     private static final Executor DIRECT = Runnable::run;
@@ -119,10 +121,10 @@ public class SegmentRepackBenchmark {
         }
     }
 
-    /** The median of five timed runs after one untimed one, in milliseconds. */
+    /** The median of up to five timed runs after one untimed one, in milliseconds. */
     private static double median(@NotNull BenchResults.Work work) throws Exception {
         long sink = work.run();
-        double[] times = new double[5];
+        double[] times = new double[BenchResults.rounds(5)];
         for (int i = 0; i < times.length; i++) {
             long start = System.nanoTime();
             sink += work.run();

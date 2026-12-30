@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.core.storage.benchmark;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.Test;
  * <p>Run with {@code HAWKEYE_BENCH_ITEM_DB=<folder holding hawkeye.db>}; results are appended to
  * {@code item-search.tsv} in its parent (name, median ms, runs, note).
  */
+@Order(2)
 public class ItemSearchBenchmark {
 
     private static final ShardScope ALL = new ShardScope.All();
@@ -45,7 +48,7 @@ public class ItemSearchBenchmark {
         String directory = System.getenv("HAWKEYE_BENCH_ITEM_DB");
         assumeTrue(directory != null && !directory.isBlank(), "HAWKEYE_BENCH_ITEM_DB is not set");
         Path folder = Path.of(directory);
-        assumeTrue(Files.exists(folder.resolve("hawkeye.db")), "no database in " + folder);
+        assertTrue(Files.exists(folder.resolve("hawkeye.db")), "no database in " + folder);
         BenchResults results = new BenchResults(folder.toAbsolutePath().getParent().resolve("item-search.tsv"));
         EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
                 new ActorRepository()), Archives.create());

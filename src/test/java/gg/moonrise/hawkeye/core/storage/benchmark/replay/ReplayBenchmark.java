@@ -1,6 +1,8 @@
 package gg.moonrise.hawkeye.core.storage.benchmark.replay;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
@@ -16,6 +18,7 @@ import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.Archives;
 import gg.moonrise.hawkeye.core.storage.archive.SegmentCache;
+import gg.moonrise.hawkeye.core.storage.benchmark.BenchResults;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.event.QueryResolver;
 import gg.moonrise.hawkeye.core.storage.index.PlaceIndex;
@@ -62,7 +65,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.MethodOrderer.OrderAnnotation;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 
 /**
  * Opt-in: replays an exported CoreProtect history ({@code scripts/bench/reference-export}) as the
@@ -81,6 +87,7 @@ import org.junit.jupiter.api.Test;
  * and writes {@code lookup-report.json}. Give the test JVM memory with
  * {@code HAWKEYE_TEST_HEAP=3g}, and point {@code SQLITE_TMPDIR} at a disk.
  */
+@TestMethodOrder(OrderAnnotation.class)
 public class ReplayBenchmark {
 
     private static final ArchiveSettings ARCHIVE = new ArchiveSettings();
@@ -94,6 +101,7 @@ public class ReplayBenchmark {
     private Path folder;
 
     @Test
+    @Order(1)
     public void aRealHistoryStoredByHawkeye() throws IOException, SQLException, InterruptedException,
             ExecutionException {
         String export = System.getenv("HAWKEYE_REPLAY_DUMP");
@@ -208,13 +216,14 @@ public class ReplayBenchmark {
     }
 
     @Test
+    @Order(2)
     public void lookupsOnAKeptDatabase() throws IOException, SQLException {
         String directory = System.getenv("HAWKEYE_BENCH_DIR");
         assumeTrue("1".equals(System.getenv("HAWKEYE_REPLAY_LOOKUPS")) && directory != null && !directory.isBlank(),
                 "HAWKEYE_REPLAY_LOOKUPS=1 and HAWKEYE_BENCH_DIR are not set");
         folder = Path.of(directory);
         Path runFolder = folder.resolve("replay-run");
-        assumeTrue(Files.exists(runFolder.resolve(Targets.FILE)), "no kept database in " + runFolder);
+        assertTrue(Files.exists(runFolder.resolve(Targets.FILE)), "no kept database in " + runFolder);
         Map<String, Object> report = new LinkedHashMap<>();
         Path file = runFolder.resolve("hawkeye.db");
         report.put("fileBytesBefore", Files.size(file));
@@ -532,7 +541,7 @@ public class ReplayBenchmark {
         int rows = lookup.run();
         result.put("firstMillis", (System.nanoTime() - start) / 1e6);
         // A lookup of a few milliseconds is drowned by one collector pause on a shared host: take the median of more runs.
-        int runs = (System.nanoTime() - start) / 1e6 > SLOW_LOOKUP_MILLIS ? 3 : 15;
+        int runs = BenchResults.rounds((System.nanoTime() - start) / 1e6 > SLOW_LOOKUP_MILLIS ? 3 : 15);
         List<Double> more = new ArrayList<>();
         for (int run = 0; run < runs; run++) {
             start = System.nanoTime();
@@ -579,7 +588,7 @@ public class ReplayBenchmark {
         int first = Integer.parseInt(bounds[0].trim());
         int last = Integer.parseInt(bounds[bounds.length - 1].trim());
         List<Integer> chosen = all.stream().filter(day -> day >= first && day <= last).toList();
-        assumeTrue(!chosen.isEmpty(), "no exported day in " + range);
+        assertFalse(chosen.isEmpty(), "no exported day in " + range);
         return chosen;
     }
 

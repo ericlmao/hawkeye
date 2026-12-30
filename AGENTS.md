@@ -23,8 +23,8 @@ Read before changing anything:
 
 The jar is `build/libs/Hawkeye-<version>.jar` (`Hawkeye-26.4-SNAPSHOT.jar` locally). Never disable a check or a test to get a green build; fix the
 cause. MockBukkit reports an `UnimplementedOperationException` as a skipped test, not a failure:
-check the skip count in the test report. `scripts/tests/engines.sh ./gradlew test` adds the database
-servers, as on Jenkins, and fails on any skipped test.
+check the skip count in the test report. `scripts/tests/engines.sh ./gradlew test` adds the tests that need a
+database engine (`@Tag("engines")`), as on Jenkins, and fails on any skipped test.
 
 ## Code rules
 
@@ -80,7 +80,8 @@ adding a test or reviewing one, load the `test-review` skill (`.claude/skills/te
   sleeps; the smallest dataset that still crosses the boundary under test.
 - Removing, merging or shrinking a test needs evidence: no coverage lost (`scripts/tests/coverage_diff.py`) and no
   mutant lost on the classes it covered (`scripts/tests/pit.sh`).
-- Benchmarks are opt-in (`*Benchmark`, `HAWKEYE_BENCH_*`) and record their figures in `docs/knowledge/README.md`.
+- Benchmarks are opt-in (`*Benchmark`, `HAWKEYE_BENCH_*`) and record their figures in `docs/knowledge/README.md`. A new
+  one also goes into the `benchmarkSmoke` task, with which Jenkins runs each on small data.
 
 ## Documentation
 

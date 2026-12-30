@@ -35,11 +35,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Storing a batch of the writer on MySQL, MariaDB and PostgreSQL. */
+@Tag("engines")
 public class EventWriteIntegrationTest {
 
     private static final long T0 = EventIds.EPOCH_MILLIS + 86_400_000L * 400;

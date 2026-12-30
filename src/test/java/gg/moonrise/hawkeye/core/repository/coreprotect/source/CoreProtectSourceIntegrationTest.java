@@ -26,6 +26,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mariadb.jdbc.MariaDbDataSource;
@@ -44,6 +45,7 @@ import org.mariadb.jdbc.MariaDbDataSource;
  * </ul>
  * Without them the tests are skipped.
  */
+@Tag("engines")
 public class CoreProtectSourceIntegrationTest {
 
     @TempDir

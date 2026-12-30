@@ -69,6 +69,7 @@ import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -90,6 +91,7 @@ import org.junit.jupiter.api.Test;
  * without writing.
  */
 @Slf4j
+@Order(1)
 public class ItemTextBenchmark {
 
     private static final long START = EventIds.EPOCH_MILLIS + Duration.ofDays(600).toMillis();
@@ -269,7 +271,7 @@ public class ItemTextBenchmark {
         double firstCount = (System.nanoTime() - exactStart) / 1e6;
         result.put("count", exact.total());
         result.put("countSegmentsRead", new HashSet<>(segments.takeBodyReads()).size());
-        int repeats = firstCount < 300 ? 15 : 3;
+        int repeats = BenchResults.rounds(firstCount < 300 ? 15 : 3);
         result.put("pageMillis", median(repeats, () -> store.find(harness.shard(), query, ALL, 0, PAGE, true)));
         result.put("openMillis", median(repeats, () -> {
             store.find(harness.shard(), query, ALL, 0, PAGE, true);

@@ -68,12 +68,13 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  * Per pass it reports the work's wall time, the writer's longest and 99th percentile write (medians of
  * {@link #REPEATS}) and its writes that failed with {@code SQLITE_BUSY}, plus a SHA-256 of the archive and index tables afterwards (equal before and after a change
  * that must not change what is stored). Appends one line starting with {@code archiveLocks} to
- * {@code report.txt} in the folder. {@code HAWKEYE_BENCH_LOCKS_PASSES} picks passes ({@code catchup,purge,lookups}).
+ * {@code report.txt} in the folder. {@code HAWKEYE_BENCH_LOCKS_PASSES} picks passes ({@code catchup,purge,lookups}),
+ * and {@code HAWKEYE_BENCH_LOCKS_SEGMENTS} the size of a new template (64 segments by default).
  */
 @EnabledIfEnvironmentVariable(named = "HAWKEYE_BENCH_LOCKS", matches = ".+")
 public class ArchiveLockBenchmark {
 
-    private static final int SEGMENTS = 64;
+    private static final int SEGMENTS = BenchResults.setting("HAWKEYE_BENCH_LOCKS_SEGMENTS", 64);
     private static final int SEGMENT = 65_536;
     private static final int REPEATS = 1;
     private static final int WRITE_EVENTS = 100;

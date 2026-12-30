@@ -41,11 +41,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Opt-in, like {@code ServerDatabaseIntegrationTest}: runs when the environment names a server. */
+@Tag("engines")
 public class RollbackFlagsIntegrationTest {
 
     @TempDir

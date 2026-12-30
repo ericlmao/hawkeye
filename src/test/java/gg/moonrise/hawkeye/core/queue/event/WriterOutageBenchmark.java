@@ -10,6 +10,7 @@ import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.DatabaseFactory;
+import gg.moonrise.hawkeye.core.storage.benchmark.BenchResults;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
@@ -132,7 +133,7 @@ public class WriterOutageBenchmark {
     private static @NotNull Window median(@NotNull WindowRun run) throws Exception {
         run.run();
         List<Window> windows = new ArrayList<>();
-        for (int i = 0; i < REPEATS; i++) {
+        for (int i = 0; i < BenchResults.rounds(REPEATS); i++) {
             windows.add(run.run());
         }
         return new Window(median(windows.stream().map(Window::cpuMsPerSec).toList()),

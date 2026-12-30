@@ -8,6 +8,7 @@ import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
 import gg.moonrise.hawkeye.core.service.rollback.plan.PlannedChange;
 import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.core.service.rollback.plan.UndoLimits;
+import gg.moonrise.hawkeye.core.storage.benchmark.BenchResults;
 import gg.moonrise.hawkeye.entity.payload.Payload;
 import gg.moonrise.hawkeye.listener.HeldInventories;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
@@ -64,7 +65,7 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
  * plugin loaded: per block a player breaks (a stone cube, including the next-tick rechecks), per block an
  * explosion destroys, per hopper move while players have containers open, per hopper move recorded with an
  * item that has meta, per killed mob's payload, per broken chest's payload and per rolled-back block. Each
- * scenario runs {@value #WARMUP} warm-up rounds and {@value #ROUNDS} measured rounds and reports the median
+ * scenario runs 5 warm-up rounds and 11 measured rounds and reports the median
  * nanoseconds per operation; payload scenarios also report a CRC32 of every payload they produced, which must
  * match between builds. Run with {@code HAWKEYE_BENCH_CAPTURE=<report file>}; each scenario appends a
  * {@code capture-bench} line to it.
@@ -72,8 +73,8 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 @Slf4j
 public class CaptureBenchmark {
 
-    private static final int WARMUP = 5;
-    private static final int ROUNDS = 11;
+    private static final int ROUNDS = BenchResults.rounds(11);
+    private static final int WARMUP = Math.min(ROUNDS, 5);
     private static final int CUBE = 16;
     private static final int BREAKS_PER_TICK = 20;
     private static final int OPEN_CONTAINERS = 50;

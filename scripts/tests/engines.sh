@@ -3,8 +3,8 @@
 #   scripts/tests/engines.sh ./gradlew test
 # MySQL, MariaDB, PostgreSQL and ClickHouse run unpacked as this user, without Docker or root, on free ports of
 # 127.0.0.1, with a password and a data folder made for this run. The archives are pinned by SHA-256 and kept in
-# HAWKEYE_ENGINES (~/.cache/hawkeye-engines, about 420 MB of downloads, 1.6 GB unpacked). Linux x86-64 with bash, curl, tar, unzip and
-# dpkg-deb. HAWKEYE_TEST_ALL=1 makes the build fail when a test is skipped all the same.
+# HAWKEYE_ENGINES (~/.cache/hawkeye-engines, about 420 MB of downloads, 1.6 GB unpacked). Linux x86-64 with bash, curl,
+# tar, unzip and dpkg-deb. HAWKEYE_TEST_ALL=1 makes the build fail when a test is skipped all the same.
 set -euo pipefail
 [ $# -gt 0 ] || { echo "usage: $0 <command...>" >&2; exit 2; }
 [ "$(uname -sm)" = "Linux x86_64" ] || { echo "$0: only for Linux on x86-64" >&2; exit 2; }
@@ -13,14 +13,51 @@ STORE=${HAWKEYE_ENGINES:-$HOME/.cache/hawkeye-engines}
 CENTRAL=https://repo1.maven.org/maven2
 DEBIAN=https://deb.debian.org/debian/pool/main
 mkdir -p "$STORE"
+PART=      # what this run is downloading
+RUN=       # this run's data, logs and passwords
+PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+POSTGRES_PID=
+
+# Ends whatever this run started and removes what it made, however it ends.
+stop() {
+  local status=$? i
+  trap - EXIT
+  trap '' INT TERM HUP
+  exec 2> /dev/null  # bash would report each server it ended
+  # The data goes with them, so none has to save it. PostgreSQL alone would leave shared memory behind: it gets its
+  # own fast way out, and up to 10 s for it.
+  [ -z "$POSTGRES_PID" ] || kill -QUIT "$POSTGRES_PID" 2>/dev/null || true
+  for pid in $(jobs -pr); do
+    [ "$pid" = "$POSTGRES_PID" ] || kill -KILL "$pid" 2>/dev/null || true
+  done
+  for i in $(seq 100); do
+    [ -n "$(jobs -pr)" ] || break
+    sleep 0.1
+  done
+  for pid in $(jobs -pr); do
+    kill -KILL "$pid" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+  [ -z "$PART" ] || rm -rf "$PART"
+  [ -z "$RUN" ] || rm -rf "$RUN"
+  exit "$status"
+}
+trap stop EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+download() {
+  curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$1" "$2"
+}
 
 # fetch <folder> <sha256> <url>: unpacks an archive once; the folder carries its version.
 fetch() {
   local folder=$STORE/$1 sum=$2 url=$3 part
   [ -d "$folder" ] && return
-  part=$(mktemp -d "$STORE/part.XXXXXX")
+  PART=$(mktemp -d "$STORE/part.XXXXXX")
+  part=$PART
   echo "engines: fetching ${url##*/}" >&2
-  curl -fsSL --retry 3 -o "$part/archive" "$url"
+  download "$part/archive" "$url"
   echo "$sum  $part/archive" | sha256sum -c --quiet
   mkdir "$part/files"
   case $url in
@@ -34,12 +71,12 @@ fetch() {
   fi
   mv "$part/files" "$folder"
   rm -rf "$part"
+  PART=
 }
 
 # One build at a time fills the store.
 exec 9> "$STORE/lock"
 flock 9
-rm -rf "$STORE"/part.*  # of a build that was stopped
 fetch xz-5.4.1 cc6dc501e0c06be3f89e9a7f8dfd7a97f92aadfd9daa60fad19b90d6a5558b80 "$DEBIAN/x/xz-utils/xz-utils_5.4.1-1+deb12u1_amd64.deb"
 XZ=$STORE/xz-5.4.1/usr/bin/xz
 fetch libaio-0.3.113 d1476e4beab3d85f8a7d31de94c27472711ed3ef399ce70708e24b259426125b \
@@ -58,13 +95,17 @@ fetch clickhouse-25.8.33.6 130c1492d20d69a944ccf3be3111fc6b27155923188d4475deff4
 # The drivers the plugin downloads for an import. The test JVMs look up no host names, so they are put where the tests
 # keep them; names and sums are those of core.repository.coreprotect.driver.DriverArtifact.
 driver() {
-  local file=$HOME/.cache/hawkeye-ref/drivers/${2##*/}
+  local file=$HOME/.cache/hawkeye-ref/drivers/${2##*/} part
   [ -f "$file" ] && return
   mkdir -p "${file%/*}"
   echo "engines: fetching ${2##*/}" >&2
-  curl -fsSL --retry 3 -o "$file.part" "$CENTRAL/$2"
-  echo "$1  $file.part" | sha256sum -c --quiet
-  mv "$file.part" "$file"
+  PART=$(mktemp -d "${file%/*}/part.XXXXXX")
+  part=$PART/driver
+  download "$part" "$CENTRAL/$2"
+  echo "$1  $part" | sha256sum -c --quiet
+  mv "$part" "$file"
+  rm -rf "$PART"
+  PART=
 }
 driver 5f11500c4fe8af47cfb15b36bb92e22597ad2109556c1564823e2db1a210072e \
   org/duckdb/duckdb_jdbc/1.4.5.0/duckdb_jdbc-1.4.5.0.jar
@@ -82,34 +123,22 @@ chmod -f +x "$MARIADB"/bin/* "$MARIADB"/scripts/* 2>/dev/null || true
 
 # A short path: a socket's may have 107 characters.
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/hk-engines.XXXXXX")
-chmod 700 "$RUN"
-PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-PIDS=()
-
-stop() {
-  local status=$?
-  trap - EXIT
-  if [ "${#PIDS[@]}" -gt 0 ]; then
-    # The data goes with them, so none has to save it: SIGQUIT is PostgreSQL's fast way out that leaves nothing behind.
-    [ -z "${POSTGRES_PID:-}" ] || kill -QUIT "$POSTGRES_PID" 2>/dev/null || true
-    for pid in "${PIDS[@]}"; do
-      [ "$pid" = "${POSTGRES_PID:-}" ] || kill -9 "$pid" 2>/dev/null || true
-    done
-    wait "${PIDS[@]}" 2>/dev/null || true
-  fi
-  rm -rf "$RUN"
-  exit "$status"
-}
-trap stop EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
+UMASK=$(umask)
+umask 077
 
 # start <name> <command...>: a server in the background, its output in a log.
 start() {
   local name=$1
   shift
   "$@" > "$RUN/$name.log" 2>&1 < /dev/null &
-  PIDS+=($!)
+}
+
+# failed <name> <what>: ends the run with the last lines of the logs. A server prints the statement it refused, so the
+# password is taken out.
+failed() {
+  echo "engines: $1 $2:" >&2
+  tail -qn 20 "$RUN/$1".* 2>/dev/null | sed "s/$PASSWORD/<password>/g" >&2
+  exit 1
 }
 
 # ready <name> <pid> <command...>: waits until the command succeeds.
@@ -123,9 +152,7 @@ ready() {
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.25
   done
-  echo "engines: $name did not start:" >&2
-  tail -20 "$RUN/$name.log" "$RUN/$name.ready" >&2
-  exit 1
+  failed "$name" "did not start"
 }
 
 free_port() {
@@ -147,53 +174,38 @@ free_port; POSTGRES_PORT=$PORT
 free_port; CLICKHOUSE_PORT=$PORT
 free_port; CLICKHOUSE_TCP_PORT=$PORT
 
-accounts() {
-  cat << SQL
+# The data folders, made side by side. A folder starts with an administrator that has no password: it is gone before
+# the server takes a connection.
+start mysql env LD_LIBRARY_PATH="$SYSTEM_LIBS" "$MYSQL/bin/mysqld" --no-defaults --basedir="$MYSQL" \
+  --datadir="$RUN/mysql" --initialize-insecure
+MYSQL_PID=$!
+mkdir "$RUN/mariadb"
+{ printf 'CREATE DATABASE mysql;\nUSE mysql;\n'  # the bootstrap reads one statement a line
+  cat "$MARIADB/share/mariadb_system_tables.sql" "$MARIADB/share/mariadb_performance_tables.sql" \
+    "$MARIADB/share/mariadb_system_tables_data.sql"
+  echo "DELETE FROM global_priv WHERE User IN ('', 'root');"
+} > "$RUN/bootstrap.sql"
+start mariadb env LD_LIBRARY_PATH="$MARIADB/libs:$SYSTEM_LIBS" bash -c 'exec "$@" < "$0"' "$RUN/bootstrap.sql" \
+  "$MARIADB/bin/mariadbd" --no-defaults --basedir="$MARIADB" --lc-messages-dir="$MARIADB/share" \
+  --datadir="$RUN/mariadb" --bootstrap --skip-grant-tables
+MARIADB_PID=$!
+echo "$PASSWORD" > "$RUN/pw"
+start postgres "$POSTGRES/bin/initdb" -D "$RUN/postgres" -U hawkeye --pwfile="$RUN/pw" -A scram-sha-256 -E UTF8 \
+  --locale=C
+INITDB_PID=$!
+wait "$MYSQL_PID" || failed mysql "could not make its data folder"
+wait "$MARIADB_PID" || failed mariadb "could not make its data folder"
+wait "$INITDB_PID" || failed postgres "could not make its data folder"
+
+cat > "$RUN/accounts.sql" << SQL
 CREATE DATABASE hawkeye;
 CREATE USER 'hawkeye'@'%' IDENTIFIED BY '$PASSWORD';
 GRANT ALL PRIVILEGES ON hawkeye.* TO 'hawkeye'@'%';
 SQL
-}
-
-mysqld() {
-  LD_LIBRARY_PATH=$SYSTEM_LIBS "$MYSQL/bin/mysqld" --no-defaults --basedir="$MYSQL" --datadir="$RUN/mysql" "$@"
-}
-
-mariadbd() {
-  LD_LIBRARY_PATH=$MARIADB/libs:$SYSTEM_LIBS "$MARIADB/bin/mariadbd" --no-defaults --basedir="$MARIADB" \
-    --lc-messages-dir="$MARIADB/share" --datadir="$RUN/mariadb" "$@"
-}
-
-prepare_mysql() {
-  mysqld --initialize-insecure
-}
-
-prepare_mariadb() {
-  mkdir "$RUN/mariadb"
-  { printf 'CREATE DATABASE mysql;\nUSE mysql;\n'  # the bootstrap reads one statement a line
-    cat "$MARIADB/share/mariadb_system_tables.sql" "$MARIADB/share/mariadb_performance_tables.sql" \
-      "$MARIADB/share/mariadb_system_tables_data.sql"
-  } | mariadbd --bootstrap --skip-grant-tables
-}
-
-prepare_postgres() {
-  (umask 077; echo "$PASSWORD" > "$RUN/pw")
-  "$POSTGRES/bin/initdb" -D "$RUN/postgres" -U hawkeye --pwfile="$RUN/pw" -A scram-sha-256 -E UTF8 --locale=C
-}
-
-prepare() {
-  "prepare_$1" > "$RUN/$1.init" 2>&1 || { echo "engines: preparing $1 failed:" >&2; tail -20 "$RUN/$1.init" >&2; exit 1; }
-}
-
-prepare mysql & A=$!
-prepare mariadb & B=$!
-prepare postgres & D=$!
-wait $A; wait $B; wait $D
-
-accounts > "$RUN/accounts.sql"
+{ echo "DROP USER 'root'@'localhost';"; cat "$RUN/accounts.sql"; } > "$RUN/mysql-accounts.sql"
 start mysql env LD_LIBRARY_PATH="$SYSTEM_LIBS" "$MYSQL/bin/mysqld" --no-defaults --basedir="$MYSQL" \
   --datadir="$RUN/mysql" --bind-address=127.0.0.1 --port="$MYSQL_PORT" --socket="$RUN/mysql.sock" --mysqlx=OFF \
-  --init-file="$RUN/accounts.sql"
+  --init-file="$RUN/mysql-accounts.sql"
 MYSQL_PID=$!
 start mariadb env LD_LIBRARY_PATH="$MARIADB/libs:$SYSTEM_LIBS" "$MARIADB/bin/mariadbd" --no-defaults \
   --basedir="$MARIADB" --lc-messages-dir="$MARIADB/share" --datadir="$RUN/mariadb" --bind-address=127.0.0.1 \
@@ -237,7 +249,6 @@ CLICKHOUSE_PID=$!
 
 printf '[client]\nuser=hawkeye\npassword=%s\nhost=127.0.0.1\n' "$PASSWORD" > "$RUN/client.cnf"
 printf 'user = "hawkeye:%s"\n' "$PASSWORD" > "$RUN/curl.cnf"
-chmod 600 "$RUN/client.cnf" "$RUN/curl.cnf"
 ready mysql "$MYSQL_PID" "$MYSQL/bin/mysqladmin" --defaults-file="$RUN/client.cnf" --port="$MYSQL_PORT" status
 ready mariadb "$MARIADB_PID" "$MYSQL/bin/mysqladmin" --defaults-file="$RUN/client.cnf" --port="$MARIADB_PORT" status
 ready postgres "$POSTGRES_PID" "$POSTGRES/bin/pg_ctl" -D "$RUN/postgres" status
@@ -252,4 +263,5 @@ export HAWKEYE_TEST_COREPROTECT_CLICKHOUSE="http://hawkeye:$PASSWORD@127.0.0.1:$
 export HAWKEYE_TEST_COREPROTECT_DUCKDB=1
 export HAWKEYE_TEST_ALL=1
 echo "engines: MySQL, MariaDB, PostgreSQL and ClickHouse are up" >&2
+umask "$UMASK"
 "$@"

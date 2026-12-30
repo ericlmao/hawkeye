@@ -104,7 +104,7 @@
   webhook sends only `push` events, and the multibranch job skips a branch once it has an open pull request. Its
   `PR-<n>` job only appears at the next timed repository scan, so a push made after the PR opens gets no status
   until then. "Scan Repository Now" (needs a Jenkins login) or adding `pull_request` to the webhook fixes it;
-  meanwhile run the Jenkinsfile's two Gradle steps (shadowJar, then build) on a clean clone. GitHub Actions runs on releases
+  meanwhile run the Jenkinsfile's Gradle steps on a clean clone. GitHub Actions runs on releases
   (`release.yml`, `update-modrinth-description.yml`) and on pushes to main only to upload a Modrinth alpha
   (`modrinth-dev-build.yml`, which runs `./gradlew build` first).
 - Jenkins runs the tests against real servers (2026-12-30). Its agent is the stock `jenkins/jenkins:lts-jdk25` image
@@ -115,6 +115,13 @@
   of memory. The test JVMs resolve host names from `src/test/hosts` only, so the script also fetches the DuckDB and
   ClickHouse drivers into `~/.cache/hawkeye-ref/drivers`: change them there together with `DriverArtifact`. To try a
   change of the pipeline, run its commands in that image on a clean clone.
+- The servers of `engines.sh` listen on 127.0.0.1 only, for one user with a random password. A new MySQL or MariaDB data
+  folder begins with a `root` without one (MariaDB also has it under the host's own name), so the script removes it
+  before the server takes connections. An init file that is refused lands in the server's log with the password, so logs
+  are only printed with it taken out.
+- Jenkins clears its own test reports first, runs the tests with the servers, then every benchmark on small data
+  (`benchmarkSmoke`, 2 GiB heap) and `verifyTestReports`, which fails on any test, row or benchmark without a report of
+  this build (`docs/testing.md`). A hung run ends after 30 minutes (`test`), 20 (`benchmarkSmoke`) or 60 (the job).
 - A release is: publish a GitHub release tagged `26.4` (`v26.4` also works). `release.yml` builds
   `-Pversion=26.4` (jar and `verifyPluginJar`, no tests: Jenkins ran them), attaches `Hawkeye-26.4.jar` and
   uploads the same jar to Modrinth (`./gradlew modrinth`): a release, or a beta for a GitHub pre-release, with

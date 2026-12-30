@@ -116,6 +116,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.stream.IntStream;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -128,6 +129,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  * (an empty database the user may create tables in). Without them the tests are skipped. Each run uses
  * its own table prefix and drops its tables afterwards.
  */
+@Tag("engines")
 public class ServerDatabaseIntegrationTest {
 
     private static final long T0 = EventIds.EPOCH_MILLIS + 86_400_000L * 400;

@@ -44,13 +44,14 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 
 /**
  * Opt-in benchmark of archived reads through {@link EventStore} on SQLite: pages of 10 (newest first), a deep
  * oldest-first page of {@link LookupPager#WALK_ROWS}, bounded and exact counts, for a busy block, the chunks around
  * it, the busiest player, an action and everything. The database holds a synthetic server's events,
- * {@link #SEGMENTS} segments of 262,144 written like an import (numbered by {@link IdAssigner}) and
+ * {@link #SEGMENTS} segments (8, or {@code HAWKEYE_BENCH_ARCHIVE_SEGMENTS}) of 262,144 written like an import (numbered by {@link IdAssigner}) and
  * {@link #HOT_EVENTS} left in the hot table. It is built once and kept; the digests of the segment, flag and
  * segment-index tables are recorded, so two builds that must store the same bytes can be compared by them.
  *
@@ -59,10 +60,11 @@ import org.junit.jupiter.api.Test;
  * Results are appended to {@code archive-read.tsv} in that folder, one line per measurement (name, median ms,
  * runs, note). {@link #TARGETS} holds the chosen block and players for {@code RollbackPlanBenchmark}.
  */
+@Order(1)
 public class ArchiveReadBenchmark {
 
-    /** Archived segments written. */
-    public static final int SEGMENTS = 8;
+    /** Archived segments written. {@code RollbackPlanBenchmark} plans two hours of them, which takes at least 3. */
+    public static final int SEGMENTS = BenchResults.setting("HAWKEYE_BENCH_ARCHIVE_SEGMENTS", 8);
 
     /** Events left in the hot table. */
     public static final int HOT_EVENTS = 100_000;

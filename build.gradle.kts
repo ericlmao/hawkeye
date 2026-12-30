@@ -3,12 +3,15 @@ import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.lang.management.ManagementFactory
 import java.security.MessageDigest
+import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.HexFormat
 import java.util.zip.ZipFile
 import javax.inject.Inject
+import javax.xml.parsers.DocumentBuilderFactory
 import org.gradle.process.ExecOperations
+import org.w3c.dom.Element
 
 plugins {
     java
@@ -69,6 +72,12 @@ sourceSets.test {
     compileClasspath += newerApi.output
     runtimeClasspath += newerApi.output
 }
+// The check of the test reports (verifyTestReports). Its JUnit extension skips the body of every test it sees, so it is
+// on the class path of that task alone and never on one that runs tests.
+val testInventory: SourceSet = sourceSets.create("testInventory") {
+    compileClasspath += sourceSets.test.get().compileClasspath
+    runtimeClasspath += sourceSets.test.get().runtimeClasspath
+}
 // paper-api 26.3 declares Java 25; newerApi still compiles for Java 21 (--release) and uses no newer JDK API.
 configurations.named(newerApi.compileClasspathConfigurationName) {
     attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
@@ -120,6 +129,7 @@ dependencies {
     testImplementation(libs.archunit)
     testImplementation(libs.junitJupiter)
     testRuntimeOnly(libs.junitPlatformLauncher)
+    "testInventoryImplementation"(libs.junitPlatformLauncher)
 
     "nettyOldest"(libs.nettyHandlerOldest)
     "nettyOldest"(variantOf(libs.nettyEpollOldest) { classifier("linux-x86_64") })
@@ -198,6 +208,12 @@ val updateManifest = tasks.register("updateManifest") {
     }
 }
 
+val pluginClasses = SystemPropertyClasses("hawkeye.plugin.classes",
+    sourceSets.main.get().output.classesDirs + newerApi.output.classesDirs)
+
+// Tests that only count when they are asked for; benchmarkSmoke runs all of them.
+val benchmarkClasses = listOf("**/*Benchmark.class", "**/ReplayCodecCheckTest.class")
+
 tasks {
     withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
@@ -226,33 +242,44 @@ tasks {
             expand(props)
         }
     }
-    test {
+    withType<Test>().configureEach {
         useJUnitPlatform()
+        // MockBukkit builds a Bukkit LibraryLoader on every registerEvents call, and its Maven resolver asks
+        // InetAddress.getLocalHost(). On macOS a host name missing from /etc/hosts makes each lookup wait 5 s
+        // for mDNS, so the test JVM resolves names from this file only (docs/knowledge "Environment facts").
+        // Paths reach the tests through argument providers that declare them as inputs by content, so the
+        // checkout's location is not part of the build cache key.
+        jvmArgumentProviders.add(SystemPropertyFile("jdk.net.hosts.file",
+            layout.projectDirectory.file("src/test/hosts")))
+        // @TempDir folders (SQLite files, MockBukkit's data folders) go under build/tmp/<task> rather than the system
+        // temporary folder, which is often memory (tmpfs) and then hides what fsync costs on a disk.
+        jvmArgumentProviders.add(TemporaryFolder(temporaryDir))
+    }
+    test {
         // The opt-in benchmarks, and the check that replays an exported history, only count as tests when one of
-        // their variables is set: a skipped test is otherwise always one that should have run.
-        val optIn = listOf("HAWKEYE_BENCH_", "HAWKEYE_REPLAY_")
-        if (optIn.all { prefix -> providers.environmentVariablesPrefixedBy(prefix).get().isEmpty() }) {
-            exclude("**/*Benchmark.class", "**/ReplayCodecCheckTest.class")
+        // their variables is set; so do the integration tests that need a database engine (@Tag("engines")). A
+        // skipped test is therefore always one that should have run.
+        val benchmarks = listOf("HAWKEYE_BENCH_", "HAWKEYE_REPLAY_")
+            .any { prefix -> providers.environmentVariablesPrefixedBy(prefix).get().isNotEmpty() }
+        if (!benchmarks) {
+            exclude(benchmarkClasses)
+            // A test that hangs fails the build instead of holding the machine.
+            timeout.set(Duration.ofMinutes(30))
         }
-        // Which database servers the tests may use (scripts/tests/engines.sh), by name: results without a server do
-        // not count for a run that has it.
-        inputs.property("hawkeyeTestVariables",
-            providers.environmentVariablesPrefixedBy("HAWKEYE_TEST_").map { variables -> variables.keys.sorted() })
+        val servers = providers.environmentVariablesPrefixedBy("HAWKEYE_TEST_")
+            .map { variables -> (variables.keys - setOf("HAWKEYE_TEST_FORKS", "HAWKEYE_TEST_HEAP")).sorted() }
+        if (servers.get().isEmpty()) {
+            useJUnitPlatform { excludeTags("engines") }
+        }
+        // By name only: an address may hold a password.
+        inputs.property("hawkeyeTestVariables", servers)
         // HAWKEYE_TEST_ALL=1 (Jenkins, scripts/tests/engines.sh): no test may be skipped, whether for a missing server
-        // or because MockBukkit lacks a method.
+        // or because MockBukkit lacks a method, and none may be answered by the results of an earlier run, whose
+        // servers or data were others.
         val all = providers.environmentVariable("HAWKEYE_TEST_ALL").map { it == "1" }.orElse(false)
-        val results = reports.junitXml.outputLocation
-        doLast {
-            if (all.get()) {
-                val case = Regex("""<testcase name="([^"]*)" classname="([^"]*)"[^>]*>\s*<skipped""")
-                val skipped = results.get().asFileTree.matching { include("*.xml") }.flatMap { file ->
-                    case.findAll(file.readText()).map { "${it.groupValues[2]}: ${it.groupValues[1]}" }
-                }
-                if (skipped.isNotEmpty()) {
-                    throw GradleException("${skipped.size} skipped test(s):\n" + skipped.joinToString("\n"))
-                }
-            }
-        }
+        outputs.upToDateWhen { !all.get() }
+        outputs.doNotCacheIf("HAWKEYE_TEST_ALL is set") { all.get() }
+        doLast(FailOnSkipped(reports.junitXml.outputLocation, all))
         // Test classes run in parallel worker JVMs (MockBukkit and Moss's context are static, so one JVM runs one
         // class at a time). A worker peaks at about 1.1 GiB resident with the default 512 MiB heap, mostly class
         // metadata and native SQLite and zstd memory: half the cores, at most 4 workers and at most one per
@@ -262,16 +289,6 @@ tasks {
         maxParallelForks = providers.environmentVariable("HAWKEYE_TEST_FORKS").orNull?.toInt() ?: testForks()
         // The opt-in storage benchmarks hold whole segments of events in memory: HAWKEYE_TEST_HEAP=3g.
         maxHeapSize = providers.environmentVariable("HAWKEYE_TEST_HEAP").orNull ?: "512m"
-        // MockBukkit builds a Bukkit LibraryLoader on every registerEvents call, and its Maven resolver asks
-        // InetAddress.getLocalHost(). On macOS a host name missing from /etc/hosts makes each lookup wait 5 s
-        // for mDNS, so the test JVM resolves names from this file only (docs/knowledge "Environment facts").
-        // Paths reach the tests through argument providers that declare them as inputs by content, so the
-        // checkout's location is not part of the build cache key.
-        jvmArgumentProviders.add(SystemPropertyFile("jdk.net.hosts.file",
-            layout.projectDirectory.file("src/test/hosts")))
-        // @TempDir folders (SQLite files, MockBukkit's data folders) go under build/tmp/test rather than the system
-        // temporary folder, which is often memory (tmpfs) and then hides what fsync costs on a disk.
-        jvmArgumentProviders.add(TemporaryFolder(temporaryDir))
         // HawkeyePluginLoaderTest compares the loader's coordinates with the catalog.
         val runtimeLibraries = listOf(libs.hikari, libs.sqlite, libs.mariadb, libs.postgresql, libs.caffeine,
             libs.lettuce, libs.zstd, libs.re2j).joinToString(",") { library -> library.get().toString() }
@@ -284,8 +301,7 @@ tasks {
         jvmArgumentProviders.add(SystemPropertyClasses("hawkeye.newerApi.classes", newerApi.output.classesDirs))
         // ArchitectureTest and ApiConditionTest import the classes the jar ships from these directories
         // (support.PluginClasses) instead of searching the whole test class path.
-        jvmArgumentProviders.add(SystemPropertyClasses("hawkeye.plugin.classes",
-            sourceSets.main.get().output.classesDirs + newerApi.output.classesDirs))
+        jvmArgumentProviders.add(pluginClasses)
     }
     // The shipped jar: build/libs/<pluginName>-<version>.jar (Hawkeye-26.4.jar, Hawkeye-26.4.B12.jar) with our
     // classes and the relocated engine only.
@@ -304,6 +320,117 @@ tasks {
         // async command registry is replaced by command.registry.HawkeyeCommandRegistry.
         exclude("gg/moonrise/engine/paper/command/PaperCommandRegistry.class")
         relocate("gg.moonrise.engine", "$basePackage.libs.engine")
+    }
+}
+
+// What the benchmarks of benchmarkSmoke read, made up on the spot: a CoreProtect database and an export of one.
+val syntheticHistory = tasks.register<JavaExec>("syntheticHistory") {
+    description = "Writes the made-up CoreProtect history that benchmarkSmoke replays and imports."
+    val folder = layout.buildDirectory.dir("benchmark-smoke/history")
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("$basePackage.core.storage.benchmark.replay.SyntheticHistory")
+    args(folder.get().asFile.path)
+    outputs.dir(folder)
+    doFirst { folder.get().asFile.deleteRecursively() }
+}
+
+val benchmarkSmoke = tasks.register<Test>("benchmarkSmoke") {
+    description = "Runs every benchmark once on small made-up data, to see that it works. Its figures mean nothing."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    include(benchmarkClasses)
+    dependsOn(syntheticHistory)
+    mustRunAfter(tasks.test)
+    // One JVM: a benchmark that needs another's database runs after it (@Order).
+    maxParallelForks = 1
+    maxHeapSize = "2g"
+    timeout.set(Duration.ofMinutes(20))
+    val run = layout.buildDirectory.dir("benchmark-smoke/run").get().asFile
+    val history = syntheticHistory.get().outputs.files.singleFile
+    environment.keys.removeIf { it.startsWith("HAWKEYE_BENCH_") || it.startsWith("HAWKEYE_REPLAY_") }
+    environment(mapOf(
+        "HAWKEYE_BENCH_ROUNDS" to 1,
+        "HAWKEYE_BENCH_DIR" to run,
+        // One full segment of 262,144 is packed while the events come in.
+        "HAWKEYE_BENCH_EVENTS" to 270_000,
+        "HAWKEYE_BENCH_DAYS" to 1,
+        "HAWKEYE_BENCH_ITEM_EVENTS" to 150_000,
+        "HAWKEYE_BENCH_ITEM_DB" to run.resolve("item-text"),
+        "HAWKEYE_BENCH_ARCHIVE" to run,
+        "HAWKEYE_BENCH_ARCHIVE_SEGMENTS" to 3,
+        "HAWKEYE_BENCH_REPACK" to run.resolve("archive-read/hawkeye.db"),
+        "HAWKEYE_BENCH_REPACK_SEGMENTS" to 2,
+        "HAWKEYE_BENCH_REPACK_OUT" to run,
+        "HAWKEYE_BENCH_SEGMENT" to run,
+        "HAWKEYE_BENCH_LOCKS" to run.resolve("locks"),
+        "HAWKEYE_BENCH_LOCKS_SEGMENTS" to 8,
+        "HAWKEYE_BENCH_TEXT_PACK" to run.resolve("text-pack"),
+        "HAWKEYE_BENCH_TEXT_PACK_SEGMENTS" to 500,
+        "HAWKEYE_BENCH_TEXT_PACK_TRIGRAMS" to 2_000,
+        "HAWKEYE_BENCH_TEXT_PACK_PASSES" to 2,
+        "HAWKEYE_BENCH_CAPTURE" to run.resolve("capture.txt"),
+        "HAWKEYE_BENCH_WRITER" to run.resolve("writer.txt"),
+        "HAWKEYE_BENCH_COREPROTECT" to history.resolve("coreprotect/database.db"),
+        "HAWKEYE_REPLAY_DUMP" to history.resolve("dump"),
+        "HAWKEYE_REPLAY_KEEP" to 1,
+        "HAWKEYE_REPLAY_LOOKUPS" to 1,
+        "HAWKEYE_REPLAY_THREADS" to 2,
+        "SQLITE_TMPDIR" to temporaryDir,
+    ))
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("a smoke run is only worth what it runs") { true }
+    doFirst {
+        run.deleteRecursively()
+        run.mkdirs()
+    }
+    doLast(FailOnSkipped(reports.junitXml.outputLocation, provider { true }))
+    // What each benchmark writes at its end.
+    val figures = listOf("report.json", "item-text-report.json", "item-search.tsv", "archive-read.tsv",
+        "rollback-plan.tsv", "segment-repack.tsv", "segment-codec.tsv", "locks/report.txt", "text-pack/report.txt",
+        "capture.txt", "writer.txt", "import-report.json", "replay-report.json", "lookup-report.json")
+    doLast {
+        val missing = figures.filter { run.resolve(it).length() == 0L }
+        if (missing.isNotEmpty()) {
+            throw GradleException("no figures in $missing of $run")
+        }
+        run.deleteRecursively()
+    }
+}
+
+// Not part of `check`: it only holds after a run of everything, with the servers of scripts/tests/engines.sh.
+tasks.register<JavaExec>("verifyTestReports") {
+    jvmArgumentProviders.add(pluginClasses)
+    // As in the run it checks: every engine is a row of its own.
+    environment("HAWKEYE_TEST_ALL", 1)
+    description = "Checks that every test and benchmark is in the reports of `test` and `benchmarkSmoke`, and passed."
+    group = "verification"
+    mustRunAfter(tasks.test, benchmarkSmoke)
+    dependsOn(tasks.testClasses)
+    classpath = testInventory.runtimeClasspath
+    mainClass.set("$basePackage.support.reports.TestReports")
+    args(sourceSets.test.get().java.classesDirectory.get().asFile.path)
+    args(listOf("test", "benchmarkSmoke").map { layout.buildDirectory.dir("test-results/$it").get().asFile.path })
+}
+
+/** Fails a run whose reports hold a skipped test, and names each. */
+class FailOnSkipped(private val results: Provider<Directory>, private val enabled: Provider<Boolean>) : Action<Task> {
+    override fun execute(task: Task) {
+        if (!enabled.get()) {
+            return
+        }
+        val parser = DocumentBuilderFactory.newInstance().apply {
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        }.newDocumentBuilder()
+        val skipped = results.get().asFileTree.matching { include("TEST-*.xml") }.flatMap { file ->
+            val cases = parser.parse(file).getElementsByTagName("testcase")
+            (0 until cases.length).map { cases.item(it) as Element }
+                .filter { it.getElementsByTagName("skipped").length > 0 }
+                .map { "${it.getAttribute("classname")}: ${it.getAttribute("name")}" }
+        }
+        if (skipped.isNotEmpty()) {
+            throw GradleException("${skipped.size} skipped test(s):\n" + skipped.joinToString("\n"))
+        }
     }
 }
 

@@ -26,6 +26,9 @@ import org.jetbrains.annotations.NotNull;
  */
 public final class BenchResults {
 
+    /** At most this many timed runs per measurement; the {@code benchmarkSmoke} task sets it to 1. */
+    private static final int MOST_ROUNDS = setting("HAWKEYE_BENCH_ROUNDS", Integer.MAX_VALUE);
+
     private final Path file;
 
     /**
@@ -44,16 +47,39 @@ public final class BenchResults {
     }
 
     /**
+     * A benchmark's size from the environment.
+     *
+     * @param variable the environment variable
+     * @param fallback the size without it
+     * @return the size
+     */
+    public static int setting(@NotNull String variable, int fallback) {
+        String value = System.getenv(variable);
+        return value == null || value.isBlank() ? fallback : Integer.parseInt(value.trim());
+    }
+
+    /**
+     * How often to repeat a measurement: as asked, unless {@code HAWKEYE_BENCH_ROUNDS} allows less.
+     *
+     * @param wanted the timed runs a real measurement needs
+     * @return the timed runs to make
+     */
+    public static int rounds(int wanted) {
+        return Math.min(wanted, MOST_ROUNDS);
+    }
+
+    /**
      * Runs work a few times to warm it, then times it and records the median.
      *
      * @param name    the measurement's name
      * @param warmups untimed runs first
-     * @param runs    timed runs
+     * @param wanted  timed runs, before {@link #rounds}
      * @param work    the work
      * @return the median in milliseconds
      * @throws Exception when the work fails
      */
-    public double median(@NotNull String name, int warmups, int runs, @NotNull Work work) throws Exception {
+    public double median(@NotNull String name, int warmups, int wanted, @NotNull Work work) throws Exception {
+        int runs = rounds(wanted);
         long sink = 0;
         for (int i = 0; i < warmups; i++) {
             sink += work.run();

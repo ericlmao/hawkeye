@@ -74,11 +74,25 @@ Each kind below was removed in the purge (the ledger code is in brackets; the co
 - **Benchmarks are opt-in.** They are named `*Benchmark` and gated by an environment variable (`HAWKEYE_BENCH_*`). The
   `test` task leaves them out while none of those is set, so they are not reported as skipped tests. They record their
   figures in `docs/knowledge/README.md`.
-- **No test is skipped on Jenkins.** `scripts/tests/engines.sh <command>` starts MySQL, MariaDB, PostgreSQL and
-  ClickHouse for one command, without Docker or root, sets the `HAWKEYE_TEST_*` variables of the integration tests and
-  stops the servers afterwards. It also sets `HAWKEYE_TEST_ALL=1`, with which the `test` task fails and names every
-  skipped test. Run a change to SQL, a dialect or the import with it: `scripts/tests/engines.sh ./gradlew test`. Without
-  it, what needs a server is still skipped.
+- **Every benchmark still has to work.** `./gradlew benchmarkSmoke` runs each once, in one JVM and in two to three minutes,
+  on small data it makes up itself (`SyntheticHistory` for the replay and the import). Its figures mean nothing and no
+  time is checked. A new benchmark goes into its list of variables and output files in `build.gradle.kts`. Give one that
+  needs another's database an `@Order`, and let it fail, not skip, when that database is missing.
+- **Tests that need a database engine carry `@Tag("engines")`.** `scripts/tests/engines.sh <command>` starts MySQL,
+  MariaDB, PostgreSQL and ClickHouse for one command, without Docker or root, sets the `HAWKEYE_TEST_*` variables of
+  these tests and stops the servers afterwards. Run a change to SQL, a dialect or the import with it:
+  `scripts/tests/engines.sh ./gradlew test`. While none of the variables is set, the `test` task leaves these tests out,
+  also with `--tests`, and a table of engines keeps its SQLite row.
+- **No test is skipped on Jenkins.** `engines.sh` also sets `HAWKEYE_TEST_ALL=1`. The `test` task then always runs,
+  whatever an earlier run left, and fails and names every skipped test. After it and `benchmarkSmoke`, the
+  `verifyTestReports` task compares the XML reports with the compiled tests: JUnit lists every method and every row of a
+  parameterized test without running it, a disabled one too, and each must have exactly one report and have passed. It
+  also names a `*Test` class without a test and a public method that lacks its `@Test`. So keep helpers in tests
+  private, and parameters printable and the same in every run.
+- **The code of that check never joins a test run.** It skips the body of every test it lists, through a JUnit
+  extension that JUnit finds by itself where autodetection is on. It therefore lives in `src/testInventory`, which only
+  `verifyTestReports` has on its class path, and skips nothing unless that task's own JUnit parameter is set. Never add
+  that source set to `test`, `benchmarkSmoke` or `pit.sh`, and never move its service file to `src/test/resources`.
 - **One name per case.** `src/test/resources/junit-platform.properties` puts the method's name into a parameterized
   case's, since the XML reports list it by nothing else. Never put a URL or password into an argument: it is printed.
 

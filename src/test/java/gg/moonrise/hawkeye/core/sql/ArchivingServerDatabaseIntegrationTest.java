@@ -57,11 +57,13 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** What an archiving pass reads and deletes on MySQL, MariaDB and PostgreSQL while other servers write. */
+@Tag("engines")
 public class ArchivingServerDatabaseIntegrationTest {
 
     private static final long T0 = EventIds.EPOCH_MILLIS + 86_400_000L * 400;

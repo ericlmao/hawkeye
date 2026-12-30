@@ -136,7 +136,7 @@ How the writer copes with a slow or missing database (`WriterOutageBenchmark`, `
 
 ### ➥ Running the benchmarks
 
-A normal build skips every benchmark. To run one, set its variable and name its class:
+A normal build leaves every benchmark out. To run one, set its variable and name its class:
 
 ```bash
 HAWKEYE_BENCH_CAPTURE=build/capture.txt ./gradlew test --tests '*CaptureBenchmark' --rerun
@@ -153,6 +153,8 @@ HAWKEYE_BENCH_CAPTURE=build/capture.txt ./gradlew test --tests '*CaptureBenchmar
 | `ItemTextBenchmark`, `ItemSearchBenchmark` | `HAWKEYE_BENCH_DIR`, `HAWKEYE_BENCH_ITEM_DB` | item name and lore searches |
 | `TextIndexPackBenchmark` | `HAWKEYE_BENCH_TEXT_PACK=<folder>` | the memory and time of adding a packed segment to a large item name index |
 | `ImportBenchmark` | `HAWKEYE_BENCH_COREPROTECT=<database.db>` | a CoreProtect import |
+
+`./gradlew benchmarkSmoke` runs them all on tiny data, only to see that they work.
 
 Each benchmark's setup, and every result with the conditions it was measured under, is in
 [docs/knowledge/README.md](docs/knowledge/README.md).

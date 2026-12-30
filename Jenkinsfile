@@ -4,12 +4,16 @@ pipeline {
     options {
         skipDefaultCheckout(true)
         buildDiscarder(logRotator(numToKeepStr: '25'))
+        // A build takes about 10 minutes, the first one on an agent some more to download the database servers.
+        timeout(time: 60, unit: 'MINUTES')
     }
 
     stages {
         stage('Checkout') {
             steps {
                 checkout scm
+                // Whatever fails from here on, no report of an earlier build is taken for one of this build.
+                sh 'rm -rf build/test-results/test build/test-results/benchmarkSmoke'
             }
         }
 
@@ -40,7 +44,7 @@ pipeline {
         // Jenkins sets BUILD_NUMBER, so build.gradle.kts versions the jar year.quarter.B<build> (26.4.B25):
         // paper-plugin.yml, /he help and the startup line show it.
         // The jar is built and archived first, without tests, so it is available within seconds.
-        // Build and Test share one Gradle daemon instead of each starting a cold one (gradle.properties sets JVM
+        // The stages share one Gradle daemon instead of each starting a cold one (gradle.properties sets JVM
         // arguments, so --no-daemon started a single-use daemon per stage anyway); it stops itself after two idle
         // minutes, so nothing outlives the job for long.
         // No `clean`: Gradle's up-to-date checks, the build cache and the configuration cache
@@ -66,18 +70,28 @@ pipeline {
         // Everything else `build` does: the tests, the ArchUnit layer check and verifyPluginJar.
         // engines.sh starts the database servers of the integration tests as plain processes of this build and stops
         // them afterwards. It keeps the unpacked servers in ~/.cache/hawkeye-engines, so only the first build
-        // downloads them. A failure or a skipped test fails the run.
+        // downloads them. A failure or a skipped test fails the build; the benchmarks still run then, for their reports.
         stage('Test') {
             steps {
-                sh 'scripts/tests/engines.sh ./gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 build'
+                catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
+                    sh 'scripts/tests/engines.sh ./gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 build'
+                }
+            }
+        }
+
+        // Every benchmark once on small made-up data, then the check that each test and benchmark there is has a report
+        // of this build and passed.
+        stage('Benchmarks') {
+            steps {
+                sh './gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 --continue benchmarkSmoke verifyTestReports'
             }
         }
     }
 
     post {
         always {
-            // Only Hawkeye's own reports: another project's reports may still sit in a reused workspace.
-            junit allowEmptyResults: true, testResults: 'build/test-results/test/TEST-gg.moonrise.hawkeye.*.xml'
+            // No reports at all fail the build too.
+            junit testResults: 'build/test-results/test/TEST-*.xml, build/test-results/benchmarkSmoke/TEST-*.xml'
         }
     }
 }
