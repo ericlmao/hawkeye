@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.sun.management.ThreadMXBean;
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
+import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
@@ -42,6 +43,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -404,13 +406,11 @@ public class ArchivingServerDatabaseIntegrationTest {
      * looks, when PostgreSQL has already decided what it sees.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
-    public void anEventThatArrivesWhileItsRangeIsArchivedIsKept(@NotNull String variable) throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES", "HAWKEYE_TEST_POSTGRES repeatable read"})
+    public void anEventThatArrivesWhileItsRangeIsArchivedIsKept(@NotNull String engine) throws Exception {
         String prefix = "late" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                ServerDatabases.settings(URI.create(url), prefix), folder);
+                settings(engine, prefix), folder);
                 ExecutorService writer = Executors.newSingleThreadExecutor();
                 ExecutorService archiver = Executors.newSingleThreadExecutor()) {
             try {
@@ -488,16 +488,15 @@ public class ArchivingServerDatabaseIntegrationTest {
     /**
      * A rollback marks events in two segments that the retention purge is deleting. It holds the first segment already
      * when the purge gets there, and wants the marks of both next: only a purge that takes the segments in the same
-     * order, and their marks last, lets it have them.
+     * order, and their marks last, lets it have them. Before that, one marks events of a segment for the first time
+     * while the purge is about to swap in the part of it that stays.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
-    public void aPurgeWaitsForARollbackThatMarksTheSameSegments(@NotNull String variable) throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES", "HAWKEYE_TEST_POSTGRES repeatable read"})
+    public void aPurgeWaitsForARollbackThatMarksTheSameSegments(@NotNull String engine) throws Exception {
         String prefix = "marks" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                ServerDatabases.settings(URI.create(url), prefix), folder);
+                settings(engine, prefix), folder);
                 ExecutorService purger = Executors.newSingleThreadExecutor()) {
             try {
                 ServerDatabases.migrate(database);
@@ -522,23 +521,33 @@ public class ArchivingServerDatabaseIntegrationTest {
                             T0 + 3_600_000));
                 }
                 List<Long> ids = events.stream().map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList();
-                assertEquals(2, store.setRolledBack(shard, List.of(ids.get(3), ids.get(150)), true));
                 String table = database.sql().tables().segment();
+                Future<Integer> rewrite = database.transaction(connection -> {
+                    assertEquals(1, archive.setRolledBack(connection, shard, List.of(ids.get(80)), true));
+                    Future<Integer> started = purger.submit(() -> archive.purge(shard, ids.get(50), List.of(), 8));
+                    until(() -> blocked(database, "SELECT id FROM " + table) == 1);
+                    return started;
+                });
+                assertEquals(50, rewrite.get(30, TimeUnit.SECONDS));
+                assertEquals(List.of(ids.get(80)), store.find(shard, LookupQuery.at(new Area.Everywhere())
+                        .withRollbackState(RollbackState.ROLLED_BACK), new ShardScope.All(), 0, 200, false).stream()
+                        .map(StoredEvent::id).toList(), "the mark is in the segment that took over");
+                assertEquals(2, store.setRolledBack(shard, List.of(ids.get(53), ids.get(150)), true));
 
                 Future<Integer> purge = database.transaction(connection -> {
                     try (PreparedStatement first = connection.prepareStatement("SELECT id FROM " + table
                             + " WHERE first_id = ? FOR UPDATE")) {
-                        first.setLong(1, ids.getFirst());
+                        first.setLong(1, ids.get(50));
                         assertTrue(first.executeQuery().next());
                     }
                     Future<Integer> started = purger.submit(() -> archive.purge(shard, ids.getLast() + 1, List.of(),
                             8));
                     until(() -> blocked(database, "DELETE FROM " + table) == 1);
-                    assertEquals(2, archive.setRolledBack(connection, shard, List.of(ids.get(4), ids.get(151)), true));
+                    assertEquals(2, archive.setRolledBack(connection, shard, List.of(ids.get(54), ids.get(151)), true));
                     return started;
                 });
 
-                assertEquals(200, purge.get(30, TimeUnit.SECONDS));
+                assertEquals(150, purge.get(30, TimeUnit.SECONDS));
                 assertEquals(0, archive.totals(shard).segments());
                 assertEquals(0, count(database, database.sql().tables().segmentFlag()), "marks go with their segments");
             } finally {
@@ -552,13 +561,12 @@ public class ArchivingServerDatabaseIntegrationTest {
      * waits for the packing and then found no row, so the events were in both.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_MARIADB", "HAWKEYE_TEST_POSTGRES"})
-    public void aBatchSentAgainWhileItIsPackedIsStoredOnce(@NotNull String variable) throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_MARIADB", "HAWKEYE_TEST_POSTGRES",
+            "HAWKEYE_TEST_POSTGRES repeatable read"})
+    public void aBatchSentAgainWhileItIsPackedIsStoredOnce(@NotNull String engine) throws Exception {
         String prefix = "again" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                ServerDatabases.settings(URI.create(url), prefix), folder);
+                settings(engine, prefix), folder);
                 ExecutorService writer = Executors.newSingleThreadExecutor()) {
             try {
                 ServerDatabases.migrate(database);
@@ -609,7 +617,8 @@ public class ArchivingServerDatabaseIntegrationTest {
                         database.sql(), List.of(ids.get(7)), true));
                 assertEquals(1, hotOnly);
                 assertEquals(1, store.setRolledBack(shard, List.of(ids.get(8)), true));
-                store.writeAgain(shard, node, "survival", events);
+                // As the writer does, for whom PostgreSQL also has to end a statement in time.
+                store.writeAgain(shard.answeringWithin(Duration.ofSeconds(60)), node, "survival", events);
                 assertEquals(1, count(database, hot));
                 assertEquals(List.of(ids.get(3), ids.get(7), ids.get(8)), store.find(shard,
                         everything.withRollbackState(RollbackState.ROLLED_BACK), new ShardScope.All(), 0, 200, false)
@@ -618,6 +627,15 @@ public class ArchivingServerDatabaseIntegrationTest {
                 ServerDatabases.drop(database);
             }
         }
+    }
+
+    /** The settings of the engine that a variable names, if it is set, with the isolation that may follow the name. */
+    private static @NotNull StorageSettings settings(@NotNull String engine, @NotNull String prefix) throws Exception {
+        String variable = engine.split(" ")[0];
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        StorageSettings settings = ServerDatabases.settings(URI.create(url), prefix);
+        return variable.equals(engine) ? settings : ServerDatabases.repeatableRead(settings);
     }
 
     private static int count(@NotNull Database database, @NotNull String table) throws SQLException {

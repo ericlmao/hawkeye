@@ -137,7 +137,7 @@ public final class SegmentIndex {
                 break;
             }
             PendingBatch read = pending.get();
-            boolean written = database.transaction(connection -> {
+            boolean written = database.lockingTransaction(connection -> {
                 long indexedFrom = state.lockIndexedFrom(connection, sql);
                 if (indexedFrom != read.indexedFrom()
                         || !segments.idsBelow(connection, sql, indexedFrom, read.ids().size()).equals(read.ids())) {

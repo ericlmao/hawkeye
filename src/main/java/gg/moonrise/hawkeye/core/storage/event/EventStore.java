@@ -130,7 +130,8 @@ public final class EventStore {
      * would be counted twice, and rolled back twice.
      *
      * <p>The rows go in first and the archive is asked after them. A row that is being packed makes the insert wait for
-     * that transaction, on every engine, so its segment is seen here. No lock of the archive is held meanwhile.
+     * that transaction, on every engine, so its segment is seen here ({@link Database#lockingTransaction}). No lock of
+     * the archive is held meanwhile.
      *
      * @param home   the home shard
      * @param node   this server's registration
@@ -150,7 +151,7 @@ public final class EventStore {
         retryDeadlocks(() -> {
             // Before the transaction, which every writer waits for on SQLite: reading a segment takes a while.
             database.read(connection -> archive.locate(connection, home, targets));
-            return database.transaction(connection -> {
+            return database.lockingTransaction(connection -> {
                 eventRepository.insert(connection, sql, rows);
                 Set<Long> archived = archive.held(connection, home, targets);
                 if (archived.isEmpty()) {
@@ -185,7 +186,7 @@ public final class EventStore {
         }
         List<EventRow> rows = resolve(home, node, scope, events, true);
         List<PreparedSegment> prepared = archive.prepareAll(home, rows, executor);
-        home.database().transaction(connection -> store(connection, home, prepared));
+        home.database().lockingTransaction(connection -> store(connection, home, prepared));
         return rows.size();
     }
 
@@ -216,7 +217,7 @@ public final class EventStore {
         }
         List<EventRow> rows = resolve(home, node, scope, events, false);
         List<PreparedSegment> prepared = archive.prepareAll(home, rows, executor);
-        home.database().transaction(connection -> {
+        home.database().lockingTransaction(connection -> {
             store(connection, home, prepared);
             return alongside.run(connection);
         });
@@ -400,7 +401,7 @@ public final class EventStore {
         return retryDeadlocks(() -> {
             // Before the transaction: other writers wait for it, all of them on SQLite.
             shard.database().read(connection -> archive.locate(connection, shard, targets));
-            return shard.database().transaction(connection -> {
+            return shard.database().lockingTransaction(connection -> {
                 int hot = eventRepository.setRolledBack(connection, sql, ids, rolledBack);
                 if (hot == targets.size() && !targets.anyFound()) {
                     // All are in the event table, and locked there now: none can have been packed since the look.

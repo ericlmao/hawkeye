@@ -5,6 +5,8 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
@@ -182,7 +184,7 @@ public final class Database implements AutoCloseable {
         shared.lock();
         try (Connection connection = connect()) {
             if (brief && dialect == Dialect.POSTGRESQL) {
-                return jdbc(connection, ends(work));
+                return jdbc(connection, begins(work, false));
             }
             return endsLockWaits() ? endingLockWaits(connection, work) : work.run(connection);
         } finally {
@@ -212,12 +214,33 @@ public final class Database implements AutoCloseable {
      *                      timeout), the work or the commit fails
      */
     public <T> T transaction(@NotNull SqlWork<T> work) throws SQLException {
+        return transaction(work, false);
+    }
+
+    /**
+     * {@link #transaction} for work that waits for a lock and then reads what its holder changed. On PostgreSQL that
+     * needs {@code READ COMMITTED}, where every statement sees what was committed before it. It is the default there,
+     * but an operator can set another one for the server, the database or the role: the transaction then keeps the view
+     * of its first statement, and misses what was committed while that one waited. It is asked for in the transaction,
+     * so neither the session nor the pool changes. MySQL and MariaDB take their view at the first plain read, so the
+     * work must lock before it. On SQLite every transaction holds the write lock from the start.
+     *
+     * @param work the work
+     * @param <T>  the result type
+     * @return the work's result
+     * @throws SQLException when borrowing, beginning, the work or the commit fails
+     */
+    public <T> T lockingTransaction(@NotNull SqlWork<T> work) throws SQLException {
+        return transaction(work, true);
+    }
+
+    private <T> T transaction(@NotNull SqlWork<T> work, boolean locking) throws SQLException {
         Lock shared = gate.readLock();
         shared.lock();
         try (Connection connection = connect()) {
             return switch (dialect) {
                 case SQLITE -> immediate(connection, work);
-                case POSTGRESQL -> jdbc(connection, ends(work));
+                case POSTGRESQL -> jdbc(connection, begins(work, locking));
                 case MYSQL -> endsLockWaits() ? endingLockWaits(connection, limited -> jdbc(limited, work))
                         : jdbc(connection, work);
             };
@@ -266,13 +289,23 @@ public final class Database implements AutoCloseable {
         }
     }
 
-    /** The work of a transaction, in which PostgreSQL ends a statement before {@link #answerMillis} are over. */
-    private <T> @NotNull SqlWork<T> ends(@NotNull SqlWork<T> work) {
-        if (answerMillis == 0) {
+    /**
+     * The work of a transaction on PostgreSQL: what it needs is set first, in one round trip, and nothing when it needs
+     * nothing. The server then ends a statement before {@link #answerMillis} are over.
+     */
+    private <T> @NotNull SqlWork<T> begins(@NotNull SqlWork<T> work, boolean locking) {
+        List<String> settings = new ArrayList<>();
+        if (locking) {
+            settings.add("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+        }
+        if (answerMillis > 0) {
+            settings.add("SET LOCAL statement_timeout = " + answerMillis * 3L / 4);
+        }
+        if (settings.isEmpty()) {
             return work;
         }
         return connection -> {
-            execute(connection, "SET LOCAL statement_timeout = " + answerMillis * 3L / 4);
+            execute(connection, String.join("; ", settings));
             return work.run(connection);
         };
     }

@@ -343,7 +343,7 @@ public final class Archive {
         PackedSegment segment = prepared.segment();
         int packed = prepared.rows().size();
         try {
-            return shard.database().transaction(connection -> {
+            return shard.database().lockingTransaction(connection -> {
                 LockedRange locked = eventRepository.lockUnchanged(connection, sql, prepared.rows());
                 if (locked == LockedRange.CHANGED) {
                     return false;
@@ -766,7 +766,7 @@ public final class Archive {
         }
         if (deleted > 0 || !whole.isEmpty()) {
             // A segment that something else replaced since it was listed is not deleted: its events are still there.
-            List<Long> gone = database.transaction(connection -> {
+            List<Long> gone = database.lockingTransaction(connection -> {
                 List<Long> there = segmentRepository.delete(connection, sql, List.copyOf(whole.keySet()));
                 segmentIndex.trim(connection, shard);
                 return there;
@@ -876,7 +876,7 @@ public final class Archive {
         PackedSegment packed = rows.isEmpty() ? null : Segments.encode(rows, worldOrder(header), CALLING_THREAD);
         SegmentTexts texts = packed == null ? SegmentTexts.NONE : TextGrams.of(rows, packed.rowUnits());
         Sql sql = shard.database().sql();
-        return shard.database().transaction(connection -> {
+        return shard.database().lockingTransaction(connection -> {
             Optional<int[]> flags = segmentRepository.flagsForUpdate(connection, sql, segment.id());
             if (flags.isEmpty() || !Arrays.equals(flags.get(), segment.rolledBack())) {
                 return false;

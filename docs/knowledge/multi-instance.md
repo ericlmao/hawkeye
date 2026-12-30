@@ -32,11 +32,18 @@
   for 100,000 of 500,000 events: 723 to 729 ms with one sorted statement, 932 ms with two, 515 to 591 ms now; half of 1
   million: 8.4 s before, about 3 s. For one event in 50 the bounded walk is wasted, about 10 ms a batch; the purge
   still takes as long as with one sorted statement, but not with a bound of 20 times the limit (2026-12-29).
-- InnoDB's repeatable-read snapshot survives a locking read on the parent segment. A plain read of
-  `segment_flag` can then return pre-lock flags. Both queries in `SegmentRepository.flagsForUpdate`
-  must be locking reads. The MariaDB regression uses two pooled connections and one segment.
-  Deadlock retries for flag updates cover the SQL transaction only. Never retry block changes or item
-  adjustments with it.
+- InnoDB's repeatable-read snapshot survives a locking read on the parent segment. A plain read of `segment_flag` can
+  then return pre-lock flags. Both queries in `SegmentRepository.flagsForUpdate` must be locking reads. The MariaDB
+  regression uses two pooled connections and one segment. PostgreSQL has the same trap once an operator sets
+  `default_transaction_isolation` to `repeatable read` (for the server, the database or the role), and there no locking
+  read helps: the view is that of the first statement, even of an insert that waited, and a row another transaction
+  added meanwhile stays invisible without an error. Only a row it changed or deleted fails with 40001. Found 2026-12-30
+  with 100 events stored twice and with a lost rollback mark; hence `Database.lockingTransaction`. Work that ends by
+  changing the row it read fails instead and is tried again: leases, network jobs, and a schema migration that waited
+  for another server's (its tables are rolled back with it).
+  `ArchivingServerDatabaseIntegrationTest` runs its races on PostgreSQL a second time with the driver parameter
+  `options: -c default_transaction_isolation=repeatable\ read`, so no second server is needed. Deadlock retries for flag
+  updates cover the SQL transaction only. Never retry block changes or item adjustments with it.
 - Whoever deletes from `segment` and `segment_flag` takes every `segment` row first, one statement each, in
   `(first_id, id)` order (`SegmentRepository.delete`). With the flag rows first, a purge and a rollback in the same
   segments deadlocked on MariaDB 11.4, MySQL 8.4 and PostgreSQL 16. Flag rows are deleted one by one after that: InnoDB

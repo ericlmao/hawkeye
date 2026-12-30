@@ -302,6 +302,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   a file in `plugins/Hawkeye/spool/` could not be deleted, or an answer of the database got lost, and the events were
   archived before they were sent again: they came back as events that nobody had rolled back. Hawkeye looks for them in
   the archive now. Events that are stored twice already are marked together by the next rollback, restore or undo.
+- On a PostgreSQL server, database or role whose default isolation is `repeatable read`, events could still be stored
+  twice when they were sent again while they were being archived, and a purge could forget which events a rollback had
+  just undone. Hawkeye no longer depends on that setting.
 - A player who lost the permission `hawkeye.network` can no longer confirm a rollback or restore of other servers they
   typed before, nor turn the pages of such a lookup, in chat or in a dialog. They are told so.
 - `rollback.max-events` also holds when events are added while a rollback is being prepared, for example by an import. It

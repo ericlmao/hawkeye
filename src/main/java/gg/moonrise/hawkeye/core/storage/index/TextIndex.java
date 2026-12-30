@@ -223,7 +223,7 @@ public final class TextIndex {
                 break;
             }
             Pending read = pending.get();
-            boolean written = database.transaction(connection -> {
+            boolean written = database.lockingTransaction(connection -> {
                 state.lockIndexedFrom(connection, sql);
                 if (!state.textIndexedFrom(connection, sql).equals(Optional.of(read.indexedFrom()))) {
                     return false;

@@ -2,11 +2,13 @@ package gg.moonrise.hawkeye.core.sql;
 
 import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.config.file.StorageType;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.jetbrains.annotations.NotNull;
 
 /** The database servers that integration tests reach through an environment variable. */
@@ -28,6 +30,14 @@ public final class ServerDatabases {
         String[] user = uri.getUserInfo() == null ? new String[] {"", ""} : uri.getUserInfo().split(":", 2);
         return StorageSettings.server(type, uri.getHost(), uri.getPort(), uri.getPath().substring(1), user[0],
                 user.length > 1 ? user[1] : "", prefix);
+    }
+
+    /** Settings whose PostgreSQL sessions begin transactions as an operator can set it up for a server or a role. */
+    public static @NotNull StorageSettings repeatableRead(@NotNull StorageSettings settings) throws Exception {
+        Field parameters = StorageSettings.class.getDeclaredField("parameters");
+        parameters.setAccessible(true);
+        parameters.set(settings, Map.of("options", "-c default_transaction_isolation=repeatable\\ read"));
+        return settings;
     }
 
     /** Drops the tables. */

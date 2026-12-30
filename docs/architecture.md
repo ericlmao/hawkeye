@@ -188,6 +188,13 @@ rewrite of one writes format 3.
   twice as much would fit again; a single row that still fails stays in the hot table (one WARN with its id) and later
   passes of this process read after it (an in-memory floor per shard; after a restart one pass finds it again). A zstd failure on a frame falls back to zstd level 3, deflate, then stored
   bytes (`Compression`, one WARN per start). `/hawkeye status` shows the archiver's last run and failures.
+- **Lock, then read.** A transaction that waits for a lock and then reads what its holder changed runs in
+  `Database.lockingTransaction`: storing, replacing and purging segments, the segment index, rollback flags, and events
+  that are sent again. On PostgreSQL it asks for `READ COMMITTED` before its first statement. That is the default there,
+  but a server, database or role can be set to `REPEATABLE READ`, where the view of the first statement stays: an event
+  sent again was stored twice, and a purge that cut a segment lost the marks of the rollback it had waited for. Neither
+  the session nor the pool changes, and the writer's ordinary batches ask for nothing. MySQL and MariaDB take their view
+  at the first plain read, so such work locks before it reads.
 - **Transactions on SQLite.** Every write transaction (`Database.transaction`) begins with `BEGIN
   IMMEDIATE`, so it holds the database's write lock from its first statement, waiting for it under the
   busy timeout (15 s). A deferred transaction that reads first would fail its first write at once
@@ -1115,11 +1122,14 @@ Coming back:
 - Events that were sent before (every spool file, and a batch whose attempt failed or was not answered) may also have been
   archived since, where the event table does not know them. `EventStore.writeAgain` stores those: it inserts first and
   asks the archive for the ids afterwards, in the same transaction, and takes out again what a segment holds. A row that
-  is being packed makes the insert wait on every engine, so its segment is seen. Other batches do not pay for this.
-- Builds up to 26.4 did not look into the archive, so a database may hold an event in both. A read shows it once, a count
-  adds both. `setRolledBack` marks every copy it finds, and sending the events again removes the one in the event table,
-  whose mark goes to the archive. Copies that differ already (only one is marked, from a rollback of an older build)
-  are not searched for: nothing tells which of them is right.
+  is being packed makes the insert wait on every engine, so its segment is seen (`Database.lockingTransaction`). Other
+  batches do not pay for this. An event that was on its way into a spool file at a shutdown and comes back because the
+  file could not be written counts as sent before, whether it was or not.
+- Builds up to 26.4 did not look into the archive, so a database may hold an event in both. A read shows it once, a
+  count adds both. `setRolledBack` marks every copy it finds, also when the segment with one of them was replaced before
+  it could be looked at, and sending the events again removes the one in the event table, whose mark goes to the
+  archive. Copies that differ already (only one is marked, from a rollback of an older build) are not searched for:
+  nothing tells which of them is right.
 - `/hawkeye status` tells of the outage until the first events are stored, then how many still wait on disk.
 
 A statement without an answer is the hard case, because nobody knows whether it will be committed. The writer goes on
