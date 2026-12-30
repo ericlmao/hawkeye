@@ -108,7 +108,10 @@ public final class CoreProtectFixture implements AutoCloseable {
      * @throws SQLException when creating the tables fails
      */
     public static @NotNull CoreProtectFixture sqlite(@NotNull Path file, @NotNull Layout layout) throws SQLException {
-        Connection connection = new JDBC().connect("jdbc:sqlite:" + file.toAbsolutePath(), new Properties());
+        // Every row is a transaction of its own; waiting for the disk after each made up most of a test's time.
+        Properties properties = new Properties();
+        properties.setProperty("synchronous", "OFF");
+        Connection connection = new JDBC().connect("jdbc:sqlite:" + file.toAbsolutePath(), properties);
         return create(SourceType.SQLITE, connection, true, SourceSettings.DEFAULT_PREFIX, layout, file);
     }
 
