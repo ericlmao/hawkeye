@@ -637,6 +637,11 @@ public final class EventWriter implements Enableable, Disableable {
         int batchSize = Math.max(settings().batchSize(), SpoolBacklog.FILE_EVENTS);
         backlog.attempted(file);
         int start = backlog.storedPart(file);
+        if (start >= events.size()) {
+            // Nothing below would end a file of which nothing is written, and it would be read again at once for ever.
+            backlog.stored(file);
+            return Replay.GONE;
+        }
         for (int from = start; from < events.size(); from += batchSize) {
             int end = Math.min(events.size(), from + batchSize);
             if (!running) {

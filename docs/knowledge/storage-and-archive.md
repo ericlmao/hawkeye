@@ -150,6 +150,11 @@
   the segment with their second copies: one copy was marked, the other not. `FlagTargets.mayBeArchived` keeps them
   apart. The number `setRolledBack` returns is an upper bound: with one event stored twice and another one purged it
   says 2.
+- A spool file without events is valid (`EventSpool.write(List.of())`), and what stores a file in parts must end one
+  that has nothing left. The writer read such a file over and over, and every rollback waited for it (until 2026-12-30).
+- Tests make the disk refuse without file permissions, which mean nothing to root: a file in the place of the spool
+  folder refuses writing, a folder in the place of a spool file refuses reading, and a folder with content named
+  `*.spool.tmp` makes the look at the whole spool fail (`EventWriterOutageTest`).
 - A part of a large spool file whose answer came late was stored again from its start (until 2026-12-30). When every
   attempt took longer than the writer's patience, the file never ended.
 - In a test on SQLite a lock (`BEGIN IMMEDIATE`) stops a new writer at `newestId` already. A trigger that is slow for one

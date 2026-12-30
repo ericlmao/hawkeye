@@ -15,6 +15,7 @@ import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.sql.Database;
 import gg.moonrise.hawkeye.core.sql.DatabaseFactory;
+import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
@@ -25,10 +26,16 @@ import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.QueuedEdit;
 import gg.moonrise.hawkeye.entity.event.QueuedEvent;
 import gg.moonrise.hawkeye.entity.event.QueuedPair;
+import gg.moonrise.hawkeye.entity.query.Area;
+import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.RollbackState;
+import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.storage.WriterStats;
 import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
+import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -45,6 +52,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
@@ -201,6 +209,51 @@ public class ShutdownSpoolTest {
                 return rows.getInt(1);
             }
         }));
+    }
+
+    /**
+     * The database stored the last events, but its answer was lost, and they were packed and rolled back. When they can
+     * be written to no file they go to the database again: as new events, a rollback would apply them once more.
+     */
+    @Test
+    public void whatNoFileTakesIsNotStoredASecondTimeWhenTheDatabaseHadIt() throws Exception {
+        StorageState.Ready ready = TestPlugins.awaitStorage();
+        Database database = ready.home().database();
+        StorageManager storage = TestPlugins.bean(StorageManager.class);
+        EventStore store = TestPlugins.bean(EventStore.class);
+        Files.writeString(plugin.getDataPath().resolve(EventSpool.FOLDER), "");
+        long stamp = stamp();
+        // Under the ids they get: the first two of their second.
+        List<PendingEvent> stored = IntStream.range(0, 2).mapToObj(i -> placed(EventIds.slotStamp(
+                EventIds.stampSlot(stamp), i), i)).toList();
+        EventWriter writer = writer(storage);
+        AtomicReference<RefusedWrites> refused = new AtomicReference<>(RefusedWrites.ofEvents(database));
+        try (ConsoleLines console = ConsoleLines.attach(line -> {
+            if (line.startsWith("Could not spool the last events")) {
+                end(refused.getAndSet(null));
+            }
+        })) {
+            queue.offer(placed(stamp, 0));
+            queue.offer(placed(stamp, 1));
+            writer.onEnable();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (writer.stats().failure().filter(failure -> failure.reason().contains(RefusedWrites.REASON))
+                    .isEmpty()) {
+                assertTrue(System.nanoTime() < deadline, writer.stats().toString());
+                pause(5);
+            }
+            store.writeArchived(ready.home(), ready.node(), storage.worldScope(), stored, Archive.CALLING_THREAD);
+            assertEquals(2, store.setRolledBack(ready.home(), stored.stream().map(event -> EventIds.fromStamp(
+                    event.stamp(), ready.node().node())).toList(), true));
+            writer.onDisable();
+            assertEquals(1, said(console, "Could not spool the last events"));
+        }
+
+        assertEquals(2, writer.stats().written(), writer.stats().toString());
+        LookupQuery everything = LookupQuery.at(new Area.Everywhere());
+        assertEquals(2, store.count(ready.home(), everything, new ShardScope.All()));
+        assertEquals(2, store.count(ready.home(), everything.withRollbackState(RollbackState.ROLLED_BACK),
+                new ShardScope.All()));
     }
 
     @Test
@@ -373,6 +426,14 @@ public class ShutdownSpoolTest {
                         + " FROM slow WHERE x < 3000) SELECT x FROM slow); END");
             }
         });
+    }
+
+    private static void end(@NotNull RefusedWrites refused) {
+        try {
+            refused.close();
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void pause(long millis) {

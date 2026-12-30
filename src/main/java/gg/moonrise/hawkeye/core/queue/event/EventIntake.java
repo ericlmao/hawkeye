@@ -138,10 +138,11 @@ final class EventIntake {
     }
 
     /**
-     * The oldest numbered events, but no more than some payloads: at least one, however large it is.
+     * The oldest numbered events, but no more than some payloads. One whose payload alone is above that comes by
+     * itself.
      *
      * @param most      how many at most
-     * @param mostBytes how many bytes of payloads are enough
+     * @param mostBytes how many bytes of payloads at most, unless the first event has more
      * @return the events
      */
     @NotNull List<PendingEvent> head(int most, long mostBytes) {
@@ -149,10 +150,13 @@ final class EventIntake {
         List<PendingEvent> head = new ArrayList<>(size);
         Iterator<PendingEvent> events = numbered.iterator();
         long bytes = 0;
-        while (head.size() < size && bytes < mostBytes) {
+        while (head.size() < size) {
             PendingEvent event = events.next();
-            head.add(event);
             bytes += event.data() == null ? 0 : event.data().length;
+            if (bytes > mostBytes && !head.isEmpty()) {
+                break;
+            }
+            head.add(event);
         }
         return head;
     }
@@ -229,6 +233,7 @@ final class EventIntake {
 
     /**
      * Takes events back that {@link #remove} forgot, in front of the others: a file for them could not be written.
+     * Whether they were {@link #sent} before is forgotten too, so they count as if they were.
      *
      * @param events the events, with their final stamps, oldest first
      */
@@ -236,7 +241,7 @@ final class EventIntake {
         for (PendingEvent event : events.reversed()) {
             numbered.addFirst(event);
         }
-        sent = sent > 0 ? sent + events.size() : 0;
+        sent += events.size();
         numberedCount = numbered.size();
     }
 

@@ -162,7 +162,7 @@ public final class SpoolBacklog {
      * How many bytes of payloads {@link #add} is to take at once: a file is encoded in memory, and every addition
      * writes all of it again.
      *
-     * @return the bytes, at least 1; the last event may go past them, however large it is
+     * @return the bytes, at least 1; a single event may have more, however large it is
      */
     public long roomBytes() {
         return Math.max(1, FILE_BYTES - (open == null ? 0 : open.bytes()));

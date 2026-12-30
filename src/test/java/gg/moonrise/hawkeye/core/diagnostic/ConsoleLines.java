@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye.core.diagnostic;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.LoggerContext;
@@ -18,10 +19,12 @@ public final class ConsoleLines extends AbstractAppender implements AutoCloseabl
 
     private final List<LogEvent> events = new CopyOnWriteArrayList<>();
     private final LoggerConfig root;
+    private final Consumer<String> printed;
 
-    private ConsoleLines(@NotNull LoggerConfig root) {
+    private ConsoleLines(@NotNull LoggerConfig root, @NotNull Consumer<String> printed) {
         super("TestConsole", null, null, true, Property.EMPTY_ARRAY);
         this.root = root;
+        this.printed = printed;
     }
 
     /**
@@ -30,8 +33,19 @@ public final class ConsoleLines extends AbstractAppender implements AutoCloseabl
      * @return the recorder; close it at the end of the test
      */
     public static @NotNull ConsoleLines attach() {
+        return attach(line -> {
+        });
+    }
+
+    /**
+     * Starts recording.
+     *
+     * @param printed hears every message on the thread that logs it, which goes on afterwards
+     * @return the recorder; close it at the end of the test
+     */
+    public static @NotNull ConsoleLines attach(@NotNull Consumer<String> printed) {
         LoggerContext context = (LoggerContext) LogManager.getContext(false);
-        ConsoleLines lines = new ConsoleLines(context.getConfiguration().getRootLogger());
+        ConsoleLines lines = new ConsoleLines(context.getConfiguration().getRootLogger(), printed);
         lines.start();
         lines.root.addAppender(lines, null, null);
         return lines;
@@ -40,6 +54,7 @@ public final class ConsoleLines extends AbstractAppender implements AutoCloseabl
     @Override
     public void append(LogEvent event) {
         events.add(event.toImmutable());
+        printed.accept(event.getMessage().getFormattedMessage());
     }
 
     /**

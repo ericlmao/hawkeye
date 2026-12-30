@@ -3,7 +3,6 @@ package gg.moonrise.hawkeye.core.queue.event;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
@@ -36,7 +35,6 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermission;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -311,7 +309,6 @@ public class EventWriterOutageTest {
             large.add(placed(x));
         }
         Path folder = TestPlugins.bean(EventSpool.class).write(large).getParent();
-        Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(folder);
         EventQueue queue = new EventQueue(config);
         EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
         writer.tune(300, 0);
@@ -328,9 +325,9 @@ public class EventWriterOutageTest {
             assertEquals(List.of(), spoolFiles());
 
             if (!spoolOff) {
-                Files.setPosixFilePermissions(folder, Set.of(PosixFilePermission.OWNER_READ,
-                        PosixFilePermission.OWNER_EXECUTE));
-                assumeFalse(Files.isWritable(folder), "root writes everywhere");
+                // A file in the place of the folder: nothing can be written there.
+                Files.delete(folder);
+                Files.createFile(folder);
             }
             for (int x = large.size(); x < large.size() + 2; x++) {
                 boolean fails = x > large.size();
@@ -354,7 +351,9 @@ public class EventWriterOutageTest {
                 assertEquals(x + 1, writer.stats().written(), "each is counted once");
             }
         } finally {
-            Files.setPosixFilePermissions(folder, permissions);
+            if (Files.isRegularFile(folder)) {
+                Files.delete(folder);
+            }
             writer.onDisable();
         }
         assertEquals(IntStream.range(0, large.size() + 2).boxed().toList(), places(database), "each is stored once");
@@ -559,8 +558,12 @@ public class EventWriterOutageTest {
         EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
         execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
                 + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        TestPlugins.bean(EventSpool.class).write(List.of());
         try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
             writer.onEnable();
+            // Nor does one without an event, which was read over and over while everything else waited.
+            assertUnsaved(0, save(writer));
+            assertEquals(List.of(), spoolFiles());
             queue.offer(placed(1));
             await(() -> writer.stats().onDisk() == 1);
             for (Path file : spoolFiles()) {
@@ -652,15 +655,19 @@ public class EventWriterOutageTest {
             long rows = events(database);
             EventQueue queue = new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class));
             queue.offer(placed(3));
-            Path closed = wholeFolder ? file.getParent() : file;
-            Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(closed);
             EventWriter writer = new EventWriter(queue,
                     TestPlugins.bean(StorageManager.class), TestPlugins.bean(EventStore.class), new SpoolBacklog(spool), TestPlugins.bean(EventClock.class),
                     TestPlugins.bean(HawkeyeConfigProvider.class));
             writer.tune(20_000, 0);
-            Files.setPosixFilePermissions(closed, Set.of());
+            Path aside = plugin.getDataPath().resolve("aside");
+            Path obstacle = wholeFolder ? file.resolveSibling("unfinished.spool.tmp") : file;
+            if (!wholeFolder) {
+                Files.move(file, aside);
+            }
+            // Neither can a folder be read as a file, nor one that is not empty be deleted as an unfinished file is
+            // before anything in the spool is looked at.
+            Files.createDirectories(obstacle.resolve("content"));
             try {
-                assumeFalse(Files.isReadable(closed), "root reads everything");
                 writer.onEnable();
                 SaveResult.Unsaved unsaved = assertInstanceOf(SaveResult.Unsaved.class, save(writer));
                 assertTrue(unsaved.reason().startsWith("the spool cannot be read"), unsaved.reason());
@@ -669,17 +676,19 @@ public class EventWriterOutageTest {
 
                 // Once it can be read, its events are counted and stored without a restart.
                 try (RefusedWrites refused = RefusedWrites.ofEvents(database)) {
-                    Files.setPosixFilePermissions(closed, permissions);
-                    // The pass that is under way may still have met the closed file.
+                    if (!wholeFolder) {
+                        // Before the obstacle goes: a look in between would find nothing left to wait for.
+                        Files.move(aside, spool.next());
+                    }
+                    Files.delete(obstacle.resolve("content"));
+                    Files.delete(obstacle);
+                    // The pass that is under way may still have met the obstacle.
                     await(() -> writer.stats().unsaved() == 2);
                     awaitRefused(writer);
                 }
                 awaitSaved(writer);
                 assertEquals(rows + 3, events(database), "the new event took the id of a spooled one");
             } finally {
-                if (Files.exists(closed)) {
-                    Files.setPosixFilePermissions(closed, permissions);
-                }
                 writer.onDisable();
             }
         }
