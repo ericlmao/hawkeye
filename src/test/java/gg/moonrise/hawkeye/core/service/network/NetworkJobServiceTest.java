@@ -37,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
@@ -185,7 +186,7 @@ public class NetworkJobServiceTest {
                 asked.add(dispatch(slow, kind, "Alex"));
                 expected.add(kind + " Alex");
             } while (!asked.getLast().isDone() && asked.size() < 1_000);
-            assertEquals(new DispatchOutcome.Failed("busy", false), asked.removeLast().get());
+            assertEquals(new DispatchOutcome.Failed("busy", false), asked.removeLast().get(10, TimeUnit.SECONDS));
             expected.removeLast();
             assertEquals(new DispatchOutcome.Dispatched(List.of("creative")),
                     dispatch(slow, JobKind.ROLLBACK, "Steve").get(10, TimeUnit.SECONDS));
@@ -199,15 +200,27 @@ public class NetworkJobServiceTest {
 
             // A pool without room refuses one, and the issuer can ask again.
             CountDownLatch room = new CountDownLatch(1);
+            int threads = ((ThreadPoolExecutor) executors.query()).getMaximumPoolSize();
+            CountDownLatch held = new CountDownLatch(threads);
             List<Future<?>> busy = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                busy.add(executors.query().submit(() -> {
+                    held.countDown();
+                    await(room);
+                }));
+            }
+            // A thread that still ends its last work would take one of those that wait, which makes room again.
+            assertTrue(held.await(10, TimeUnit.SECONDS));
             try {
                 while (true) {
                     busy.add(executors.query().submit(() -> await(room)));
                 }
             } catch (RejectedExecutionException full) {
-                assertEquals(new DispatchOutcome.Failed("busy", false), dispatch(slow, JobKind.ROLLBACK, "Alex").get());
+                assertEquals(new DispatchOutcome.Failed("busy", false),
+                        dispatch(slow, JobKind.ROLLBACK, "Alex").get(10, TimeUnit.SECONDS));
+            } finally {
+                room.countDown();
             }
-            room.countDown();
             for (Future<?> one : busy) {
                 one.get(10, TimeUnit.SECONDS);
             }
