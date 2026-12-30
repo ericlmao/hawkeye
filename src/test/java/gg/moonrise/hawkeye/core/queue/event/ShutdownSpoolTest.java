@@ -267,8 +267,9 @@ public class ShutdownSpoolTest {
         AtomicLong spooled = new AtomicLong();
         AtomicInteger writing = new AtomicInteger();
         ShutdownSpool rest = spool(intake, spooled, writing, file -> {
-            int number = begun.getAndIncrement();
-            if (number == 0) {
+            begun.getAndIncrement();
+            // The one that is waited for first. Two are written at once, and either may begin before the other.
+            if (failed.getCount() > 0 && file.events().getFirst().stamp() == 0) {
                 failed.countDown();
                 throw new IOException("the first file");
             }
