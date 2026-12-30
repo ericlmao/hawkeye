@@ -145,6 +145,11 @@
   rolled back, so a rollback gave its items back again; `ArchivingServerDatabaseIntegrationTest` shows it on the three
   engines with a batch that is sent while its rows are being packed. Asking the archive before the insert is not enough:
   the insert waits for the packing and then finds no row. Asking after it, in the same transaction, is.
+- "Not found in the archive" and "could not look" are two answers (fixed 2026-12-30). When all events were in the event
+  table and none in the segments that could be read, a rollback skipped the archive, although a purge had just replaced
+  the segment with their second copies: one copy was marked, the other not. `FlagTargets.mayBeArchived` keeps them
+  apart. The number `setRolledBack` returns is an upper bound: with one event stored twice and another one purged it
+  says 2.
 - A part of a large spool file whose answer came late was stored again from its start (until 2026-12-30). When every
   attempt took longer than the writer's patience, the file never ended.
 - In a test on SQLite a lock (`BEGIN IMMEDIATE`) stops a new writer at `newestId` already. A trigger that is slow for one

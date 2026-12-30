@@ -534,7 +534,7 @@ public final class Archive {
     /**
      * Finds the rows that hold some events, reading and decoding the ids of every segment that can hold one and was
      * not looked at yet. It is most of the work of {@link #setRolledBack} and needs no lock, so call it before that
-     * transaction. A segment deleted meanwhile is left out.
+     * transaction. A segment deleted meanwhile is left out, which {@link FlagTargets#mayBeArchived} tells.
      *
      * @param connection a connection outside a transaction
      * @param shard      the shard
@@ -551,6 +551,7 @@ public final class Archive {
                 targets.last(), range -> targets.mayBeIn(range) && targets.rowsIn(range.id()).isEmpty());
         locate(connection, shard, unknown, targets);
         return unknown.size();
+        targets.looked(unknown);
     }
 
     private void locate(@NotNull Connection connection, @NotNull Shard shard, @NotNull List<SegmentRange> segments,

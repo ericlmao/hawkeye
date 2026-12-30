@@ -385,8 +385,8 @@ public final class EventStore {
      * @param shard      the shard
      * @param ids        the event ids
      * @param rolledBack the new value
-     * @return the number of events whose flag was set (hot events count whether or not they changed), never more than
-     *         there are ids
+     * @return how many events' flags were set, hot events also when they did not change. At most: of an event that is
+     *         stored twice both copies count, as long as the sum is not above the number of ids
      * @throws SQLException when writing fails
      */
     public int setRolledBack(@NotNull Shard shard, @NotNull Collection<Long> ids, boolean rolledBack)
@@ -403,7 +403,7 @@ public final class EventStore {
             shard.database().read(connection -> archive.locate(connection, shard, targets));
             return shard.database().lockingTransaction(connection -> {
                 int hot = eventRepository.setRolledBack(connection, sql, ids, rolledBack);
-                if (hot == targets.size() && !targets.anyFound()) {
+                if (hot == targets.size() && !targets.mayBeArchived()) {
                     // All are in the event table, and locked there now: none can have been packed since the look.
                     return hot;
                 }

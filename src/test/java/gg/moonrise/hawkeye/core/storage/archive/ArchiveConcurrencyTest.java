@@ -272,6 +272,43 @@ public class ArchiveConcurrencyTest {
     }
 
     /**
+     * Older builds left events in both tiers. A purge that replaced their segment between its listing and its reading
+     * hid the archived copy, and only the other one was marked: the event was there to be rolled back once more.
+     */
+    @Test
+    public void flagsReachBothCopiesWhenAPurgeReplacesTheirSegmentBeforeItIsRead() throws SQLException {
+        ArchiveSettings settings = new ArchiveSettings().withPacking(500, 60, 1);
+        Set<Long> ids = new TreeSet<>();
+        write(oldEvents(500), ids);
+        assertEquals(500, archive.compact(harness.shard(), settings, NOW));
+        store.write(harness.shard(), node, "survival", oldEvents(500));
+        List<Long> twice = List.copyOf(ids).subList(300, 302);
+        AtomicInteger purged = new AtomicInteger();
+        AtomicBoolean purge = new AtomicBoolean();
+        EventStore overtaken = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), Archives.create(new SegmentRepository() {
+                    @Override
+                    public List<SegmentRange> overlapping(Connection connection, Sql sql, long minId, long maxId,
+                            Predicate<SegmentRange> wanted) throws SQLException {
+                        List<SegmentRange> listed = super.overlapping(connection, sql, minId, maxId, wanted);
+                        if (purge.getAndSet(false)) {
+                            assertEquals(100, archive.purge(harness.shard(), EventIds.floor(T0
+                                    + purged.addAndGet(100) * 10L), List.of(), 8));
+                        }
+                        return listed;
+                    }
+                }, 2));
+
+        for (boolean rolledBack : new boolean[] {true, false}) {
+            purge.set(true);
+            assertEquals(2, overtaken.setRolledBack(harness.shard(), twice, rolledBack));
+            assertFalse(purge.get());
+            assertEquals(rolledBack ? 4 : 0, store.count(harness.shard(),
+                    EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK), ALL), "copies that are rolled back");
+        }
+    }
+
+    /**
      * A spool file that could not be deleted is stored again by the next start, when its events may be archived. They
      * came back into the hot table as events that are not rolled back, so a rollback applied them a second time.
      */

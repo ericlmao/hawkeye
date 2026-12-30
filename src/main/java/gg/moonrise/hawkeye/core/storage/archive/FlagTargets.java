@@ -26,6 +26,8 @@ public final class FlagTargets {
     private final long[] ids;
     /** Segment id to the targets in it; none for a segment that only spans one. */
     private final Map<Long, Found> found = new HashMap<>();
+    /** Whether the last look listed a segment that was gone before its ids could be read. */
+    private boolean missed;
 
     /**
      * Targets whose segments are not known yet.
@@ -93,12 +95,22 @@ public final class FlagTargets {
     }
 
     /**
-     * Whether a segment that was looked at holds one of them.
+     * Whether the archive may hold one of them, as far as {@link Archive#locate} could tell: a segment it looked at
+     * does, or one was replaced before it could look, and the events are in another one now.
      *
-     * @return {@code false} while none is known to be archived
+     * @return {@code false} when none of them was archived at that time
      */
-    public boolean anyFound() {
-        return found.values().stream().anyMatch(here -> here.rows().length > 0);
+    public boolean mayBeArchived() {
+        return missed || found.values().stream().anyMatch(here -> here.rows().length > 0);
+    }
+
+    /**
+     * Notes how a look at the archive went.
+     *
+     * @param listed the segments it was to read
+     */
+    void looked(@NotNull Collection<SegmentRange> listed) {
+        missed = listed.stream().anyMatch(segment -> !found.containsKey(segment.id()));
     }
 
     /**
