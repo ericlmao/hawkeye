@@ -1243,12 +1243,15 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   which is unused until the job ends. A poll starts the pending jobs it can claim, and a running one only when it has
   this id and was not started yet. When a claim fails without telling whether it was taken, the poll ends there: a
   restore must not overtake the rollback that was asked for before it. A job that another run claimed is left alone and
-  the next one is started. The end is written only while the job runs under this id, so repeating it is
-  harmless, and it is repeated (after 1 second, doubling up to 60) until the database has it. Until then the job counts
-  as running and the issuer hears nothing. A running job of this server with any other id was claimed by an earlier run,
-  because two live servers never share a name. It is never started, as the world may have changed for it. A poll that
-  reads one marks it as failed, whatever time is on it: a claim can arrive after the restart, and a clock can be set
-  back. The poll reads the server's open jobs anyway, so looking for them costs no statement.
+  the next one is started. The jobs of one issuer are applied one after another, in the order they were asked for: while
+  one is applied, the later ones are not claimed, and the poll that starts the next begins as soon as it is over,
+  whether its result could be written or not. The jobs of others do not wait. The end is written only while the job runs
+  under this id, so repeating it is harmless, and it is repeated (after 1 second, doubling up to 60) until the database
+  has it. Until then the job counts as running and the issuer hears nothing. A running job of this server with any other
+  id was claimed by an earlier run, because two live servers never share a name. It is never started, as the world may
+  have changed for it. A poll that reads one marks it as failed, whatever time is on it: a claim can arrive after the
+  restart, and a clock can be set back. The poll reads the server's open jobs anyway, so looking for them costs no
+  statement.
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every
   `network.poll-interval-seconds`, so a lost message only costs latency (wake-ups that arrive before a poll begins share it), and `bus: none` works with polling

@@ -306,6 +306,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
   twice when they were sent again while they were being archived, and a purge could forget which events a rollback had
   just undone. Purges that met each other ended with an error, and so did the first connection of servers that started
   together on a new database. Hawkeye no longer depends on that setting.
+- A rollback and a restore of other servers that the same player sends one right after the other are both applied, in
+  that order. The second failed with "another job from this issuer is running" when both reached the server together. It
+  begins as soon as the first is over, and jobs of other players do not wait for either.
 - A rollback with very many changes for a world that is not loaded any more no longer holds the server up while it
   counts them.
 - The cache of archive headers keeps to its 16 MiB also when the archive has segments of nothing but sessions, chat and

@@ -28,6 +28,7 @@ import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,9 @@ import org.springframework.beans.factory.ObjectProvider;
  * that finds this run's claim on it, never on a guess, and a result is written again until the database has it: the
  * job counts as running, and its issuer is told nothing, until then. A server that stops before that reports the job as
  * failed at its next start.
+ *
+ * <p>The jobs of one issuer are applied one after another, in the order they were asked for: a job is not even claimed
+ * while an earlier one of its issuer is being applied, so it is still pending should the server stop.
  */
 @Slf4j
 @SpringComponent
@@ -90,6 +94,8 @@ public final class NetworkJobService implements Enableable {
     private final Map<WatchKey, Watched> watched = new ConcurrentHashMap<>();
     /** The jobs this server applies, and those it has applied until their result is written. */
     private final Set<Long> running = ConcurrentHashMap.newKeySet();
+    /** Whose jobs this server applies at the moment. */
+    private final Set<String> applying = ConcurrentHashMap.newKeySet();
     /** The jobs of {@link #running} that are over. */
     private final Map<Long, Ended> unwritten = new ConcurrentHashMap<>();
     /** On every job this run claims, so that no other run and no other server is taken for it. */
@@ -278,8 +284,15 @@ public final class NetworkJobService implements Enableable {
         if (open.stream().anyMatch(this::leftBehind)) {
             abandon(ready);
         }
+        // An issuer whose job has to wait has their later ones wait too, whatever ends while this goes on.
+        Set<String> waiting = new HashSet<>();
         for (NetworkJob job : open) {
             if (running.contains(job.id()) || leftBehind(job)) {
+                continue;
+            }
+            String issuer = issuer(job);
+            if (waiting.contains(issuer) || applying.contains(issuer)) {
+                waiting.add(issuer);
                 continue;
             }
             // One that runs under this claim and is not known here was claimed, but the answer was lost.
@@ -296,12 +309,16 @@ public final class NetworkJobService implements Enableable {
                 }
             }
             running.add(job.id());
+            applying.add(issuer);
             log.info("Applying network {} #{} from {} on {}", job.kind(), job.id(), job.issuer(), job.issuerServer());
             run(job).whenComplete((result, error) -> {
                 Ended ended = new Ended(home, job, error == null ? result : new JobResult.Failed(reason(error)));
                 unwritten.put(job.id(), ended);
+                applying.remove(issuer);
                 // The run completes on whichever thread ends it, a region thread included: record off it.
                 record(ended, 0, FIRST_RETRY_MILLIS);
+                // The issuer's next job waits for this, but not for the result to be written.
+                pollSoon();
             });
         }
     }
@@ -343,11 +360,17 @@ public final class NetworkJobService implements Enableable {
         }
         try {
             String ownership = ZoneQueries.ownership(configProvider.get().network(), storage.worldScope());
-            return runner.run(job.kind(), QueryCodec.decode(job.query(), ownership),
-                    job.issuer() + "@" + job.issuerServer());
+            return runner.run(job.kind(), QueryCodec.decode(job.query(), ownership), issuer(job));
         } catch (CodecException e) {
             return CompletableFuture.completedFuture(new JobResult.Failed("unreadable job: " + e.getMessage()));
+        } catch (RuntimeException e) {
+            // One that never ended would hold up every later job of its issuer.
+            return CompletableFuture.failedFuture(e);
         }
+    }
+
+    private static @NotNull String issuer(@NotNull NetworkJob job) {
+        return job.issuer() + "@" + job.issuerServer();
     }
 
     /** Writes a result on the maintenance thread, now or later, and again until the database has it. */

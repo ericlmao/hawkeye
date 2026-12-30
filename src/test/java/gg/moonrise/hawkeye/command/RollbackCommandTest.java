@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.permission.Permissions;
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.service.capture.EventRecorder;
 import gg.moonrise.hawkeye.core.service.rollback.RollbackPreviews;
@@ -25,6 +26,8 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -350,6 +353,26 @@ public class RollbackCommandTest {
         assertEquals(Material.STONE, block.getType());
         assertTrue(replies.stream().anyMatch(line -> line.contains("Sent the rollback to server")), replies.toString());
         assertTrue(event(3, 64, 2).rolledBack());
+    }
+
+    @Test
+    public void aRestoreQueuedBehindARollbackOfTheSameSenderIsAppliedAfterIt() throws Exception {
+        alex.addAttachment(plugin, Permissions.NETWORK, true);
+        Block block = broken(alex, 3, 64, 2, "minecraft:stone");
+        TestPlugins.flush();
+        CountDownLatch queued = new CountDownLatch(1);
+        TestPlugins.bean(HawkeyeExecutors.class).maintenance().submit(() -> queued.await(20, TimeUnit.SECONDS));
+
+        commands.run(alex, "hawkeye rollback u:alex t:1h s:#network");
+        RollbackTestSupport.tickUntilReply(server, alex, "Sent the rollback to server");
+        commands.run(alex, "hawkeye restore u:alex t:1h s:#network");
+        RollbackTestSupport.tickUntilReply(server, alex, "Sent the restore to server");
+        queued.countDown();
+
+        List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "restore done on server");
+        assertTrue(replies.stream().anyMatch(line -> line.contains("rollback done on server")), replies.toString());
+        assertEquals(Material.AIR, block.getType());
+        assertFalse(event(3, 64, 2).rolledBack());
     }
 
     @Test

@@ -141,9 +141,9 @@ public class NetworkJobFinishTest {
     public void aJobRunsOnceAndKeepsItsResultWhenTheDatabaseDoesNotAnswer() throws Exception {
         StorageState.Ready ready = TestPlugins.awaitStorage();
         List<CompletableFuture<JobResult>> runs = new CopyOnWriteArrayList<>();
-        List<JobKind> kinds = new CopyOnWriteArrayList<>();
+        List<String> asked = new CopyOnWriteArrayList<>();
         JobRunner runner = (kind, query, issuer) -> {
-            kinds.add(kind);
+            asked.add(kind + " " + issuer);
             CompletableFuture<JobResult> run = new CompletableFuture<>();
             runs.add(run);
             return run;
@@ -168,43 +168,49 @@ public class NetworkJobFinishTest {
                     .get(10, TimeUnit.SECONDS);
             long job = newestJob(ready);
             service.dispatch(JobKind.RESTORE, query, "Alex", (server, result) -> { }).get(10, TimeUnit.SECONDS);
+            service.dispatch(JobKind.RESTORE, query, "Steve", (server, result) -> { }).get(10, TimeUnit.SECONDS);
             both.countDown();
             polled(executors);
             polled(executors);
             assertEquals(JobStatus.RUNNING, status(ready, job));
-            assertEquals(List.of(), kinds);
+            assertEquals(List.of(), asked);
             onJob(ready, "DROP TRIGGER lost_claim");
             for (int i = 0; i < 3; i++) {
                 service.pollSoon();
                 polled(executors);
             }
-            assertEquals(List.of(JobKind.ROLLBACK, JobKind.RESTORE), kinds);
+            // An issuer has one operation at a time. The one after it waits, and nobody else does.
+            assertEquals(List.of("ROLLBACK Alex@server", "RESTORE Steve@server"), asked);
             runs.getLast().complete(new JobResult.Applied(1, 0, 0, 5, 0));
             polled(executors);
             assertEquals(1, service.runningJobs());
 
-            // The result cannot be stored for a while.
+            // The result cannot be stored for a while. Nothing is applied any more, so the issuer's next job begins.
             onJob(ready, "CREATE TRIGGER no_result BEFORE UPDATE ON %s WHEN NEW.status > 1 BEGIN "
                     + "SELECT RAISE(ABORT, 'no answer'); END");
             runs.getFirst().complete(new JobResult.Applied(1, 0, 0, 5, 0));
             polled(executors);
-            service.pollSoon();
             polled(executors);
-            assertEquals(1, service.runningJobs());
+            assertEquals(2, service.runningJobs());
             assertEquals(List.of(), told);
-            assertEquals(2, runs.size());
+            assertEquals(3, runs.size());
+            assertEquals("RESTORE Alex@server", asked.getLast());
+            runs.getLast().complete(new JobResult.Applied(1, 0, 0, 5, 0));
             onJob(ready, "DROP TRIGGER no_result");
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
             while (told.isEmpty() && System.nanoTime() < deadline) {
                 Thread.sleep(10);
             }
             assertEquals(List.of(new JobResult.Applied(1, 0, 0, 5, 0)), told);
+            while (service.runningJobs() > 0 && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
             assertEquals(0, service.runningJobs());
 
             // A run that ends while the server stops: the thread that ended it writes nothing, the last step does.
             service.dispatch(JobKind.ROLLBACK, query, "Alex", (server, result) -> { }).get(10, TimeUnit.SECONDS);
             polled(executors);
-            assertEquals(3, runs.size());
+            assertEquals(4, runs.size());
             executors.shutdown();
             runs.getLast().complete(new JobResult.Applied(2, 0, 0, 5, 0));
             assertEquals(JobStatus.RUNNING, status(ready, newestJob(ready)));
