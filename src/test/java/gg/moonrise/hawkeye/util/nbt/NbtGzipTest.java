@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.util.codec.binary.CodecException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,7 @@ public class NbtGzipTest {
             new NbtTag.NbtString("minecraft:diamond_sword"))).write();
 
     @Test
-    public void convertsBetweenTheFormsAndPassesOtherFormatsThrough() {
+    public void convertsBetweenTheFormsRefusesCorruptGzipAndPassesOtherFormatsThrough() {
         byte[] gzip = NbtGzip.gzip(RAW);
         assertTrue(NbtGzip.isGzip(gzip));
         assertFalse(NbtGzip.isRaw(gzip));
@@ -30,6 +31,8 @@ public class NbtGzipTest {
         assertSame(RAW, NbtGzip.raw(RAW));
         assertArrayEquals(RAW, NbtGzip.gunzip(NbtGzip.gzipped(RAW)));
         assertSame(gzip, NbtGzip.gzipped(gzip));
+        // Not passed through as another format: the caller would store or show half an item.
+        assertThrows(CodecException.class, () -> NbtGzip.raw(Arrays.copyOf(gzip, gzip.length / 2)));
 
         byte[] javaSerialized = {(byte) 0xAC, (byte) 0xED, 0, 5};
         assertSame(javaSerialized, NbtGzip.raw(javaSerialized));
