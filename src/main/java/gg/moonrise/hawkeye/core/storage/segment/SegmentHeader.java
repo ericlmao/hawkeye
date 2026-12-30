@@ -263,6 +263,22 @@ public final class SegmentHeader {
     }
 
     /**
+     * About how much memory the header takes: its arrays and units, whose sizes do not follow from one another. A
+     * segment of nothing but sessions has no chunk, and an actor and a region for each row. Reads every unit, so ask
+     * for it once.
+     *
+     * @return the byte count, {@link Integer#MAX_VALUE} for more
+     */
+    public int weight() {
+        long ints = (long) worlds.length + nodes.length + actors.length + chunkWorlds.length + 3L * regions.size();
+        for (SegmentUnit unit : units) {
+            ints += unit.actors().length;
+        }
+        return Math.clamp(512 + 128L * units.size() + Integer.BYTES * ints + (long) Long.BYTES * chunkBases.length, 0,
+                Integer.MAX_VALUE);
+    }
+
+    /**
      * How many events the segment holds.
      *
      * @return the event count

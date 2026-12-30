@@ -308,6 +308,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   together on a new database. Hawkeye no longer depends on that setting.
 - A rollback with very many changes for a world that is not loaded any more no longer holds the server up while it
   counts them.
+- The cache of archive headers keeps to its 16 MiB also when the archive has segments of nothing but sessions, chat and
+  commands, which counted for next to nothing.
 - A file without events in `plugins/Hawkeye/spool/` no longer keeps the writer busy and every rollback, restore and undo
   waiting.
 - A player who lost the permission `hawkeye.network` can no longer confirm a rollback or restore of other servers they

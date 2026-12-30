@@ -36,8 +36,7 @@ public final class SegmentCache {
 
     private final Cache<Key, SegmentHeader> headers = Caffeine.newBuilder()
             .maximumWeight(HEADER_BYTES)
-            .weigher((Key key, SegmentHeader header) -> header.chunkBases().length * (Long.BYTES + Integer.BYTES)
-                    + header.unitCount() * 128 + 512)
+            .weigher((Key key, SegmentHeader header) -> header.weight())
             .build();
     private final Cache<Key, SharedColumns> shared = Caffeine.newBuilder()
             .maximumWeight(SHARED_BYTES)

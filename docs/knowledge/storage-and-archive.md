@@ -172,6 +172,9 @@
   each wait again. So work that a stopping server does with the database runs on a daemon thread that `onDisable` joins
   for a fixed time (`HawkeyeExecutors.within`). Anything on `Hawkeye-Maintenance` can be held up by a silent database for
   a minute per statement; what must stay on time is started from `HawkeyeExecutors.timer()`, which never does the work.
+- A header's arrays do not follow from one another, so `SegmentCache` asks the header itself (`SegmentHeader.weight`).
+  Weighed by its chunks and units alone, a segment of 16,384 sessions counted 640 bytes, with an actor and a region for
+  each row, 320 KiB: 16 MiB held 26,000 of them instead of 51.
 - A view with a time limit is another `Database` object for the same pool. `Database.equals` compares the pool, or every
   cache keyed by database (`SegmentCache`) would hold each entry once per view.
 - PostgreSQL does not notice that a client is gone while its statement waits for a lock
