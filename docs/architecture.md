@@ -1131,8 +1131,9 @@ Coming back:
   asks the archive for the ids afterwards, in the same transaction, and takes out again what a segment holds. A row that
   is being packed makes the insert wait on every engine, so its segment is seen (`Database.lockingTransaction`). Other
   batches do not pay for this. A look at the archive before that transaction saves decoding segments inside it; on
-  PostgreSQL it is a short transaction of its own, so that the server ends it when the archive is locked. An event that was on its way into a spool file at a shutdown and comes back because the
-  file could not be written counts as sent before, whether it was or not.
+  PostgreSQL it is a short transaction of its own, so that the server ends it when the archive is locked. An event that
+  was on its way into a spool file at a shutdown and comes back because the file could not be written counts as sent
+  before, whether it was or not.
 - Builds up to 26.4 did not look into the archive, so a database may hold an event in both. A read shows it once, a
   count adds both. `setRolledBack` marks every copy it finds, also when the segment with one of them was replaced before
   it could be looked at, and sending the events again removes the one in the event table, whose mark goes to the
@@ -1245,22 +1246,25 @@ alert. Discord is tried five times, a minute apart, when the failure is a tempor
   atomically (`UPDATE ... WHERE status = PENDING`), applies it, and writes the result (on the
   `Hawkeye-Maintenance` thread, never on the region thread that finished applying it); the issuer
   reports progress and the result to the sender.
-  A write can go through although its answer is lost, so a claim carries a random id of the server's run in `result`,
-  which is unused until the job ends. A poll starts the pending jobs it can claim, and a running one only when it has
-  this id and was not started yet. When a claim fails without telling whether it was taken, the poll ends there: a
-  restore must not overtake the rollback that was asked for before it. A job that another run claimed is left alone and
-  the next one is started. The jobs of one issuer are applied one after another, in the order they were asked for: while
-  one is applied, the later ones are not claimed, and the poll that starts the next begins as soon as it is over,
-  whether its result could be written or not. The jobs of others do not wait. A stopping server claims nothing: the
-  polls go on until its threads end, and the job that the stop cuts short wakes one, so every claim first asks
-  `JobRunner.accepting`, which is false before that job ends. What was not claimed runs after the next start. The end is
-  written only while the job runs
-  under this id, so repeating it is harmless, and it is repeated (after 1 second, doubling up to 60) until the database
-  has it. Until then the job counts as running and the issuer hears nothing. A running job of this server with any other
-  id was claimed by an earlier run, because two live servers never share a name. It is never started, as the world may
-  have changed for it. A poll that reads one marks it as failed, whatever time is on it: a claim can arrive after the
-  restart, and a clock can be set back. The poll reads the server's open jobs anyway, so looking for them costs no
-  statement.
+  The jobs of one issuer are inserted in the order of their commands (`IssuerQueue`): the target applies them by id, so
+  an insert that overtakes another one would swap a rollback and its restore. The next dispatch of an issuer begins when
+  the one before it is over, stored or failed, on the same `Hawkeye-Query` thread. Those that wait hold no thread, and
+  above 256 of them, or with a full pool, the sender is told "busy". Other issuers go on meanwhile. Each statement gives
+  up after 60 seconds without an answer, since others may wait for it. A write can go through although its answer is
+  lost, so a claim carries a random id of the server's run in `result`, which is unused until the job ends. A poll
+  starts the pending jobs it can claim, and a running one only when it has this id and was not started yet. When a claim
+  fails without telling whether it was taken, the poll ends there: a restore must not overtake the rollback that was
+  asked for before it. A job that another run claimed is left alone and the next one is started. The jobs of one issuer
+  are applied one after another, in the order they were asked for: while one is applied, the later ones are not claimed,
+  and the poll that starts the next begins as soon as it is over, whether its result could be written or not. The jobs
+  of others do not wait. A stopping server claims nothing: the polls go on until its threads end, and the job that the
+  stop cuts short wakes one, so every claim first asks `JobRunner.accepting`, which is false before that job ends. What
+  was not claimed runs after the next start. The end is written only while the job runs under this id, so repeating it
+  is harmless, and it is repeated (after 1 second, doubling up to 60) until the database has it. Until then the job
+  counts as running and the issuer hears nothing. A running job of this server with any other id was claimed by an
+  earlier run, because two live servers never share a name. It is never started, as the world may have changed for it. A
+  poll that reads one marks it as failed, whatever time is on it: a claim can arrive after the restart, and a clock can
+  be set back. The poll reads the server's open jobs anyway, so looking for them costs no statement.
 - **Bus.** `network.bus` delivers "job queued" and "job finished" notifications instantly over Redis
   pub/sub. The database stays the source of truth: every server also polls its pending jobs every
   `network.poll-interval-seconds`, so a lost message only costs latency (wake-ups that arrive before a poll begins share it), and `bus: none` works with polling

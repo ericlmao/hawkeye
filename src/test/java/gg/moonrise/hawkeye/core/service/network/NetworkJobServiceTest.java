@@ -4,9 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
+import gg.moonrise.hawkeye.core.bus.SyncBus;
 import gg.moonrise.hawkeye.core.repository.network.JobRepository;
 import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.service.query.QueryTargets;
+import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.Shard;
+import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.hawkeye.entity.job.JobKind;
 import gg.moonrise.hawkeye.entity.job.JobResult;
@@ -18,15 +24,26 @@ import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.query.ServerScope;
 import gg.moonrise.hawkeye.entity.query.TimeWindow;
 import gg.moonrise.hawkeye.support.TestPlugins;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 /** Dispatch, claim, apply and report across two servers sharing the plugin's SQLite database. */
 public class NetworkJobServiceTest {
@@ -107,6 +124,120 @@ public class NetworkJobServiceTest {
                 .get(10, TimeUnit.SECONDS));
         assertEquals(List.of("server", "creative", "replica"), view.servers().stream()
                 .map(NetworkService.NetworkServer::name).toList());
+    }
+
+    /** A restore that is stored before the rollback it was given after would be applied before it. */
+    @Test
+    public void theJobsOfOneIssuerAreStoredInTheOrderTheyWereAskedForAndOthersDoNotWait() throws Exception {
+        // The list of servers takes its time before it is read: the first thing a dispatch does.
+        AtomicReference<Runnable> registry = new AtomicReference<>(() -> { });
+        Clock clock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                registry.getAndSet(() -> { }).run();
+                return Instant.now();
+            }
+        };
+        HawkeyeExecutors executors = new HawkeyeExecutors();
+        StorageManager storage = TestPlugins.bean(StorageManager.class);
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        NetworkJobService slow = new NetworkJobService(storage,
+                new QueryTargets(storage, config, TestPlugins.bean(EventStore.class), clock),
+                TestPlugins.bean(JobRepository.class), TestPlugins.bean(SyncBus.class), executors, config,
+                TestPlugins.bean(Clock.class),
+                new StaticListableBeanFactory(Map.of()).getBeanProvider(JobRunner.class));
+        try {
+            CountDownLatch reading = new CountDownLatch(1);
+            CountDownLatch answer = new CountDownLatch(1);
+            registry.set(() -> {
+                reading.countDown();
+                await(answer);
+            });
+            CompletableFuture<DispatchOutcome> rollback = dispatch(slow, JobKind.ROLLBACK, "Alex");
+            assertTrue(reading.await(10, TimeUnit.SECONDS));
+            CompletableFuture<DispatchOutcome> restore = dispatch(slow, JobKind.RESTORE, "Alex");
+            dispatch(slow, JobKind.ROLLBACK, "Steve").get(10, TimeUnit.SECONDS);
+            answer.countDown();
+            rollback.get(10, TimeUnit.SECONDS);
+            restore.get(10, TimeUnit.SECONDS);
+            assertEquals(List.of("ROLLBACK Steve", "ROLLBACK Alex", "RESTORE Alex"), stored(0));
+
+            // Only so many wait, and one that fails lets the next one go on.
+            CountDownLatch failure = new CountDownLatch(1);
+            registry.set(() -> {
+                await(failure);
+                throw new IllegalStateException("no list");
+            });
+            List<CompletableFuture<DispatchOutcome>> asked = new ArrayList<>();
+            List<String> expected = new ArrayList<>();
+            do {
+                JobKind kind = asked.size() % 3 == 0 ? JobKind.ROLLBACK : JobKind.RESTORE;
+                asked.add(dispatch(slow, kind, "Alex"));
+                expected.add(kind + " Alex");
+            } while (!asked.getLast().isDone() && asked.size() < 1_000);
+            assertEquals(new DispatchOutcome.Failed("busy", false), asked.removeLast().get());
+            expected.removeLast();
+            assertEquals(new DispatchOutcome.Dispatched(List.of("creative")),
+                    dispatch(slow, JobKind.ROLLBACK, "Steve").get(10, TimeUnit.SECONDS));
+            failure.countDown();
+            assertEquals(new DispatchOutcome.Failed("no list", false), asked.removeFirst().get(10, TimeUnit.SECONDS));
+            for (CompletableFuture<DispatchOutcome> one : asked) {
+                assertInstanceOf(DispatchOutcome.Dispatched.class, one.get(30, TimeUnit.SECONDS));
+            }
+            expected.set(0, "ROLLBACK Steve");
+            assertEquals(expected, stored(3));
+
+            // A pool without room refuses one, and the issuer can ask again.
+            CountDownLatch room = new CountDownLatch(1);
+            List<Future<?>> busy = new ArrayList<>();
+            try {
+                while (true) {
+                    busy.add(executors.query().submit(() -> await(room)));
+                }
+            } catch (RejectedExecutionException full) {
+                assertEquals(new DispatchOutcome.Failed("busy", false), dispatch(slow, JobKind.ROLLBACK, "Alex").get());
+            }
+            room.countDown();
+            for (Future<?> one : busy) {
+                one.get(10, TimeUnit.SECONDS);
+            }
+            assertInstanceOf(DispatchOutcome.Dispatched.class,
+                    dispatch(slow, JobKind.ROLLBACK, "Alex").get(10, TimeUnit.SECONDS));
+        } finally {
+            executors.shutdown();
+        }
+    }
+
+    private static CompletableFuture<DispatchOutcome> dispatch(NetworkJobService service, JobKind kind,
+            String issuer) {
+        return service.dispatch(kind, query(new ServerScope.Named(Set.of("creative"))), issuer,
+                (server, result) -> { });
+    }
+
+    /** The jobs for "creative" in the order of their ids, without the first ones. */
+    private List<String> stored(int skipped) throws Exception {
+        Shard home = ready.home();
+        return home.database().read(connection -> TestPlugins.bean(JobRepository.class).open(connection,
+                home.database().sql(), "creative")).stream().skip(skipped)
+                .map(job -> job.kind() + " " + job.issuer()).toList();
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void awaitResult(String server) throws InterruptedException {

@@ -62,8 +62,8 @@ import org.springframework.beans.factory.ObjectProvider;
  * job counts as running, and its issuer is told nothing, until then. A server that stops before that reports the job as
  * failed at its next start.
  *
- * <p>The jobs of one issuer are applied one after another, in the order they were asked for: a job is not even claimed
- * while an earlier one of its issuer is being applied. A server that stops claims no further
+ * <p>The jobs of one issuer are written, and applied, one after another in the order they were asked for: a job is not
+ * even claimed while an earlier one of its issuer is being applied. A server that stops claims no further
  * job, so whatever it has not begun is still pending at its next start.
  */
 @Slf4j
@@ -81,6 +81,12 @@ public final class NetworkJobService implements Enableable {
     private static final long FIRST_RETRY_MILLIS = 1_000;
     private static final long LAST_RETRY_MILLIS = 60_000;
 
+    /** How many dispatches may wait for an earlier one of their issuer. */
+    private static final int WAITING_DISPATCHES = 256;
+
+    /** The longest silence of a shard while a job is written to it: the issuer's later ones wait for this one. */
+    private static final Duration DISPATCH_ANSWER = Duration.ofSeconds(60);
+
     /** How long a stopping server waits for the results it has not written yet. */
     private static final Duration LAST_RESULTS_LIMIT = Duration.ofSeconds(3);
 
@@ -97,6 +103,7 @@ public final class NetworkJobService implements Enableable {
     private final @NotNull Clock clock;
     private final @NotNull ObjectProvider<JobRunner> runners;
 
+    private final IssuerQueue dispatches = new IssuerQueue(WAITING_DISPATCHES);
     private final Map<WatchKey, Watched> watched = new ConcurrentHashMap<>();
     /** The jobs this server applies, and those it has applied until their result is written. */
     private final Set<Long> running = ConcurrentHashMap.newKeySet();
@@ -134,7 +141,8 @@ public final class NetworkJobService implements Enableable {
     }
 
     /**
-     * Writes a job for every server of a scope and watches for the results.
+     * Writes a job for every server of a scope and watches for the results. The jobs of one issuer are written in the
+     * order of these calls, also when the first of two is still on its way; other issuers do not wait for it.
      *
      * @param kind    rollback or restore
      * @param query   the query; its server scope selects the targets, its other filters travel with the job
@@ -145,7 +153,8 @@ public final class NetworkJobService implements Enableable {
     public @NotNull CompletableFuture<DispatchOutcome> dispatch(@NotNull JobKind kind, @NotNull LookupQuery query,
             @NotNull String issuer, @NotNull JobWatcher watcher) {
         try {
-            return CompletableFuture.supplyAsync(() -> dispatchNow(kind, query, issuer, watcher), executors.query());
+            return CompletableFuture.supplyAsync(() -> dispatchNow(kind, query, issuer, watcher),
+                    work -> dispatches.execute(issuer, work, executors.query()));
         } catch (RejectedExecutionException e) {
             return CompletableFuture.completedFuture(new DispatchOutcome.Failed("busy", false));
         }
@@ -220,7 +229,8 @@ public final class NetworkJobService implements Enableable {
         ServerScope scope = query.servers();
         NetworkSettings settings = configProvider.get().network();
         List<Destination> destinations = new ArrayList<>();
-        for (Shard shard : storage.shards()) {
+        for (Shard unlimited : storage.shards()) {
+            Shard shard = unlimited.housekeeping(DISPATCH_ANSWER);
             Map<String, ServerNode> owners = new LinkedHashMap<>();
             for (ServerNode server : targets.refresh(shard)) {
                 if (server.imported()) {

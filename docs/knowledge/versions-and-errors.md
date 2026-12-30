@@ -208,12 +208,11 @@
   a real server showed the gap: a database retry repeated two seconds after `/he errors reviewed` and recreated the
   waiting file with only a repeat line (`0 problem(s)`). Reviews and reports share one queue whose bound only reports
   heed (`ErrorLog.offer`): a side queue for the reviews that found it full let a problem that was logged later go ahead
-  of them, as soon as the writer had taken one job, and it was moved unseen (until 2026-12-30). A file deleted by hand gets its header again on the next
-  write. The webhook is read from `config.yml` in `onLoad` through
-  `HawkeyeConfigProvider.readConfig` (the same ConfigLib mapping, no second parser), so a context that fails to
-  start still reaches it; `core.service.diagnostic.ErrorReportService` then hands the error log the reloadable
-  configuration. `Diagnostics` is registered in the context from `HawkeyePlugin.loadInitialComponents`, as Moss
-  registers the plugin.
+  of them, as soon as the writer had taken one job, and it was moved unseen (until 2026-12-30). A file deleted by hand
+  gets its header again on the next write. The webhook is read from `config.yml` in `onLoad` through
+  `HawkeyeConfigProvider.readConfig` (the same ConfigLib mapping, no second parser), so a context that fails to start
+  still reaches it; `core.service.diagnostic.ErrorReportService` then hands the error log the reloadable configuration.
+  `Diagnostics` is registered in the context from `HawkeyePlugin.loadInitialComponents`, as Moss registers the plugin.
 - Real servers, 2026-11-25 (Paper 1.21.1 on Java 21, 26.3 on Java 25), MariaDB at a closed port and
   `webhook-url` pointing at a local relay standing in for Discord: the first retry warning was posted once per
   server (embed titled `Warning on <server.name>`, the report file attached), `/hawkeye errors` listed its file,
