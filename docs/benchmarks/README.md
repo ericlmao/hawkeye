@@ -16,7 +16,8 @@ A mocked server, whose world is slower than a real one. The numbers compare the 
 
 | Work | Before | After |
 |---|---:|---:|
-| Hopper move into a chest that 10 players look at | 114.5 µs | **3.220 µs** |
+| Hopper move into a chest that 10 players look at, `logging.hoppers` off, 0 recorded | 114.5 µs | **3.220 µs** |
+| Hopper move of an item with metadata, `logging.hoppers` on and recorded, no clear difference | 3.579 µs | 3.216 µs |
 | Preview of 20,000 blocks, longest tick | 11.74 ms | **2.326 ms** |
 | The same while another preview is shown | 20.33 ms | **2.144 ms** |
 | Blocks shown wrongly after that | 20,000 blocks | **0 blocks** |
@@ -160,7 +161,7 @@ These checks were made while the work went on. Each names its builds in [the pag
 | Replay and its lookups, lookup-report, lookups, open a block touched once in a quiet chunk, exact count, first | 2.660 ms | 3.056 ms | +15% | 2.546 to 2.766 | 2.840 to 4.207 | 5/5 | One more statement: after the count it asks for the newest segment, so that events packed meanwhile are counted once. |
 | Queries on each engine, SQLite, hot table, stone: every event | 54.30 ms | 58.19 ms | +7.2% | 53.19 to 55.87 | 55.90 to 64.31 | 5/5 | The size of each payload is checked in the statement, so that a page of the event table never returns more than 16 MiB of payloads. Measured in pairs it is 3.8%, too little to count. |
 
-### Commands on a mocked server, 1 rows
+### Commands on a mocked server, 1 row
 
 | Work | Before | After | Change | Range before | Range after | Runs, or slower pairs | What is known |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -204,7 +205,7 @@ These checks were made while the work went on. Each names its builds in [the pag
 | item decoding of an import, 4000 different in 4,000 rows | 28.82 µs | 31.92 µs | +11% | 28.39 to 29.05 | 30.16 to 32.60 | 3/3 | Decoded items are remembered, which costs 3 µs a row when no item comes twice. Rows that repeat an item take 1.6 or 0.1 instead of 29 µs. |
 | reload of the files | 8.584 ms | 9.109 ms | +6.1% | 8.550 to 8.868 | 8.876 to 9.598 | 3/3 | 0.5 ms more to read the three files, which happens away from the server thread now. The cause was not looked into. |
 
-### Every event on PostgreSQL, measured longer, 1 rows
+### Every event on PostgreSQL, measured longer, 1 row
 
 | Work | Before | After | Change | Range before | Range after | Runs, or slower pairs | What is known |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -321,7 +322,7 @@ These were picked by name before the final runs, whatever they would show.
 | Look up everything | 46.32 ms | **23.64 ms** | −49% | faster |
 | Roll back 20,000 blocks | 264.7 ms | 269.8 ms | +1.9% | same |
 | Longest tick of a 20,000 block preview | 11.74 ms | **2.326 ms** | −80% | faster |
-| Hopper move, 10 players watching | 114.5 µs | **3.220 µs** | −97% | faster |
+| Hopper move, 10 players watching, `logging.hoppers` off, 0 recorded | 114.5 µs | **3.220 µs** | −97% | faster |
 | Record a broken block | 2.275 µs | 1.988 µs | −13% | no clear change |
 | Record and store 100,000 breaks | 651.8 ms | 704.3 ms | +8.0% | no clear change |
 | Send a job to another server | 0.566 ms | 0.595 ms | +5.1% | no clear change |
