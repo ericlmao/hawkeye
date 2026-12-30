@@ -218,7 +218,8 @@ public class HopperListenerTest {
     /** With one end alone, a rollback would make the item twice or lose it. */
     @Test
     public void aTransferTheQueueHasRoomForOnlyHalfOfIsDroppedWholeAndOneWithASingleEndIsNot() {
-        enable();
+        TestPlugins.writeConfig(plugin, "logging:\n  hoppers: true\nwriter:\n  queue-capacity: 2000\n");
+        TestPlugins.reload();
         HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
         // A queue no writer empties.
         EventQueue queue = new EventQueue(config);

@@ -9,7 +9,6 @@ import java.util.List;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +42,14 @@ public class InventoryDiffTest {
         List<InventoryDiff.Delta> net = InventoryDiff.diff(split, joined);
         assertEquals(1, net.size(), "only the net count of similar items");
         assertEquals(55, net.getFirst().amount());
+
+        ItemStack named = new ItemStack(Material.DIAMOND_SWORD);
+        named.editMeta(meta -> meta.displayName(Component.text("Excalibur")));
+        List<InventoryDiff.Delta> renamed = InventoryDiff.diff(new ItemStack[] {new ItemStack(Material.DIAMOND_SWORD)},
+                new ItemStack[] {named});
+        assertEquals(List.of(-1, 1), renamed.stream().map(InventoryDiff.Delta::amount).toList(),
+                "items that differ in meta are different kinds");
+        assertTrue(renamed.get(1).item().hasItemMeta());
     }
 
     @Test
@@ -58,20 +65,5 @@ public class InventoryDiffTest {
         assertEquals(5, copy[0].getAmount());
         assertNull(copy[1]);
         assertNull(copy[2]);
-    }
-
-    @Test
-    public void itemsThatDifferInMetaAreDifferentKinds() {
-        ItemStack named = new ItemStack(Material.DIAMOND_SWORD);
-        ItemMeta meta = named.getItemMeta();
-        meta.displayName(Component.text("Excalibur"));
-        named.setItemMeta(meta);
-        ItemStack[] before = {new ItemStack(Material.DIAMOND_SWORD)};
-        ItemStack[] after = {named};
-        List<InventoryDiff.Delta> deltas = InventoryDiff.diff(before, after);
-        assertEquals(2, deltas.size());
-        assertEquals(-1, deltas.get(0).amount());
-        assertEquals(1, deltas.get(1).amount());
-        assertTrue(deltas.get(1).item().hasItemMeta());
     }
 }

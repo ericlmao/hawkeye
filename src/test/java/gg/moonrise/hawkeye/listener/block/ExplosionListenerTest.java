@@ -91,7 +91,7 @@ public class ExplosionListenerTest {
     }
 
     @Test
-    public void aBedClickedInTheNetherCountsForThePlayerOnBothHalves() {
+    public void aBedClickedInTheNetherOrAChargedAnchorOutsideItCountsForThePlayer() {
         WorldMock nether = server.addSimpleWorld("nether");
         nether.setEnvironment(World.Environment.NETHER);
         PlayerMock player = server.addPlayer("Alex");
@@ -115,26 +115,21 @@ public class ExplosionListenerTest {
                 breaks.toString());
         assertTrue(breaks.stream().anyMatch(event -> event.subject().contains("part=head") && event.x() == 1),
                 breaks.toString());
-    }
 
-    @Test
-    public void aChargedAnchorOutsideTheNetherCountsForThePlayer() {
-        PlayerMock player = server.addPlayer("Alex");
-        Block anchor = world.getBlockAt(0, 64, 0);
+        Block anchor = world.getBlockAt(10, 64, 0);
         RespawnAnchor charged = (RespawnAnchor) Material.RESPAWN_ANCHOR.createBlockData();
         charged.setCharges(2);
         anchor.setBlockData(charged);
         rightClick(player, anchor);
-        BlockState exploded = anchor.getState();
-        exploded.setBlockData(charged);
-        server.getPluginManager().callEvent(new BlockExplodeEvent(anchor, exploded,
-                blocks(Material.COBBLESTONE), 1, ExplosionResult.DESTROY));
-
-        List<StoredEvent> breaks = Recorded.events(Action.BLOCK_BREAK);
-        assertEquals(2, breaks.size(), breaks.toString());
-        assertTrue(breaks.stream().allMatch(event -> event.actor().name().equals("Alex")), breaks.toString());
-        assertTrue(breaks.stream().anyMatch(event -> event.subject().startsWith("minecraft:respawn_anchor")),
-                breaks.toString());
+        BlockState anchorState = anchor.getState();
+        anchorState.setBlockData(charged);
+        server.getPluginManager().callEvent(new BlockExplodeEvent(anchor, anchorState,
+                blocks(11, Material.COBBLESTONE), 1, ExplosionResult.DESTROY));
+        StoredEvent anchorBreak = Recorded.onlyAt(10, Action.BLOCK_BREAK);
+        assertEquals("Alex", anchorBreak.actor().name());
+        assertTrue(anchorBreak.subject().startsWith("minecraft:respawn_anchor"), anchorBreak.subject());
+        assertEquals("Alex", Recorded.onlyAt(11, Action.BLOCK_BREAK).actor().name());
+        assertEquals(5, Recorded.events(Action.BLOCK_BREAK).size());
     }
 
     @Test

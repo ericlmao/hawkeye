@@ -52,7 +52,7 @@ public class AttachedBlockListenerTest {
     }
 
     @Test
-    public void aCascadeInheritsThePlayersOrExplodersCauseAndAnUnknownCauseIsPhysicsKeepingItsText() {
+    public void aCascadeInheritsThePlayersOrExplodersCauseElsePhysicsAndWhatIsRecordedFireOrUnchangedIsSkipped() {
         Block support = block(0, 64, Material.STONE);
         Block first = block(1, 64, Material.WALL_TORCH);
         Block second = block(2, 64, Material.WHITE_CARPET);
@@ -83,20 +83,17 @@ public class AttachedBlockListenerTest {
         StoredEvent physics = at(20, Action.BLOCK_BREAK);
         assertEquals("#physics", physics.actor().name());
         assertTrue(physics.payload().orElseThrow() instanceof Payload.Sign);
-    }
 
-    @Test
-    public void aChangeAlreadyRecordedFireOrNothingChangingIsSkipped() {
-        Block torch = block(0, 64, Material.TORCH);
-        server.getPluginManager().callEvent(new BlockBreakEvent(torch, player));
-        destroy(torch);
-        destroy(block(1, 64, Material.FIRE));
-        Block stone = block(2, 64, Material.STONE);
-        server.getPluginManager().callEvent(new BlockDestroyEvent(stone, stone.getBlockData(), stone.getBlockData(),
-                0, true));
-
-        List<StoredEvent> events = Recorded.events(Action.BLOCK_BREAK, Action.BLOCK_PLACE, Action.BLOCK_CHANGE);
-        assertEquals(1, events.size(), events.toString());
+        Block broken = block(30, 64, Material.TORCH);
+        server.getPluginManager().callEvent(new BlockBreakEvent(broken, player));
+        destroy(broken);
+        destroy(block(31, 64, Material.FIRE));
+        Block unchanged = block(32, 64, Material.STONE);
+        server.getPluginManager().callEvent(new BlockDestroyEvent(unchanged, unchanged.getBlockData(),
+                unchanged.getBlockData(), 0, true));
+        assertEquals(List.of(30), between(30, 32, Action.BLOCK_BREAK).stream().map(StoredEvent::x).toList(),
+                "a break recorded already, a fire and a block that stays");
+        assertTrue(Recorded.events(Action.BLOCK_PLACE, Action.BLOCK_CHANGE).isEmpty());
     }
 
     @Test

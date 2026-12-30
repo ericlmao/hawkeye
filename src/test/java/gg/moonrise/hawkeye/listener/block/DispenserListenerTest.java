@@ -31,19 +31,12 @@ public class DispenserListenerTest {
 
     private ServerMock server;
     private World world;
-    private Block dispenser;
-    private Block front;
 
     @BeforeEach
     public void setUp() {
         server = MockBukkit.mock();
         TestPlugins.load();
         world = server.addSimpleWorld("world");
-        dispenser = world.getBlockAt(0, 64, 0);
-        Directional facing = (Directional) Material.DISPENSER.createBlockData();
-        facing.setFacing(BlockFace.EAST);
-        dispenser.setBlockData(facing);
-        front = world.getBlockAt(1, 64, 0);
     }
 
     @AfterEach
@@ -52,8 +45,9 @@ public class DispenserListenerTest {
     }
 
     @Test
-    public void aDispensedBucketIsThePlaceOfTheDispenserOnceAndNothingElseOrADropperIsRecorded() {
-        dispense(dispenser, Material.WATER_BUCKET);
+    public void aDispensedBucketOrShulkerBoxIsThePlaceOfTheDispenserAndNothingElseOrADropperIsRecorded() {
+        Block front = world.getBlockAt(1, 64, 0);
+        dispense(facingEast(0, 64, Material.DISPENSER), Material.WATER_BUCKET);
         front.setType(Material.WATER);
         server.getScheduler().performOneTick();
         StoredEvent event = Recorded.onlyAt(1, Action.BLOCK_PLACE);
@@ -73,24 +67,22 @@ public class DispenserListenerTest {
         StoredEvent fire = Recorded.onlyAt(11, Action.BLOCK_PLACE);
         assertEquals("#dispenser", fire.actor().name(), "the fire listener's own record");
 
+        Block boxes = facingEast(30, 64, Material.DISPENSER);
+        Block box = world.getBlockAt(31, 64, 0);
+        dispense(boxes, Material.SHULKER_BOX);
+        box.setType(Material.SHULKER_BOX);
+        ((Container) box.getState()).getInventory().setItem(3, new ItemStack(Material.DIAMOND, 2));
+        server.getScheduler().performOneTick();
+        Payload.Inventory held = assertInstanceOf(Payload.Inventory.class,
+                Recorded.onlyAt(31, Action.BLOCK_PLACE).payload().orElseThrow());
+        assertEquals(List.of(3), held.slots().stream().map(Payload.Slot::index).toList(), "a box with its items");
+
         Block dropper = facingEast(20, 70, Material.DROPPER);
         dispense(dropper, Material.WATER_BUCKET);
         dropper.getRelative(BlockFace.EAST).setType(Material.WATER);
         server.getScheduler().performOneTick();
         assertTrue(Recorded.at(21).isEmpty(), "a dropper is skipped");
         assertTrue(Recorded.events(Action.BLOCK_BREAK, Action.BLOCK_CHANGE).isEmpty());
-    }
-
-    @Test
-    public void aDispensedShulkerBoxIsRecordedWithItsItems() {
-        dispense(dispenser, Material.SHULKER_BOX);
-        front.setType(Material.SHULKER_BOX);
-        ((Container) front.getState()).getInventory().setItem(3, new ItemStack(Material.DIAMOND, 2));
-        server.getScheduler().performOneTick();
-
-        Payload.Inventory held = assertInstanceOf(Payload.Inventory.class,
-                Recorded.onlyAt(1, Action.BLOCK_PLACE).payload().orElseThrow());
-        assertEquals(List.of(3), held.slots().stream().map(Payload.Slot::index).toList());
     }
 
     private Block facingEast(int x, int y, Material material) {

@@ -69,7 +69,8 @@ Each kind below was removed in the purge (the ledger code is in brackets; the co
 - **No fixed sleeps.** Wait for a condition: `AwaitReplies.quiet`, or a tick loop with a timeout.
 - **Small data that still crosses the boundary.** Use the fewest rows that still cross `UNIT_ROWS`,
   `MASKED_UNITS`, `WALK_ROWS`, `EXACT_SEGMENTS` and the like. Read the constant and assert the fixture still crosses
-  it (for example "3 units, 2 placed").
+  it (for example "3 units, 2 placed"). To fill the write queue, set `writer.queue-capacity: 2000` (no less than
+  `writer.batch-size`) instead of offering the million events of the default.
 - **Benchmarks are opt-in.** They are gated by an environment variable (`HAWKEYE_BENCH_*`), never run in the normal
   suite, and record their figures in `docs/knowledge/README.md`.
 

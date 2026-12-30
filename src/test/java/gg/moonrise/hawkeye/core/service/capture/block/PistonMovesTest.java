@@ -60,22 +60,6 @@ public class PistonMovesTest {
         assertTrue(PistonMoves.plan(List.of(), BlockFace.UP).isEmpty(), "nothing moved is no moves");
     }
 
-    @Test
-    public void aDestroyedBlockIsNotMovedAndItsPlaceIsFreeForTheBlockBehind() {
-        Block stone = block(1, Material.STONE);
-        Block torch = block(2, Material.TORCH);
-
-        PistonMoves.Push push = PistonMoves.push(List.of(stone, torch), BlockFace.EAST,
-                block -> block.getType() == Material.TORCH);
-
-        assertEquals(List.of(torch), push.destroyed());
-        assertEquals(1, push.moves().size());
-        PistonMoves.Move move = push.moves().getFirst();
-        assertSame(stone, move.from());
-        assertSame(torch, move.to());
-        assertTrue(move.replaced().getMaterial().isAir(), "the torch is destroyed before the stone moves");
-    }
-
     private Block block(int x, Material material) {
         Block block = world.getBlockAt(x, 64, 0);
         block.setType(material);

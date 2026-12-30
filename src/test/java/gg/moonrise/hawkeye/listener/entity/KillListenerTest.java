@@ -94,6 +94,8 @@ public class KillListenerTest {
     /** Serializing an entity is the most a capture costs, and a full queue is when the server can afford it least. */
     @Test
     public void anEntityIsNotSerializedForAnEventTheFullQueueDrops() {
+        TestPlugins.writeConfig(plugin, "writer:\n  queue-capacity: 2000\n");
+        TestPlugins.reload();
         HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
         // A queue no writer empties.
         EventQueue queue = new EventQueue(config);

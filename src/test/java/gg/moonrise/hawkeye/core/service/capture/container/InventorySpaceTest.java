@@ -42,14 +42,11 @@ public class InventorySpaceTest {
         hopper.setItem(1, new ItemStack(Material.COBBLESTONE, 60));
         hopper.setItem(3, new ItemStack(Material.COBBLESTONE, 63));
         assertEquals(5, InventorySpace.room(hopper, new ItemStack(Material.COBBLESTONE, 20)));
-    }
 
-    @Test
-    public void unstackableItemsTakeOneSlotEach() {
-        for (int slot = 2; slot < hopper.getSize(); slot++) {
-            hopper.setItem(slot, new ItemStack(Material.DIAMOND_SWORD));
+        for (int slot = 0; slot < hopper.getSize(); slot++) {
+            hopper.setItem(slot, slot < 2 ? null : new ItemStack(Material.DIAMOND_SWORD));
         }
-
-        assertEquals(2, InventorySpace.room(hopper, new ItemStack(Material.DIAMOND_SWORD, 3)));
+        assertEquals(2, InventorySpace.room(hopper, new ItemStack(Material.DIAMOND_SWORD, 3)),
+                "unstackable items take one slot each");
     }
 }

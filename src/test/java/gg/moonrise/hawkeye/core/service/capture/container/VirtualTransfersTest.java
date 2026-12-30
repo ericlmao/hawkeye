@@ -25,14 +25,6 @@ public class VirtualTransfersTest {
     }
 
     @Test
-    public void onlyTheSmallerCountMoved() {
-        assertEquals(List.of(4), amounts(VirtualTransfers.match(List.of(delta(Material.COAL, 10)),
-                List.of(delta(Material.COAL, -4)))));
-        assertEquals(List.of(-2), amounts(VirtualTransfers.match(List.of(delta(Material.COAL, -2)),
-                List.of(delta(Material.COAL, 7)))));
-    }
-
-    @Test
     public void changesWithoutAnOppositeChangeAreNothing() {
         assertTrue(VirtualTransfers.match(List.of(delta(Material.STONE, 5)), List.of(delta(Material.STONE, 5)))
                 .isEmpty(), "the same direction");
@@ -46,16 +38,18 @@ public class VirtualTransfersTest {
     }
 
     @Test
-    public void twoKindsAreMatchedApartAndOnlyIdenticalItemsMatch() {
+    public void eachKindMovesTheSmallerOfItsTwoCountsAndOnlyIdenticalItemsMatch() {
         ItemStack named = new ItemStack(Material.DIAMOND);
         named.editMeta(meta -> meta.displayName(Component.text("Prize")));
         List<InventoryDiff.Delta> moves = VirtualTransfers.match(
-                List.of(delta(Material.DIAMOND, 2), new InventoryDiff.Delta(named, 1), delta(Material.GOLD_INGOT, -6)),
-                List.of(new InventoryDiff.Delta(named, -1), delta(Material.GOLD_INGOT, 6),
-                        delta(Material.IRON_INGOT, -2)));
-        assertEquals(List.of(1, -6), amounts(moves));
+                List.of(delta(Material.DIAMOND, 2), new InventoryDiff.Delta(named, 1), delta(Material.GOLD_INGOT, -6),
+                        delta(Material.COAL, 10)),
+                List.of(new InventoryDiff.Delta(named, -1), delta(Material.GOLD_INGOT, 7),
+                        delta(Material.IRON_INGOT, -2), delta(Material.COAL, -4)));
+        assertEquals(List.of(1, -6, 4), amounts(moves));
         assertTrue(moves.getFirst().item().isSimilar(named));
-        assertEquals(Material.GOLD_INGOT, moves.get(1).item().getType());
+        assertEquals(List.of(Material.GOLD_INGOT, Material.COAL), moves.stream().skip(1)
+                .map(move -> move.item().getType()).toList());
     }
 
     @Test

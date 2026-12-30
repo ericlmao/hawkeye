@@ -36,14 +36,11 @@ public class CropGrowthTest {
         assertTrue(CropGrowth.recorded(air, Material.SUGAR_CANE.createBlockData(), false));
         assertTrue(CropGrowth.recorded(Material.SMALL_AMETHYST_BUD.createBlockData(),
                 Material.MEDIUM_AMETHYST_BUD.createBlockData(), false));
-    }
 
-    @Test
-    public void aStageThatIsNotAnAgeIsAnIntermediateStage() {
         Hatchable egg = (Hatchable) Material.SNIFFER_EGG.createBlockData();
         Hatchable cracked = (Hatchable) egg.clone();
         cracked.setHatch(1);
-        assertFalse(CropGrowth.recorded(egg, cracked, false));
+        assertFalse(CropGrowth.recorded(egg, cracked, false), "a stage that is not an age is an intermediate one");
     }
 
     private static Ageable wheat(int age) {

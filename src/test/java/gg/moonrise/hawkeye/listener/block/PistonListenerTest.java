@@ -55,6 +55,7 @@ public class PistonListenerTest {
     public void aPistonMovesBlocksFarthestFirstAndBreaksWhatItDestroysKeepingItsContents() {
         Block stone = block(1, Material.STONE, PistonMoveReaction.MOVE);
         Block dirt = block(2, Material.DIRT, PistonMoveReaction.MOVE);
+        world.getBlockAt(3, 64, 0).setType(Material.SHORT_GRASS);
         server.getPluginManager().callEvent(new BlockPistonExtendEvent(piston, List.of(stone, dirt), BlockFace.EAST));
         List<StoredEvent> events = moves(0, 9);
         assertEquals(4, events.size());
@@ -63,7 +64,7 @@ public class PistonListenerTest {
         assertMove(events.get(0), Action.BLOCK_BREAK, 1, "minecraft:stone", "minecraft:air");
         assertMove(events.get(1), Action.BLOCK_BREAK, 2, "minecraft:dirt", "minecraft:air");
         assertMove(events.get(2), Action.BLOCK_PLACE, 2, "minecraft:stone", "minecraft:air");
-        assertMove(events.get(3), Action.BLOCK_PLACE, 3, "minecraft:dirt", "minecraft:air");
+        assertMove(events.get(3), Action.BLOCK_PLACE, 3, "minecraft:dirt", "minecraft:short_grass");
 
         Block pushing = piston(10);
         Block pushed = block(11, Material.STONE, PistonMoveReaction.MOVE);
@@ -80,16 +81,20 @@ public class PistonListenerTest {
 
         Block pulling = piston(20);
         Block pulled = block(22, Material.STONE, PistonMoveReaction.MOVE);
+        Block behind = block(23, Material.DIRT, PistonMoveReaction.MOVE);
         Block sign = WaxableSign.at(block(21, Material.OAK_SIGN, PistonMoveReaction.BREAK), Material.OAK_SIGN);
         ((Sign) sign.getState()).getSide(Side.FRONT).line(0, Component.text("Hi"));
-        server.getPluginManager().callEvent(new BlockPistonRetractEvent(pulling, List.of(pulled, sign),
+        server.getPluginManager().callEvent(new BlockPistonRetractEvent(pulling, List.of(behind, pulled, sign),
                 BlockFace.EAST));
         List<StoredEvent> retracted = moves(20, 29);
-        assertEquals(3, retracted.size(), retracted.toString());
+        assertEquals(5, retracted.size(), retracted.toString());
         assertMove(retracted.get(0), Action.BLOCK_BREAK, 21, sign.getBlockData().getAsString(), "minecraft:air");
         assertTrue(retracted.get(0).payload().orElseThrow() instanceof Payload.Sign);
         assertMove(retracted.get(1), Action.BLOCK_PLACE, 21, "minecraft:stone", "minecraft:air");
+        // A pull orders by the way the blocks move: the stone next to the piston leaves before the dirt arrives.
         assertMove(retracted.get(2), Action.BLOCK_BREAK, 22, "minecraft:stone", "minecraft:air");
+        assertMove(retracted.get(3), Action.BLOCK_PLACE, 22, "minecraft:dirt", "minecraft:air");
+        assertMove(retracted.get(4), Action.BLOCK_BREAK, 23, "minecraft:dirt", "minecraft:air");
     }
 
     private List<StoredEvent> moves(int fromX, int toX) {
