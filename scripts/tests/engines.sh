@@ -12,6 +12,8 @@ set -euo pipefail
 STORE=${HAWKEYE_ENGINES:-$HOME/.cache/hawkeye-engines}
 CENTRAL=https://repo1.maven.org/maven2
 DEBIAN=https://deb.debian.org/debian/pool/main
+# Debian's mirrors drop a package once a newer one replaces it; its archive keeps every one, but is slow.
+DEBIAN_ARCHIVE=https://snapshot.debian.org/archive/debian/20260801T000000Z/pool/main
 mkdir -p "$STORE"
 PART=      # what this run is downloading
 RUN=       # this run's data, logs and passwords
@@ -57,7 +59,10 @@ fetch() {
   PART=$(mktemp -d "$STORE/part.XXXXXX")
   part=$PART
   echo "engines: fetching ${url##*/}" >&2
-  download "$part/archive" "$url"
+  if ! download "$part/archive" "$url"; then
+    [[ $url == "$DEBIAN"/* ]] || return 1
+    download "$part/archive" "$DEBIAN_ARCHIVE${url#"$DEBIAN"}"
+  fi
   echo "$sum  $part/archive" | sha256sum -c --quiet
   mkdir "$part/files"
   case $url in
@@ -251,7 +256,9 @@ printf '[client]\nuser=hawkeye\npassword=%s\nhost=127.0.0.1\n' "$PASSWORD" > "$R
 printf 'user = "hawkeye:%s"\n' "$PASSWORD" > "$RUN/curl.cnf"
 ready mysql "$MYSQL_PID" "$MYSQL/bin/mysqladmin" --defaults-file="$RUN/client.cnf" --port="$MYSQL_PORT" status
 ready mariadb "$MARIADB_PID" "$MYSQL/bin/mysqladmin" --defaults-file="$RUN/client.cnf" --port="$MARIADB_PORT" status
-ready postgres "$POSTGRES_PID" "$POSTGRES/bin/pg_ctl" -D "$RUN/postgres" status
+# The archive has no pg_isready, and pg_ctl's "status" only looks for the process. The server itself notes in this file
+# when it takes connections.
+ready postgres "$POSTGRES_PID" grep -q '^ready' "$RUN/postgres/postmaster.pid"
 ready clickhouse "$CLICKHOUSE_PID" curl -fsS -K "$RUN/curl.cnf" \
   "http://127.0.0.1:$CLICKHOUSE_PORT/?database=hawkeye&query=SELECT%201"
 

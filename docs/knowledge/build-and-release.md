@@ -119,6 +119,12 @@
   folder begins with a `root` without one (MariaDB also has it under the host's own name), so the script removes it
   before the server takes connections. An init file that is refused lands in the server's log with the password, so logs
   are only printed with it taken out.
+- Debian's mirrors drop a package when a point release replaces it, so `engines.sh` turns to snapshot.debian.org when
+  one of its three is gone there. A snapshot only holds what was current at its date: `xz-utils` 5.4.1-1+deb12u1 is in
+  that of 2026-08-01 and not in those of 2025.
+- Gradle keeps the values of the environment variables that a build script reads, and the whole environment of a task
+  that changes its own while it is configured, in the configuration cache. The addresses of the test servers hold
+  passwords, so `build.gradle.kts` reads names only (`VariableNames`) and sets a task's variables in `doFirst`.
 - Jenkins clears its own test reports first, runs the tests with the servers, then every benchmark on small data
   (`benchmarkSmoke`, 2 GiB heap) and `verifyTestReports`, which fails on any test, row or benchmark without a report of
   this build (`docs/testing.md`). A hung run ends after 30 minutes (`test`), 20 (`benchmarkSmoke`) or 60 (the job).

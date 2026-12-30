@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.storage.benchmark.replay;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import gg.moonrise.hawkeye.core.queue.id.IdAssigner;
@@ -55,6 +56,8 @@ public class ReplayCodecCheckTest {
         }
         pack.add(assigner.take(Long.MAX_VALUE, true));
         pack.flush();
+        assertTrue(pack.events > 0, "no events on day " + day);
+        assertTrue(pack.segments > 0, "nothing was packed and read back");
         reporter.publishEntry("result", String.format("%d events, %d segments, %.3f B/event (header %.3f, body %.3f), "
                         + "rank frames %d bytes in %d segments, time frames %.3f B/event, encode %.1f s "
                         + "(compressing frames %.1f s, the slowest frame %.2f s)",

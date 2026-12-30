@@ -42,8 +42,8 @@ public final class SyntheticHistory {
     private static final long DAY = 86_400_000;
     private static final long FIRST_DAY = 20_600;
     private static final int DAYS = 2;
-    /** Enough for more than one full segment. */
-    private static final int EVENTS = 400_000;
+    /** Enough for more than one full segment of 262,144 a day, of the nine in ten that a replay takes. */
+    private static final int EVENTS = 620_000;
     private static final long SEED = 12_30;
     /** One container row in this many is of an entity. */
     private static final int ENTITY_CONTAINERS = 40;

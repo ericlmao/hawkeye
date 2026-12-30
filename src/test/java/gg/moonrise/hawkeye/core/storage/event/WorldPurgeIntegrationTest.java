@@ -73,7 +73,8 @@ public class WorldPurgeIntegrationTest {
     private static @NotNull Stream<String> engines() {
         boolean all = "1".equals(System.getenv("HAWKEYE_TEST_ALL"));
         return Stream.of("SQLITE", "HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES")
-                .filter(engine -> all || engine.equals("SQLITE") || System.getenv(engine) != null);
+                .filter(engine -> all || engine.equals("SQLITE")
+                        || !System.getenv().getOrDefault(engine, "").isBlank());
     }
 
     @AfterEach

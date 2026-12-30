@@ -71,10 +71,15 @@ pipeline {
         // engines.sh starts the database servers of the integration tests as plain processes of this build and stops
         // them afterwards. It keeps the unpacked servers in ~/.cache/hawkeye-engines, so only the first build
         // downloads them. A failure or a skipped test fails the build; the benchmarks still run then, for their reports.
+        // A benchmark variable of the agent would make this stage run the benchmarks too, on whatever it names, and
+        // without a time limit: they are for the next stage, which sets its own.
         stage('Test') {
             steps {
                 catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', catchInterruptions: false) {
-                    sh 'scripts/tests/engines.sh ./gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 build'
+                    sh '''
+                        unset $(env | grep -oE '^HAWKEYE_(BENCH|REPLAY)_[A-Za-z0-9_]*')
+                        scripts/tests/engines.sh ./gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 build
+                    '''
                 }
             }
         }

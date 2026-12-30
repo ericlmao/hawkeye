@@ -41,6 +41,16 @@ public final class SkipBodies implements InvocationInterceptor {
         skip(invocation, context);
     }
 
+    /** The tests of a factory are only known once its code ran, so they cannot be listed: that fails the check. */
+    @Override
+    public <T> T interceptTestFactoryMethod(@NotNull Invocation<T> invocation,
+            @NotNull ReflectiveInvocationContext<Method> method, @NotNull ExtensionContext context) throws Throwable {
+        if (asked(context)) {
+            throw new UnsupportedOperationException("a @TestFactory cannot be listed, use a @ParameterizedTest");
+        }
+        return invocation.proceed();
+    }
+
     @Override
     public void interceptAfterEachMethod(@NotNull Invocation<Void> invocation,
             @NotNull ReflectiveInvocationContext<Method> method, @NotNull ExtensionContext context) throws Throwable {
@@ -55,10 +65,14 @@ public final class SkipBodies implements InvocationInterceptor {
 
     private static void skip(@NotNull Invocation<Void> invocation, @NotNull ExtensionContext context)
             throws Throwable {
-        if (context.getConfigurationParameter(PARAMETER).filter("true"::equals).isPresent()) {
+        if (asked(context)) {
             invocation.skip();
         } else {
             invocation.proceed();
         }
+    }
+
+    private static boolean asked(@NotNull ExtensionContext context) {
+        return context.getConfigurationParameter(PARAMETER).filter("true"::equals).isPresent();
     }
 }

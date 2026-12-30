@@ -69,12 +69,25 @@ public final class TestReports {
                 .configurationParameter("junit.jupiter.conditions.deactivate", "*")
                 .build(), new TestExecutionListener() {
                     @Override
+                    public void executionSkipped(@NotNull TestIdentifier test, @NotNull String reason) {
+                        problems.add("cannot list " + test.getDisplayName() + ": " + reason);
+                    }
+
+                    @Override
                     public void executionFinished(@NotNull TestIdentifier test, @NotNull TestExecutionResult result) {
                         result.getThrowable().ifPresent(cause -> problems.add("cannot list " + test.getDisplayName()
                                 + ": " + cause));
-                        if (test.isTest() && test.getSource().orElse(null) instanceof MethodSource method) {
+                        if (!test.isTest()) {
+                            return;
+                        }
+                        if (test.getSource().orElse(null) instanceof MethodSource method) {
                             tested.add(method.getClassName());
-                            expected.add(method.getClassName() + ": " + test.getDisplayName());
+                            String name = method.getClassName() + ": " + test.getDisplayName();
+                            if (!expected.add(name)) {
+                                problems.add("two tests of one name: " + name);
+                            }
+                        } else {
+                            problems.add("not a test method: " + test.getDisplayName());
                         }
                     }
                 });

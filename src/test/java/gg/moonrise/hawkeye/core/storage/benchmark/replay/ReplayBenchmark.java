@@ -150,34 +150,40 @@ public class ReplayBenchmark {
                  ExecutorService pool = Executors.newFixedThreadPool(threads)) {
                 CompletableFuture<Void> produced = CompletableFuture.runAsync(
                         () -> produce(events, days, profile, queue), producer);
-                while (true) {
-                    List<PendingEvent> batch = queue.poll(1, TimeUnit.SECONDS);
-                    if (batch == null) {
-                        if (produced.isCompletedExceptionally()) {
-                            produced.get();
+                try {
+                    while (true) {
+                        List<PendingEvent> batch = queue.poll(1, TimeUnit.SECONDS);
+                        if (batch == null) {
+                            if (produced.isCompletedExceptionally()) {
+                                produced.get();
+                            }
+                            continue;
                         }
-                        continue;
+                        if (batch.isEmpty()) {
+                            break;
+                        }
+                        long start = System.nanoTime();
+                        lastMillis = batch.getLast().epochMillis();
+                        if (live) {
+                            writeLive(store, archive, harness, node, batch);
+                        } else {
+                            store.writeArchived(harness.shard(), node, SCOPE, batch, pool);
+                        }
+                        storeNanos += System.nanoTime() - start;
+                        written += batch.size();
+                        if (written >= nextProgress) {
+                            nextProgress += PROGRESS_EVERY;
+                            progress(String.format(Locale.ROOT,
+                                    "%,d events to %s, %.0f s (storing %.0f s), file %,d bytes", written, Instant.ofEpochMilli(lastMillis), seconds(began), storeNanos / 1e9,
+                                    Files.size(runFolder.resolve("hawkeye.db"))));
+                        }
                     }
-                    if (batch.isEmpty()) {
-                        break;
-                    }
-                    long start = System.nanoTime();
-                    lastMillis = batch.getLast().epochMillis();
-                    if (live) {
-                        writeLive(store, archive, harness, node, batch);
-                    } else {
-                        store.writeArchived(harness.shard(), node, SCOPE, batch, pool);
-                    }
-                    storeNanos += System.nanoTime() - start;
-                    written += batch.size();
-                    if (written >= nextProgress) {
-                        nextProgress += PROGRESS_EVERY;
-                        progress(String.format(Locale.ROOT, "%,d events to %s, %.0f s (storing %.0f s), file %,d bytes",
-                                written, Instant.ofEpochMilli(lastMillis), seconds(began), storeNanos / 1e9,
-                                Files.size(runFolder.resolve("hawkeye.db"))));
-                    }
+                    produced.get();
+                } finally {
+                    // After a failed write nobody empties the queue, and close() would wait for a producer that waits
+                    // for room.
+                    producer.shutdownNow();
                 }
-                produced.get();
             }
             if (live) {
                 // What is left is a short last segment: packed once it is older than archive.after-hours.

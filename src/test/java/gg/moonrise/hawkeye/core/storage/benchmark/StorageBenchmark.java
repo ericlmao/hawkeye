@@ -140,33 +140,39 @@ public class StorageBenchmark {
             try (ExecutorService generator = Executors.newSingleThreadExecutor()) {
                 CompletableFuture<Void> produced = CompletableFuture.runAsync(() -> produce(server, events, queue),
                         generator);
-                while (written < events) {
-                    List<PendingEvent> batch = queue.poll(1, TimeUnit.SECONDS);
-                    if (batch == null) {
-                        if (produced.isCompletedExceptionally()) {
-                            produced.get();
+                try {
+                    while (written < events) {
+                        List<PendingEvent> batch = queue.poll(1, TimeUnit.SECONDS);
+                        if (batch == null) {
+                            if (produced.isCompletedExceptionally()) {
+                                produced.get();
+                            }
+                            continue;
                         }
-                        continue;
+                        long write = System.nanoTime();
+                        lastMillis = batch.getLast().epochMillis();
+                        written += batch.size();
+                        write(store, harness, node, ids, batch, written >= events);
+                        insertNanos += System.nanoTime() - write;
+                        while (lastMillis >= nextArchive) {
+                            long pass = System.nanoTime();
+                            archived += archiveUntil(archive, harness, nextArchive);
+                            archiveNanos += System.nanoTime() - pass;
+                            nextArchive += ARCHIVE_INTERVAL.toMillis();
+                        }
+                        if (written >= nextReport) {
+                            nextReport += 5_000_000;
+                            progress(String.format("%,d events, %,d archived, %.0f s (insert %.0f s, archive %.0f s), "
+                                    + "file %,d bytes", written, archived, seconds(began), insertNanos / 1e9,
+                                    archiveNanos / 1e9, Files.size(runFolder.resolve("hawkeye.db"))));
+                        }
                     }
-                    long write = System.nanoTime();
-                    lastMillis = batch.getLast().epochMillis();
-                    written += batch.size();
-                    write(store, harness, node, ids, batch, written >= events);
-                    insertNanos += System.nanoTime() - write;
-                    while (lastMillis >= nextArchive) {
-                        long pass = System.nanoTime();
-                        archived += archiveUntil(archive, harness, nextArchive);
-                        archiveNanos += System.nanoTime() - pass;
-                        nextArchive += ARCHIVE_INTERVAL.toMillis();
-                    }
-                    if (written >= nextReport) {
-                        nextReport += 5_000_000;
-                        progress(String.format("%,d events, %,d archived, %.0f s (insert %.0f s, archive %.0f s), "
-                                + "file %,d bytes", written, archived, seconds(began), insertNanos / 1e9,
-                                archiveNanos / 1e9, Files.size(runFolder.resolve("hawkeye.db"))));
-                    }
+                    produced.get();
+                } finally {
+                    // After a failed write nobody empties the queue, and close() would wait for a producer that waits
+                    // for room.
+                    generator.shutdownNow();
                 }
-                produced.get();
             }
             result.put("generated", server.counts());
             result.put("mobEntityPayloadBytes", server.mobEntityBytes());

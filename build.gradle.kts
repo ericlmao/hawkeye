@@ -259,26 +259,24 @@ tasks {
         // The opt-in benchmarks, and the check that replays an exported history, only count as tests when one of
         // their variables is set; so do the integration tests that need a database engine (@Tag("engines")). A
         // skipped test is therefore always one that should have run.
-        val benchmarks = listOf("HAWKEYE_BENCH_", "HAWKEYE_REPLAY_")
-            .any { prefix -> providers.environmentVariablesPrefixedBy(prefix).get().isNotEmpty() }
-        if (!benchmarks) {
+        val benchmarks = variableNames("HAWKEYE_BENCH_") + variableNames("HAWKEYE_REPLAY_")
+        if (benchmarks.isEmpty()) {
             exclude(benchmarkClasses)
             // A test that hangs fails the build instead of holding the machine.
             timeout.set(Duration.ofMinutes(30))
         }
-        val servers = providers.environmentVariablesPrefixedBy("HAWKEYE_TEST_")
-            .map { variables -> (variables.keys - setOf("HAWKEYE_TEST_FORKS", "HAWKEYE_TEST_HEAP")).sorted() }
-        if (servers.get().isEmpty()) {
+        val servers = variableNames("HAWKEYE_TEST_") - setOf("HAWKEYE_TEST_FORKS", "HAWKEYE_TEST_HEAP")
+        if (servers.isEmpty()) {
             useJUnitPlatform { excludeTags("engines") }
         }
-        // By name only: an address may hold a password.
-        inputs.property("hawkeyeTestVariables", servers)
+        // Gradle cannot see whether a server, an export or a kept database is still the same, so a run that was given
+        // one is never answered by the results of an earlier run, nor kept for a later one.
+        val external = benchmarks.isNotEmpty() || servers.isNotEmpty()
+        outputs.upToDateWhen { !external }
+        outputs.doNotCacheIf("it reads what HAWKEYE_* variables name") { external }
         // HAWKEYE_TEST_ALL=1 (Jenkins, scripts/tests/engines.sh): no test may be skipped, whether for a missing server
-        // or because MockBukkit lacks a method, and none may be answered by the results of an earlier run, whose
-        // servers or data were others.
+        // or because MockBukkit lacks a method.
         val all = providers.environmentVariable("HAWKEYE_TEST_ALL").map { it == "1" }.orElse(false)
-        outputs.upToDateWhen { !all.get() }
-        outputs.doNotCacheIf("HAWKEYE_TEST_ALL is set") { all.get() }
         doLast(FailOnSkipped(reports.junitXml.outputLocation, all))
         // Test classes run in parallel worker JVMs (MockBukkit and Moss's context are static, so one JVM runs one
         // class at a time). A worker peaks at about 1.1 GiB resident with the default 512 MiB heap, mostly class
@@ -348,8 +346,7 @@ val benchmarkSmoke = tasks.register<Test>("benchmarkSmoke") {
     timeout.set(Duration.ofMinutes(20))
     val run = layout.buildDirectory.dir("benchmark-smoke/run").get().asFile
     val history = syntheticHistory.get().outputs.files.singleFile
-    environment.keys.removeIf { it.startsWith("HAWKEYE_BENCH_") || it.startsWith("HAWKEYE_REPLAY_") }
-    environment(mapOf(
+    val settings = mapOf(
         "HAWKEYE_BENCH_ROUNDS" to 1,
         "HAWKEYE_BENCH_DIR" to run,
         // One full segment of 262,144 is packed while the events come in.
@@ -377,12 +374,15 @@ val benchmarkSmoke = tasks.register<Test>("benchmarkSmoke") {
         "HAWKEYE_REPLAY_LOOKUPS" to 1,
         "HAWKEYE_REPLAY_THREADS" to 2,
         "SQLITE_TMPDIR" to temporaryDir,
-    ))
+    )
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("a smoke run is only worth what it runs") { true }
     doFirst {
         run.deleteRecursively()
         run.mkdirs()
+        // Only now: set earlier, the whole environment would go into the configuration cache, passwords too.
+        (this as Test).environment.keys.removeIf { it.startsWith("HAWKEYE_BENCH_") || it.startsWith("HAWKEYE_REPLAY_") }
+        environment(settings)
     }
     doLast(FailOnSkipped(reports.junitXml.outputLocation, provider { true }))
     // What each benchmark writes at its end.
@@ -401,8 +401,8 @@ val benchmarkSmoke = tasks.register<Test>("benchmarkSmoke") {
 // Not part of `check`: it only holds after a run of everything, with the servers of scripts/tests/engines.sh.
 tasks.register<JavaExec>("verifyTestReports") {
     jvmArgumentProviders.add(pluginClasses)
-    // As in the run it checks: every engine is a row of its own.
-    environment("HAWKEYE_TEST_ALL", 1)
+    // As in the run it checks: every engine is a row of its own. Set late for the same reason as in benchmarkSmoke.
+    doFirst { (this as JavaExec).environment("HAWKEYE_TEST_ALL", 1) }
     description = "Checks that every test and benchmark is in the reports of `test` and `benchmarkSmoke`, and passed."
     group = "verification"
     mustRunAfter(tasks.test, benchmarkSmoke)
@@ -413,7 +413,23 @@ tasks.register<JavaExec>("verifyTestReports") {
     args(listOf("test", "benchmarkSmoke").map { layout.buildDirectory.dir("test-results/$it").get().asFile.path })
 }
 
-/** Fails a run whose reports hold a skipped test, and names each. */
+/** The names of the environment variables that begin with [prefix] and are set: neither blank nor 0. */
+fun variableNames(prefix: String): List<String> =
+    providers.of(VariableNames::class) { parameters.prefix.set(prefix) }.get()
+
+/** Names only: a value may be an address with a password, and Gradle keeps the values that a build script reads. */
+abstract class VariableNames : ValueSource<List<String>, VariableNames.Parameters> {
+    interface Parameters : ValueSourceParameters {
+        val prefix: Property<String>
+    }
+
+    override fun obtain(): List<String> =
+        System.getenv().filter { (name, value) ->
+            name.startsWith(parameters.prefix.get()) && value.isNotBlank() && value != "0"
+        }.keys.sorted()
+}
+
+/** Fails a run whose reports hold no test, or a skipped one, and names each. */
 class FailOnSkipped(private val results: Provider<Directory>, private val enabled: Provider<Boolean>) : Action<Task> {
     override fun execute(task: Task) {
         if (!enabled.get()) {
@@ -422,12 +438,15 @@ class FailOnSkipped(private val results: Provider<Directory>, private val enable
         val parser = DocumentBuilderFactory.newInstance().apply {
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
         }.newDocumentBuilder()
-        val skipped = results.get().asFileTree.matching { include("TEST-*.xml") }.flatMap { file ->
+        val tests = results.get().asFileTree.matching { include("TEST-*.xml") }.flatMap { file ->
             val cases = parser.parse(file).getElementsByTagName("testcase")
             (0 until cases.length).map { cases.item(it) as Element }
-                .filter { it.getElementsByTagName("skipped").length > 0 }
-                .map { "${it.getAttribute("classname")}: ${it.getAttribute("name")}" }
         }
+        if (tests.isEmpty()) {
+            throw GradleException("no test in the reports of ${results.get()}")
+        }
+        val skipped = tests.filter { it.getElementsByTagName("skipped").length > 0 }
+            .map { "${it.getAttribute("classname")}: ${it.getAttribute("name")}" }
         if (skipped.isNotEmpty()) {
             throw GradleException("${skipped.size} skipped test(s):\n" + skipped.joinToString("\n"))
         }

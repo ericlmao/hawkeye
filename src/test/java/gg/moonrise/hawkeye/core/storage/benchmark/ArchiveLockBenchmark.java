@@ -88,7 +88,8 @@ public class ArchiveLockBenchmark {
     @Test
     public void writerWaitsDuringCatchUpAndPurge() throws Exception {
         Path folder = Path.of(System.getenv("HAWKEYE_BENCH_LOCKS"));
-        Path template = folder.resolve("template");
+        // A kept template is used again, so one of another size than 64 has its size in its name.
+        Path template = folder.resolve(SEGMENTS == 64 ? "template" : "template-" + SEGMENTS);
         long lastMillis = template(template);
         List<Pass> catchUps = new ArrayList<>();
         List<Pass> purges = new ArrayList<>();
