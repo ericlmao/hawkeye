@@ -11,7 +11,9 @@ import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
+import gg.moonrise.hawkeye.core.repository.event.EventFilter;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.repository.event.HotPage;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqliteHarness;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
@@ -204,6 +206,44 @@ public class EventStoreFindAllTest {
                 found.addAll(ids(page));
             }
             assertEquals(ids(store.findAll(harness.shard(), needle, ALL, id -> true)).reversed(), found);
+
+            // A rollback that finds one event too many ends there, also when that is the last one of a statement, in
+            // one of the box's many chunk columns or within the container.
+            List<String> statements = new ArrayList<>();
+            harness.watch(statements);
+            for (Area area : areas.values()) {
+                LookupQuery query = LookupQuery.at(area);
+                int all = (int) store.count(harness.shard(), query, ALL);
+                for (int stop : new int[] {EventStore.HOT_PAGE, EventStore.HOT_PAGE + 1, all}) {
+                    AtomicInteger read = new AtomicInteger();
+                    AtomicInteger before = new AtomicInteger();
+                    statements.clear();
+                    assertEquals(Optional.empty(), store.findAll(harness.shard(), query, ALL, id -> {
+                        if (read.incrementAndGet() == stop) {
+                            before.set(statements.size());
+                        }
+                        return true;
+                    }, stop - 1));
+                    assertEquals(before.get(), statements.size(), area + " after " + stop + " of " + all);
+                }
+                EventFilter filter = harness.database().read(connection -> new QueryResolver(new DictionaryRepository(),
+                        new ActorRepository()).resolve(connection, harness.shard(), query, ALL)).orElseThrow();
+                for (int stop : new int[] {1, 500, 501, 1_000, 1_500}) {
+                    AtomicInteger read = new AtomicInteger();
+                    AtomicInteger before = new AtomicInteger();
+                    harness.database().read(connection -> {
+                        new EventRepository().scanArea(connection, harness.database().sql(), HotPage.Columns.ALL,
+                                filter, Long.MAX_VALUE, 500, row -> {
+                                    before.set(statements.size());
+                                    return read.incrementAndGet() < stop;
+                                });
+                        return null;
+                    });
+                    assertEquals(stop, read.get());
+                    assertEquals(before.get(), statements.size(), area + " in pages of 500, after " + stop);
+                }
+            }
+            harness.watch(null);
 
             // A lookup past its timeout interrupts its thread: no page is read after the one it was reading.
             assertEquals(EventStore.HOT_SCAN, readWhenInterruptedAt(1, store, harness.shard(), needle), "by id");

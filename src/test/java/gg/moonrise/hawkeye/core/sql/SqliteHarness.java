@@ -12,9 +12,12 @@ import gg.moonrise.hawkeye.entity.server.ServerNode;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * A migrated SQLite shard in a temporary folder, for repository and store tests. SQLite is the only
@@ -33,10 +36,13 @@ public final class SqliteHarness implements AutoCloseable {
     private final Shard shard;
 
     private final AtomicInteger borrowed;
+    private final AtomicReference<List<String>> statements;
 
-    private SqliteHarness(@NotNull Database database, @NotNull AtomicInteger borrowed) {
+    private SqliteHarness(@NotNull Database database, @NotNull AtomicInteger borrowed,
+            @NotNull AtomicReference<List<String>> statements) {
         this.database = database;
         this.borrowed = borrowed;
+        this.statements = statements;
         this.shard = new Shard("home", database, new Dictionaries(new DictionaryRepository(), new ActorRepository(),
                 new ServerRepository()), true);
     }
@@ -53,17 +59,26 @@ public final class SqliteHarness implements AutoCloseable {
         HikariConfig config = new DatabaseFactory(name -> Optional.empty()).config("home", settings, folder);
         config.addDataSourceProperty("synchronous", "OFF");
         AtomicInteger borrowed = new AtomicInteger();
+        AtomicReference<List<String>> statements = new AtomicReference<>();
         HikariDataSource dataSource = new HikariDataSource(config) {
             @Override
             public Connection getConnection() throws SQLException {
                 borrowed.incrementAndGet();
-                return super.getConnection();
+                List<String> prepared = statements.get();
+                Connection connection = super.getConnection();
+                return prepared == null ? connection : WatchedJdbc.proxy(Connection.class, connection,
+                        (method, arguments, result) -> {
+                            if (method.equals("prepareStatement")) {
+                                prepared.add((String) arguments[0]);
+                            }
+                            return result;
+                        });
             }
         };
         Database database = new Database("home", Dialect.of(settings.type()), new Tables(settings.tablePrefix()),
                 dataSource, dataSource);
         database.read(connection -> Migrations.apply(connection, database.dialect(), database.tables()));
-        return new SqliteHarness(database, borrowed);
+        return new SqliteHarness(database, borrowed, statements);
     }
 
     /**
@@ -82,6 +97,15 @@ public final class SqliteHarness implements AutoCloseable {
      */
     public int borrowed() {
         return borrowed.getAndSet(0);
+    }
+
+    /**
+     * Collects the statements that are prepared from now on.
+     *
+     * @param prepared gets the SQL of each, or {@code null} to stop
+     */
+    public void watch(@Nullable List<String> prepared) {
+        statements.set(prepared);
     }
 
     /**

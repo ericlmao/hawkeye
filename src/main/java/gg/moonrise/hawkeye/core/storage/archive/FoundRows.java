@@ -17,20 +17,26 @@ public final class FoundRows {
 
     private final long most;
     private final @NotNull List<EventRow> rows = new ArrayList<>();
+    /** Whether an event can be among them twice. */
+    private boolean repeated;
     private boolean tooMany;
 
     /**
-     * Adds a row, unless there are too many already.
+     * Adds a row of the hot table, unless there are too many already. A read of that table returns an event once.
      *
      * @param row the row
      * @return whether the read should go on
      */
     public boolean add(@NotNull EventRow row) {
-        return addAll(List.of(row));
+        if (tooMany) {
+            return false;
+        }
+        rows.add(row);
+        return roomLeft();
     }
 
     /**
-     * Adds rows, unless there are too many already.
+     * Adds rows of a segment, unless there are too many already.
      *
      * @param more the rows
      * @return whether the read should go on
@@ -39,12 +45,17 @@ public final class FoundRows {
         if (tooMany) {
             return false;
         }
+        repeated = true;
         rows.addAll(more);
-        if (rows.size() > most) {
+        return roomLeft();
+    }
+
+    private boolean roomLeft() {
+        if (rows.size() > most && repeated) {
             // Only now is it worth finding those that came twice.
             sorted();
-            tooMany = rows.size() > most;
         }
+        tooMany = rows.size() > most;
         return !tooMany;
     }
 

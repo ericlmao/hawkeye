@@ -166,9 +166,12 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
 - The count can be wrong by the time of the read (fixed 2026-12-30). Another server's spool or an import adds events, so
   `max-events` is checked again with what is read, before anything is planned or changed. The read ends with the segment
   that passes the limit (`FoundRows`), over all zones together, since an import can add any number; the reply then
-  counts anew. Duplicates are only looked for once the limit is passed, so a normal rollback pays nothing. And a count
-  that meets a segment a purge is just replacing misses what the purge keeps, while the read finds it
-  (`SegmentReader.readAll`): a count of 0 only ends the operation when no segment was stored since it began.
+  counts anew. Duplicates are only looked for once the limit is passed and a segment was read, so a normal rollback pays
+  nothing: a read of the hot table returns an event once, since the chunk columns of an area do not overlap and what
+  follows the first page by id is older than it. Until 2026-12-30 the refusal of a large area still sent a statement for
+  every chunk column that was left. And a count that meets a segment a purge is just replacing misses what the purge
+  keeps, while the read finds it (`SegmentReader.readAll`): a count of 0 only ends the operation when no segment was
+  stored since it began.
 - Applying a preview checks `max-events` too, against the previewed events that are left (until 2026-12-30 a lower limit
   after a reload did not count for it). An undo has no limit: it can only touch what an operation was allowed to change.
 - `network.zones` are read at the start of the server only (`HawkeyeConfig.retainTopology`). A test that writes them and

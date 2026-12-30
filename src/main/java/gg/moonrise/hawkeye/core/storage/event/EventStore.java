@@ -565,7 +565,7 @@ public final class EventStore {
                 size = Math.min(most, size * SCAN_GROWTH)) {
             HotPage page = eventRepository.scan(connection, sql, HotPage.Columns.ALL, filter, at, size, newestFirst,
                     search);
-            if (out.size() >= limit || page.rows() < size) {
+            if (!page.goesOn(size)) {
                 return out;
             }
             at = page.id();
@@ -577,23 +577,25 @@ public final class EventStore {
      * of an area is read by id, the newest first, and when it holds more, the rest is read by position, once.
      * Everything else is paged by id, along the primary key or an actor, the oldest first: InnoDB reads that faster.
      * It ends at the newest event there is now, so a read never runs after events that are being stored. A sink that
-     * returns {@code false} ends the page, and does so again for the first row of any other.
+     * returns {@code false} ends the read: no statement follows.
      */
     private void hotEach(@NotNull Connection connection, @NotNull Sql sql, @NotNull HotPage.Columns columns,
             @NotNull EventFilter filter, @NotNull Predicate<EventRow> sink) throws SQLException {
         int size = filter.filtersPayloads() ? HOT_SCAN : HOT_PAGE;
         if (filter.hasArea()) {
             HotPage newest = eventRepository.scan(connection, sql, columns, filter, 0, size, true, sink);
-            if (newest.rows() == size) {
+            if (newest.goesOn(size)) {
                 eventRepository.scanArea(connection, sql, columns, filter, newest.id(), size, sink);
             }
             return;
         }
         EventFilter stored = filter.until(eventRepository.newestId(connection, sql));
-        HotPage page = new HotPage(size, 0, 0);
-        while (page.rows() == size) {
-            page = eventRepository.scan(connection, sql, columns, stored, page.id(), size, false, sink);
-        }
+        long at = 0;
+        HotPage page;
+        do {
+            page = eventRepository.scan(connection, sql, columns, stored, at, size, false, sink);
+            at = page.id();
+        } while (page.goesOn(size));
     }
 
     /** Finds every hot event matching a filter whose id is wanted. */
@@ -601,7 +603,7 @@ public final class EventStore {
             @NotNull LongPredicate wanted, @NotNull FoundRows found) throws SQLException {
         PayloadRule rule = filter.payloadRule();
         hotEach(connection, sql, HotPage.Columns.ALL, filter, row -> !wanted.test(row.id()) || !rule.test(row.data())
-                ? !found.tooMany() : found.add(row));
+                || found.add(row));
     }
 
     /** The hot events matching a filter: counted by the database, or here when an item search has to see them. */

@@ -21,11 +21,12 @@ import org.jetbrains.annotations.NotNull;
  * and an engine that sorts a page sorts the payloads with it. So the statement leaves out every payload above its share
  * of {@link #BYTES}, and those are read by id afterwards, a few megabytes at a time.
  *
- * @param rows     how many rows the page has; fewer than asked for mean that nothing is left
+ * @param rows     how many rows the statement returned; fewer than asked for mean that nothing is left
  * @param position the position of the last one
  * @param id       the id of the last one
+ * @param ended    whether the reader has enough: rows can be left, but it wants no other page
  */
-public record HotPage(int rows, long position, long id) {
+public record HotPage(int rows, long position, long id, boolean ended) {
 
     /** The most payload bytes the statement of a page returns. */
     public static final int BYTES = 16 * 1024 * 1024;
@@ -69,6 +70,16 @@ public record HotPage(int rows, long position, long id) {
     }
 
     /**
+     * Whether to read on after this page.
+     *
+     * @param limit the most rows it could have
+     * @return {@code true} when more rows may be left and the reader wants them
+     */
+    public boolean goesOn(int limit) {
+        return !ended && rows == limit;
+    }
+
+    /**
      * The largest payload that comes with its row.
      *
      * @param limit the most rows of the page
@@ -109,10 +120,9 @@ public record HotPage(int rows, long position, long id) {
             }
         }
         if (rows.isEmpty()) {
-            return new HotPage(0, 0, 0);
+            return new HotPage(0, 0, 0, false);
         }
         EventRow last = rows.getLast();
-        int handed = rows.size();
         Map<Long, byte[]> payloads = Map.of();
         for (int i = 0; i < rows.size(); i++) {
             EventRow row = rows.get(i);
@@ -127,11 +137,10 @@ public record HotPage(int rows, long position, long id) {
                 row = row.withData(data);
             }
             if (!sink.test(row)) {
-                handed = i + 1;
-                break;
+                return new HotPage(rows.size(), last.position(), last.id(), true);
             }
         }
-        return new HotPage(handed, last.position(), last.id());
+        return new HotPage(rows.size(), last.position(), last.id(), false);
     }
 
     /**

@@ -313,6 +313,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   "Record has changed since last read"). When that met a rollback, restore or undo, Hawkeye logged a warning and stored
   its marks some seconds later, and a server that was just stopping lost them, so the same rollback could be applied a
   second time. Hawkeye begins such a write again at once now, up to twice.
+- A rollback, restore or undo over an area with more than `rollback.max-events` recent events is refused sooner. Hawkeye
+  went on asking the database about every other chunk of the area after it knew that there are too many.
 - A rollback and a restore of other servers that the same player sends one right after the other are both applied, in
   that order. The second failed with "another job from this issuer is running" when both reached the server together. It
   begins as soon as the first is over, and jobs of other players do not wait for either.

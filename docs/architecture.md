@@ -282,7 +282,8 @@ rewrite of one writes format 3.
   can miss those events; the next one has them.
   The hot rows of an area come in statements of 5,000 (1,000 with an item search): the first
   by id, and when there are more, the rest along the index on the position (`EventRepository.scanArea`), because a page
-  by id has to read and sort the whole area again. A count with an item search reads an area the same way. Both begin
+  by id has to read and sort the whole area again. Once there are more events than the caller can use, no other
+  statement follows (`HotPage.goesOn`). A count with an item search reads an area the same way. Both begin
   with the newest and never look at what is stored after that, or they would run after the events of a busy server.
   A page of
   a lookup needs its events by id, so there the statements over an area grow to 16,000 rows instead: a search that

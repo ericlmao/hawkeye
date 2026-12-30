@@ -62,7 +62,7 @@ public class HotPageTest {
                     return read.add(row);
                 });
                 assertTrue(read.stream().noneMatch(EventRow::rolledBack), "the rows are those the filter chose");
-                assertEquals(new HotPage(ROWS, ROWS - 1, ROWS), page, "where the next page goes on");
+                assertEquals(new HotPage(ROWS, ROWS - 1, ROWS, false), page, "where the next page goes on");
                 List<EventRow> expected = rows.stream().filter(row -> row.id() != 200).toList();
                 assertEquals(expected.stream().map(EventRow::id).toList(), read.stream().map(EventRow::id).toList());
                 for (int i = 0; i < expected.size(); i++) {
