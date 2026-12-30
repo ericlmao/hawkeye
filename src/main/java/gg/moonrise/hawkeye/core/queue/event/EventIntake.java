@@ -28,6 +28,8 @@ final class EventIntake {
     /** Events with final stamps; the head is the batch being retried. */
     private final ArrayDeque<PendingEvent> numbered = new ArrayDeque<>();
     private volatile int numberedCount;
+    /** How many of them, from the head, were sent to the database: it may hold them, whatever it said. */
+    private int sent;
 
     /**
      * Moves events from the queue to the numbered ones.
@@ -164,7 +166,47 @@ final class EventIntake {
         for (int i = 0; i < count; i++) {
             numbered.removeFirst();
         }
+        sent = Math.max(0, sent - count);
         numberedCount = numbered.size();
+    }
+
+    /**
+     * Forgets those of some events that still wait here: the database has stored them after all. What came behind them
+     * stays, also when some of them, or all, are in a file by now.
+     *
+     * @param events a {@link #head} from earlier
+     */
+    void stored(@NotNull List<PendingEvent> events) {
+        int count = 0;
+        Iterator<PendingEvent> waiting = numbered.iterator();
+        PendingEvent next = waiting.hasNext() ? waiting.next() : null;
+        for (PendingEvent event : events) {
+            // The very same one: they leave from the head, in their order.
+            if (event == next) {
+                count++;
+                next = waiting.hasNext() ? waiting.next() : null;
+            }
+        }
+        remove(count);
+    }
+
+    /**
+     * Notes that the oldest numbered events are sent to the database. Should they still be here afterwards, it may have
+     * stored them all the same, and packed them into the archive by the time they are sent again.
+     *
+     * @param count how many
+     */
+    void sent(int count) {
+        sent = Math.max(sent, Math.min(count, numbered.size()));
+    }
+
+    /**
+     * Whether the database may already hold some of the oldest numbered events.
+     *
+     * @return {@code true} once they were {@link #sent}
+     */
+    boolean maybeStored() {
+        return sent > 0;
     }
 
     /**
@@ -194,6 +236,7 @@ final class EventIntake {
         for (PendingEvent event : events.reversed()) {
             numbered.addFirst(event);
         }
+        sent = sent > 0 ? sent + events.size() : 0;
         numberedCount = numbered.size();
     }
 
@@ -207,6 +250,7 @@ final class EventIntake {
         merger.clear();
         assigner.clear();
         numbered.clear();
+        sent = 0;
         numberedCount = 0;
         return size;
     }

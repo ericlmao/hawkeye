@@ -9,10 +9,10 @@ import java.util.Optional;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * The events whose rolled-back flag changes, and the rows that hold them in the archive as far as they are known. The
- * rows of a segment never change, so {@link Archive#locate} looks them up before the transaction that sets the flags,
- * and what it found stays right however long that waits. Ids are kept as numbers: a rollback can name millions. Not
- * thread-safe.
+ * Events to look up in the archive, because their rolled-back flag changes or they may be stored a second time, and
+ * the rows that hold them there as far as they are known. The rows of a segment never change, so
+ * {@link Archive#locate} looks them up before the transaction that needs them, and what it found stays right however
+ * long that waits. Ids are kept as numbers: a rollback can name millions. Not thread-safe.
  */
 public final class FlagTargets {
 
@@ -24,8 +24,8 @@ public final class FlagTargets {
     private static final int SEARCH_FROM = 16;
 
     private final long[] ids;
-    /** Segment id to the ascending ordinals of its targets; none for a segment that only spans one. */
-    private final Map<Long, int[]> rows = new HashMap<>();
+    /** Segment id to the targets in it; none for a segment that only spans one. */
+    private final Map<Long, Found> found = new HashMap<>();
 
     /**
      * Targets whose segments are not known yet.
@@ -84,13 +84,41 @@ public final class FlagTargets {
     }
 
     /**
+     * How many events these are.
+     *
+     * @return the count, each once
+     */
+    public int size() {
+        return ids.length;
+    }
+
+    /**
+     * Whether a segment that was looked at holds one of them.
+     *
+     * @return {@code false} while none is known to be archived
+     */
+    public boolean anyFound() {
+        return found.values().stream().anyMatch(here -> here.rows().length > 0);
+    }
+
+    /**
      * The rows of a segment to flag.
      *
      * @param segment the segment id
      * @return their ordinals, ascending; empty while the segment was not looked at
      */
     public @NotNull Optional<int[]> rowsIn(long segment) {
-        return Optional.ofNullable(rows.get(segment));
+        return Optional.ofNullable(found.get(segment)).map(Found::rows);
+    }
+
+    /**
+     * The targets a segment holds.
+     *
+     * @param segment the segment id
+     * @return their ids; empty while the segment was not looked at
+     */
+    public @NotNull Optional<long[]> idsIn(long segment) {
+        return Optional.ofNullable(found.get(segment)).map(Found::ids);
     }
 
     /**
@@ -103,26 +131,27 @@ public final class FlagTargets {
         int from = firstAtOrAfter(segment.firstId());
         int last = Arrays.binarySearch(ids, segment.lastId());
         int to = last >= 0 ? last + 1 : -last - 1;
-        int[] found = new int[Math.min(to - from, rowIds.length)];
+        int[] rows = new int[Math.min(to - from, rowIds.length)];
         int size = 0;
         if (to - from >= (long) SEARCH_FROM * rowIds.length) {
             // A small segment that spans many targets.
             for (int ordinal = 0; ordinal < rowIds.length; ordinal++) {
                 if (Arrays.binarySearch(ids, from, to, rowIds[ordinal]) >= 0) {
-                    found[size++] = ordinal;
+                    rows[size++] = ordinal;
                 }
             }
-        } else if (found.length > 0) {
+        } else if (rows.length > 0) {
             // Every row asks, and few are targets: a table answers in one step, where a search among the sorted ids
             // costs more than all the rest of the lookup.
             long[] table = table(from, to);
-            for (int ordinal = 0; ordinal < rowIds.length && size < found.length; ordinal++) {
+            for (int ordinal = 0; ordinal < rowIds.length && size < rows.length; ordinal++) {
                 if (table[slot(table, rowIds[ordinal])] == rowIds[ordinal]) {
-                    found[size++] = ordinal;
+                    rows[size++] = ordinal;
                 }
             }
         }
-        rows.put(segment.id(), Arrays.copyOf(found, size));
+        int[] ordinals = Arrays.copyOf(rows, size);
+        found.put(segment.id(), new Found(ordinals, Arrays.stream(ordinals).mapToLong(row -> rowIds[row]).toArray()));
     }
 
     /** Some of the ids in an open-addressing table that is at most two thirds full. */
@@ -147,5 +176,9 @@ public final class FlagTargets {
     private int firstAtOrAfter(long id) {
         int at = Arrays.binarySearch(ids, id);
         return at >= 0 ? at : -at - 1;
+    }
+
+    /** The targets in one segment: their ascending ordinals, and the id at each. */
+    private record Found(int @NotNull [] rows, long @NotNull [] ids) {
     }
 }

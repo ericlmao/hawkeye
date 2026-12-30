@@ -578,6 +578,32 @@ public final class Archive {
     }
 
     /**
+     * Which of some events the archive holds, as this transaction sees it. Segments that {@link #locate} did not see
+     * are read here.
+     *
+     * @param connection a connection inside a transaction
+     * @param shard      the shard
+     * @param targets    the events
+     * @return the ids of those in a segment
+     * @throws SQLException when reading fails; with SQL state {@code 40001} when a segment was replaced meanwhile and
+     *                      the transaction has to run again
+     */
+    public @NotNull Set<Long> held(@NotNull Connection connection, @NotNull Shard shard, @NotNull FlagTargets targets)
+            throws SQLException {
+        Set<Long> held = new HashSet<>();
+        for (SegmentRange segment : segmentRepository.overlapping(connection, shard.database().sql(), targets.first(),
+                targets.last(), targets::mayBeIn)) {
+            if (targets.rowsIn(segment.id()).isEmpty()) {
+                locate(connection, shard, List.of(segment), targets);
+            }
+            for (long id : targets.idsIn(segment.id()).orElseThrow(() -> replaced(segment))) {
+                held.add(id);
+            }
+        }
+        return held;
+    }
+
+    /**
      * Sets or clears the rolled-back flag of archived events that {@link #locate} did not look for.
      *
      * @param connection a connection inside a transaction

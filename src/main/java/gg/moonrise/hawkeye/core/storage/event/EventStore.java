@@ -124,6 +124,47 @@ public final class EventStore {
     }
 
     /**
+     * Writes a batch like {@link #write} whose events may be stored already: they waited in a spool file, or an earlier
+     * attempt may have been committed although it failed. The archiver may have packed them since, where the event
+     * table does not know them, so what the archive holds is taken out again in the same transaction: an event in both
+     * would be counted twice, and rolled back twice.
+     *
+     * <p>The rows go in first and the archive is asked after them. A row that is being packed makes the insert wait for
+     * that transaction, on every engine, so its segment is seen here. No lock of the archive is held meanwhile.
+     *
+     * @param home   the home shard
+     * @param node   this server's registration
+     * @param scope  this server's world scope
+     * @param events the batch
+     * @throws SQLException when interning, reading the archive or inserting fails
+     */
+    public void writeAgain(@NotNull Shard home, @NotNull ServerNode node, @NotNull String scope,
+            @NotNull List<PendingEvent> events) throws SQLException {
+        if (events.isEmpty()) {
+            return;
+        }
+        Database database = home.database();
+        Sql sql = database.sql();
+        List<EventRow> rows = resolve(home, node, scope, events, true);
+        FlagTargets targets = new FlagTargets(rows.stream().map(EventRow::id).toList());
+        retryDeadlocks(() -> {
+            // Before the transaction, which every writer waits for on SQLite: reading a segment takes a while.
+            database.read(connection -> archive.locate(connection, home, targets));
+            return database.transaction(connection -> {
+                eventRepository.insert(connection, sql, rows);
+                Set<Long> archived = archive.held(connection, home, targets);
+                if (archived.isEmpty()) {
+                    return 0;
+                }
+                // An older build stored some a second time, and a rollback flagged only the copy in the event table.
+                Set<Long> rolledBack = eventRepository.rolledBack(connection, sql, archived);
+                archive.setRolledBack(connection, home, rolledBack, true);
+                return eventRepository.deleteIds(connection, sql, archived);
+            });
+        });
+    }
+
+    /**
      * Writes a batch straight into the archive as one segment, or as several when the server does not take
      * one that large ({@link Archive#prepareAll}), resolved exactly like {@link #write} (bulk imports,
      * benchmarks). It is encoded before its transaction begins, which then only stores it. The events must be
@@ -325,12 +366,14 @@ public final class EventStore {
     }
 
     /**
-     * Sets or clears the rolled-back flag of events, in one transaction, in whichever tier holds them.
+     * Sets or clears the rolled-back flag of events, in one transaction, in whichever tier holds them, and in every
+     * copy of an event that is stored twice (older builds did that to a spool file that could not be deleted).
      *
      * @param shard      the shard
      * @param ids        the event ids
      * @param rolledBack the new value
-     * @return the number of events whose flag was set (hot events count whether or not they changed)
+     * @return the number of events whose flag was set (hot events count whether or not they changed), never more than
+     *         there are ids
      * @throws SQLException when writing fails
      */
     public int setRolledBack(@NotNull Shard shard, @NotNull Collection<Long> ids, boolean rolledBack)
@@ -347,7 +390,12 @@ public final class EventStore {
             shard.database().read(connection -> archive.locate(connection, shard, targets));
             return shard.database().transaction(connection -> {
                 int hot = eventRepository.setRolledBack(connection, sql, ids, rolledBack);
-                return hot < ids.size() ? hot + archive.setRolledBack(connection, shard, targets, rolledBack) : hot;
+                if (hot == targets.size() && !targets.anyFound()) {
+                    // All are in the event table, and locked there now: none can have been packed since the look.
+                    return hot;
+                }
+                return Math.min(targets.size(),
+                        hot + archive.setRolledBack(connection, shard, targets, rolledBack));
             });
         });
     }

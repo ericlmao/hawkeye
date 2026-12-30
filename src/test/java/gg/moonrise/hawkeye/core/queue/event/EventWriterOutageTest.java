@@ -61,6 +61,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
 /**
@@ -294,6 +296,70 @@ public class EventWriterOutageTest {
         assertEquals(List.of(1, 2, 3), places(ready.home().database()), "each is stored once");
     }
 
+    /**
+     * What the database took too long for was written again, and counted again, while it was in a file larger than one
+     * transaction or in no file: the spool is switched off, or its disk refuses.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void anAnswerThatComesLateCountsForTheEventsItWasFor(boolean spoolOff) throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        TestPlugins.flush();
+        HawkeyeConfigProvider config = settings("writer:\n  max-spool-megabytes: " + (spoolOff ? 0 : 64) + "\n");
+        List<PendingEvent> large = new ArrayList<>();
+        for (int x = 0; x <= SpoolBacklog.FILE_EVENTS; x++) {
+            large.add(placed(x));
+        }
+        Path folder = TestPlugins.bean(EventSpool.class).write(large).getParent();
+        Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(folder);
+        EventQueue queue = new EventQueue(config);
+        EventWriter writer = writer(queue, TestPlugins.bean(StorageManager.class), config);
+        writer.tune(300, 0);
+        try (Connection other = DriverManager.getConnection("jdbc:sqlite:" + plugin.getDataPath().resolve(
+                "hawkeye.db")); Statement statement = other.createStatement()) {
+            // The last event of the first of two transactions takes longer than the writer waits.
+            slowInserts(TestPlugins.awaitStorage(), 10_000_000, "WHEN NEW.pos = "
+                    + BlockPositions.pack(SpoolBacklog.FILE_EVENTS - 1, 64, 0));
+            writer.onEnable();
+            awaitUnanswered(writer);
+            awaitSaved(writer);
+            execute(database, "DROP TRIGGER " + TRIGGER);
+            assertEquals(large.size(), writer.stats().written(), "the first part of the file is not stored again");
+            assertEquals(List.of(), spoolFiles());
+
+            if (!spoolOff) {
+                Files.setPosixFilePermissions(folder, Set.of(PosixFilePermission.OWNER_READ,
+                        PosixFilePermission.OWNER_EXECUTE));
+                assumeFalse(Files.isWritable(folder), "root writes everywhere");
+            }
+            for (int x = large.size(); x < large.size() + 2; x++) {
+                boolean fails = x > large.size();
+                statement.execute("BEGIN IMMEDIATE");
+                queue.offer(placed(x));
+                awaitUnanswered(writer);
+                assertEquals(1, writer.stats().queued(), "it is in no file");
+                if (fails) {
+                    // The statement that waits meets this trigger once the lock is gone.
+                    statement.execute("CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON "
+                            + database.sql().tables().event() + " BEGIN SELECT RAISE(ABORT, 'refused'); END");
+                    statement.execute("COMMIT");
+                    await(() -> writer.stats().failure().filter(failure -> failure.reason().contains("refused"))
+                            .isPresent());
+                    assertEquals(x, writer.stats().written());
+                    execute(database, "DROP TRIGGER " + TRIGGER);
+                } else {
+                    statement.execute("ROLLBACK");
+                }
+                awaitSaved(writer);
+                assertEquals(x + 1, writer.stats().written(), "each is counted once");
+            }
+        } finally {
+            Files.setPosixFilePermissions(folder, permissions);
+            writer.onDisable();
+        }
+        assertEquals(IntStream.range(0, large.size() + 2).boxed().toList(), places(database), "each is stored once");
+    }
+
     @Test
     public void anOutageKeepsEventsInAFewFilesThatOutliveACrashAndStoresThemAfterwards() throws Exception {
         Database database = TestPlugins.awaitStorage().home().database();
@@ -316,9 +382,18 @@ public class EventWriterOutageTest {
             restarted.scan(() -> true);
             assertEquals(events + 1, restarted.waiting());
             assertUnsaved(events + 1, save(writer));
+
+            // Each of these fills a file, which is encoded in memory: only the first joins what waits in the open one.
+            long stamp = TestPlugins.bean(EventClock.class).next();
+            for (int x = 1; x <= 3; x++) {
+                queue.offer(new PendingEvent(stamp, "world", BlockPositions.pack(events + x, 64, 0), Actors.NATURE,
+                        Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0, new byte[1024 * 1024]));
+            }
+            await(() -> writer.stats().onDisk() == events + 4);
+            assertEquals(4, spoolFiles().size());
         }
         awaitSaved(writer);
-        assertEquals(IntStream.rangeClosed(0, events).boxed().toList(), places(database), "in order, each once");
+        assertEquals(IntStream.rangeClosed(0, events + 3).boxed().toList(), places(database), "in order, each once");
         assertEquals(List.of(), spoolFiles());
     }
 
@@ -673,6 +748,12 @@ public class EventWriterOutageTest {
         assertTrue(writer.stats().failure().isEmpty(), writer.stats().toString());
     }
 
+    /** Waits until the writer goes on without the answer to a statement. */
+    private static void awaitUnanswered(@NotNull EventWriter writer) {
+        await(() -> writer.stats().failure().filter(failure -> failure.reason().equals("the database does not answer"))
+                .isPresent());
+    }
+
     /** Asks until the answer is that of {@link RefusedWrites}. */
     private static void awaitRefused(@NotNull EventWriter writer) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
@@ -713,9 +794,16 @@ public class EventWriterOutageTest {
 
     /** Adds a computation of so many steps to every stored event. */
     private static void slowInserts(@NotNull StorageState.Ready ready, int steps) throws SQLException {
+        slowInserts(ready, steps, "");
+    }
+
+    /** Adds it to those a {@code WHEN} clause names. */
+    private static void slowInserts(@NotNull StorageState.Ready ready, int steps, @NotNull String when)
+            throws SQLException {
         Database database = ready.home().database();
         execute(database, "CREATE TRIGGER " + TRIGGER + " BEFORE INSERT ON " + database.sql().tables().event()
-                + " BEGIN SELECT count(*) FROM (WITH RECURSIVE slow(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM slow"
+                + " " + when + " BEGIN SELECT count(*) FROM (WITH RECURSIVE slow(x) AS (SELECT 1 UNION ALL"
+                + " SELECT x + 1 FROM slow"
                 + " WHERE x < " + steps + ") SELECT x FROM slow); END");
     }
 

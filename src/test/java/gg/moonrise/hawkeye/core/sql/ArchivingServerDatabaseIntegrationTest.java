@@ -29,6 +29,7 @@ import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
+import gg.moonrise.hawkeye.entity.query.RollbackState;
 import gg.moonrise.hawkeye.entity.query.ShardScope;
 import gg.moonrise.hawkeye.entity.server.ServerNode;
 import gg.moonrise.hawkeye.util.event.EventIds;
@@ -540,6 +541,79 @@ public class ArchivingServerDatabaseIntegrationTest {
                 assertEquals(200, purge.get(30, TimeUnit.SECONDS));
                 assertEquals(0, archive.totals(shard).segments());
                 assertEquals(0, count(database, database.sql().tables().segmentFlag()), "marks go with their segments");
+            } finally {
+                ServerDatabases.drop(database);
+            }
+        }
+    }
+
+    /**
+     * A batch whose first attempt was not answered may be stored and being packed when it is sent again. The insert
+     * waits for the packing and then found no row, so the events were in both.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_MARIADB", "HAWKEYE_TEST_POSTGRES"})
+    public void aBatchSentAgainWhileItIsPackedIsStoredOnce(@NotNull String variable) throws Exception {
+        String url = System.getenv(variable);
+        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        String prefix = "again" + Long.toHexString(System.nanoTime()) + "_";
+        try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
+                ServerDatabases.settings(URI.create(url), prefix), folder);
+                ExecutorService writer = Executors.newSingleThreadExecutor()) {
+            try {
+                ServerDatabases.migrate(database);
+                ServerRepository servers = new ServerRepository();
+                ServerNode node = database.read(connection -> servers.register(connection, database.sql(), "survival",
+                        "survival", T0));
+                Shard shard = new Shard("it", database, new Dictionaries(new DictionaryRepository(),
+                        new ActorRepository(), servers), true);
+                List<PendingEvent> events = new ArrayList<>();
+                for (int i = 0; i < 101; i++) {
+                    events.add(new PendingEvent(EventIds.stamp(T0 + i * 1000L, 0), "world",
+                            BlockPositions.pack(i, 64, 0), Actor.source("tnt"), Action.BLOCK_BREAK, "minecraft:stone",
+                            "minecraft:air", 0, null));
+                }
+                EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                        new ActorRepository()), Archives.create());
+                store.write(shard, node, "survival", events.subList(0, 100));
+                List<Long> ids = events.stream().map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList();
+                assertEquals(1, store.setRolledBack(shard, List.of(ids.get(3)), true));
+                String hot = database.sql().tables().event();
+                List<Future<?>> again = new ArrayList<>();
+                Archive packing = Archives.create(new SegmentRepository() {
+                    @Override
+                    public long insert(@NotNull Connection connection, @NotNull Sql sql, @NotNull PackedSegment segment)
+                            throws SQLException {
+                        // The rows are deleted, and nobody else knows yet.
+                        again.add(writer.submit(() -> {
+                            store.writeAgain(shard, node, "survival", events);
+                            return null;
+                        }));
+                        until(() -> blocked(database, "INSERT INTO " + hot) == 1);
+                        return super.insert(connection, sql, segment);
+                    }
+                }, 2);
+
+                assertEquals(100, packing.compact(shard, new ArchiveSettings().withPacking(100, 60, 1),
+                        T0 + 3_600_000));
+                finish(again.getFirst());
+
+                assertEquals(1, again.size());
+                assertEquals(1, count(database, hot), "only what the first attempt did not have");
+                LookupQuery everything = LookupQuery.at(new Area.Everywhere());
+                assertEquals(101, store.count(shard, everything, new ShardScope.All()));
+
+                // As older builds left them, one of them rolled back in the hot table only.
+                store.write(shard, node, "survival", events);
+                int hotOnly = database.transaction(connection -> new EventRepository().setRolledBack(connection,
+                        database.sql(), List.of(ids.get(7)), true));
+                assertEquals(1, hotOnly);
+                assertEquals(1, store.setRolledBack(shard, List.of(ids.get(8)), true));
+                store.writeAgain(shard, node, "survival", events);
+                assertEquals(1, count(database, hot));
+                assertEquals(List.of(ids.get(3), ids.get(7), ids.get(8)), store.find(shard,
+                        everything.withRollbackState(RollbackState.ROLLED_BACK), new ShardScope.All(), 0, 200, false)
+                        .stream().map(StoredEvent::id).toList());
             } finally {
                 ServerDatabases.drop(database);
             }

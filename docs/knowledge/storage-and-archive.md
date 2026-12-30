@@ -140,6 +140,15 @@
 - A spool file the database refuses for what is in it ("poison") looks like an outage when it is the only thing tried.
   So an outage tries the file tried least, and only a refusal right after another write succeeded counts against the
   file.
+- An event could be in the event table and in the archive at once (until 2026-12-30): a spool file that was stored but not
+  deleted, or a batch sent again after a lost answer, only met the ids of the event table. The second copy was not
+  rolled back, so a rollback gave its items back again; `ArchivingServerDatabaseIntegrationTest` shows it on the three
+  engines with a batch that is sent while its rows are being packed. Asking the archive before the insert is not enough:
+  the insert waits for the packing and then finds no row. Asking after it, in the same transaction, is.
+- A part of a large spool file whose answer came late was stored again from its start (until 2026-12-30). When every
+  attempt took longer than the writer's patience, the file never ended.
+- In a test on SQLite a lock (`BEGIN IMMEDIATE`) stops a new writer at `newestId` already. A trigger that is slow for one
+  event makes the answer to its batch late (`EventWriterOutageTest`).
 - Known and not solved: with no room for spool files (`max-spool-megabytes` reached or 0, a nearly full disk), one event
   the database refuses holds up the batches in memory, as it did before there were such files. A restart moves the batch
   to a spool file, which waits alone.

@@ -159,18 +159,29 @@ public final class SpoolBacklog {
     }
 
     /**
+     * How many bytes of payloads {@link #add} is to take at once: a file is encoded in memory, and every addition
+     * writes all of it again.
+     *
+     * @return the bytes, at least 1; the last event may go past them, however large it is
+     */
+    public long roomBytes() {
+        return Math.max(1, FILE_BYTES - (open == null ? 0 : open.bytes()));
+    }
+
+    /**
      * Keeps events on disk, in the newest file. When this returns they survive a crash of the server.
      *
      * @param events the events, at most {@link #room()}
      * @throws IOException when they cannot be written; none of them is kept then, and what was kept before stays
      */
     public void add(@NotNull List<PendingEvent> events) throws IOException {
-        OpenFile file = open == null ? new OpenFile(spool.next(), List.of()) : open;
+        OpenFile file = open == null ? new OpenFile(spool.next(), List.of(), 0) : open;
         List<PendingEvent> all = new ArrayList<>(file.events());
         all.addAll(events);
         int size = spool.write(file.path(), all);
         put(new SpoolFile(file.path(), all.size(), size));
-        open = all.size() >= FILE_EVENTS || size >= FILE_BYTES ? null : new OpenFile(file.path(), all);
+        open = all.size() >= FILE_EVENTS || size >= FILE_BYTES ? null
+                : new OpenFile(file.path(), all, size);
     }
 
     /**
@@ -260,8 +271,7 @@ public final class SpoolBacklog {
     }
 
     /**
-     * How many of a file's events are stored, from the first. The next attempt goes on after them: once the archiver
-     * has moved them out of the event table, storing them again would not be noticed.
+     * How many of a file's events are stored, from the first. The next attempt goes on after them.
      *
      * @param file the file
      * @return the count, 0 before the first of its transactions
@@ -376,8 +386,9 @@ public final class SpoolBacklog {
      *
      * @param path   the file
      * @param events what it holds
+     * @param bytes  its size
      */
-    private record OpenFile(@NotNull Path path, @NotNull List<PendingEvent> events) {
+    private record OpenFile(@NotNull Path path, @NotNull List<PendingEvent> events, int bytes) {
     }
 
     /** A file that waits for the database. */

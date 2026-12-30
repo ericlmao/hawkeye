@@ -187,20 +187,40 @@ public final class EventRepository {
      */
     public @NotNull Set<Long> withoutPayload(@NotNull Connection connection, @NotNull Sql sql,
             @NotNull List<Long> ids) throws SQLException {
-        Set<Long> without = new HashSet<>();
+        return idsOf(connection, ids, chunk -> EventSql.selectWithoutPayload(sql.tables(), chunk));
+    }
+
+    /**
+     * Which of some events are there and rolled back. Nobody else changes that of those it finds before the transaction
+     * ends.
+     *
+     * @param connection a connection inside a transaction
+     * @param sql        the shard's SQL context
+     * @param ids        the event ids
+     * @return the ids of those events
+     * @throws SQLException when a query fails
+     */
+    public @NotNull Set<Long> rolledBack(@NotNull Connection connection, @NotNull Sql sql,
+            @NotNull Collection<Long> ids) throws SQLException {
+        return idsOf(connection, List.copyOf(ids), chunk -> EventSql.selectRolledBack(sql, chunk));
+    }
+
+    /** The ids a query finds among some events, asked in pieces. */
+    private static @NotNull Set<Long> idsOf(@NotNull Connection connection, @NotNull List<Long> ids,
+            @NotNull Function<List<Long>, BoundSql> select) throws SQLException {
+        Set<Long> found = new HashSet<>();
         for (int from = 0; from < ids.size(); from += IDS_PER_STATEMENT) {
-            BoundSql query = EventSql.selectWithoutPayload(sql.tables(),
-                    ids.subList(from, Math.min(ids.size(), from + IDS_PER_STATEMENT)));
+            BoundSql query = select.apply(ids.subList(from, Math.min(ids.size(), from + IDS_PER_STATEMENT)));
             try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
                 query.bind(statement);
                 try (ResultSet rows = statement.executeQuery()) {
                     while (rows.next()) {
-                        without.add(rows.getLong(1));
+                        found.add(rows.getLong(1));
                     }
                 }
             }
         }
-        return without;
+        return found;
     }
 
     /**

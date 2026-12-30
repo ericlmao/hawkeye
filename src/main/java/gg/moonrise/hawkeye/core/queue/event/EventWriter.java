@@ -65,6 +65,10 @@ import org.jetbrains.annotations.Nullable;
  * neither the events nor a shutdown. A batch in such a statement gets a spool file of its own, which is deleted
  * should the statement succeed after all.
  *
+ * <p>Events that were sent before, by a statement that failed or by the run that left them in the spool, may be in the
+ * database although nobody was told, and in the archive by now. {@link EventStore#writeAgain} looks for those there
+ * too.
+ *
  * <p>What hoppers and droppers move is held back for up to {@code logging.hopper-merge-seconds} and added up
  * ({@link MoveMerger}); a flush request and shutdown end that too.
  *
@@ -475,7 +479,7 @@ public final class EventWriter implements Enableable, Disableable {
         if (DatabaseCalls.await(answer, this::patient)) {
             return accept(where, events, answer, then);
         }
-        unanswered = new Unanswered(answer, () -> accept(where, events, answer, then), null);
+        unanswered = new Unanswered(answer, () -> accept(where, events, answer, then));
         if (!outage) {
             failures.failed(Where.UNANSWERED, events, new SQLTimeoutException(UNANSWERED));
         }
@@ -528,9 +532,7 @@ public final class EventWriter implements Enableable, Disableable {
         if (!asked.accept().getAsBoolean()) {
             return false;
         }
-        if (asked.file() != null) {
-            backlog.stored(asked.file());
-        }
+        asked.stored().run();
         return true;
     }
 
@@ -636,28 +638,36 @@ public final class EventWriter implements Enableable, Disableable {
         backlog.attempted(file);
         int start = backlog.storedPart(file);
         for (int from = start; from < events.size(); from += batchSize) {
-            List<PendingEvent> batch = events.subList(from, Math.min(events.size(), from + batchSize));
+            int end = Math.min(events.size(), from + batchSize);
             if (!running) {
                 return Replay.NONE;
             }
-            if (write(ready, batch)) {
-                backlog.storedPart(file, from + batch.size());
+            if (write(ready, events.subList(from, end), true)) {
+                storedPart(file, end, events.size());
                 continue;
             }
             if (unanswered != null) {
-                // With its last events the whole file is stored, should the answer still come.
-                unanswered = from + batch.size() == events.size() ? unanswered.in(file) : unanswered;
+                // Should the answer still come, the next attempt goes on after these events.
+                unanswered = unanswered.inFile(() -> storedPart(file, end, events.size()));
             } else if ((works || from > start) && takesWrites(ready)) {
                 backlog.postpone(file, clock.millis() + spoolRetryMillis);
             }
             return Replay.FAILED;
+        }
+        return Replay.STORED;
+    }
+
+    /** Notes how many events of a spool file are stored. With the last of them the file goes. */
+    private void storedPart(@NotNull Path file, int count, int all) {
+        backlog.storedPart(file, count);
+        if (count < all) {
+            return;
         }
         backlog.stored(file);
         recovered();
         if (backlog.done()) {
             log.info("Every event that waited in the spool is stored");
         }
-        return Replay.STORED;
     }
 
     /**
@@ -672,11 +682,16 @@ public final class EventWriter implements Enableable, Disableable {
         while (!intake.isEmpty() && goOn.getAsBoolean()) {
             int batchSize = settings().batchSize();
             boolean sqlite = ready.home().database().dialect() == Dialect.SQLITE;
-            List<PendingEvent> batch = intake.head(sqlite ? Math.max(batchSize, backlogBatch) : batchSize);
+            // With large payloads fewer: should the database not answer, the batch is encoded once more, for a file.
+            List<PendingEvent> batch = intake.head(sqlite ? Math.max(batchSize, backlogBatch) : batchSize,
+                    ShutdownSpool.FILE_BYTES);
             long start = System.nanoTime();
-            if (!write(ready, batch)) {
+            boolean again = intake.maybeStored();
+            intake.sent(batch.size());
+            if (!write(ready, batch, again)) {
                 if (unanswered != null) {
-                    setAside(batch);
+                    unanswered = unanswered.of(batch, () -> intake.stored(batch));
+                    setAside();
                 }
                 return false;
             }
@@ -688,31 +703,51 @@ public final class EventWriter implements Enableable, Disableable {
         return true;
     }
 
-    private boolean write(@NotNull StorageState.Ready ready, @NotNull List<PendingEvent> batch) {
+    /** Writes a batch. One that was sent before may be in the archive by now ({@link EventStore#writeAgain}). */
+    private boolean write(@NotNull StorageState.Ready ready, @NotNull List<PendingEvent> batch, boolean again) {
         long start = System.nanoTime();
-        return ask(Where.WRITE, batch.size(),
-                () -> store.write(ready.home(), ready.node(), storage.worldScope(), batch), inserted -> {
-                    queue.progressed();
-                    written.addAndGet(batch.size());
-                    batches.incrementAndGet();
-                    lastFlushMillis.set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
-                });
+        String scope = storage.worldScope();
+        return ask(Where.WRITE, batch.size(), () -> {
+            if (again) {
+                store.writeAgain(ready.home(), ready.node(), scope, batch);
+            } else {
+                store.write(ready.home(), ready.node(), scope, batch);
+            }
+            return batch.size();
+        }, count -> {
+            queue.progressed();
+            written.addAndGet(count);
+            batches.incrementAndGet();
+            lastFlushMillis.set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+        });
     }
 
     /**
      * Keeps the events of a statement without an answer in a spool file of their own. Nobody knows yet whether the
-     * database takes them: if so, the file is deleted, or they would be written a second time.
+     * database takes them: if so, the file is deleted, or they would be written a second time. While they are in none,
+     * they are the oldest that wait, and nothing behind them goes to the disk.
+     *
+     * @return {@code false} when such events stay in memory
      */
-    private void setAside(@NotNull List<PendingEvent> batch) {
-        if (settings().maxSpoolMegabytes() == 0 || unanswered == null) {
-            return;
+    private boolean setAside() {
+        if (unanswered == null || unanswered.inMemory().isEmpty()) {
+            return true;
         }
+        long megabytes = settings().maxSpoolMegabytes();
+        if (megabytes == 0) {
+            return false;
+        }
+        List<PendingEvent> batch = unanswered.inMemory();
         try {
-            unanswered = unanswered.in(backlog.addFile(batch));
+            backlog.requireRoom(megabytes * 1024 * 1024);
+            Path file = backlog.addFile(batch);
+            unanswered = unanswered.inFile(() -> backlog.stored(file));
             intake.remove(batch.size());
             spooled.addAndGet(batch.size());
+            return true;
         } catch (IOException e) {
             keepFailed(e);
+            return false;
         }
     }
 
@@ -749,6 +784,9 @@ public final class EventWriter implements Enableable, Disableable {
             if (!floorSet) {
                 floorWithoutDatabase();
             }
+            if (!setAside()) {
+                return false;
+            }
             do {
                 if (intake.isEmpty()) {
                     takeEvents(clock.millis(), false);
@@ -757,7 +795,7 @@ public final class EventWriter implements Enableable, Disableable {
                     return true;
                 }
                 backlog.requireRoom(megabytes * 1024 * 1024);
-                List<PendingEvent> events = intake.head(backlog.room());
+                List<PendingEvent> events = intake.head(backlog.room(), backlog.roomBytes());
                 backlog.add(events);
                 intake.remove(events.size());
                 spooled.addAndGet(events.size());
@@ -910,46 +948,7 @@ public final class EventWriter implements Enableable, Disableable {
         }
     }
 
-    /**
-     * A statement the database has not answered.
-     *
-     * @param answer its answer, once there is one
-     * @param accept deals with the answer; {@code false} when the statement failed
-     * @param file   the spool file that holds the very events it writes, or {@code null}
-     */
-    private record Unanswered(@NotNull CompletableFuture<?> answer, @NotNull BooleanSupplier accept,
-            @Nullable Path file) {
-
-        private @NotNull Unanswered in(@NotNull Path spoolFile) {
-            return new Unanswered(answer, accept, spoolFile);
-        }
-    }
-
     private @NotNull WriterSettings settings() {
         return configProvider.get().writer();
-    }
-
-    /** How one pass of the loop ended. */
-    private enum Pass {
-        /** Everything ready was written. */
-        DONE,
-        /** The home database is not ready yet (connecting, failed, incompatible). */
-        NOT_READY,
-        /** Reading the floor or writing failed; back off. */
-        FAILED,
-        /** The database has not answered yet; nothing else can be asked. */
-        UNANSWERED,
-        /** The writer is being stopped. */
-        STOPPED
-    }
-
-    /** How the attempt to store a spool file ended. */
-    private enum Replay {
-        STORED,
-        /** It was damaged or missing and is no longer waited for. This says nothing about the database. */
-        GONE,
-        FAILED,
-        /** No file is to be tried now. */
-        NONE
     }
 }

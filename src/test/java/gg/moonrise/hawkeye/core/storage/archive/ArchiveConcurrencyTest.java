@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
+import gg.moonrise.hawkeye.core.repository.archive.SegmentRange;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
@@ -43,6 +44,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -267,6 +269,62 @@ public class ArchiveConcurrencyTest {
 
         assertTrue(listings.get() > 1, "the new segments were read too");
         assertEquals(502, store.count(harness.shard(), EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK), ALL));
+    }
+
+    /**
+     * A spool file that could not be deleted is stored again by the next start, when its events may be archived. They
+     * came back into the hot table as events that are not rolled back, so a rollback applied them a second time.
+     */
+    @Test
+    public void whatIsSentAgainAfterItWasPackedIsStoredOnceAndStaysRolledBack() throws SQLException {
+        ArchiveSettings settings = new ArchiveSettings().withPacking(500, 60, 1);
+        Set<Long> ids = new TreeSet<>();
+        List<PendingEvent> file = new ArrayList<>(oldEvents(500));
+        write(file, ids);
+        assertEquals(500, archive.compact(harness.shard(), settings, NOW));
+        PendingEvent waiting = event(T0 + 10_000, 0);
+        write(List.of(waiting), ids);
+        file.add(waiting);
+        file.add(event(T0 + 10_010, 0));
+        List<Long> known = List.copyOf(ids);
+        assertEquals(2, store.setRolledBack(harness.shard(), List.of(known.get(10), known.get(500)), true));
+        AtomicBoolean packed = new AtomicBoolean();
+        EventStore overtaken = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
+                new ActorRepository()), Archives.create(new SegmentRepository() {
+                    @Override
+                    public List<SegmentRange> overlapping(Connection connection, Sql sql, long minId, long maxId,
+                            Predicate<SegmentRange> wanted) throws SQLException {
+                        List<SegmentRange> listed = super.overlapping(connection, sql, minId, maxId, wanted);
+                        if (!packed.getAndSet(true)) {
+                            // The one that is still hot is packed after the archive was asked.
+                            assertEquals(1, archive.compact(harness.shard(), settings, NOW));
+                        }
+                        return listed;
+                    }
+                }, 2));
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            overtaken.writeAgain(harness.shard(), node, "survival", file);
+            assertEquals(502, store.count(harness.shard(), EVERYTHING, ALL), "each once, the new one included");
+            assertEquals(2, store.count(harness.shard(), EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK),
+                    ALL), "and none is there to be rolled back again");
+        }
+
+        // As older builds left them: in both. A rollback or an undo finds every copy and tells of one.
+        store.write(harness.shard(), node, "survival", file);
+        assertEquals(1_003, store.count(harness.shard(), EVERYTHING, ALL));
+        assertEquals(2, store.setRolledBack(harness.shard(), List.of(known.get(20), known.get(30)), true));
+        assertEquals(6, store.count(harness.shard(), EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK), ALL));
+        assertEquals(1, store.setRolledBack(harness.shard(), List.of(known.get(30)), false));
+        assertEquals(4, store.count(harness.shard(), EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK), ALL));
+        // Those builds flagged only the copy in the hot table.
+        harness.database().transaction(connection -> new EventRepository().setRolledBack(connection,
+                harness.database().sql(), List.of(known.get(40)), true));
+        store.writeAgain(harness.shard(), node, "survival", file);
+        assertEquals(502, store.count(harness.shard(), EVERYTHING, ALL));
+        assertEquals(Set.of(known.get(10), known.get(500), known.get(20), known.get(40)),
+                new HashSet<>(store.find(harness.shard(), EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK),
+                        ALL, 0, 1_000, true).stream().map(StoredEvent::id).toList()));
     }
 
     private void write(List<PendingEvent> batch, Set<Long> ids) throws SQLException {

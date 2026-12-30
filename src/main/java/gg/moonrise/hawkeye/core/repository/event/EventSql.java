@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.repository.event;
 
 import gg.moonrise.hawkeye.core.sql.Dialect;
+import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.Tables;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import gg.moonrise.hawkeye.util.event.EventIds;
@@ -156,6 +157,19 @@ public final class EventSql {
         List<Object> parameters = new ArrayList<>();
         return new BoundSql("SELECT id FROM " + tables.event() + " WHERE id IN (" + list(ids, parameters)
                 + ") AND data IS NULL", parameters);
+    }
+
+    /**
+     * The ids of those of some events that are rolled back. A database server locks them until the transaction ends.
+     *
+     * @param sql the shard's SQL context
+     * @param ids the event ids
+     * @return the statement
+     */
+    static @NotNull BoundSql selectRolledBack(@NotNull Sql sql, @NotNull Collection<Long> ids) {
+        List<Object> parameters = new ArrayList<>();
+        return new BoundSql("SELECT id FROM " + sql.tables().event() + " WHERE id IN (" + list(ids, parameters)
+                + ") AND (flags & 1) = 1" + (sql.dialect() == Dialect.SQLITE ? "" : " FOR UPDATE"), parameters);
     }
 
     /**

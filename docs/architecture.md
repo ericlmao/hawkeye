@@ -1110,13 +1110,24 @@ Coming back:
   set back since the last run can make ids collide there, and the later event is then ignored.
 - A file is deleted after its events are committed; of a larger one the writer remembers what is stored until it stops.
   After a crash or a stop in between, or when the file cannot be deleted, all of it is stored again at the next start, and
-  the ids that are there already are ignored. Only the event table is checked: if those rows were archived in between,
-  they exist twice, and a count adds both.
+  the ids that are there already are ignored.
+- Events that were sent before (every spool file, and a batch whose attempt failed or was not answered) may also have been
+  archived since, where the event table does not know them. `EventStore.writeAgain` stores those: it inserts first and
+  asks the archive for the ids afterwards, in the same transaction, and takes out again what a segment holds. A row that
+  is being packed makes the insert wait on every engine, so its segment is seen. Other batches do not pay for this.
+- Builds up to 26.4 did not look into the archive, so a database may hold an event in both. A read shows it once, a count
+  adds both. `setRolledBack` marks every copy it finds, and sending the events again removes the one in the event table,
+  whose mark goes to the archive. Copies that differ already (only one is marked, from a rollback of an older build)
+  are not searched for: nothing tells which of them is right.
 - `/hawkeye status` tells of the outage until the first events are stored, then how many still wait on disk.
 
 A statement without an answer is the hard case, because nobody knows whether it will be committed. The writer goes on
 after 15 seconds (`EventWriter.PATIENCE_MILLIS`; one second once an outage is known). The batch of that statement gets
 a spool file of its own, which is deleted if the statement succeeds after all. Nothing else is asked until it is over.
+An answer that comes late is accounted for once: for a part of a spool file the writer remembers that this part is stored,
+and events that could not get a file (`max-spool-megabytes` 0 or reached, or a disk that refuses) leave memory. Until they
+have one, nothing behind them goes to the disk either. A batch, and what one file takes at once, is limited by the bytes
+of its payloads too (16 MiB and 1 MiB; a single larger event goes alone), because a file is encoded in memory.
 On MySQL, MariaDB and PostgreSQL the connection is given up after 60 seconds without an answer
 (`Database.answeringWithin`); one that dies while a batch is being sent lasts until the system gives it up. PostgreSQL
 ends a statement of the writer's transactions itself after 45 seconds, and MySQL and MariaDB end each of the writer's

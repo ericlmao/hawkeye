@@ -43,7 +43,7 @@ final class ShutdownSpool {
     private static final int MOST_FILE_EVENTS = 65_536;
 
     /** The most payload bytes in a file, or one event with more: the file is in memory while it is written. */
-    private static final long FILE_BYTES = 16L * 1024 * 1024;
+    static final long FILE_BYTES = 16L * 1024 * 1024;
 
     /** How many files are written at once. */
     private static final int THREADS = 2;

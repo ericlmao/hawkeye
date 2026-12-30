@@ -298,6 +298,15 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Fixed
 
+- A rollback no longer gives items back twice after the same events were written to the database twice. That happened when
+  a file in `plugins/Hawkeye/spool/` could not be deleted, or an answer of the database got lost, and the events were
+  archived before they were sent again: they came back as events that nobody had rolled back. Hawkeye looks for them in
+  the archive now. Events that are stored twice already are marked together by the next rollback, restore or undo.
+- A slow database gets a large spool file once. When it took longer than 15 seconds for a part of the file, Hawkeye sent
+  that part again and again, and `/hawkeye status` counted its events each time. The same held for new events
+  while `writer.max-spool-megabytes` is 0 or the disk takes no files.
+- Events with large contents need less memory while the database is out of reach: a file takes 1 MiB of them at once, not
+  2,000 events of any size.
 - A database that stops answering no longer keeps the server from stopping. Hawkeye waited without a limit for the last
   marks of a running rollback and for giving back its purge and archive leases. It waits up to 30 seconds for the marks
   now and logs an error for a rollback whose marks were not stored, and 3 seconds for each lease, which expires by itself
