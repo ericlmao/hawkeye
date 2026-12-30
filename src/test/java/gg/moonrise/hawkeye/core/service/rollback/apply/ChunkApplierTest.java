@@ -297,6 +297,46 @@ public class ChunkApplierTest {
         assertEquals(List.of(1, 2, 3), List.copyOf(loading.keySet()), "nothing after the last chunk");
     }
 
+    /** There can be a million changes for a world that is gone, and the thread that ran into them ticks a region. */
+    @Test
+    public void theThreadOfARegionDoesNotListWhatAWorldThatIsGoneHeld() throws Exception {
+        Thread region = Thread.currentThread();
+        List<Integer> listedByRegion = new CopyOnWriteArrayList<>();
+        List<Integer> chunks = new CopyOnWriteArrayList<>();
+        ChunkApplier.Progress progress = new ChunkApplier.Progress() {
+            @Override
+            public void settled(List<Long> events) {
+            }
+
+            @Override
+            public void chunkDone(int done, int total) {
+                chunks.add(done);
+                if (Thread.currentThread() == region) {
+                    listedByRegion.add(done);
+                }
+            }
+        };
+        PlannedChange.AdjustItems items = new PlannedChange.AdjustItems(BlockPositions.pack(100, 64, 0),
+                "minecraft:diamond", new byte[0], List.of(new PlannedChange.ItemEvent(1, 2),
+                        new PlannedChange.ItemEvent(2, 3), new PlannedChange.ItemEvent(3, -1)), false);
+        CompletableFuture<ChunkApplier.Result> result = applier.apply(plan(
+                new ChunkPlan("world", 0, 0, List.of(stone(1))),
+                new ChunkPlan("nowhere", 0, 0, List.of(items, stone(101), stone(102))),
+                new ChunkPlan("nowhere", 1, 0, IntStream.range(200, 300).mapToObj(ChunkApplierTest::stone).toList()),
+                new ChunkPlan("world", 0, 0, List.of(stone(2)))), 10, 1, progress, new UndoLimits());
+
+        ChunkApplier.Result applied = tickUntilDone(result);
+
+        assertEquals(2, applied.blocks());
+        assertEquals(105, applied.unapplied().events());
+        assertEquals(103, applied.unapplied().places());
+        assertEquals(List.of("100 minecraft:diamond 4 3", "101 minecraft:stone 0 1", "102 minecraft:stone 0 1",
+                "200 minecraft:stone 0 1", "201 minecraft:stone 0 1"), applied.unapplied().first().stream()
+                .map(left -> left.x() + " " + left.what() + " " + left.amount() + " " + left.events()).toList());
+        assertEquals(List.of(1, 2, 3, 4), chunks);
+        assertEquals(List.of(1, 4), listedByRegion);
+    }
+
     @Test
     public void anOperationEndsWhenTheServerCannotLoadAChunkOrItsWorldGoes() throws Exception {
         CompletableFuture<Chunk> loading = new CompletableFuture<>();
@@ -339,8 +379,7 @@ public class ChunkApplierTest {
         server.getScheduler().performOneTick();
         server.removeWorld(broken);
         loading.complete(null);
-        server.getScheduler().performTicks(2);
-        assertEquals(1, left.get(1, TimeUnit.SECONDS).blocks());
+        assertEquals(1, tickUntilDone(left).blocks());
         assertEquals(2, left.get().unapplied().events());
         assertEquals(List.of(1L, 17L, 3L), settled);
 

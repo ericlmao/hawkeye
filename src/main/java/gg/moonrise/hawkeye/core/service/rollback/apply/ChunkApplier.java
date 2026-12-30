@@ -66,7 +66,7 @@ public final class ChunkApplier {
 
         /**
          * A chunk is done. Also called where its world turned out to be gone: on the thread that started the operation,
-         * on the one that ended a load, or on the JVM's own for time limits.
+         * or on one of the JVM's own, never on one of the server's.
          *
          * @param done  chunks done so far
          * @param total chunks in the plan
@@ -207,16 +207,32 @@ public final class ChunkApplier {
                     });
                     return;
                 }
+                if (stepped) {
+                    passOver(chunk, 0);
+                    return;
+                }
                 skip(chunk, 0);
             }
+        }
+
+        /**
+         * Lists what is left of a chunk whose world is gone and takes the next one, on a thread of the JVM's own: there
+         * can be a million changes in such chunks one after another, and a region would do nothing else in that tick.
+         */
+        private void passOver(@NotNull ChunkPlan chunk, int from) {
+            CompletableFuture.runAsync(() -> guarded(() -> {
+                if (failure.get() == null) {
+                    skip(chunk, from);
+                    next(false);
+                }
+            }));
         }
 
         /** Lists what is left of a chunk whose world is not there (any more). */
         private void skip(@NotNull ChunkPlan chunk, int from) {
             List<PlannedChange> left = chunk.changes().subList(from, chunk.changes().size());
             log.debug("World {} is not loaded; skipping {} change(s)", chunk.world(), left.size());
-            left.forEach(change -> unapplied.add(Unapplied.of(Unapplied.Reason.WORLD_NOT_LOADED, chunk.world(),
-                    change)));
+            unapplied.add(Unapplied.Reason.WORLD_NOT_LOADED, chunk.world(), left);
             chunkDone();
         }
 
@@ -244,8 +260,7 @@ public final class ChunkApplier {
                 return;
             }
             if (unloaded(world, chunk)) {
-                skip(chunk, from);
-                next(false);
+                passOver(chunk, from);
                 return;
             }
             // Not on the thread that ends the load: the server may be in the middle of something there.
@@ -316,8 +331,7 @@ public final class ChunkApplier {
                     return;
                 }
                 if (unloaded(world, chunk)) {
-                    skip(chunk, from);
-                    next(false);
+                    passOver(chunk, from);
                     return;
                 }
                 List<PlannedChange> changes = chunk.changes();

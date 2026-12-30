@@ -306,6 +306,8 @@ second release in a quarter); a pre-release adds `-rc.1`.
   twice when they were sent again while they were being archived, and a purge could forget which events a rollback had
   just undone. Purges that met each other ended with an error, and so did the first connection of servers that started
   together on a new database. Hawkeye no longer depends on that setting.
+- A rollback with very many changes for a world that is not loaded any more no longer holds the server up while it
+  counts them.
 - A file without events in `plugins/Hawkeye/spool/` no longer keeps the writer busy and every rollback, restore and undo
   waiting.
 - A player who lost the permission `hawkeye.network` can no longer confirm a rollback or restore of other servers they

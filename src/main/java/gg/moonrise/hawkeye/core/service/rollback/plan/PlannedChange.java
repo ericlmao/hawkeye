@@ -28,6 +28,15 @@ public sealed interface PlannedChange {
     @NotNull List<Long> events();
 
     /**
+     * How many events this change undoes or redoes.
+     *
+     * @return the count
+     */
+    default int eventCount() {
+        return events().size();
+    }
+
+    /**
      * Block x.
      *
      * @return x
@@ -171,6 +180,11 @@ public sealed interface PlannedChange {
         @Override
         public @NotNull List<Long> events() {
             return changes.stream().map(ItemEvent::event).toList();
+        }
+
+        @Override
+        public int eventCount() {
+            return changes.size();
         }
 
         @Override

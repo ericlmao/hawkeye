@@ -217,6 +217,11 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   a 64th and the last one everything: 20 ms times 1 + 1/2 + ... + 1/64, 95 ms. A worker that waits for a chunk to load
   counts too, so one slow load leaves its part unused. Regions tick on their own on Folia and a worker can go on in
   another region at once, so 20 ms is a target there, not a bound.
+- A plan can hold a million changes for a world that is gone, chunk after chunk. The region that ran into the first of
+  them used to list them all in one tick, and to describe each although a report shows five places. `Job.passOver` goes
+  on with them on a thread of the JVM's own, never on `Hawkeye-Query`: that refuses work when it is full, and a silent
+  database can hold up all its threads. For a million changes in one chunk the list took 45 ms and 107 MiB, now
+  8 ms and nothing worth counting (2026-12-30). Chunks of worlds that are there keep their pace.
 - `ChestHalves` looks at the chunk beside the one it changes, loaded or not, and that is safe on Folia. A region also
   owns the chunks around those it ticks, in the bytecode of 1.21.4 and 26.3 (`ThreadedRegionizer`) at least eight to
   each side, so the neighbour of a chunk a region changes is

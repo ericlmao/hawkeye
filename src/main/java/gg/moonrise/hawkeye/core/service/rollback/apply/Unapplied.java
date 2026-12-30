@@ -54,7 +54,7 @@ public record Unapplied(@NotNull Reason reason, @NotNull String world, int x, in
             case PlannedChange.RemoveEntity remove -> "entity";
         };
         int amount = change instanceof PlannedChange.AdjustItems items ? Math.abs(items.delta()) : 0;
-        return new Unapplied(reason, world, change.x(), change.y(), change.z(), what, amount, change.events().size());
+        return new Unapplied(reason, world, change.x(), change.y(), change.z(), what, amount, change.eventCount());
     }
 
     /**
@@ -125,6 +125,24 @@ public record Unapplied(@NotNull Reason reason, @NotNull String world, int x, in
             places++;
             if (first.size() < Report.SAMPLES) {
                 first.add(unapplied);
+            }
+        }
+
+        /**
+         * Adds changes that all met the same obstacle. Only the places the report still has room for are described:
+         * there can be a million changes.
+         *
+         * @param reason  why
+         * @param world   the world name
+         * @param changes the changes, in the order they would have been made
+         */
+        void add(@NotNull Reason reason, @NotNull String world, @NotNull List<PlannedChange> changes) {
+            int count = changes.stream().mapToInt(PlannedChange::eventCount).sum();
+            synchronized (this) {
+                events += count;
+                places += changes.size();
+                changes.stream().limit(Report.SAMPLES - first.size())
+                        .forEach(change -> first.add(of(reason, world, change)));
             }
         }
 

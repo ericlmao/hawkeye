@@ -57,7 +57,7 @@ public record RollbackPlan(@NotNull RollbackMode mode, @NotNull List<ChunkPlan> 
      * @return the count
      */
     public int events() {
-        return changes().mapToInt(change -> change.events().size()).sum();
+        return changes().mapToInt(PlannedChange::eventCount).sum();
     }
 
     /**
