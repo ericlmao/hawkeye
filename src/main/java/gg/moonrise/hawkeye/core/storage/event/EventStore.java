@@ -156,7 +156,14 @@ public final class EventStore {
         FlagTargets targets = new FlagTargets(rows.stream().map(EventRow::id).toList());
         retryConflicts(() -> {
             // Before the transaction, which every writer waits for on SQLite: reading a segment takes a while.
-            database.read(connection -> archive.locate(connection, home, targets));
+            SqlWork<Integer> locating = connection -> archive.locate(connection, home, targets);
+            if (database.dialect() == Dialect.POSTGRESQL) {
+                // It ends what waits for a lock only in a transaction. This comes again with every attempt, and each
+                // one given up would keep a connection of the server for as long as the archive is locked.
+                database.lockingTransaction(locating);
+            } else {
+                database.read(locating);
+            }
             return database.lockingTransaction(connection -> {
                 eventRepository.insert(connection, sql, rows);
                 Set<Long> archived = archive.held(connection, home, targets);

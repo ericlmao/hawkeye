@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.service.rollback;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -38,6 +39,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -49,10 +51,13 @@ public class RollbackFlagsIntegrationTest {
     @TempDir
     private Path folder;
 
-    /** Flags are tried again until they are stored, so one that is given up must not go on waiting on the server. */
+    /**
+     * Flags, and events that may be stored already, are tried again until they are stored: what is given up must not
+     * go on waiting on the server.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
-    public void flagsGivenUpAtALockedArchiveLeaveNoSessionWaiting(@NotNull String variable) throws Exception {
+    public void whatIsGivenUpAtALockedArchiveLeavesNoSessionWaiting(@NotNull String variable) throws Exception {
         String url = System.getenv(variable);
         assumeTrue(url != null && !url.isBlank(), variable + " is not set");
         ServerRepository servers = new ServerRepository();
@@ -69,9 +74,10 @@ public class RollbackFlagsIntegrationTest {
                         "survival", 1));
                 Shard shard = new Shard("it", database, new Dictionaries(new DictionaryRepository(),
                         new ActorRepository(), servers), true);
-                store.write(shard, node, "survival", List.of(new PendingEvent(EventIds.stamp(1_700_000_000_000L, 0),
-                        "world", BlockPositions.pack(1, 64, 1), Actor.source("tnt"), Action.BLOCK_BREAK,
-                        "minecraft:stone", "minecraft:air", 0, null)));
+                List<PendingEvent> batch = List.of(new PendingEvent(EventIds.stamp(1_700_000_000_000L, 0), "world",
+                        BlockPositions.pack(1, 64, 1), Actor.source("tnt"), Action.BLOCK_BREAK, "minecraft:stone",
+                        "minecraft:air", 0, null));
+                store.write(shard, node, "survival", batch);
                 List<Long> ids = events(store, shard).stream().map(StoredEvent::id).toList();
                 String segments = database.tables().segment();
                 boolean postgres = database.dialect() == Dialect.POSTGRESQL;
@@ -86,26 +92,26 @@ public class RollbackFlagsIntegrationTest {
                         try {
                             stopping.close(Duration.ofSeconds(2));
                             assertTrue(flagged.isCompletedExceptionally());
-                            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                            while (waiting(database, segments) > 0 && System.nanoTime() < deadline) {
-                                Thread.sleep(100);
-                            }
-                            assertEquals(0, waiting(database, segments));
+                            assertNoneWaits(database, segments);
+
+                            Shard writers = shard.answeringWithin(Duration.ofSeconds(2));
+                            assertThrows(SQLException.class, () -> store.writeAgain(writers, node, "survival", batch));
+                            assertNoneWaits(database, segments);
                         } finally {
                             if (!postgres) {
                                 holder.execute("UNLOCK TABLES");
                             }
                         }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
                     }
                     return null;
                 });
+                store.writeAgain(shard.answeringWithin(Duration.ofSeconds(20)), node, "survival", batch);
 
                 RollbackFlags.Operation next = new RollbackFlags(store, running).open(shard, true);
                 next.add(ids);
                 assertEquals(1, next.finish().get(20, TimeUnit.SECONDS).size());
                 assertTrue(events(store, shard).getFirst().rolledBack());
+                assertEquals(1, events(store, shard).size());
             } finally {
                 ServerDatabases.drop(database);
             }
@@ -117,6 +123,14 @@ public class RollbackFlagsIntegrationTest {
     private static @NotNull List<StoredEvent> events(@NotNull EventStore store, @NotNull Shard shard)
             throws SQLException {
         return store.find(shard, LookupQuery.at(new Area.Everywhere()), new ShardScope.All(), 0, 10, false);
+    }
+
+    private static void assertNoneWaits(@NotNull Database database, @NotNull String table) throws SQLException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (waiting(database, table) > 0 && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100));
+        }
+        assertEquals(0, waiting(database, table));
     }
 
     /** Other sessions with a statement that reads a table. */

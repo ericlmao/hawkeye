@@ -537,7 +537,7 @@ public final class Archive {
      * not looked at yet. It is most of the work of {@link #setRolledBack} and needs no lock, so call it before that
      * transaction. A segment deleted meanwhile is left out, which {@link FlagTargets#mayBeArchived} tells.
      *
-     * @param connection a connection outside a transaction
+     * @param connection a connection, outside that transaction
      * @param shard      the shard
      * @param targets    the events; gets the rows
      * @return the number of segments looked at

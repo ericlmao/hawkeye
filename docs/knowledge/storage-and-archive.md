@@ -198,8 +198,9 @@
   `Database.housekeeping` runs its reads there in a transaction too (leases, network jobs, global settings, rollback
   flags), with `READ COMMITTED` whatever the server's default is ([multi-instance](multi-instance.md)).
   `EventStore.setRolledBack` looks its events up in the archive before its transaction, so
-  `Database.answeringWithin` alone left a session waiting at a locked `segment` table with every retry
-  (`RollbackFlagsIntegrationTest`).
+  `Database.answeringWithin` alone left a session waiting at a locked `segment` table with every retry. The same look
+  before `EventStore.writeAgain` is therefore a transaction on PostgreSQL, which costs two round trips and only batches
+  that were sent before (`RollbackFlagsIntegrationTest` holds the lock for both).
 - One `INSERT` of several rows is atomic in InnoDB without a transaction, so `EventStore.write` stores a batch that fits
   one statement (`EventRepository.fitsOneStatement`, the rule `insert` itself splits by) in auto-commit mode on MySQL
   and MariaDB. JDBC's transaction costs three more round trips there, as `setAutoCommit(false)`, `commit()` and

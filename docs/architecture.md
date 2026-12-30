@@ -1130,7 +1130,8 @@ Coming back:
   archived since, where the event table does not know them. `EventStore.writeAgain` stores those: it inserts first and
   asks the archive for the ids afterwards, in the same transaction, and takes out again what a segment holds. A row that
   is being packed makes the insert wait on every engine, so its segment is seen (`Database.lockingTransaction`). Other
-  batches do not pay for this. An event that was on its way into a spool file at a shutdown and comes back because the
+  batches do not pay for this. A look at the archive before that transaction saves decoding segments inside it; on
+  PostgreSQL it is a short transaction of its own, so that the server ends it when the archive is locked. An event that was on its way into a spool file at a shutdown and comes back because the
   file could not be written counts as sent before, whether it was or not.
 - Builds up to 26.4 did not look into the archive, so a database may hold an event in both. A read shows it once, a
   count adds both. `setRolledBack` marks every copy it finds, also when the segment with one of them was replaced before
