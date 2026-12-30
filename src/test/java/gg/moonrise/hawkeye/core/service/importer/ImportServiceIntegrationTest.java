@@ -32,7 +32,6 @@ import java.sql.Connection;
 import java.sql.Driver;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -270,6 +269,6 @@ public class ImportServiceIntegrationTest {
     }
 
     private static @NotNull String prefix() {
-        return "cpi" + Long.toHexString(System.nanoTime()).substring(0, 6).toLowerCase(Locale.ROOT) + "_";
+        return "cpi" + Long.toHexString(System.nanoTime()) + "_";
     }
 }

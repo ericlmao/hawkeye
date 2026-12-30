@@ -228,6 +228,31 @@ tasks {
     }
     test {
         useJUnitPlatform()
+        // The opt-in benchmarks, and the check that replays an exported history, only count as tests when one of
+        // their variables is set: a skipped test is otherwise always one that should have run.
+        val optIn = listOf("HAWKEYE_BENCH_", "HAWKEYE_REPLAY_")
+        if (optIn.all { prefix -> providers.environmentVariablesPrefixedBy(prefix).get().isEmpty() }) {
+            exclude("**/*Benchmark.class", "**/ReplayCodecCheckTest.class")
+        }
+        // Which database servers the tests may use (scripts/tests/engines.sh), by name: results without a server do
+        // not count for a run that has it.
+        inputs.property("hawkeyeTestVariables",
+            providers.environmentVariablesPrefixedBy("HAWKEYE_TEST_").map { variables -> variables.keys.sorted() })
+        // HAWKEYE_TEST_ALL=1 (Jenkins, scripts/tests/engines.sh): no test may be skipped, whether for a missing server
+        // or because MockBukkit lacks a method.
+        val all = providers.environmentVariable("HAWKEYE_TEST_ALL").map { it == "1" }.orElse(false)
+        val results = reports.junitXml.outputLocation
+        doLast {
+            if (all.get()) {
+                val case = Regex("""<testcase name="([^"]*)" classname="([^"]*)"[^>]*>\s*<skipped""")
+                val skipped = results.get().asFileTree.matching { include("*.xml") }.flatMap { file ->
+                    case.findAll(file.readText()).map { "${it.groupValues[2]}: ${it.groupValues[1]}" }
+                }
+                if (skipped.isNotEmpty()) {
+                    throw GradleException("${skipped.size} skipped test(s):\n" + skipped.joinToString("\n"))
+                }
+            }
+        }
         // Test classes run in parallel worker JVMs (MockBukkit and Moss's context are static, so one JVM runs one
         // class at a time). A worker peaks at about 1.1 GiB resident with the default 512 MiB heap, mostly class
         // metadata and native SQLite and zstd memory: half the cores, at most 4 workers and at most one per

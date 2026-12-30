@@ -107,6 +107,14 @@
   meanwhile run the Jenkinsfile's two Gradle steps (shadowJar, then build) on a clean clone. GitHub Actions runs on releases
   (`release.yml`, `update-modrinth-description.yml`) and on pushes to main only to upload a Modrinth alpha
   (`modrinth-dev-build.yml`, which runs `./gradlew build` first).
+- Jenkins runs the tests against real servers (2026-12-30). Its agent is the stock `jenkins/jenkins:lts-jdk25` image
+  (Debian 13, user `jenkins`): no Docker, root, Python or `xz`, and no `libaio.so.1` or `libnuma`, which MySQL needs.
+  `scripts/tests/engines.sh` therefore unpacks pinned archives (MySQL 8.4.7, the MariaDB 11.4.5 of mariaDB4j, the
+  PostgreSQL 16.16 of Zonky, ClickHouse 25.8, and `xz` and the two libraries from Debian 12) into
+  `~/.cache/hawkeye-engines` (420 MB to download once, 1.6 GB unpacked). The servers are up in about 7 s and take 1.3 GB
+  of memory. The test JVMs resolve host names from `src/test/hosts` only, so the script also fetches the DuckDB and
+  ClickHouse drivers into `~/.cache/hawkeye-ref/drivers`: change them there together with `DriverArtifact`. To try a
+  change of the pipeline, run its commands in that image on a clean clone.
 - A release is: publish a GitHub release tagged `26.4` (`v26.4` also works). `release.yml` builds
   `-Pversion=26.4` (jar and `verifyPluginJar`, no tests: Jenkins ran them), attaches `Hawkeye-26.4.jar` and
   uploads the same jar to Modrinth (`./gradlew modrinth`): a release, or a beta for a GitHub pre-release, with

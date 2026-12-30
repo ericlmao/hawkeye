@@ -63,11 +63,13 @@ pipeline {
             }
         }
 
-        // Everything else `build` does: unit tests, the ArchUnit layer check and verifyPluginJar.
-        // A failure here fails the run.
+        // Everything else `build` does: the tests, the ArchUnit layer check and verifyPluginJar.
+        // engines.sh starts the database servers of the integration tests as plain processes of this build and stops
+        // them afterwards. It keeps the unpacked servers in ~/.cache/hawkeye-engines, so only the first build
+        // downloads them. A failure or a skipped test fails the run.
         stage('Test') {
             steps {
-                sh './gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 build'
+                sh 'scripts/tests/engines.sh ./gradlew --console=plain -Dorg.gradle.daemon.idletimeout=120000 build'
             }
         }
     }

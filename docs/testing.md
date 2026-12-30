@@ -71,8 +71,16 @@ Each kind below was removed in the purge (the ledger code is in brackets; the co
   `MASKED_UNITS`, `WALK_ROWS`, `EXACT_SEGMENTS` and the like. Read the constant and assert the fixture still crosses
   it (for example "3 units, 2 placed"). To fill the write queue, set `writer.queue-capacity: 2000` (no less than
   `writer.batch-size`) instead of offering the million events of the default.
-- **Benchmarks are opt-in.** They are gated by an environment variable (`HAWKEYE_BENCH_*`), never run in the normal
-  suite, and record their figures in `docs/knowledge/README.md`.
+- **Benchmarks are opt-in.** They are named `*Benchmark` and gated by an environment variable (`HAWKEYE_BENCH_*`). The
+  `test` task leaves them out while none of those is set, so they are not reported as skipped tests. They record their
+  figures in `docs/knowledge/README.md`.
+- **No test is skipped on Jenkins.** `scripts/tests/engines.sh <command>` starts MySQL, MariaDB, PostgreSQL and
+  ClickHouse for one command, without Docker or root, sets the `HAWKEYE_TEST_*` variables of the integration tests and
+  stops the servers afterwards. It also sets `HAWKEYE_TEST_ALL=1`, with which the `test` task fails and names every
+  skipped test. Run a change to SQL, a dialect or the import with it: `scripts/tests/engines.sh ./gradlew test`. Without
+  it, what needs a server is still skipped.
+- **One name per case.** `src/test/resources/junit-platform.properties` puts the method's name into a parameterized
+  case's, since the XML reports list it by nothing else. Never put a URL or password into an argument: it is printed.
 
 ## Evidence before removing or weakening a test
 

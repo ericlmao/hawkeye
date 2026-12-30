@@ -24,7 +24,6 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
@@ -261,6 +260,6 @@ public class CoreProtectSourceIntegrationTest {
     }
 
     private static String prefix() {
-        return "cp" + Long.toHexString(System.nanoTime()).substring(0, 6).toLowerCase(Locale.ROOT) + "_";
+        return "cp" + Long.toHexString(System.nanoTime()) + "_";
     }
 }
