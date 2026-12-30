@@ -49,6 +49,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -89,6 +90,10 @@ public class EventStoreFindAllTest {
             }
             assertEquals(7_500, store.findAll(harness.shard(), LookupQuery.at(new Area.Everywhere()), ALL, id -> true)
                     .size(), "everything is packed");
+            AtomicInteger asked = new AtomicInteger();
+            assertEquals(Optional.empty(), store.findAll(harness.shard(), LookupQuery.at(new Area.Everywhere()), ALL,
+                    id -> asked.incrementAndGet() > 0, 10));
+            assertEquals(2_500, asked.get(), "no segment is read after the one with too many");
             store.write(harness.shard(), node, "survival", numbered.subList(7_500, numbered.size()));
             List<Long> rolledBack = numbered.stream().filter(event -> event.stamp() % 7 == 0)
                     .map(event -> EventIds.fromStamp(event.stamp(), node.node())).toList();
@@ -114,6 +119,10 @@ public class EventStoreFindAllTest {
                 assertEquals(paged.stream().map(EventStoreFindAllTest::fields).toList(),
                         all.stream().map(EventStoreFindAllTest::fields).toList(), entry.getKey());
                 assertEquals(store.count(harness.shard(), query, ALL), all.size(), entry.getKey());
+                assertEquals(Optional.of(ids(all)), store.findAll(harness.shard(), query, ALL, id -> true, all.size())
+                        .map(EventStoreFindAllTest::ids), entry.getKey() + ", as many as wanted");
+                assertEquals(Optional.empty(), store.findAll(harness.shard(), query, ALL, id -> true, all.size() - 1),
+                        entry.getKey() + ", one too many");
                 Set<Long> some = Set.copyOf(ids(all.stream().filter(event -> event.x() % 2 == 0).toList()));
                 assertEquals(ids(all).stream().filter(some::contains).toList(),
                         ids(store.findAll(harness.shard(), query, ALL, some::contains)), entry.getKey() + ", some ids");
@@ -126,7 +135,8 @@ public class EventStoreFindAllTest {
             LookupQuery everything = LookupQuery.at(new Area.Everywhere());
             List<Long> once = ids(store.findAll(harness.shard(), everything, ALL, id -> true));
             store.write(harness.shard(), node, "survival", numbered.subList(7_000, 7_500));
-            assertEquals(once, ids(store.findAll(harness.shard(), everything, ALL, id -> true)), "each event once");
+            assertEquals(once, ids(store.findAll(harness.shard(), everything, ALL, id -> true, once.size())
+                    .orElseThrow()), "each event once, also when they are counted");
             assertEquals(once.subList(0, 7_200), ids(store.find(harness.shard(), everything, ALL, 0, 7_200, false)));
         }
     }

@@ -61,28 +61,31 @@ public final class SegmentReader {
      */
     public @NotNull List<EventRow> read(@NotNull Connection connection, @NotNull Shard shard,
             @NotNull EventFilter filter, long cursor, boolean newestFirst, @NotNull BestIds best) throws SQLException {
-        return read(connection, shard, filter, cursor, newestFirst, best, id -> true);
+        FoundRows found = new FoundRows(Long.MAX_VALUE);
+        read(connection, shard, filter, cursor, newestFirst, best, id -> true, found);
+        return found.rows();
     }
 
     /**
      * Reads every candidate segment, oldest first, and then every one stored since it began. A purge replaces a
      * segment it only takes a part of by one with a new id, which the segment index did not name when this asked it:
-     * the events that were kept would be missing. So an event can come twice.
+     * the events that were kept would be missing. So an event can come twice. Ends after the segment with which there
+     * are too many.
      *
      * @param connection a connection
      * @param shard      the shard
      * @param filter     the filter
      * @param wanted     the ids to return; no rows are built for the others
-     * @return the matching rows
+     * @param found      receives the matching rows
      * @throws SQLException when reading fails, or the thread was interrupted (SQL state {@code 70100})
      */
-    public @NotNull List<EventRow> readAll(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter, @NotNull LongPredicate wanted) throws SQLException {
+    public void readAll(@NotNull Connection connection, @NotNull Shard shard, @NotNull EventFilter filter,
+            @NotNull LongPredicate wanted, @NotNull FoundRows found) throws SQLException {
         Sql sql = shard.database().sql();
         PayloadRule items = filter.filtersPayloads() ? filter.payloadRule() : null;
         long newest = segmentRepository.newestSegmentId(connection, sql);
-        List<EventRow> found = read(connection, shard, filter, 0, false, null, wanted);
-        while (true) {
+        read(connection, shard, filter, 0, false, null, wanted, found);
+        while (!found.tooMany()) {
             Interruption.check();
             // By id, so that what replaces one of them meanwhile is listed further on. One that is gone when it is read
             // makes the read fail: its events are never left out.
@@ -93,35 +96,35 @@ public final class SegmentReader {
                 SegmentHeader header = header(shard, segment);
                 SegmentMatch match = match(connection, shard, segment, header, filter,
                         units(header, filter, TextRow.EVERY_UNIT));
-                if (match.count() > 0) {
-                    found.addAll(match.rows(shared(connection, shard, segment, header),
-                            wanted.and(idRule(segment, header, filter, 0, false)), items));
+                if (match.count() > 0 && !found.addAll(match.rows(shared(connection, shard, segment, header),
+                        wanted.and(idRule(segment, header, filter, 0, false)), items))) {
+                    return;
                 }
             }
             if (stored.size() < Archive.SEGMENT_PAGE) {
-                return found;
+                return;
             }
         }
     }
 
-    private @NotNull List<EventRow> read(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter, long cursor, boolean newestFirst, @Nullable BestIds best,
-            @NotNull LongPredicate wanted) throws SQLException {
-        List<EventRow> found = new ArrayList<>();
+    private void read(@NotNull Connection connection, @NotNull Shard shard, @NotNull EventFilter filter, long cursor,
+            boolean newestFirst, @Nullable BestIds best, @NotNull LongPredicate wanted, @NotNull FoundRows found)
+            throws SQLException {
         PayloadRule items = filter.filtersPayloads() ? filter.payloadRule() : null;
         ReadPlan plan = segmentIndex.readPlan(connection, shard, filter);
         SegmentPages pages = SegmentPages.of(segmentRepository, connection, shard.database().sql(), filter, plan,
                 cursor, newestFirst);
-        while (true) {
+        while (!found.tooMany()) {
             // A read whose segments all turn out to hold nothing never reaches the check of a segment.
             Interruption.check();
             List<SegmentRow> page = pages.next();
             if (page.isEmpty()) {
-                return found;
+                return;
             }
             for (SegmentRow segment : page) {
-                if (best != null && best.full() && cannotImprove(segment, best.worst(), newestFirst)) {
-                    return found;
+                if (found.tooMany()
+                        || best != null && best.full() && cannotImprove(segment, best.worst(), newestFirst)) {
+                    return;
                 }
                 SegmentHeader header = header(shard, segment);
                 SegmentMatch match = match(connection, shard, segment, header, filter,

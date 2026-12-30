@@ -3,12 +3,15 @@ package gg.moonrise.hawkeye.core.service.rollback;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
+import gg.moonrise.hawkeye.config.file.HawkeyeConfig;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRepository;
 import gg.moonrise.hawkeye.core.repository.archive.SegmentRow;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
 import gg.moonrise.hawkeye.core.repository.event.EventRepository;
+import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
+import gg.moonrise.hawkeye.core.service.query.ZoneQueries;
 import gg.moonrise.hawkeye.core.service.rollback.plan.RollbackPlanner;
 import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
@@ -23,7 +26,6 @@ import gg.moonrise.hawkeye.entity.actor.Actor;
 import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
-import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
@@ -48,13 +50,11 @@ public class RollbackReaderTest {
     private static final long START = EventIds.EPOCH_MILLIS + 86_400_000L * 400;
 
     private ServerMock server;
-    private TestHawkeyePlugin plugin;
 
     @BeforeEach
     public void setUp() {
         server = MockBukkit.mock();
         server.addSimpleWorld("world");
-        plugin = TestPlugins.load();
     }
 
     @AfterEach
@@ -66,21 +66,25 @@ public class RollbackReaderTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     public void theLimitHoldsForTheEventsThatAreReadNotOnlyForThoseThatWereCounted(boolean zoned) throws Exception {
-        TestPlugins.writeConfig(plugin, "rollback:\n  max-events: 1\n" + (zoned ? """
+        // Zones are only read when the server starts.
+        LookupFixtures.loadWith(server, "rollback:\n  max-events: 1\n" + (zoned ? """
                 network:
                   zones:
                     - {scope: server, server: server, world: world, max-x: 4}
                     - {scope: server, server: server, world: world, min-x: 5}
                 """ : ""));
-        TestPlugins.reload();
         StorageState.Ready ready = TestPlugins.awaitStorage();
         EventStore store = TestPlugins.bean(EventStore.class);
         String scope = TestPlugins.bean(StorageManager.class).worldScope();
+        LookupQuery everywhere = LookupQuery.at(new Area.Everywhere());
+        HawkeyeConfig config = TestPlugins.bean(HawkeyeConfigProvider.class).get();
+        assertEquals(zoned ? 2 : 1, ZoneQueries.owned(config.network(), scope, config.server().name(), everywhere)
+                .size(), "reads, each of which finds no more than the limit");
         store.write(ready.home(), ready.node(), scope, List.of(broken(0)));
         List<Long> started = new ArrayList<>();
 
         RollbackReader.Planning planning = TestPlugins.bean(RollbackReader.class).read(ready.home(), request(
-                LookupQuery.at(new Area.Everywhere()), new RollbackListener() {
+                everywhere, new RollbackListener() {
                     @Override
                     public void started(@NotNull RollbackMode mode, long events) {
                         started.add(events);
@@ -99,6 +103,7 @@ public class RollbackReaderTest {
     /** A purge by age cuts the segment it ends in. A count that met it said that there is nothing to roll back. */
     @Test
     public void whatAPurgeKeepsIsRolledBackAlthoughTheCountMissedIt() throws Exception {
+        TestPlugins.load();
         StorageState.Ready ready = TestPlugins.awaitStorage();
         AtomicBoolean cut = new AtomicBoolean();
         EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),

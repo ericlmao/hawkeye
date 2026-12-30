@@ -930,10 +930,11 @@ step, in `core.service.rollback`:
   (`UndoLimits.Displaced`: its state, name, lock and loot table, also when no event tells of it), what it dropped for
   lack of room is taken away again as far as it still lies there, and an entity's event is only ever reversed by a
   rollback. An event that someone else's operation has changed since leaves the undo (`UndoLimits.supersede`), and a
-  block that operation set is left alone altogether. The events are read by their ids: whatever else the server
-  recorded in the same time is read past and not kept in memory, since `rollback.max-events` counts only for the
-  operation itself. An operation asked for before an issuer's latest network job
-  cannot be undone, whichever ends first (`RollbackService.sendingJob`); it can again when no server takes the job.
+  block that operation set is left alone altogether. The events are read by their ids: whatever else the server recorded
+  in the same time is read past and not kept in memory. `rollback.max-events` counts for an operation and, with the
+  value it has by then, for what is left of a preview when it is applied; never for an undo. An operation asked for
+  before an issuer's latest network job cannot be undone, whichever ends first (`RollbackService.sendingJob`); it can
+  again when no server takes the job.
 - **Every planned change carries its events** (`PlannedChange.events`), and the change answers for each of them:
   settled, or left alone with a reason (`Unapplied`). Only settled events are flagged.
 - **Flags follow the world by about a second** (`RollbackFlags`): region threads hand over settled ids, the query

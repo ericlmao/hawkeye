@@ -164,7 +164,7 @@ public final class RollbackService implements Disableable {
         EventIdSet previewed = preview.events();
         RollbackRequest request = new RollbackRequest(preview.request().mode(), preview.request().query(), issuer,
                 false, listener);
-        return exclusively(request, () -> inTurn(ready.get().home(), request, new Only(previewed, new UndoLimits())))
+        return exclusively(request, () -> inTurn(ready.get().home(), request, Only.previewed(previewed)))
                 .whenComplete((outcome, error) -> {
                     if (outcome instanceof RollbackOutcome.Unsaved && previews.putBack(preview)) {
                         return;
@@ -293,7 +293,9 @@ public final class RollbackService implements Disableable {
             long start = System.nanoTime();
             return read(home, request, only).thenCompose(planning -> switch (planning) {
                 case RollbackReader.Planning.Refused refused -> {
-                    if (!(refused.outcome() instanceof RollbackOutcome.Unsaved)) {
+                    // Neither says what became of the events.
+                    if (!(refused.outcome() instanceof RollbackOutcome.Unsaved
+                            || refused.outcome() instanceof RollbackOutcome.TooLarge)) {
                         tellOutdated(request, only, 0);
                     }
                     yield done(refused.outcome());
@@ -320,8 +322,11 @@ public final class RollbackService implements Disableable {
                     new RollbackOutcome.Unsaved(request.mode(), unsaved.reason(), unsaved.waiting())));
             case SaveResult.Saved everything -> onQuery(() -> {
                 try {
-                    return only == null ? reader.read(home, request) : reader.reread(home, request, only.events(),
-                            only.limits());
+                    if (only == null) {
+                        return reader.read(home, request);
+                    }
+                    return only.undo() ? reader.undo(home, request, only.events(), only.limits())
+                            : reader.reread(home, request, only.events());
                 } catch (SQLException e) {
                     throw new CompletionException(e);
                 }
@@ -348,7 +353,7 @@ public final class RollbackService implements Disableable {
                 .thenCompose(changed -> operation.finish().thenApply(events -> {
                     if (events.size() > 0) {
                         // Only the last to touch an event can undo it.
-                        Only undoable = new Only(events.filter(event -> !limits.skips(event)), limits);
+                        Only undoable = new Only(events.filter(event -> !limits.skips(event)), limits, true);
                         lastOperations.remove(request.issuer().key());
                         lastOperations.values().stream().map(LastOperation::undoable).forEach(earlier ->
                                 earlier.limits().supersede(events.filter(earlier.events()::contains), plan));
@@ -448,7 +453,12 @@ public final class RollbackService implements Disableable {
      *
      * @param events the events
      * @param limits what an undone operation left for this one, else empty
+     * @param undo   whether an operation changed them, which this one reverses, or a preview showed them
      */
-    private record Only(@NotNull EventIdSet events, @NotNull UndoLimits limits) {
+    private record Only(@NotNull EventIdSet events, @NotNull UndoLimits limits, boolean undo) {
+
+        private static @NotNull Only previewed(@NotNull EventIdSet events) {
+            return new Only(events, new UndoLimits(), false);
+        }
     }
 }

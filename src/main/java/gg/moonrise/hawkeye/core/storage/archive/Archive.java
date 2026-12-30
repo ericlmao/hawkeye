@@ -482,20 +482,21 @@ public final class Archive {
     }
 
     /**
-     * Every archived event matching a filter, each candidate segment read once (oldest segments first; the
-     * caller orders the rows): what a rollback plans from, where a page loop would read the same segments again
-     * for every page.
+     * Finds every archived event matching a filter, each candidate segment read once (oldest segments first; the
+     * caller orders the rows), until the caller has too many: what a rollback plans from, where a page loop would read
+     * the same segments again for every page.
      *
      * @param connection a connection
      * @param shard      the shard
      * @param filter     the filter
      * @param wanted     the ids to return; no rows are built for the others
-     * @return the archived events, in no particular order
+     * @param found      receives the archived events, in no particular order
      * @throws SQLException when reading fails
      */
-    public @NotNull List<EventRow> findAll(@NotNull Connection connection, @NotNull Shard shard,
-            @NotNull EventFilter filter, @NotNull LongPredicate wanted) throws SQLException {
-        return reader.readAll(connection, shard, filter, wanted);
+    public void findAll(@NotNull Connection connection, @NotNull Shard shard,
+            @NotNull EventFilter filter, @NotNull LongPredicate wanted, @NotNull FoundRows found)
+            throws SQLException {
+        reader.readAll(connection, shard, filter, wanted, found);
     }
 
     /**
@@ -550,8 +551,8 @@ public final class Archive {
         List<SegmentRange> unknown = segmentRepository.overlapping(connection, shard.database().sql(), targets.first(),
                 targets.last(), range -> targets.mayBeIn(range) && targets.rowsIn(range.id()).isEmpty());
         locate(connection, shard, unknown, targets);
-        return unknown.size();
         targets.looked(unknown);
+        return unknown.size();
     }
 
     private void locate(@NotNull Connection connection, @NotNull Shard shard, @NotNull List<SegmentRange> segments,

@@ -112,6 +112,7 @@ public record HotPage(int rows, long position, long id) {
             return new HotPage(0, 0, 0);
         }
         EventRow last = rows.getLast();
+        int handed = rows.size();
         Map<Long, byte[]> payloads = Map.of();
         for (int i = 0; i < rows.size(); i++) {
             EventRow row = rows.get(i);
@@ -126,10 +127,11 @@ public record HotPage(int rows, long position, long id) {
                 row = row.withData(data);
             }
             if (!sink.test(row)) {
+                handed = i + 1;
                 break;
             }
         }
-        return new HotPage(rows.size(), last.position(), last.id());
+        return new HotPage(handed, last.position(), last.id());
     }
 
     /**

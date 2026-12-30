@@ -11,6 +11,7 @@ import gg.moonrise.hawkeye.core.sql.Sql;
 import gg.moonrise.hawkeye.core.sql.SqlWork;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.archive.FlagTargets;
+import gg.moonrise.hawkeye.core.storage.archive.FoundRows;
 import gg.moonrise.hawkeye.core.storage.archive.PreparedSegment;
 import gg.moonrise.hawkeye.core.storage.shard.Dictionaries;
 import gg.moonrise.hawkeye.core.storage.shard.DictionaryIds;
@@ -43,7 +44,6 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.Executor;
-import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -274,7 +274,7 @@ public final class EventStore {
             rows.addAll(archived);
             Comparator<EventRow> order = Comparator.comparingLong(EventRow::id);
             rows.sort(newestFirst ? order.reversed() : order);
-            dropDuplicates(rows);
+            FoundRows.dropDuplicates(rows);
             return stored(connection, shard, rows.size() > limit ? rows.subList(0, limit) : rows);
         });
     }
@@ -293,30 +293,36 @@ public final class EventStore {
      */
     public @NotNull List<StoredEvent> findAll(@NotNull Shard shard, @NotNull LookupQuery query,
             @NotNull ShardScope scope, @NotNull LongPredicate wanted) throws SQLException {
-        return shard.database().read(connection -> {
-            Optional<EventFilter> filter = queryResolver.resolve(connection, shard, query, scope);
-            if (filter.isEmpty()) {
-                return List.of();
-            }
-            Sql sql = shard.database().sql();
-            List<EventRow> rows = hotAll(connection, sql, filter.get(), wanted);
-            rows.addAll(archive.findAll(connection, shard, filter.get(), wanted));
-            rows.sort(Comparator.comparingLong(EventRow::id));
-            dropDuplicates(rows);
-            return stored(connection, shard, rows);
-        });
+        return findAll(shard, query, scope, wanted, Long.MAX_VALUE).orElseThrow();
     }
 
     /**
-     * Drops the second of two equal ids. The hot table is read first and the archive after it, so events packed
-     * between the two reads come back from both: a rollback would undo them twice.
+     * {@link #findAll(Shard, LookupQuery, ShardScope, LongPredicate)} for a caller that can only use so many events:
+     * with one more the read ends, so it never holds more than that and what one segment adds.
+     *
+     * @param shard  the shard
+     * @param query  the query
+     * @param scope  which of the shard's worlds
+     * @param wanted the ids to return; the others of the query are read past and not kept in memory
+     * @param most   the most events of use
+     * @return the events, oldest first, or empty when there are more
+     * @throws SQLException when reading fails
      */
-    private static void dropDuplicates(@NotNull List<EventRow> sorted) {
-        long[] previous = {-1};
-        sorted.removeIf(row -> {
-            boolean again = row.id() == previous[0];
-            previous[0] = row.id();
-            return again;
+    public @NotNull Optional<List<StoredEvent>> findAll(@NotNull Shard shard, @NotNull LookupQuery query,
+            @NotNull ShardScope scope, @NotNull LongPredicate wanted, long most) throws SQLException {
+        return shard.database().read(connection -> {
+            Optional<EventFilter> filter = queryResolver.resolve(connection, shard, query, scope);
+            if (filter.isEmpty()) {
+                return Optional.of(List.of());
+            }
+            Sql sql = shard.database().sql();
+            FoundRows found = new FoundRows(most);
+            hotAll(connection, sql, filter.get(), wanted, found);
+            if (!found.tooMany()) {
+                // Events packed between the two reads come back from both: a rollback would undo them twice.
+                archive.findAll(connection, shard, filter.get(), wanted, found);
+            }
+            return found.tooMany() ? Optional.empty() : Optional.of(stored(connection, shard, found.sorted()));
         });
     }
 
@@ -554,17 +560,14 @@ public final class EventStore {
      * Hands on every hot event matching a filter, in no useful order, an item search not applied yet. The first page
      * of an area is read by id, the newest first, and when it holds more, the rest is read by position, once.
      * Everything else is paged by id, along the primary key or an actor, the oldest first: InnoDB reads that faster.
-     * It ends at the newest event there is now, so a read never runs after events that are being stored.
+     * It ends at the newest event there is now, so a read never runs after events that are being stored. A sink that
+     * returns {@code false} ends the page, and does so again for the first row of any other.
      */
     private void hotEach(@NotNull Connection connection, @NotNull Sql sql, @NotNull HotPage.Columns columns,
-            @NotNull EventFilter filter, @NotNull Consumer<EventRow> sink) throws SQLException {
+            @NotNull EventFilter filter, @NotNull Predicate<EventRow> sink) throws SQLException {
         int size = filter.filtersPayloads() ? HOT_SCAN : HOT_PAGE;
-        Predicate<EventRow> every = row -> {
-            sink.accept(row);
-            return true;
-        };
         if (filter.hasArea()) {
-            HotPage newest = eventRepository.scan(connection, sql, columns, filter, 0, size, true, every);
+            HotPage newest = eventRepository.scan(connection, sql, columns, filter, 0, size, true, sink);
             if (newest.rows() == size) {
                 eventRepository.scanArea(connection, sql, columns, filter, newest.id(), size, sink);
             }
@@ -573,21 +576,16 @@ public final class EventStore {
         EventFilter stored = filter.until(eventRepository.newestId(connection, sql));
         HotPage page = new HotPage(size, 0, 0);
         while (page.rows() == size) {
-            page = eventRepository.scan(connection, sql, columns, stored, page.id(), size, false, every);
+            page = eventRepository.scan(connection, sql, columns, stored, page.id(), size, false, sink);
         }
     }
 
-    /** Every hot event matching a filter whose id is wanted. */
-    private @NotNull List<EventRow> hotAll(@NotNull Connection connection, @NotNull Sql sql,
-            @NotNull EventFilter filter, @NotNull LongPredicate wanted) throws SQLException {
+    /** Finds every hot event matching a filter whose id is wanted. */
+    private void hotAll(@NotNull Connection connection, @NotNull Sql sql, @NotNull EventFilter filter,
+            @NotNull LongPredicate wanted, @NotNull FoundRows found) throws SQLException {
         PayloadRule rule = filter.payloadRule();
-        List<EventRow> out = new ArrayList<>();
-        hotEach(connection, sql, HotPage.Columns.ALL, filter, row -> {
-            if (wanted.test(row.id()) && rule.test(row.data())) {
-                out.add(row);
-            }
-        });
-        return out;
+        hotEach(connection, sql, HotPage.Columns.ALL, filter, row -> !wanted.test(row.id()) || !rule.test(row.data())
+                ? !found.tooMany() : found.add(row));
     }
 
     /** The hot events matching a filter: counted by the database, or here when an item search has to see them. */
@@ -602,6 +600,7 @@ public final class EventStore {
             if (rule.test(row.data())) {
                 count[0]++;
             }
+            return true;
         });
         return count[0];
     }

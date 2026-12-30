@@ -18,7 +18,6 @@ import java.util.NavigableMap;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.jetbrains.annotations.NotNull;
@@ -254,11 +253,11 @@ public final class EventRepository {
      * @param filter     a filter with an area
      * @param beforeId   the exclusive upper id bound, which also keeps events stored meanwhile out
      * @param pageSize   the most rows held at once
-     * @param sink       receives each row
+     * @param sink       receives each row; {@code false} ends the page, and it is asked again for the next one
      * @throws SQLException when a query fails
      */
     public void scanArea(@NotNull Connection connection, @NotNull Sql sql, @NotNull HotPage.Columns columns,
-            @NotNull EventFilter filter, long beforeId, int pageSize, @NotNull Consumer<EventRow> sink)
+            @NotNull EventFilter filter, long beforeId, int pageSize, @NotNull Predicate<EventRow> sink)
             throws SQLException {
         long minId = filter.minId();
         long maxId = Math.min(filter.maxId(), beforeId - 1);
@@ -289,13 +288,10 @@ public final class EventRepository {
     }
 
     private static @NotNull HotPage scan(@NotNull Connection connection, @NotNull Sql sql,
-            @NotNull HotPage.Columns columns, @NotNull EventFilter filter, int limit, @NotNull Consumer<EventRow> sink)
+            @NotNull HotPage.Columns columns, @NotNull EventFilter filter, int limit, @NotNull Predicate<EventRow> sink)
             throws SQLException {
         return HotPage.read(connection, sql, columns, EventSql.selectByPosition(sql.tables(), columns, filter, limit),
-                limit, row -> {
-                    sink.accept(row);
-                    return true;
-                });
+                limit, sink);
     }
 
     private static @NotNull List<EventRow> rows(@NotNull Connection connection, @NotNull BoundSql query, int limit)

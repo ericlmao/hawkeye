@@ -309,8 +309,10 @@ second release in a quarter); a pre-release adds `-rc.1`.
   waiting.
 - A player who lost the permission `hawkeye.network` can no longer confirm a rollback or restore of other servers they
   typed before, nor turn the pages of such a lookup, in chat or in a dialog. They are told so.
-- `rollback.max-events` also holds when events are added while a rollback is being prepared, for example by an import. It
-  was only compared with a count made before, and the rollback changed more than allowed.
+- `rollback.max-events` also holds when events are added while a rollback is being prepared, for example by an import.
+  It was only compared with a count made before, and the rollback changed more than allowed. It also holds for a preview
+  when it is applied, with the value it has then, and memory no longer grows with everything that was added. An undo is
+  still free of it.
 - A rollback no longer answers that there is nothing to do when a purge replaces the only part of the archive with
   matching events at that moment.
 - A slow database gets a large spool file once. When it took longer than 15 seconds for a part of the file, Hawkeye sent

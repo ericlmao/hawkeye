@@ -207,18 +207,46 @@ public class RollbackCommandTest {
         assertTrue(replies.contains("Your previous rollback or restore is still running."), replies.toString());
     }
 
+    /** A preview is held to the limit there is when it is applied. What was done can be undone under any. */
     @Test
-    public void tooManyEventsAreRefused() {
-        TestPlugins.writeConfig(plugin, "rollback:\n  max-events: 1\n");
-        TestPlugins.reload();
+    public void tooManyEventsAreRefused() throws Exception {
         Block first = broken(alex, 3, 64, 2, "minecraft:stone");
-        broken(alex, 4, 64, 2, "minecraft:stone");
+        Block second = broken(alex, 4, 64, 2, "minecraft:stone");
         TestPlugins.flush();
+        commands.run(alex, ROLLBACK);
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback: 2 block(s)");
+        limit(1);
+        commands.run(alex, "hawkeye undo");
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the restore: 2 block(s)");
+
+        for (boolean oneIsDone : new boolean[] {false, true}) {
+            limit(2);
+            commands.run(alex, ROLLBACK + " #preview");
+            RollbackTestSupport.tickUntilReply(server, alex, "Previewing 2 block(s)");
+            limit(1);
+            if (oneIsDone) {
+                TestPlugins.bean(EventStore.class).setRolledBack(storage.home(), List.of(event(4, 64, 2).id()), true);
+            }
+            commands.run(alex, "hawkeye apply");
+            List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, oneIsDone
+                    ? "Finished the rollback: 1 block(s)" : "That would change 2 events (limit 1)");
+            assertEquals(oneIsDone ? 2 : 1, replies.size(), replies.toString());
+            assertEquals(oneIsDone ? Material.STONE : Material.AIR, first.getType());
+            assertEquals(Material.AIR, second.getType());
+        }
+        commands.run(alex, "hawkeye undo");
+        RollbackTestSupport.tickUntilReply(server, alex, "Finished the restore: 1 block(s)");
+        TestPlugins.bean(EventStore.class).setRolledBack(storage.home(), List.of(event(4, 64, 2).id()), false);
 
         commands.run(alex, ROLLBACK);
 
         RollbackTestSupport.tickUntilReply(server, alex, "That would change 2 events (limit 1)");
         assertEquals(Material.AIR, first.getType());
+    }
+
+    private void limit(int events) {
+        TestPlugins.writeConfig(plugin, "rollback:\n  max-events: " + events + "\n");
+        TestPlugins.reload();
     }
 
     @Test
