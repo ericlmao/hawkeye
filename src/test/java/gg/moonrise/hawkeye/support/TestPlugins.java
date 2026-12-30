@@ -4,6 +4,11 @@ import gg.moonrise.hawkeye.command.registry.HawkeyeCommandRegistry;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.provider.ReloadResult;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
+import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
+import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
+import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.sql.DatabaseFactory;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
 import gg.moonrise.hawkeye.core.storage.shard.StorageState;
 import gg.moonrise.moss.paper.MossPaper;
@@ -11,12 +16,14 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.command.CommandSender;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.command.ConsoleCommandSenderMock;
@@ -51,6 +58,20 @@ public final class TestPlugins {
         } catch (Exception e) {
             throw new IllegalStateException("storage did not become ready", e);
         }
+    }
+
+    /**
+     * A storage that was never enabled, as while the server is still connecting to its database.
+     *
+     * @param plugin the plugin it belongs to
+     * @param config the configuration it would connect with
+     * @return the storage, which stays without a database
+     */
+    public static @NotNull StorageManager stillConnecting(@NotNull JavaPlugin plugin,
+            @NotNull HawkeyeConfigProvider config) {
+        return new StorageManager(plugin, config, bean(DatabaseFactory.class), bean(DictionaryRepository.class),
+                bean(ActorRepository.class), bean(ServerRepository.class), bean(HawkeyeExecutors.class),
+                bean(Clock.class));
     }
 
     /** Writes every queued event and waits for it, so the database holds what was recorded. */

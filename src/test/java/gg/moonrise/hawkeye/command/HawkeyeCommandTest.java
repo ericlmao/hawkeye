@@ -13,11 +13,17 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.provider.ReloadResult;
 import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
+import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.service.disk.DiskMonitor;
+import gg.moonrise.hawkeye.core.service.network.NetworkJobService;
 import gg.moonrise.hawkeye.core.service.purge.PurgeEvents;
 import gg.moonrise.hawkeye.core.service.settings.ConfigReloadService;
 import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.core.sql.Database;
+import gg.moonrise.hawkeye.core.storage.archive.Archive;
+import gg.moonrise.hawkeye.core.storage.archive.Archiver;
+import gg.moonrise.hawkeye.core.storage.archive.SpaceReclaimer;
 import gg.moonrise.hawkeye.support.HeldEnvironment;
 import gg.moonrise.hawkeye.support.RefusedWrites;
 import gg.moonrise.hawkeye.support.TestCommandManager;
@@ -276,7 +282,19 @@ public class HawkeyeCommandTest {
                 + "start"), healthy.toString());
         assertTrue(healthy.stream().noneMatch(line -> line.contains("Archiving failed")), healthy.toString());
 
+        EventWriter writer = TestPlugins.bean(EventWriter.class);
         try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
+            stillConnecting().status(new TestCommandSource(console));
+            List<String> connecting = statusReply();
+            assertTrue(connecting.contains("Server: server (node 0) on SQLITE: connecting"), connecting.toString());
+            assertTrue(connecting.stream().anyMatch(line -> line.startsWith("Archive: ? event(s) in ? segment(s), ?;")),
+                    connecting.toString());
+            assertTrue(connecting.stream().noneMatch(line -> line.startsWith("Database file:")),
+                    connecting.toString());
+            assertTrue(connecting.contains("Archiving: oldest waiting event ?; last successful run not since start"),
+                    connecting.toString());
+            assertTrue(writer.stats().failure().isEmpty(), "a save cannot end before there is a database");
+
             List<String> replies = status();
             assertTrue(replies.stream().anyMatch(line -> line.contains("connected, but events are not being saved (")
                     && line.contains(RefusedWrites.REASON)), replies.toString());
@@ -284,7 +302,6 @@ public class HawkeyeCommandTest {
                     && line.contains("0 event(s) wait, 0 of them on disk.")), replies.toString());
         }
         // The writer tries again by itself; asked right after a failed attempt, it would still tell about that one.
-        EventWriter writer = TestPlugins.bean(EventWriter.class);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (writer.stats().failure().isPresent() && System.nanoTime() < deadline) {
             Thread.onSpinWait();
@@ -298,9 +315,25 @@ public class HawkeyeCommandTest {
 
     private @NotNull List<String> status() {
         commands.run(console, "hawkeye status");
+        return statusReply();
+    }
+
+    private @NotNull List<String> statusReply() {
         return AwaitReplies.until(server, console,
                 received -> received.stream().anyMatch(line -> line.contains("Archive:"))
                         && received.stream().anyMatch(line -> line.contains("Archiving:")));
+    }
+
+    /** The command as it is before the server has reached its database. */
+    private @NotNull HawkeyeCommand stillConnecting() {
+        HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
+        StatusService status = new StatusService(TestPlugins.stillConnecting(plugin, config),
+                TestPlugins.bean(EventWriter.class), config, TestPlugins.bean(Archive.class),
+                TestPlugins.bean(NetworkJobService.class), TestPlugins.bean(HawkeyeExecutors.class),
+                TestPlugins.bean(Archiver.class), TestPlugins.bean(SpaceReclaimer.class),
+                TestPlugins.bean(DiskMonitor.class));
+        return new HawkeyeCommand(plugin, config, TestPlugins.bean(ConfigReloadService.class), status,
+                TestPlugins.bean(ServerThreads.class), TestPlugins.bean(DiskNotices.class));
     }
 
     /** MockBukkit has no remote console sender; this one has a name and keeps what it is told. */
