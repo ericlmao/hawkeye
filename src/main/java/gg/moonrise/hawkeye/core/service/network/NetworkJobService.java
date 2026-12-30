@@ -122,6 +122,8 @@ public final class NetworkJobService implements Enableable {
     private final AtomicBoolean polling = new AtomicBoolean();
     /** Whether a poll waits for the maintenance thread; it covers every wake-up until it begins. */
     private final AtomicBoolean pollWaiting = new AtomicBoolean();
+    /** Whether the plugin stops ({@link #stopClaiming()}). */
+    private volatile boolean stopping;
     /** Whether old jobs are still to be deleted, once per start. */
     private volatile boolean pruneDue;
 
@@ -134,6 +136,15 @@ public final class NetworkJobService implements Enableable {
         executors.maintenance().scheduleWithFixedDelay(this::poll, interval, interval, TimeUnit.SECONDS);
         pruneDue = true;
         storage.ready().thenRunAsync(this::poll, executors.maintenance());
+    }
+
+    /**
+     * Leaves every job that is not claimed yet to the next start. The plugin calls this before it stops its first
+     * bean: one that stops earlier than the rollbacks can take a while, and what they need may be gone meanwhile.
+     * Results are still written.
+     */
+    public void stopClaiming() {
+        stopping = true;
     }
 
     /** Writes the results that are left, while the database is still open. */
@@ -320,7 +331,7 @@ public final class NetworkJobService implements Enableable {
                 continue;
             }
             // Asked for every job: the server can begin to stop, and end the job before, while this goes on.
-            if (runner.isEmpty() || !runner.get().accepting()) {
+            if (stopping || runner.isEmpty() || !runner.get().accepting()) {
                 return;
             }
             // One that runs under this claim and is not known here was claimed, but the answer was lost.

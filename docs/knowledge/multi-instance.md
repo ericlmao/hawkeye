@@ -76,8 +76,11 @@
   refuses the next piece although it was accepted, and `shutdownNow` drops it.
 - `Disableable` beans stop in no order to rely on, and the executors, the poll and the database outlive all of them. So
   whoever ends work in `onDisable` sets its own "stopped" first, and whoever would begin the next piece asks for it
-  (`JobRunner.accepting`). A bean that is destroyed already is not looked up again: Spring then throws
-  `BeanCreationNotAllowedException`, which after a claim left the job running until the next start.
+  (`JobRunner.accepting`). That alone is late when another bean stops first and takes its time, so what must end with
+  the plugin is told in `HawkeyePlugin.disableComponents` before any bean (`NetworkJobService.stopClaiming`).
+  `JavaPlugin.isEnabled` is false a moment earlier still, but its field is not volatile. A bean that is destroyed
+  already is not looked up again: Spring then throws `BeanCreationNotAllowedException`, which after a claim left the job
+  running until the next start.
 - Real-server check on Paper 1.21.1 build 133, Java 21, two processes, one MariaDB database, polling and
   two Mineflayer clients. One SQLite CoreProtect fixture imported 2 breaks on zone1 and resumed on zone2
   with 0 new rows. Zone1 received a zone2 result with `/tppos 60000.5 64 -39999.5 world`, and a command

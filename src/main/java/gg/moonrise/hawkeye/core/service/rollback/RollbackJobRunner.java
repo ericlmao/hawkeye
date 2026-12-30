@@ -42,7 +42,8 @@ public final class RollbackJobRunner implements JobRunner {
 
     @Override
     public boolean accepting() {
-        return !rollbackService.stopped();
+        // The server takes no more tasks of a plugin from the moment it disables it, just before the plugin hears of it.
+        return plugin.isEnabled() && !rollbackService.stopped();
     }
 
     private static @NotNull JobResult result(@NotNull RollbackOutcome outcome) {

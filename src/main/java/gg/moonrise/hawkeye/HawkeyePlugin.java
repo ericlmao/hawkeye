@@ -2,6 +2,7 @@ package gg.moonrise.hawkeye;
 
 import gg.moonrise.engine.paper.PaperPlugin;
 import gg.moonrise.hawkeye.core.diagnostic.Diagnostics;
+import gg.moonrise.hawkeye.core.service.network.NetworkJobService;
 import gg.moonrise.hawkeye.util.log.LogMarkers;
 import gg.moonrise.moss.spring.Disableable;
 import java.util.Objects;
@@ -88,6 +89,8 @@ public class HawkeyePlugin extends PaperPlugin {
     @Override
     public void disableComponents() {
         if (CONTEXT != null && CONTEXT.isActive()) {
+            // Before the first bean stops, whichever that is.
+            CONTEXT.getBeanProvider(NetworkJobService.class).ifAvailable(NetworkJobService::stopClaiming);
             invokeBeans(Disableable.class, Disableable::onDisable, (bean, e) ->
                     log.error("Failed to disable {}", bean.getClass().getSimpleName(), e));
         }
