@@ -73,7 +73,8 @@ restores read the compressed data directly. How storage works is in [docs/archit
 Every figure below comes from an opt-in benchmark in the test sources ([how to run them](#running-the-benchmarks)).
 **Before** is the build before the December 2026 performance work (commit `3104049`, after 26.4). Each figure is
 the median of three runs, alternating the two builds on the same shared host. A difference within about 20% is
-noise there.
+noise there. The work after commit `28f74bb` has [tables of its own](docs/benchmarks/README.md), which also show
+what got slower.
 
 ### ➥ On the server thread
 

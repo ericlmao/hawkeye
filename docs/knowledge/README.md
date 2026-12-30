@@ -16,6 +16,7 @@ update them in the same change when you learn something durable or an entry stop
 | [versions-and-errors.md](versions-and-errors.md) | MC version support matrix and error-log handling |
 | [dev-and-environment.md](dev-and-environment.md) | Dev mode, credentials, global settings YAML gotchas, host environment |
 | [build-and-release.md](build-and-release.md) | Gradle build (`ai-brief`), test forks, release workflow |
+| [../benchmarks/README.md](../benchmarks/README.md) | What the audit of December 2026 made faster and slower (`28f74bb` against `dc6c06ec`), how it was measured and what the numbers do not show |
 | [wiki.md](wiki.md) | Changing the wiki (`wiki/`), its look, its screenshots and clips, or how it is published |
 
 ## Source of truth
