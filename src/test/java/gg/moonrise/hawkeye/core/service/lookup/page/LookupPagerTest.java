@@ -146,25 +146,16 @@ public class LookupPagerTest {
     }
 
     @Test
-    public void aLongJumpWalksInBatches() throws Exception {
+    public void aLongJumpWalksInBatchesUntilItsPageCannotExistOrAnotherLookupWasOpened() throws Exception {
         boot();
         // Pages of one row: the walk from page 2 to 1,100 crosses one batch of LookupPager.WALK_ROWS.
         LookupFixtures.breaks(Actors.NATURE, world, 1_200);
         TestPlugins.flush();
-        shown(pager.open(console, EVERYWHERE, 1));
-
-        PageView page = shown(pager.page(console, 1_100));
-
-        assertEquals(List.of(100), page.events().stream().map(StoredEvent::x).toList());
-        assertEquals(1_101, TestPlugins.bean(LookupSessions.class).get(console).orElseThrow().knownPages());
-    }
-
-    @Test
-    public void aLongJumpEndsBetweenBatchesOnceItsPageCannotExistOrAnotherLookupWasOpened() throws Exception {
-        boot();
-        LookupFixtures.breaks(Actors.NATURE, world, 1_200);
-        TestPlugins.flush();
         LookupSessions sessions = TestPlugins.bean(LookupSessions.class);
+        shown(pager.open(console, EVERYWHERE, 1));
+        assertEquals(List.of(100), shown(pager.page(console, 1_100)).events().stream().map(StoredEvent::x).toList());
+        assertEquals(1_101, sessions.get(console).orElseThrow().knownPages());
+
         shown(pager.open(console, EVERYWHERE, 1));
         sessions.update(console, EVERYWHERE, session -> session.withTotal(new LookupTotal.AtLeast(2)));
 

@@ -86,6 +86,9 @@ public class PaperDialogScreensTest {
         shown.press("Search", Map.of("user", "Steve", "time", "2d"), Map.of("count", false, "network", true));
         assertEquals(new DialogAnswers(Map.of("user", "Steve", "time", "2d"),
                 Map.of("count", false, "network", true)), received.get());
+        shown.press("Search", Map.of("user", "Steve"), Map.of());
+        assertEquals(new DialogAnswers(Map.of("user", "Steve", "time", ""), Map.of("count", false, "network", false)),
+                received.get(), "what the client left out arrives empty and unticked");
 
         ShownDialog choice = show(new DialogScreen(TITLE, BODY, 200, FIELDS, new DialogScreen.Buttons.Choice(
                 press("Apply", answers -> {
@@ -138,22 +141,6 @@ public class PaperDialogScreensTest {
         assertEquals(3, four.columns());
         assertEquals(100, four.button("Fourth").width());
         assertEquals(100, four.exitButton().width());
-    }
-
-    @Test
-    public void whatTheClientLeftOutArrivesEmptyAndUnticked() {
-        AtomicReference<DialogAnswers> received = new AtomicReference<>();
-        ShownDialog shown = show(listed(200, press("Search", received::set)));
-
-        shown.press("Search", Map.of("user", "Steve"), Map.of());
-
-        DialogAnswers answers = received.get();
-        assertEquals("Steve", answers.text("user"));
-        assertEquals("", answers.text("time"));
-        assertFalse(answers.toggle("count"));
-        assertFalse(answers.toggle("network"));
-        assertEquals(Map.of("user", "Steve", "time", ""), answers.texts());
-        assertEquals(Map.of("count", false, "network", false), answers.toggles());
     }
 
     @Test

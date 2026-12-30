@@ -109,17 +109,14 @@ public class HawkeyeConfigProviderTest {
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertEquals(written, Files.readString(file), "a reload writes the references back unchanged");
         assertEquals(new StorageSettings(), provider.get().storage());
+        assertEquals(List.of(), new HawkeyeConfig().problems(NONE), "the defaults a start without readable files uses");
     }
 
     @Test
-    public void defaultsAreValid() {
-        assertEquals(List.of(), new HawkeyeConfig().problems(NONE));
-    }
-
-    @Test
-    public void reloadAppliesAValidFileAndKeepsDefaultsForMissingKeys() {
+    public void reloadAppliesAValidFileDropsARemovedKeyAndWritesDefaultsForMissingOnes() throws IOException {
         write(HawkeyeConfigProvider.CONFIG_FILE, "logging:\n  chat: false\nstorage:\n  type: POSTGRESQL\n"
-                + "  host: db\n  username: hawkeye\n  password: literal\n");
+                + "  host: db\n  username: hawkeye\n  password: literal\narchive:\n  enabled: true\n"
+                + "  after-hours: 12\n  interval-minutes: 30\n  batch-events: 50000\n");
         ReloadResult.Reloaded reloaded = assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
         assertEquals(List.of("storage"), reloaded.restartRequired());
         assertFalse(provider.get().logging().enabled(LogCategory.CHAT));
@@ -127,6 +124,15 @@ public class HawkeyeConfigProviderTest {
         assertEquals(StorageType.POSTGRESQL, provider.get().storage().type());
         assertEquals(5432, provider.get().storage().address(NONE).port());
         assertEquals(new HawkeyeConfig().writer(), provider.get().writer());
+        assertEquals(12, provider.get().archive().afterHours());
+        assertEquals(30, provider.get().archive().intervalMinutes());
+        assertEquals(262_144, provider.get().archive().segmentEvents(), "a key missing from the file gets its default");
+        assertEquals(60, provider.get().archive().settleSeconds());
+        // The reload writes the file back with the current keys: the removed batch-events goes, the new ones come.
+        String written = Files.readString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE));
+        assertFalse(written.contains("batch-events"), written);
+        assertTrue(written.contains("segment-events: 262144") && written.contains("settle-seconds: 60"), written);
+        assertTrue(written.contains("after-hours: 12"), written);
     }
 
     @Test
@@ -162,22 +168,6 @@ public class HawkeyeConfigProviderTest {
         write(HawkeyeConfigProvider.CONFIG_FILE, "writer: [not, a, section]\n");
         assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
         assertSame(before, provider.get());
-    }
-
-    @Test
-    public void aFileWithTheRemovedBatchEventsKeyStillLoads() throws IOException {
-        write(HawkeyeConfigProvider.CONFIG_FILE, "archive:\n  enabled: true\n  after-hours: 12\n"
-                + "  interval-minutes: 30\n  batch-events: 50000\n");
-        assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
-        assertEquals(12, provider.get().archive().afterHours());
-        assertEquals(30, provider.get().archive().intervalMinutes());
-        assertEquals(262_144, provider.get().archive().segmentEvents(), "a key missing from the file gets its default");
-        assertEquals(60, provider.get().archive().settleSeconds());
-        // The reload writes the file back with the current keys: the removed one is dropped, the new ones added.
-        String written = Files.readString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE));
-        assertFalse(written.contains("batch-events"), written);
-        assertTrue(written.contains("segment-events: 262144") && written.contains("settle-seconds: 60"), written);
-        assertTrue(written.contains("after-hours: 12"), written);
     }
 
     @Test
@@ -346,7 +336,7 @@ public class HawkeyeConfigProviderTest {
     }
 
     @Test
-    public void anUnsetVariableFailsTheReloadByName() throws IOException {
+    public void anUnsetVariableFailsTheReloadByNameAndCredentialsAreReadAsText() throws IOException {
         write(HawkeyeConfigProvider.CONFIG_FILE, "storage:\n  type: POSTGRESQL\n  host: db\n"
                 + "  port: '${HAWKEYE_DB_PORT}'\n");
         ReloadResult.Failed failed = assertInstanceOf(ReloadResult.Failed.class, provider.reloadConfig());
@@ -367,17 +357,14 @@ public class HawkeyeConfigProviderTest {
         StorageLogin login = configured.get().storage().login(set);
         assertEquals("alex", login.username());
         assertEquals("s3cr3t", login.password());
-    }
 
-    @Test
-    public void aNumericPasswordIsText() {
         write(HawkeyeConfigProvider.CONFIG_FILE, "storage:\n  type: POSTGRESQL\n  host: db\n  username: 4711\n"
                 + "  password: 123456\n  parameters:\n    connectTimeout: 5\n");
         assertInstanceOf(ReloadResult.Reloaded.class, provider.reloadConfig());
-        StorageLogin login = provider.get().storage().login(NONE);
-        assertEquals("4711", login.username());
-        assertEquals("123456", login.password());
-        assertEquals(Map.of("connectTimeout", "5"), login.parameters());
+        StorageLogin numeric = provider.get().storage().login(NONE);
+        assertEquals("4711", numeric.username());
+        assertEquals("123456", numeric.password());
+        assertEquals(Map.of("connectTimeout", "5"), numeric.parameters());
     }
 
     /**

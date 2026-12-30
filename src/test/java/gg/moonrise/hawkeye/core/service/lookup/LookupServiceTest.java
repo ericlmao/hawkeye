@@ -70,15 +70,6 @@ public class LookupServiceTest {
     }
 
     @Test
-    public void aLookupSeesEventsStillQueued() throws Exception {
-        LookupService lookups = start();
-        World world = server.addSimpleWorld("world");
-        LookupFixtures.breaks(Actors.NATURE, world, 3);
-
-        assertEquals(3, page(lookups, 0).events().size());
-    }
-
-    @Test
     public void aContainerTypeNarrowsTransactionsByTheBlockTheItemMovedThrough() throws Exception {
         LookupService lookups = start();
         World world = server.addSimpleWorld("world");
@@ -138,7 +129,9 @@ public class LookupServiceTest {
         LookupService lookups = TestPlugins.bean(LookupService.class);
         World world = server.addSimpleWorld("world");
         LookupFixtures.breaks(Actors.NATURE, world, 3);
-        TestPlugins.flush();
+        LookupOutcome.Page here = page(lookups, 0);
+        assertEquals(3, here.events().size(), "events still queued are written first");
+        assertEquals(List.of(), here.warnings(), "a lookup on this server does not read the other shard");
         LookupQuery network = new LookupQuery(new ServerScope.Network(), new Area.Everywhere(), TimeWindow.ALL,
                 Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), RollbackState.ANY);
 

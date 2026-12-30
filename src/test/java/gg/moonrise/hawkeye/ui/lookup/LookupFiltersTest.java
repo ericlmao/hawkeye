@@ -1,7 +1,6 @@
 package gg.moonrise.hawkeye.ui.lookup;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.ui.dialog.DialogAnswers;
@@ -27,13 +26,6 @@ public class LookupFiltersTest {
     }
 
     @Test
-    public void aFieldCannotAddASecondParameter() {
-        LookupFilters filters = new LookupFilters("alex t:1s", "1h r:#global", "", "", "", "", "", false);
-        assertEquals("u:alex,t:1s t:1hr:#global", filters.parameters());
-        assertFalse(filters.parameters().contains(" t:1s"), filters.parameters());
-    }
-
-    @Test
     public void aTypedListOrTheFormsAnswersBecomeTheFields() {
         LookupFilters filters = LookupFilters.of("user:Alex u:steve T:3d r:5 r:10 a:-block #sum #preview");
         assertEquals(new LookupFilters("Alex,steve", "3d", "10", "-block", "", "", "", true), filters);
@@ -49,11 +41,9 @@ public class LookupFiltersTest {
         assertEquals(new LookupFilters("alex,steve", "1h", "5", "world,nether", "kill", "zombie", "#fire", "#network",
                 true, "", ""), LookupFilters.of(answers));
         assertEquals(LookupFilters.NONE, LookupFilters.of(new DialogAnswers(Map.of(), Map.of())));
-    }
 
-    @Test
-    public void unknownTokensAndOtherFlagsAreIgnored() {
-        assertEquals(LookupFilters.NONE, LookupFilters.of("q:stone :x stone #preview u:"));
+        assertEquals(LookupFilters.NONE, LookupFilters.of("q:stone :x stone #preview u:"),
+                "unknown tokens and flags the form has no field for");
         assertEquals(LookupFilters.NONE, LookupFilters.of(""));
         assertTrue(LookupFilters.of("#COUNT").count());
     }
@@ -83,7 +73,10 @@ public class LookupFiltersTest {
     }
 
     @Test
-    public void itemNamesAndLoreKeepTheirSpacesAndStayOneParameter() {
+    public void aFieldStaysOneParameterAndItemNamesAndLoreKeepTheirSpaces() {
+        LookupFilters fields = new LookupFilters("alex t:1s", "1h r:#global", "", "", "", "", "", false);
+        assertEquals("u:alex,t:1s t:1hr:#global", fields.parameters(), "a space cannot start a second parameter");
+
         LookupFilters typed = LookupFilters.of("u:alex name:\"King's Blade\",excalibur lore:soulbound name:frost");
         assertEquals("\"King's Blade\",excalibur,frost", typed.name());
         assertEquals("soulbound", typed.lore());

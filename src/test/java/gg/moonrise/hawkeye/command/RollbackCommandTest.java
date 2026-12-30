@@ -23,6 +23,7 @@ import gg.moonrise.hawkeye.support.TestPlugins;
 import io.papermc.paper.math.Position;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -93,8 +94,12 @@ public class RollbackCommandTest {
         RollbackTestSupport.tickUntilReply(server, alex, "Nothing to restore.");
 
         commands.run(alex, ROLLBACK);
+        commands.run(alex, ROLLBACK);
+        commands.run(alex, "hawkeye apply");
         List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
 
+        assertEquals(2, Collections.frequency(replies, "Your previous rollback or restore is still running."),
+                "an issuer runs one at a time: " + replies);
         assertEquals(Material.STONE, block.getType());
         assertTrue(replies.contains("Starting the rollback of 1 event(s)..."), replies.toString());
         assertTrue(replies.stream().anyMatch(line -> line.startsWith("Finished the rollback: 1 block(s), 0 item "
@@ -198,18 +203,6 @@ public class RollbackCommandTest {
         assertEquals(Material.STONE, unsaved.getType());
     }
 
-    @Test
-    public void anIssuerRunsOneOperationAtATime() {
-        broken(alex, 3, 64, 2, "minecraft:stone");
-        TestPlugins.flush();
-
-        commands.run(alex, ROLLBACK);
-        commands.run(alex, ROLLBACK);
-
-        List<String> replies = RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
-        assertTrue(replies.contains("Your previous rollback or restore is still running."), replies.toString());
-    }
-
     /** A preview is held to the limit there is when it is applied. What was done can be undone under any. */
     @Test
     public void tooManyEventsAreRefused() throws Exception {
@@ -311,7 +304,7 @@ public class RollbackCommandTest {
     }
 
     @Test
-    public void thisServersOwnNameIsLocalAndUnknownServersOrNetworkPreviewsAreRefused() throws Exception {
+    public void aNetworkRollbackRunsAsAJobAndReportsEachServerButThisServersOwnNameIsLocal() throws Exception {
         alex.addAttachment(plugin, Permissions.NETWORK, true);
         commands.run(alex, "hawkeye rollback u:alex t:1h s:creative");
         RollbackTestSupport.tickUntilReply(server, alex, "No registered server matches");
@@ -321,20 +314,9 @@ public class RollbackCommandTest {
         TestPlugins.flush();
 
         commands.run(alex, "hawkeye rollback u:alex t:1h s:server");
-
-        RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback");
-        assertEquals(Material.STONE, block.getType());
-    }
-
-    @Test
-    public void aNetworkRollbackRunsAsAJobAndReportsEachServer() throws Exception {
-        alex.addAttachment(plugin, Permissions.NETWORK, true);
-        Block block = broken(alex, 3, 64, 2, "minecraft:stone");
-        TestPlugins.flush();
-
-        // As if no server were registered: nothing is sent, so the last operation here can still be undone.
-        commands.run(alex, ROLLBACK);
         RollbackTestSupport.tickUntilReply(server, alex, "Finished the rollback: 1 block(s)");
+        assertEquals(Material.STONE, block.getType());
+        // As if no server were registered: nothing is sent, so the last operation here can still be undone.
         long seen = serverSeen(0);
         commands.run(alex, "hawkeye rollback u:alex t:1h s:#network");
         RollbackTestSupport.tickUntilReply(server, alex, "No registered server matches");

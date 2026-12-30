@@ -96,15 +96,12 @@ public class ImportCommandTest {
     }
 
     @Test
-    public void withoutASourceCoreProtectsFolderIsUsed() {
+    public void aMissingSourceStartsNothingAndStatusAndCancelTellOfARunningImportThatRefusesASecondOne()
+            throws Exception {
+        // Without a source, CoreProtect's own folder.
         commands.run(console, "hawkeye import coreprotect");
-
         Path expected = plugin.getDataPath().toAbsolutePath().getParent().resolve("CoreProtect");
         RollbackTestSupport.tickUntilReply(server, console, "No CoreProtect database found at " + expected + ".");
-    }
-
-    @Test
-    public void statusAndCancelWithoutAnImportAndOfARunningOneAndASecondImportIsRefused() throws Exception {
         commands.run(console, "hawkeye import status");
         assertEquals(List.of("No import is running."), RollbackTestSupport.tickUntilReply(server, console,
                 "No import"));

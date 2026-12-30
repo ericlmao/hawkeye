@@ -53,10 +53,24 @@ public class PurgeCommandTest {
     }
 
     @Test
-    public void theConsolePurgesOldEventsOfOneWorldOrEverywhere() throws Exception {
+    public void aPurgeDeletesOldEventsOfOneWorldOrEverywhereAndTakesNothingElse() throws Exception {
         PurgeEvents.write(Duration.ofDays(40), "world", 4);
         PurgeEvents.write(Duration.ofDays(40), "nether", 2);
         PurgeEvents.write(Duration.ofDays(1), "world", 1);
+
+        commands.run(console, "hawkeye purge r:#world");
+        assertEquals(List.of("Add a time, e.g. t:2h."), TestPlugins.drain(console));
+        for (String parameters : List.of("t:30d u:alex", "t:30d a:block", "t:1d-40d", "t:30d i:stone",
+                "t:30d a:!chat", "t:30d text:hi", "t:30d ct:chest", "t:30d custom:no", "t:30d box:0,0,0,9,9,9 w:world",
+                "t:30d cr:1 at:0,0,0 w:world", "t:30d at:0,0,0 w:world", "t:30d #oldest")) {
+            commands.run(console, "hawkeye purge " + parameters);
+            assertEquals(List.of(UNSUPPORTED), TestPlugins.drain(console), parameters);
+        }
+        commands.run(alex, "hawkeye purge t:31d r:10");
+        assertEquals(List.of(UNSUPPORTED), TestPlugins.drain(alex));
+        commands.run(alex, "hawkeye purge t:1d");
+        RollbackTestSupport.tickUntilReply(server, alex, "In game you may only purge data older than 30 days.");
+        assertEquals(7, PurgeEvents.count(new Area.Everywhere()), "a refused purge deletes nothing");
 
         commands.run(console, "hawkeye purge t:30d r:#nether");
         RollbackTestSupport.tickUntilReply(server, console, "Purge done: 2 event(s)");
@@ -72,23 +86,5 @@ public class PurgeCommandTest {
         assertEquals("Deleting events older than 4w2d...", replies.getFirst());
         assertTrue(replies.getLast().startsWith("Purge done: 4 event(s) deleted in "), replies.toString());
         assertEquals(1, PurgeEvents.count(new Area.Everywhere()));
-    }
-
-    @Test
-    public void aPurgeTakesOnlyAnAgeAndAWorldAndPlayersOnlyPurgeOldData() throws Exception {
-        PurgeEvents.write(Duration.ofDays(40), "world", 3);
-        commands.run(console, "hawkeye purge r:#world");
-        assertEquals(List.of("Add a time, e.g. t:2h."), TestPlugins.drain(console));
-        for (String parameters : List.of("t:30d u:alex", "t:30d a:block", "t:1d-40d", "t:30d i:stone",
-                "t:30d a:!chat", "t:30d text:hi", "t:30d ct:chest", "t:30d custom:no", "t:30d box:0,0,0,9,9,9 w:world",
-                "t:30d cr:1 at:0,0,0 w:world", "t:30d at:0,0,0 w:world", "t:30d #oldest")) {
-            commands.run(console, "hawkeye purge " + parameters);
-            assertEquals(List.of(UNSUPPORTED), TestPlugins.drain(console), parameters);
-        }
-        commands.run(alex, "hawkeye purge t:31d r:10");
-        assertEquals(List.of(UNSUPPORTED), TestPlugins.drain(alex));
-        commands.run(alex, "hawkeye purge t:1d");
-        RollbackTestSupport.tickUntilReply(server, alex, "In game you may only purge data older than 30 days.");
-        assertEquals(3, PurgeEvents.count(new Area.Everywhere()));
     }
 }

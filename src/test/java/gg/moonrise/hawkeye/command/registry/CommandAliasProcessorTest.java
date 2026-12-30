@@ -15,7 +15,7 @@ public class CommandAliasProcessorTest {
     private static final Set<String> SUBCOMMANDS = Set.of("lookup", "near", "inspect", "help");
 
     @Test
-    public void addsTheDefaultOrConfiguredRootAndSubcommandAliases() throws ReflectiveOperationException {
+    public void addsTheDefaultOrConfiguredRootAndSubcommandAliasesToCommandsOnly() throws ReflectiveOperationException {
         CommandAliasProcessor processor = CommandAliasProcessor.of(new CommandsConfig(), SUBCOMMANDS);
         assertEquals("hawkeye|he", processor.processString("hawkeye"));
         assertEquals("hawkeye|he lookup|l [parameters]", processor.processString("hawkeye lookup [parameters]"));
@@ -23,6 +23,10 @@ public class CommandAliasProcessorTest {
         assertEquals("hawkeye|he near [radius]", processor.processString("hawkeye near [radius]"));
         assertEquals("hawkeye|he import coreprotect [source]",
                 processor.processString("hawkeye import coreprotect [source]"));
+        // The parser hands it every other annotation string too: permissions, descriptions, argument names.
+        for (String other : List.of("hawkeye.lookup", "Shows the Hawkeye version", "parameters", "")) {
+            assertEquals(other, processor.processString(other));
+        }
 
         Map<String, List<String>> aliases = new LinkedHashMap<>();
         aliases.put("lookup", List.of("l", "search"));
@@ -35,15 +39,6 @@ public class CommandAliasProcessorTest {
 
         CommandAliasProcessor none = CommandAliasProcessor.of(config(List.of(), Map.of()), SUBCOMMANDS);
         assertEquals("hawkeye lookup [parameters]", none.processString("hawkeye lookup [parameters]"));
-    }
-
-    @Test
-    public void leavesOtherAnnotationStringsAlone() {
-        CommandAliasProcessor processor = CommandAliasProcessor.of(new CommandsConfig(), SUBCOMMANDS);
-        assertEquals("hawkeye.lookup", processor.processString("hawkeye.lookup"));
-        assertEquals("Shows the Hawkeye version", processor.processString("Shows the Hawkeye version"));
-        assertEquals("parameters", processor.processString("parameters"));
-        assertEquals("", processor.processString(""));
     }
 
     @Test

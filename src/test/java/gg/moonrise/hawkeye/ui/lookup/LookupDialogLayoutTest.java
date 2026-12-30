@@ -92,18 +92,13 @@ public class LookupDialogLayoutTest {
         List<Component> body = layout.results(counting, FILTERS, actions).body();
         assertEquals(4, body.size(), body.toString());
         assertEquals(lines.note(counting).getFirst(), body.get(3));
-    }
 
-    @Test
-    public void theSummaryShowsTheFiltersAsTypedText() {
-        PageView view = new PageView(EVERYWHERE, 1, 8, new LookupTotal.Exact(1), List.of(event(0, null)), false,
+        PageView single = new PageView(EVERYWHERE, 1, 8, new LookupTotal.Exact(1), List.of(event(0, null)), false,
                 List.of());
-
-        DialogScreen screen = layout.results(view, new LookupFilters("<red>alex", "", "", "", "", "", "", false),
-                actions);
-
-        assertEquals("Page 1/1, 1 events u:<red>alex", EventLinesTest.plain(screen.body().getFirst()));
-        assertEquals("Page 1/1, 1 events ", EventLinesTest.plain(layout.results(view, LookupFilters.NONE, actions)
+        assertEquals("Page 1/1, 1 events u:<red>alex", EventLinesTest.plain(layout.results(single,
+                new LookupFilters("<red>alex", "", "", "", "", "", "", false), actions).body().getFirst()),
+                "the filters are shown as typed, never as markup");
+        assertEquals("Page 1/1, 1 events ", EventLinesTest.plain(layout.results(single, LookupFilters.NONE, actions)
                 .body().getFirst()));
     }
 

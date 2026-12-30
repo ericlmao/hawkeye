@@ -31,25 +31,14 @@ public class QuerySyntaxTest {
         assertEquals(new QueryParameters.ServerSpec.Named(Set.of("survival")), p.servers());
         assertEquals(Set.of("world", "World_Nether", "end"), p.worlds(), "case kept, # dropped, repeats add up");
         assertTrue(p.has(QueryFlag.PREVIEW));
-    }
 
-    @Test
-    public void readsLongPrefixesRangesAndSpecialRadii() {
-        QueryParameters p = parsed("USER:alex time:1d-2h radius:#world_nether server:#network");
-        assertEquals(new QueryParameters.TimeSpec.Between(7_200_000, 86_400_000), p.time());
-        assertEquals(new QueryParameters.RadiusSpec.World("world_nether"), p.radius());
-        assertEquals(new QueryParameters.ServerSpec.Network(), p.servers());
+        QueryParameters written = parsed("USER:alex time:1d-2h radius:#world_nether server:#network");
+        assertEquals(Set.of("alex"), written.actors(), "long prefixes, in any case");
+        assertEquals(new QueryParameters.TimeSpec.Between(7_200_000, 86_400_000), written.time());
+        assertEquals(new QueryParameters.RadiusSpec.World("world_nether"), written.radius());
+        assertEquals(new QueryParameters.ServerSpec.Network(), written.servers());
         assertEquals(new QueryParameters.RadiusSpec.Global(), parsed("r:#GLOBAL").radius());
         assertEquals(new QueryParameters.RadiusSpec.Global(), parsed("radius:ALL").radius());
-    }
-
-    @Test
-    public void readsCoreProtectActionSynonymsAndTheSumFlag() {
-        QueryParameters p = parsed("a:broke,#placed,LOGIN #sum");
-        assertEquals(Set.of(Action.BLOCK_BREAK, Action.BLOCK_PLACE, Action.JOIN), p.actions());
-        assertTrue(p.has(QueryFlag.COUNT));
-        assertTrue(parsed("#SUM").has(QueryFlag.COUNT));
-        assertEquals("#count", QueryFlag.COUNT.token());
     }
 
     @Test
@@ -126,7 +115,7 @@ public class QuerySyntaxTest {
     }
 
     @Test
-    public void readsAreasExclusionsAndOrder() {
+    public void readsAreasActionsAndFlags() {
         QueryParameters around = parsed("a:!chat,!-block #oldest #we");
         assertEquals(new QueryParameters.RadiusSpec.Selection(), around.radius());
         QueryParameters centred = parsed("r:10x2@-5,64,+7");
@@ -143,6 +132,12 @@ public class QuerySyntaxTest {
         assertEquals(Set.of(Action.CHAT, Action.COMMAND), excluded.excludedActions());
         assertTrue(parsed("#asc").has(QueryFlag.OLDEST));
         assertTrue(parsed("#WorldEdit").has(QueryFlag.WORLDEDIT));
+        QueryParameters synonyms = parsed("a:broke,#placed,LOGIN #sum");
+        assertEquals(Set.of(Action.BLOCK_BREAK, Action.BLOCK_PLACE, Action.JOIN), synonyms.actions(),
+                "CoreProtect's words");
+        assertTrue(synonyms.has(QueryFlag.COUNT));
+        assertTrue(parsed("#SUM").has(QueryFlag.COUNT));
+        assertEquals("#count", QueryFlag.COUNT.token());
     }
 
     @Test

@@ -269,6 +269,10 @@ public class EventWriterOutageTest {
             assertEquals("the database does not answer", unanswered.reason());
             TestPlugins.bean(EventQueue.class).offer(placed(2));
             await(() -> writer.stats().onDisk() == 2 && writer.stats().queued() == 0);
+            // Events that wait show the outage by themselves, so this status asks for no write of its own.
+            StatusService.Status outage = status.full().get(10, TimeUnit.SECONDS).status();
+            assertEquals(2, outage.counters().onDisk(), outage.toString());
+            assertTrue(outage.counters().failure().isPresent(), outage.toString());
 
             // A server that stops now does not wait for the answer either.
             EventQueue queue = new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class));

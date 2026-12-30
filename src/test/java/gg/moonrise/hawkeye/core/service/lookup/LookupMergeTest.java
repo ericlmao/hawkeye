@@ -62,19 +62,13 @@ public class LookupMergeTest {
     }
 
     @Test
-    public void aFailedShardIsAWarningNextToTheOthers() {
-        List<ShardResult<List<StoredEvent>>> results = List.of(
+    public void aFailedShardIsAWarningNextToTheOthersAndOnlyAllOfThemFailTheLookup() {
+        LookupOutcome.Page partial = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(List.of(
                 new ShardResult.Read<>("home", List.of(event(5, 1))),
-                new ShardResult.Unreadable<>("east", "connection refused"));
+                new ShardResult.Unreadable<>("east", "connection refused")), 8, true));
+        assertEquals(1, partial.events().size());
+        assertEquals(List.of(new LookupWarning("east", "connection refused")), partial.warnings());
 
-        LookupOutcome.Page page = assertInstanceOf(LookupOutcome.Page.class, LookupMerge.page(results, 8, true));
-
-        assertEquals(1, page.events().size());
-        assertEquals(List.of(new LookupWarning("east", "connection refused")), page.warnings());
-    }
-
-    @Test
-    public void everyShardFailingFailsTheLookup() {
         LookupOutcome.Failed single = assertInstanceOf(LookupOutcome.Failed.class, LookupMerge.page(List.of(
                 new ShardResult.Unreadable<>("home", "disk full")), 8, true));
         assertEquals("disk full", single.reason());

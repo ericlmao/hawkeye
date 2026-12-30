@@ -13,6 +13,7 @@ import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.config.provider.ReloadResult;
 import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
 import gg.moonrise.hawkeye.core.queue.event.EventWriter;
+import gg.moonrise.hawkeye.core.service.purge.PurgeEvents;
 import gg.moonrise.hawkeye.core.service.settings.ConfigReloadService;
 import gg.moonrise.hawkeye.core.service.status.StatusService;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
@@ -29,6 +30,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -259,28 +261,20 @@ public class HawkeyeCommandTest {
     }
 
     @Test
-    public void statusShowsTheServerQueueArchiveDatabaseFileAndHowArchivingKeepsUp() {
-        TestPlugins.awaitStorage();
-        commands.run(console, "hawkeye status");
-        List<String> replies = AwaitReplies.until(server, console,
-                received -> received.stream().anyMatch(line -> line.contains("Archive:"))
-                        && received.stream().anyMatch(line -> line.contains("Archiving:")));
-        assertTrue(replies.stream().anyMatch(line -> line.contains("Server: server")), replies.toString());
-        assertTrue(replies.stream().anyMatch(line -> line.contains("Queue:")), replies.toString());
-        assertTrue(replies.stream().anyMatch(line -> line.contains("Archive: 0 event(s) in 0 segment(s), 0 B")),
-                replies.toString());
-        assertTrue(replies.stream().anyMatch(line -> line.startsWith("Database file: ") && line.contains("free pages")),
-                replies.toString());
-        assertTrue(replies.stream().anyMatch(line -> line.contains("Archiving: oldest waiting event")
-                && line.contains("last successful run not since start")), replies.toString());
-        assertTrue(replies.stream().noneMatch(line -> line.contains("Archiving failed")), replies.toString());
-    }
-
-    @Test
-    public void statusShowsWhyEventsAreNotSavedAlsoWhenNoneIsWaiting() throws Exception {
+    public void statusShowsEveryFigureAndWhyEventsAreNotSavedAlsoWhenNoneIsWaiting() throws Exception {
         Database database = TestPlugins.awaitStorage().home().database();
         TestPlugins.flush();
-        assertTrue(status().stream().anyMatch(line -> line.endsWith("on SQLITE: connected")));
+        List<String> healthy = status();
+        assertTrue(healthy.stream().anyMatch(line -> line.endsWith("on SQLITE: connected")), healthy.toString());
+        assertTrue(healthy.stream().anyMatch(line -> line.contains("Server: server")), healthy.toString());
+        assertTrue(healthy.stream().anyMatch(line -> line.contains("Queue:")), healthy.toString());
+        assertTrue(healthy.stream().anyMatch(line -> line.contains("Archive: 0 event(s) in 0 segment(s), 0 B")),
+                healthy.toString());
+        assertTrue(healthy.stream().anyMatch(line -> line.startsWith("Database file: ") && line.contains("free pages")),
+                healthy.toString());
+        assertTrue(healthy.contains("Archiving: oldest waiting event none waiting; last successful run not since "
+                + "start"), healthy.toString());
+        assertTrue(healthy.stream().noneMatch(line -> line.contains("Archiving failed")), healthy.toString());
 
         try (RefusedWrites refused = RefusedWrites.ofHeartbeats(database)) {
             List<String> replies = status();
@@ -295,13 +289,18 @@ public class HawkeyeCommandTest {
         while (writer.stats().failure().isPresent() && System.nanoTime() < deadline) {
             Thread.onSpinWait();
         }
-        assertTrue(status().stream().anyMatch(line -> line.endsWith("on SQLITE: connected")));
+        PurgeEvents.write(Duration.ofDays(40), "world", 1);
+        List<String> recovered = status();
+        assertTrue(recovered.stream().anyMatch(line -> line.endsWith("on SQLITE: connected")), recovered.toString());
+        assertTrue(recovered.stream().anyMatch(line -> line.startsWith("Archiving: oldest waiting event 5w5d ago;")),
+                recovered.toString());
     }
 
     private @NotNull List<String> status() {
         commands.run(console, "hawkeye status");
         return AwaitReplies.until(server, console,
-                received -> received.stream().anyMatch(line -> line.contains("Archiving:")));
+                received -> received.stream().anyMatch(line -> line.contains("Archive:"))
+                        && received.stream().anyMatch(line -> line.contains("Archiving:")));
     }
 
     /** MockBukkit has no remote console sender; this one has a name and keeps what it is told. */

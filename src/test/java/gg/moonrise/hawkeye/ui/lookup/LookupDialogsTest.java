@@ -78,8 +78,22 @@ public class LookupDialogsTest {
     }
 
     @Test
-    public void aLookupShowsTheResultsDialogInsteadOfChatLines() {
+    public void aLookupShowsTheResultsDialogInsteadOfChatLinesUnlessItCannotBeShown() {
         LookupFixtures.breaks(Actors.of(alex), world, 3);
+        LookupDialogs refusing = new LookupDialogs(TestPlugins.bean(QueryInput.class),
+                TestPlugins.bean(LookupPager.class), TestPlugins.bean(LookupService.class),
+                TestPlugins.bean(LookupReplies.class), TestPlugins.bean(HawkeyeConfigProvider.class),
+                TestPlugins.bean(ServerThreads.class), new RefusingScreens());
+        assertTrue(refusing.opensFor(alex));
+        assertFalse(refusing.opensFor(server.getConsoleSender()), "the console never gets a dialog");
+        refusing.open(alex, built("u:alex"), LookupFilters.of("u:alex"));
+        List<String> chat = AwaitReplies.reply(server, alex);
+        assertEquals(4, chat.size(), chat.toString());
+        assertEquals("----- Hawkeye results -----", chat.getFirst());
+        assertTrue(chat.subList(1, 4).stream().allMatch(line -> line.contains("Alex broke stone")), chat.toString());
+        refusing.open(alex, built("u:alex #count"), LookupFilters.of("u:alex"));
+        assertEquals(List.of("Matching events: 3"), AwaitReplies.reply(server, alex));
+        assertEquals(0, alex.dialogCount());
 
         commands.run(alex, "hawkeye lookup");
         ShownDialog results = alex.awaitDialog(server);
@@ -112,7 +126,7 @@ public class LookupDialogsTest {
     }
 
     @Test
-    public void theButtonsTurnPagesAndATypedPageCommandStillAnswersInChat() {
+    public void theButtonsTurnPagesWhileThePlayerMayLookUpAndATypedPageCommandStillAnswersInChat() {
         LookupFixtures.breaks(Actors.NATURE, world, 20);
 
         commands.run(alex, "hawkeye lookup");
@@ -139,6 +153,14 @@ public class LookupDialogsTest {
         List<String> chat = AwaitReplies.reply(server, alex);
         assertEquals("Page 2 of 3 (20 events) [< Prev] [Next page >] or /hawkeye page 3", chat.getLast());
         assertEquals(shown, alex.dialogCount());
+
+        commands.run(alex, "hawkeye lookup");
+        ShownDialog latest = alex.awaitDialog(server);
+        alex.setOp(false);
+        latest.press("Next >", Map.of(), Map.of());
+        latest.press("Filters", Map.of(), Map.of());
+        assertEquals(List.of(), AwaitReplies.quiet(server, alex), "pressed after the permission was taken");
+        assertEquals(shown + 1, alex.dialogCount(), "pressed after the permission was taken");
     }
 
     /** The dialog waits for the player's thread, and a page of the earlier lookup must not cover the newer one. */
@@ -204,6 +226,11 @@ public class LookupDialogsTest {
 
         ShownDialog filled = press(results, "Filters", Map.of(), Map.of());
         assertEquals("Steve", filled.textInitials().get(LookupFilters.PLAYERS));
+
+        commands.run(alex, "hawkeye near 1");
+        ShownDialog near = alex.awaitDialog(server);
+        assertEquals(5, near.plainBody().size(), "all but the block two away: " + near.plainBody());
+        assertEquals("1", press(near, "Filters", Map.of(), Map.of()).textInitials().get(LookupFilters.RADIUS));
     }
 
     @Test
@@ -249,33 +276,6 @@ public class LookupDialogsTest {
     }
 
     @Test
-    public void nearFillsTheRadius() {
-        LookupFixtures.breaks(Actors.NATURE, world, 5);
-
-        commands.run(alex, "hawkeye near 3");
-        ShownDialog results = alex.awaitDialog(server);
-        assertEquals(5, results.plainBody().size(), results.plainBody().toString());
-
-        ShownDialog form = press(results, "Filters", Map.of(), Map.of());
-        assertEquals("3", form.textInitials().get(LookupFilters.RADIUS));
-    }
-
-    @Test
-    public void aPressAfterThePermissionWasTakenDoesNothing() {
-        LookupFixtures.breaks(Actors.NATURE, world, 20);
-        commands.run(alex, "hawkeye lookup");
-        ShownDialog first = alex.awaitDialog(server);
-        int shown = alex.dialogCount();
-
-        alex.setOp(false);
-        first.press("Next >", Map.of(), Map.of());
-        first.press("Filters", Map.of(), Map.of());
-
-        assertTrue(AwaitReplies.quiet(server, alex).isEmpty());
-        assertEquals(shown, alex.dialogCount());
-    }
-
-    @Test
     public void theOtherPagesOfANetworkLookupNeedItsPermissionStill() {
         LookupFixtures.breaks(Actors.NATURE, world, 20);
         alex.setOp(false);
@@ -300,29 +300,9 @@ public class LookupDialogsTest {
         assertTrue(second.plainBody().getFirst().startsWith("Page 2/3"), "this server's own pages still turn");
     }
 
-    @Test
-    public void aDialogThatCannotBeShownOrTheConsoleGetsChat() {
-        LookupFixtures.breaks(Actors.of(alex), world, 3);
-        LookupDialogs dialogs = new LookupDialogs(TestPlugins.bean(QueryInput.class),
-                TestPlugins.bean(LookupPager.class), TestPlugins.bean(LookupService.class),
-                TestPlugins.bean(LookupReplies.class), TestPlugins.bean(HawkeyeConfigProvider.class),
-                TestPlugins.bean(ServerThreads.class), new RefusingScreens());
-        assertTrue(dialogs.opensFor(alex));
-        assertFalse(dialogs.opensFor(server.getConsoleSender()), "the console never gets a dialog");
-        BuildResult.Built built = assertInstanceOf(BuildResult.Built.class,
-                TestPlugins.bean(QueryInput.class).build(alex, "u:alex", 0, 250));
-
-        dialogs.open(alex, built, LookupFilters.of("u:alex"));
-        List<String> chat = AwaitReplies.reply(server, alex);
-
-        assertEquals(4, chat.size(), chat.toString());
-        assertEquals("----- Hawkeye results -----", chat.getFirst());
-        assertTrue(chat.subList(1, 4).stream().allMatch(line -> line.contains("Alex broke stone")), chat.toString());
-
-        dialogs.open(alex, assertInstanceOf(BuildResult.Built.class,
-                TestPlugins.bean(QueryInput.class).build(alex, "u:alex #count", 0, 250)), LookupFilters.of("u:alex"));
-        assertEquals(List.of("Matching events: 3"), AwaitReplies.reply(server, alex));
-        assertEquals(0, alex.dialogCount());
+    private @NotNull BuildResult.Built built(@NotNull String parameters) {
+        return assertInstanceOf(BuildResult.Built.class, TestPlugins.bean(QueryInput.class).build(alex, parameters, 0,
+                250));
     }
 
     /** Presses a button and waits for the dialog it leads to. */

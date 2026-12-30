@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.command;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,7 +21,6 @@ import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.ui.lookup.AwaitReplies;
 import gg.moonrise.moss.paper.MossPaper;
 import java.util.List;
-import java.util.Optional;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.incendo.cloud.suggestion.Suggestion;
@@ -28,8 +28,6 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.command.ConsoleCommandSenderMock;
@@ -138,18 +136,13 @@ public class LookupCommandTest {
     }
 
     @Test
-    public void parameterSuggestionsAreRegisteredFirstAndCompleteTheLastToken() {
-        // The lookup command declares the suggestions the rollback and purge commands share.
-        PaperCommand first = MossPaper.CONTEXT.getBeanProvider(PaperCommand.class).orderedStream().findFirst()
-                .orElseThrow();
-        assertInstanceOf(LookupCommand.class, first);
+    public void parameterSuggestionsCompleteTheLastValueWithANameBeforeThoseThatContainIt() {
+        // The lookup command declares the suggestions the rollback and purge commands share, so it registers first.
+        assertInstanceOf(LookupCommand.class, MossPaper.CONTEXT.getBeanProvider(PaperCommand.class).orderedStream()
+                .findFirst().orElseThrow());
+        List<String> players = suggestions("t:1h u:Al");
+        assertTrue(players.contains("t:1h u:Alex"), players.toString());
 
-        List<String> suggestions = suggestions("t:1h u:Al");
-        assertTrue(suggestions.contains("t:1h u:Alex"), suggestions.toString());
-    }
-
-    @Test
-    public void aNameThatManyOthersContainIsSuggestedBeforeThem() {
         List<String> stones = suggestions("t:1h i:stone");
         assertEquals("t:1h i:stone", stones.getFirst());
         assertEquals(50, stones.size(), stones.toString());
@@ -164,20 +157,23 @@ public class LookupCommandTest {
         assertTrue(suggestions("t:1h coun").contains("t:1h #count"));
     }
 
-    @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {
-            "at:12,6               | at:12,64,5",
-            "u:Alex,Bo at:4,5      | u:Alex,Bo at:12,64,5",
-            "at:12,64,5,           | ",
-            "box:12,6              | box:12,64,5",
-            "box:0,60,0,           | box:0,60,0,12,64,5",
-            "box:12,64,5,4,5       | box:12,64,5,12,64,5",
-            "r:25@12,6             | r:25@12,64,5",
-            "t:1h,3                | "})
-    public void aPositionIsCompletedAsAWholeAndASingleValueIsNoList(String typed, String suggested) {
+    @Test
+    public void aPositionIsCompletedAsAWholeAndASingleValueIsNoList() {
         alex.teleport(new Location(world, 12.5, 64, 5.5));
 
-        assertEquals(Optional.ofNullable(suggested).stream().toList(), suggestions(typed));
+        assertAll(
+                () -> assertSuggested("at:12,6", "at:12,64,5"),
+                () -> assertSuggested("u:Alex,Bo at:4,5", "u:Alex,Bo at:12,64,5"),
+                () -> assertSuggested("at:12,64,5,"),
+                () -> assertSuggested("box:12,6", "box:12,64,5"),
+                () -> assertSuggested("box:0,60,0,", "box:0,60,0,12,64,5"),
+                () -> assertSuggested("box:12,64,5,4,5", "box:12,64,5,12,64,5"),
+                () -> assertSuggested("r:25@12,6", "r:25@12,64,5"),
+                () -> assertSuggested("t:1h,3"));
+    }
+
+    private void assertSuggested(@NotNull String typed, @NotNull String @NotNull ... suggested) {
+        assertEquals(List.of(suggested), suggestions(typed), typed);
     }
 
     private @NotNull List<String> suggestions(@NotNull String parameters) {

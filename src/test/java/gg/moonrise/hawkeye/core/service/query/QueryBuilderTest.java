@@ -37,6 +37,7 @@ public class QueryBuilderTest {
         LookupQuery fullHeight = built("r:5", player(0, 0));
         assertEquals(new Area.Box("world", 95, BlockPositions.MIN_Y, -55, 105, BlockPositions.MAX_Y, -45),
                 fullHeight.area());
+        assertError("r:5", console(), QueryError.Kind.RADIUS_NEEDS_POSITION);
     }
 
     @Test
@@ -59,6 +60,7 @@ public class QueryBuilderTest {
         assertError("r:5 w:nether", network(), QueryError.Kind.AREA_OUTSIDE_WORLDS);
         assertError("r:#end w:world", console(), QueryError.Kind.AREA_OUTSIDE_WORLDS);
         assertError("w:world,nowhere", player(0, 0), QueryError.Kind.UNKNOWN_WORLD);
+        assertError("r:#nowhere", player(0, 0), QueryError.Kind.UNKNOWN_WORLD);
         assertEquals(new Area.World("elsewhere"),
                 built("s:creative w:elsewhere", new QueryContext(HERE, true, 0, 0, world -> false)).area(),
                 "other servers' worlds are not checked here");
@@ -77,13 +79,6 @@ public class QueryBuilderTest {
         assertError("s:#network", player(0, 0), QueryError.Kind.NETWORK_NOT_ALLOWED);
         assertError("s:creative r:10", network(), QueryError.Kind.AREA_WITH_SERVERS);
         assertEquals(new Area.Everywhere(), built("s:creative", new QueryContext(HERE, true, 10, 0, w -> true)).area());
-    }
-
-    @Test
-    public void refusesWhatTheSenderCannotDo() {
-        assertError("r:500", player(0, 100), QueryError.Kind.RADIUS_TOO_LARGE);
-        assertError("r:5", console(), QueryError.Kind.RADIUS_NEEDS_POSITION);
-        assertError("r:#nowhere", player(0, 0), QueryError.Kind.UNKNOWN_WORLD);
     }
 
     @Test
@@ -108,6 +103,7 @@ public class QueryBuilderTest {
     public void everyAreaKeepsToTheSendersLargestRadius() {
         assertEquals(new Area.Box("world", 0, -64, 0, 20, 300, 20),
                 built("box:0,-64,0,20,300,20", player(0, 10)).area(), "a side of 2 * 10 + 1, any height");
+        assertError("r:500", player(0, 100), QueryError.Kind.RADIUS_TOO_LARGE);
         assertError("box:0,0,0,21,0,0", player(0, 10), QueryError.Kind.RADIUS_TOO_LARGE);
         assertError("cr:1", player(0, 10), QueryError.Kind.RADIUS_TOO_LARGE);
         assertError("r:11@0,0,0", player(0, 10), QueryError.Kind.RADIUS_TOO_LARGE);

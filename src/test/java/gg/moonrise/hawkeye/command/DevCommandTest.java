@@ -64,18 +64,6 @@ public class DevCommandTest {
     }
 
     @Test
-    public void everyCommandOnlySaysDevModeIsOffWhileItIsOff() throws Exception {
-        for (String command : List.of("hawkeye dev generate 100", "hawkeye dev status", "hawkeye dev cancel")) {
-            commands.run(console, command);
-            assertEquals(List.of(DISABLED), RollbackTestSupport.tickUntilReply(server, console, "Dev mode is off"),
-                    command);
-        }
-        server.getScheduler().performTicks(5);
-        assertEquals(List.of(), TestPlugins.drain(console));
-        assertEquals(0, fake().size());
-    }
-
-    @Test
     public void theConsoleGeneratesFakeDataWithProgressAndRefusesCountsAndDaysBelowOne() throws Exception {
         devMode();
         commands.run(console, "hawkeye dev generate 0");
@@ -108,7 +96,17 @@ public class DevCommandTest {
     }
 
     @Test
-    public void statusAndCancelWithoutARunAndOfARunningGenerationAndASecondOneIsRefused() throws Exception {
+    public void devModeOffRefusesEveryCommandAndOnStatusAndCancelTellOfTheOneGenerationThatMayRun()
+            throws Exception {
+        for (String command : List.of("hawkeye dev generate 100", "hawkeye dev status", "hawkeye dev cancel")) {
+            commands.run(console, command);
+            assertEquals(List.of(DISABLED), RollbackTestSupport.tickUntilReply(server, console, "Dev mode is off"),
+                    command);
+        }
+        server.getScheduler().performTicks(5);
+        assertEquals(List.of(), TestPlugins.drain(console));
+        assertEquals(0, fake().size());
+
         devMode();
         commands.run(console, "hawkeye dev status");
         assertEquals(List.of("No fake data is being generated."),

@@ -81,10 +81,22 @@ public class EventLinesTest {
         assertEquals("left ", plain(lines.action(event(Action.QUIT, "", 0, null))));
         assertEquals("left kicked: AFK", plain(lines.action(event(Action.QUIT, "", 0,
                 new Payload.Text("kicked: AFK")))));
+        assertEquals("wrote Hello World", plain(lines.action(event(Action.SIGN_EDIT, "minecraft:oak_sign", 0,
+                new Payload.Sign(new SignSides(List.of(json("old"), json("")), List.of(json("back"))),
+                        new SignSides(List.of(json("Hello"), json("World")), List.of(json("back"))))))),
+                "the edited side, after the edit");
+
+        assertEquals("added 5x diamond to ender_chest", plain(lines.action(event(Action.VIRTUAL_DEPOSIT,
+                "minecraft:diamond", 5, new Payload.VirtualItem("ender_chest", new byte[0])))));
+        assertEquals("removed 2x iron_ingot from Vault #1", plain(lines.action(event(Action.VIRTUAL_WITHDRAW,
+                "minecraft:iron_ingot", 2, new Payload.VirtualItem("Vault #1", new byte[] {10, 0, 0})))));
+        assertEquals("Vault #1", plain(EventLines.text(event(Action.VIRTUAL_WITHDRAW, "minecraft:iron_ingot", 2,
+                new Payload.VirtualItem("Vault #1", new byte[0]))).orElseThrow()));
     }
 
     @Test
-    public void aKilledPlayerIsShownByNameWithTheTypeUuidAndHealthInTheHover() {
+    public void aKilledPlayerIsShownByNameWithTheTypeUuidAndHealthInTheHoverOrAsTheTemplateSays()
+            throws ReflectiveOperationException {
         UUID victim = UUID.fromString("0f8fad5b-d9cb-469f-a165-70867728950e");
         Component text = lines.action(event(Action.ENTITY_KILL, "minecraft:player", 0,
                 new Payload.EntityInfo(victim, "august4496", 20)));
@@ -105,6 +117,17 @@ public class EventLinesTest {
                 new Payload.Text("Rex")))), "a name tag shows the name it gave");
         assertEquals(List.of("minecraft:horse\nUUID: " + pet + "\nMax health: 26.5"), hovers(horse));
         assertEquals("0.33", EventLines.health(1 / 3.0));
+
+        LookupMessages messages = new LookupMessages();
+        Field field = LookupMessages.class.getDeclaredField("namedEntity");
+        field.setAccessible(true);
+        field.set(messages, "<name> (<type>)");
+        EventLines custom = new EventLines(messages, new ActionMessages(), "survival", NOW, ZoneOffset.UTC,
+                book -> ClickEvent.runCommand("/read"), false, TeleportLinks.DEFAULT);
+        for (String name : List.of("august4496", "<red>x</red>")) {
+            assertEquals("killed " + name + " (player)", plain(custom.action(event(Action.ENTITY_KILL,
+                    "minecraft:player", 0, new Payload.EntityInfo(victim, name, 20)))), "a name is never markup");
+        }
     }
 
     @Test
@@ -123,21 +146,6 @@ public class EventLinesTest {
         Component cow = lines.action(event(Action.ENTITY_KILL, "minecraft:cow", 0, new Payload.Entity(unnamed)));
         assertEquals("killed cow", plain(cow));
         assertEquals(List.of("minecraft:cow"), hovers(cow));
-    }
-
-    @Test
-    public void theNamedEntityTemplateCanShowTheType() throws ReflectiveOperationException {
-        LookupMessages messages = new LookupMessages();
-        Field field = LookupMessages.class.getDeclaredField("namedEntity");
-        field.setAccessible(true);
-        field.set(messages, "<name> (<type>)");
-        EventLines custom = new EventLines(messages, new ActionMessages(), "survival", NOW, ZoneOffset.UTC,
-                book -> ClickEvent.runCommand("/read"), false, TeleportLinks.DEFAULT);
-
-        assertEquals("killed august4496 (player)", plain(custom.action(event(Action.ENTITY_KILL, "minecraft:player",
-                0, new Payload.EntityInfo(new UUID(0, 1), "august4496", 20)))));
-        assertEquals("killed <red>x</red> (player)", plain(custom.action(event(Action.ENTITY_KILL,
-                "minecraft:player", 0, new Payload.EntityInfo(new UUID(0, 1), "<red>x</red>", 20)))));
     }
 
     @Test
@@ -164,16 +172,6 @@ public class EventLinesTest {
         field.setAccessible(true);
         field.set(messages, "");
         assertEquals("dropped 1x spruce_fence", plain(giving.action(drop)), "an empty template is no button");
-    }
-
-    @Test
-    public void aVirtualContainerLineNamesTheInventory() {
-        assertEquals("added 5x diamond to ender_chest", plain(lines.action(event(Action.VIRTUAL_DEPOSIT,
-                "minecraft:diamond", 5, new Payload.VirtualItem("ender_chest", new byte[0])))));
-        assertEquals("removed 2x iron_ingot from Vault #1", plain(lines.action(event(Action.VIRTUAL_WITHDRAW,
-                "minecraft:iron_ingot", 2, new Payload.VirtualItem("Vault #1", new byte[] {10, 0, 0})))));
-        assertEquals("Vault #1", plain(EventLines.text(event(Action.VIRTUAL_WITHDRAW, "minecraft:iron_ingot", 2,
-                new Payload.VirtualItem("Vault #1", new byte[0]))).orElseThrow()));
     }
 
     @Test
@@ -231,15 +229,6 @@ public class EventLinesTest {
         assertEquals(List.of("minecraft:writable_book\nBook and quill, 1 pages\nClick to read"), hovers(quill));
         assertEquals(List.of("todo"), opened.get(1).pages().stream().map(EventLinesTest::plain).toList());
         assertEquals("", plain(opened.get(1).title()));
-    }
-
-    @Test
-    public void aSignEditShowsTheEditedSideAfterTheEdit() {
-        SignSides before = new SignSides(List.of(json("old"), json("")), List.of(json("back")));
-        SignSides after = new SignSides(List.of(json("Hello"), json("World")), List.of(json("back")));
-        Component text = lines.action(event(Action.SIGN_EDIT, "minecraft:oak_sign", 0, new Payload.Sign(before,
-                after)));
-        assertEquals("wrote Hello World", plain(text));
     }
 
     @Test
