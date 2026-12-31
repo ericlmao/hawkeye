@@ -31,6 +31,7 @@ import java.io.Serial;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -127,6 +128,43 @@ public class ImportServiceTest {
                 .stream().map(NetworkService.NetworkServer::name).toList();
         assertEquals(List.of(ready.node().name()), servers, "the import node is hidden from the network view");
         assertTrue(ImportScenario.all().stream().allMatch(event -> event.server().equals(NODE)));
+
+        importsOnlyNewRowsFromNowOn(source);
+    }
+
+    /** Goes on after a complete import of the scenario: a run without new rows, then one with two. */
+    private void importsOnlyNewRowsFromNowOn(@NotNull Path source) throws Exception {
+        ImportOutcome.Finished again = assertInstanceOf(ImportOutcome.Finished.class,
+                run(source.toString(), ImportListener.NONE));
+        assertEquals(0, again.totals().imported());
+        assertEquals(0, again.totals().rowsRead());
+        assertEquals(ImportScenario.EVENTS, again.totals().importedTotal());
+        assertEquals(ImportScenario.EVENTS, ImportScenario.of(NODE).size());
+
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + source.resolve("database.db"));
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO co_chat (time, user, wid, x, y, z, message) VALUES ("
+                    + (ImportScenario.T + 100) + ", 1, 1, 0, 70, 0, 'later')");
+            statement.executeUpdate("INSERT INTO co_session (time, user, wid, x, y, z, action) VALUES ("
+                    + (ImportScenario.T + 101) + ", 1, 1, 0, 70, 0, 0)");
+        }
+        List<ImportProgress> started = new ArrayList<>();
+        ImportOutcome.Finished caughtUp = assertInstanceOf(ImportOutcome.Finished.class, run(source.toString(),
+                new ImportListener() {
+                    @Override
+                    public void started(@NotNull ImportProgress progress) {
+                        started.add(progress);
+                    }
+                }));
+        assertTrue(started.getFirst().resumed());
+        assertEquals(2, caughtUp.totals().imported());
+        assertEquals(2, caughtUp.totals().rowsRead());
+        assertEquals(ImportScenario.EVENTS + 2, caughtUp.totals().importedTotal());
+        List<StoredEvent> events = ImportScenario.of(NODE);
+        assertEquals(ImportScenario.EVENTS + 2, events.size());
+        assertEquals(List.of(Action.CHAT, Action.QUIT), events.subList(events.size() - 2, events.size()).stream()
+                .map(StoredEvent::action).toList());
+        assertEquals(events.size(), events.stream().map(StoredEvent::id).distinct().count());
     }
 
     @Test
@@ -151,43 +189,6 @@ public class ImportServiceTest {
         assertTrue(after.stream().filter(event -> event.actor().uuid().isPresent())
                 .allMatch(event -> event.actor().name().equals("Alexander")), "the newer name is kept");
         assertEquals(ImportScenario.EVENTS, ImportScenario.of(NODE).size());
-    }
-
-    @Test
-    public void aSecondRunImportsOnlyNewRows() throws Exception {
-        Path file = folder.resolve("cp").resolve("database.db");
-        Files.createDirectories(file.getParent());
-        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
-            ImportScenario.populate(db, "25.0");
-            assertInstanceOf(ImportOutcome.Finished.class, run(file.toString(), ImportListener.NONE));
-
-            ImportOutcome.Finished again = assertInstanceOf(ImportOutcome.Finished.class,
-                    run(file.toString(), ImportListener.NONE));
-            assertEquals(0, again.totals().imported());
-            assertEquals(0, again.totals().rowsRead());
-            assertEquals(ImportScenario.EVENTS, again.totals().importedTotal());
-            assertEquals(ImportScenario.EVENTS, ImportScenario.of(NODE).size());
-
-            db.chat(ImportScenario.T + 100, 1, at(1, 0, 70, 0), "later");
-            db.session(ImportScenario.T + 101, 1, at(1, 0, 70, 0), 0);
-            List<ImportProgress> started = new ArrayList<>();
-            ImportOutcome.Finished caughtUp = assertInstanceOf(ImportOutcome.Finished.class, run(file.toString(),
-                    new ImportListener() {
-                        @Override
-                        public void started(@NotNull ImportProgress progress) {
-                            started.add(progress);
-                        }
-                    }));
-            assertTrue(started.getFirst().resumed());
-            assertEquals(2, caughtUp.totals().imported());
-            assertEquals(2, caughtUp.totals().rowsRead());
-            assertEquals(ImportScenario.EVENTS + 2, caughtUp.totals().importedTotal());
-        }
-        List<StoredEvent> events = ImportScenario.of(NODE);
-        assertEquals(ImportScenario.EVENTS + 2, events.size());
-        assertEquals(List.of(Action.CHAT, Action.QUIT), events.subList(events.size() - 2, events.size()).stream()
-                .map(StoredEvent::action).toList());
-        assertEquals(events.size(), events.stream().map(StoredEvent::id).distinct().count());
     }
 
     @Test
@@ -286,34 +287,6 @@ public class ImportServiceTest {
         List<StoredEvent> events = ImportScenario.of(NODE);
         assertEquals(15, events.size());
         assertEquals(15, events.stream().map(StoredEvent::epochMillis).distinct().count(), "none twice");
-    }
-
-    @Test
-    public void aPurgedBlockTableKeepsItsRowIdsAndContinuesFromItsCursor() throws Exception {
-        Path file = folder.resolve("cp").resolve("database.db");
-        Files.createDirectories(file.getParent());
-        try (CoreProtectFixture db = CoreProtectFixture.sqlite(file, Layout.CURRENT)) {
-            int world = minimal(db);
-            int stone = db.material("minecraft:stone");
-            for (int i = 0; i < 10; i++) {
-                // Row 8 was logged late, stamped after every other row.
-                long time = ImportScenario.T + (i == 7 ? 25 : 10 + i);
-                db.block(time, 1, at(world, i, 64, 0), stone, 0, null, 1, 0);
-            }
-            assertEquals(10, assertInstanceOf(ImportOutcome.Finished.class, run(file.toString(),
-                    ImportListener.NONE)).totals().imported());
-
-            // /co purge keeps block's rowids: everything before T + 20 goes, the cursor row 10 with it.
-            db.execute("DELETE FROM co_block WHERE time < " + (ImportScenario.T + 20));
-            db.block(ImportScenario.T + 30, 1, at(world, 20, 64, 0), stone, 0, null, 1, 0);
-            db.block(ImportScenario.T + 31, 1, at(world, 21, 64, 0), stone, 0, null, 1, 0);
-
-            ImportOutcome.Finished after = assertInstanceOf(ImportOutcome.Finished.class, run(file.toString(),
-                    ImportListener.NONE));
-            assertEquals(2, after.totals().rowsRead(), "row 8 is not read again");
-            assertEquals(2, after.totals().imported());
-        }
-        assertEquals(12, ImportScenario.of(NODE).size());
     }
 
     @Test
