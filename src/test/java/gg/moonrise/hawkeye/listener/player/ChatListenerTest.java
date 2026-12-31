@@ -75,12 +75,16 @@ public class ChatListenerTest {
     public void playerSignConsoleAndRconCommandsAreRecordedAsTypedOrRedactedByTheirSenderPerSwitch() {
         command("/home set base");
         command("/login hunter2");
+        command("/LOGIN hunter2");
+        command("/authme:register a b");
+        command("/login");
         Block block = world.getBlockAt(7, 81, -6);
         block.setType(Material.OAK_SIGN);
         Sign sign = (Sign) block.getState();
         signCommand(sign, "/give Alex diamond 64");
         signCommand(sign, "login hunter2");
         assertEquals(List.of(new Payload.Text("/home set base"), new Payload.Text("/login"),
+                new Payload.Text("/LOGIN"), new Payload.Text("/authme:register"), new Payload.Text("/login"),
                 new Payload.Text("[sign] /give Alex diamond 64"), new Payload.Text("[sign] /login")), texts("Alex"),
                 "as typed, redacted by label, a sign's marked and recorded once");
 
@@ -93,7 +97,7 @@ public class ChatListenerTest {
         assertEquals(spawn.getBlockX(), console.x());
         assertEquals(spawn.getBlockY(), console.y());
         assertEquals(spawn.getBlockZ(), console.z());
-        assertEquals(6, Recorded.events(Action.COMMAND).size(), "only the console for server commands");
+        assertEquals(9, Recorded.events(Action.COMMAND).size(), "only the console for server commands");
 
         remoteCommand(rcon(), "op Steve");
         remoteCommand(rcon(), "l hunter2");
@@ -102,14 +106,14 @@ public class ChatListenerTest {
         StoredEvent remote = byActor("#rcon").getFirst();
         assertEquals(spawn.getBlockX(), remote.x());
         assertEquals(spawn.getBlockZ(), remote.z());
-        assertEquals(8, Recorded.events(Action.COMMAND).size(), "only the remote console for remote commands");
+        assertEquals(11, Recorded.events(Action.COMMAND).size(), "only the remote console for remote commands");
 
         TestPlugins.writeConfig(plugin, "logging:\n  console-commands: false\n");
         TestPlugins.reload();
         consoleCommand(server.getConsoleSender(), "op Steve");
         remoteCommand(rcon(), "op Steve");
         command("/spawn");
-        assertEquals(9, Recorded.events(Action.COMMAND).size(), "console commands have their own switch");
+        assertEquals(12, Recorded.events(Action.COMMAND).size(), "console commands have their own switch");
         assertEquals(new Payload.Text("/spawn"), texts("Alex").getLast());
     }
 

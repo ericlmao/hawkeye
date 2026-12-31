@@ -1,7 +1,10 @@
 package gg.moonrise.hawkeye.listener.player;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gg.moonrise.hawkeye.core.service.capture.text.BookText;
 import gg.moonrise.hawkeye.core.service.capture.text.WrittenBooks;
 import gg.moonrise.hawkeye.entity.action.Action;
 import gg.moonrise.hawkeye.entity.event.StoredEvent;
@@ -42,8 +45,9 @@ public class BookListenerTest {
     }
 
     @Test
-    public void anEditRecordsThePagesWhereThePlayerStandsAndASignedBookItsTitleFirstUnlessSwitchedOff() {
-        edit(WrittenBooks.book(null, "shopping list", "eggs\nflour"), false);
+    public void anEditRecordsItsPagesOnOneLineWhereThePlayerStandsAndASignedBookItsTitleFirstUnlessSwitchedOff() {
+        // A title without a signature is not final, and a blank page says nothing.
+        edit(WrittenBooks.book("Draft", "shopping list", " ", "eggs\nflour"), false);
         edit(WrittenBooks.book("Rules", "be nice"), true);
 
         List<StoredEvent> edits = Recorded.events(Action.BOOK_EDIT);
@@ -55,10 +59,17 @@ public class BookListenerTest {
         assertEquals(11, event.z());
         assertEquals(new Payload.Text("title: Rules | be nice"), edits.get(1).payload().orElseThrow());
 
+        String page = "x".repeat(1000);
+        edit(WrittenBooks.book(null, page, page, page, page, page), false);
+        String text = assertInstanceOf(Payload.Text.class, Recorded.events(Action.BOOK_EDIT).getLast().payload()
+                .orElseThrow()).text();
+        assertEquals(BookText.MAX_LENGTH, text.length(), "a long book is cut");
+        assertTrue(text.startsWith(page + BookText.SEPARATOR));
+
         TestPlugins.writeConfig(plugin, "logging:\n  books: false\n");
         TestPlugins.reload();
         edit(WrittenBooks.book(null, "secret"), false);
-        assertEquals(2, Recorded.events(Action.BOOK_EDIT).size(), "books off");
+        assertEquals(3, Recorded.events(Action.BOOK_EDIT).size(), "books off");
     }
 
     private void edit(BookMeta book, boolean signing) {
