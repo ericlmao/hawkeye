@@ -4,19 +4,21 @@
 
 - Pinned and resolved: Gradle 9.9.0, Shadow 9.6.1, paper-api `26.3.build.246-stable` (and
   `1.21.1-R0.1-SNAPSHOT` as `paperOldest` since 2026-11-25), plugin-engine
-  `1.10.2`, moss-paper `1.2.3` (both 2026-11-21), spring-context `6.2.13`, jakarta.annotation-api `3.0.0`, cloud-paper
-  `2.0.1`, cloud-annotations `2.0.0`, configlib-yaml `4.8.1`, Lombok `1.18.48`, JetBrains annotations
+  `1.11.0` (2026-12-31), moss-paper `1.2.3` (2026-11-21), spring-context `6.2.13`, jakarta.annotation-api `3.0.0`,
+  cloud-core and cloud-annotations `2.1.0`, cloud-brigadier `2.0.1` (all three 2026-12-31), configlib-yaml `4.8.1`, Lombok `1.18.48`, JetBrains annotations
   `26.1.0`, JUnit `6.1.3` with platform launcher `6.1.3`, MockBukkit `mockbukkit-v26.3` `4.120.0`,
   ArchUnit `1.5.1`.
 - The engine jar is a fat jar whose POM declares no dependencies. Moss, Spring, Jakarta annotations,
   Cloud and ConfigLib are `compileOnly` (and on the test class path) because the engine
   `PaperPluginLoader` downloads exactly these versions at server start. When the engine version
   changes, read the new loader's defaults and move the catalog with it; Dependabot ignores these
-  five for that reason.
-- Engine 1.10.2 `PaperPluginLoader.classloader(builder)` calls `onClassLoaderInit(builder)`, then reads
+  seven for that reason.
+- Engine 1.11.0 `PaperPluginLoader.classloader(builder)` calls `onClassLoaderInit(builder)`, then reads
   `libraries()` (`group:artifact:version` strings; an entry with the same `group:artifact` as an engine
   default replaces it), then `addLibraries(resolver)`. It resolves from the Maven Central mirror only
-  (1.10.1 also asked the Moonrise Nexus, and loaded Moss 1.2.2); 1.10.2 changes nothing else.
+  (1.10.1 also asked the Moonrise Nexus, and loaded Moss 1.2.2). 1.11.0 no longer loads `cloud-paper` and
+  `cloud-bukkit`: the engine has its own command managers in `gg.moonrise.engine.commands`. Hawkeye uses the
+  Paper one from 1.21.8 on (versions-and-errors.md, "Two command managers").
 - The shadow jar bundles our classes and the engine only (an include filter), relocates
   `gg.moonrise.engine` to `gg.moonrise.hawkeye.libs.engine` and excludes the engine's
   `PaperCommandRegistry`, which runs handlers on Cloud's async coordinator; `HawkeyeCommandRegistry`
