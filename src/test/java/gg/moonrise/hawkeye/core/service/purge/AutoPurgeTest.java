@@ -47,28 +47,25 @@ public class AutoPurgeTest {
     }
 
     @Test
-    public void itIsOffUntilARetentionIsSetAndAnotherServersLeaseLeavesThePurgeToIt() throws Exception {
-        PurgeEvents.write(Duration.ofDays(400), "world", 3);
-
-        assertEquals(new AutoPurgeResult.Disabled(), autoPurge.runOnce().get(20, TimeUnit.SECONDS));
-        assertEquals(3, PurgeEvents.count(new Area.Everywhere()));
-        assertEquals(Optional.empty(), holder());
-
-        retention(30);
-        assertTrue(leases.tryAcquire(database, AutoPurge.LEASE, "creative", System.currentTimeMillis(),
-                Duration.ofHours(1).toMillis()));
-        assertEquals(new AutoPurgeResult.NotLeaseHolder(), autoPurge.runOnce().get(20, TimeUnit.SECONDS),
-                "another server's lease leaves the purge to it");
-        assertFalse(autoPurge.holdsLease());
-        assertEquals(3, PurgeEvents.count(new Area.Everywhere()));
-    }
-
-    @Test
-    public void theLeaseHolderPurgesOldEventsAndGivesTheLeaseUpOnShutdown() throws Exception {
-        retention(30);
+    public void itPurgesOldEventsOnceARetentionIsSetAndTheLeaseOfAnotherServerIsOverAndGivesItsOwnUpOnShutdown()
+            throws Exception {
         PurgeEvents.write(Duration.ofDays(40), "world", 3);
         PurgeEvents.write(Duration.ofDays(2), "world", 2);
 
+        assertEquals(new AutoPurgeResult.Disabled(), autoPurge.runOnce().get(20, TimeUnit.SECONDS));
+        assertEquals(5, PurgeEvents.count(new Area.Everywhere()));
+        assertEquals(Optional.empty(), holder());
+
+        retention(30);
+        long now = System.currentTimeMillis();
+        long hour = Duration.ofHours(1).toMillis();
+        assertTrue(leases.tryAcquire(database, AutoPurge.LEASE, "creative", now, hour));
+        assertEquals(new AutoPurgeResult.NotLeaseHolder(), autoPurge.runOnce().get(20, TimeUnit.SECONDS),
+                "another server's lease leaves the purge to it");
+        assertFalse(autoPurge.holdsLease());
+        assertEquals(5, PurgeEvents.count(new Area.Everywhere()));
+
+        assertTrue(leases.release(database, AutoPurge.LEASE, "creative", now + hour));
         AutoPurgeResult.Ran ran = assertInstanceOf(AutoPurgeResult.Ran.class,
                 autoPurge.runOnce().get(20, TimeUnit.SECONDS));
 
@@ -100,7 +97,12 @@ public class AutoPurgeTest {
         for (Disableable stopping : List.of(archiver, autoPurge)) {
             Thread.ofPlatform().daemon().start(() -> {
                 await(silent);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
                 while (renewals() < 2) {
+                    if (System.nanoTime() > deadline) {
+                        // Nothing is stopped, which fails the test.
+                        return;
+                    }
                     Thread.onSpinWait();
                 }
                 stopping.onDisable();
