@@ -183,6 +183,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Changed
 
+- plugin-engine 1.11.0. On Paper 1.21.8 and later the commands run on its command manager, on older servers on
+  Hawkeye's own; the commands, aliases and permissions are the same. At server start the plugin downloads Cloud 2.1.0
+  and no longer `cloud-paper` and `cloud-bukkit`.
 - Security updates of the libraries the plugin downloads at server start: PostgreSQL JDBC 42.7.15 and zstd-jni 1.6.0-3
   (both fix published vulnerabilities), and sqlite-jdbc 3.55.0.0. With PostgreSQL and no `sslmode` set, an `ssl`
   value in `storage.parameters` other than `true` or `false` (such as `require` or `1`) now stops the connection with

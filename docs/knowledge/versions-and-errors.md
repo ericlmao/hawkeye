@@ -105,7 +105,7 @@
   `net.minecraft.commands.synchronization.ArgumentTypeInfos`, which Cloud 2.0.1's `PaperCommandManager` looks up by
   reflection in its constructor, so on 26.4 no command registered (Incendo/cloud-minecraft#176; the fix, #175, is not
   merged). `command.registry.BrigadierCommandManager` builds the same Brigadier tree from `cloud-brigadier` and gives
-  it to Paper's `Commands` registrar, and registers none of Cloud's Bukkit parsers. Do not go back to
+  it to Paper's `Commands` registrar, and registers no Bukkit parsers. Do not go back to Cloud's
   `PaperCommandManager`: Hawkeye's arguments are words, numbers and text, and an NMS lookup breaks again with the
   next Minecraft version. Old and new jar gave the same console replies on Paper 1.21.1 build 133 and 26.3 build 277.
   A protocol client got the same command tree from both, byte for byte, on 1.21.1 and on 26.3 (there except the
@@ -114,6 +114,14 @@
   LuckPerms 5.5.95 and on 26.4.1 build 81 (both alpha builds) the client saw no command without op and the whole
   tree with op, and got replies and suggestions, also after `/minecraft:reload`. An old LuckPerms makes Paper 26.4
   fail to send any plugin's command tree (`Unsupported predicate ...`, `Invalid argument type: string()`).
+- Two command managers, chosen once at startup (2026-12-31, owner's call): `command.registry.CommandManagers` is
+  `EngineCommandManagers` (newerApi, plugin-engine 1.11.0's `PaperCommandManager`) from Paper 1.21.8 on and
+  `OlderCommandManagers` (`BrigadierCommandManager`) before. The engine's constructor maps parsers to
+  `ArgumentTypes.blockInWorldPredicate()`, which paper-api has from 1.21.8 on; used on 1.21.1 and 1.21.4 it threw
+  `NoSuchMethodError` and left them without any Hawkeye command. `HawkeyeCommandRegistry` registers the same commands
+  with either, so a command must not use one of the engine's Bukkit parsers: the older manager has none.
+- Paper rethrows what a handler of its commands event throws, which stops the server. `OlderCommandManagers` catches
+  it (Hawkeye then records without commands); the engine's manager registers its own handler and has no such guard.
 - A raw protocol client for a version no library knows yet: packet ids come from
   `java -DbundlerMainClass=net.minecraft.data.Main -jar cache/mojang_<version>.jar --reports`
   (`reports/packets.json`). Test servers need `white-list=false` (26.x turns the whitelist on by default) and

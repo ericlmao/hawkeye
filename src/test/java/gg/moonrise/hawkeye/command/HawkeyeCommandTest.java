@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.command.registry.BrigadierCommandManager;
+import gg.moonrise.hawkeye.command.registry.HawkeyeCommandRegistry;
 import gg.moonrise.hawkeye.config.message.DevMessages;
 import gg.moonrise.hawkeye.config.message.GeneralMessages;
 import gg.moonrise.hawkeye.config.permission.Permissions;
@@ -125,8 +126,28 @@ public class HawkeyeCommandTest {
 
     @Test
     public void theServerRunsEveryNameOfACommandHidesItWithoutItsPermissionAndRepliesWhenItFails() {
-        // The server's own dispatch. MockBukkit has none of Minecraft's classes, so registering must not need any:
-        // Cloud's PaperCommandManager did, and Paper 26.4 without ArgumentTypeInfos had no Hawkeye command at all.
+        // MockBukkit has none of Minecraft's classes, so registering must not need any: Cloud's PaperCommandManager
+        // did, and Paper 26.4 without ArgumentTypeInfos had no Hawkeye command at all.
+        PlayerMock steve = server.addPlayer("Steve");
+        steve.addAttachment(plugin, Permissions.HELP, true);
+        assertServerCommands(steve);
+
+        // The server got the engine's manager; one before Paper 1.21.8 gets Hawkeye's own, with the same commands.
+        BrigadierCommandManager older = new BrigadierCommandManager(plugin.getPluginMeta());
+        TestPlugins.bean(HawkeyeCommandRegistry.class).register(older);
+        older.command(older.commandBuilder("fail").handler(context -> {
+            throw new IllegalStateException("broken");
+        }));
+        PaperCommandsMock.INSTANCE.newDispatcher();
+        PaperCommandsMock.INSTANCE.setCurrentContext(plugin);
+        older.publish(PaperCommandsMock.INSTANCE);
+        assertServerCommands(steve);
+        server.dispatchCommand(console, "fail");
+        assertEquals(1, TestPlugins.drain(console).size(), "the sender is told");
+    }
+
+    /** Runs commands through the server's own dispatch and checks what {@code helper}, who may only use help, sees. */
+    private void assertServerCommands(@NotNull PlayerMock helper) {
         int helpLines = new GeneralMessages().getHelp().size();
         String namespace = plugin.getName().toLowerCase(Locale.ROOT) + ":";
         for (String line : List.of("hawkeye help", "he help", namespace + "hawkeye help", namespace + "he help")) {
@@ -136,21 +157,11 @@ public class HawkeyeCommandTest {
         server.dispatchCommand(console, "he rs w:nowhere");
         assertEquals(List.of("This server has no world called nowhere."), TestPlugins.drain(console));
 
-        PlayerMock steve = server.addPlayer("Steve");
-        steve.addAttachment(plugin, Permissions.HELP, true);
-        CommandSourceStack source = new TestCommandSource(steve);
+        CommandSourceStack source = new TestCommandSource(helper);
         com.mojang.brigadier.tree.CommandNode<CommandSourceStack> root =
                 PaperCommandsMock.INSTANCE.getDispatcherInternal().getRoot().getChild("he");
         assertTrue(root.getChild("help").canUse(source));
         assertFalse(root.getChild("rollback").canUse(source), "hidden from the client");
-
-        BrigadierCommandManager failing = new BrigadierCommandManager(plugin.getPluginMeta());
-        failing.command(failing.commandBuilder("fail").handler(context -> {
-            throw new IllegalStateException("broken");
-        }));
-        failing.commandExecutor().executeCommand(new TestCommandSource(console), "fail")
-                .exceptionally(failure -> null).join();
-        assertEquals(1, TestPlugins.drain(console).size(), "the sender is told");
     }
 
     @Test
