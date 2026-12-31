@@ -7,11 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.diagnostic.ConsoleLines;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
-import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
-import gg.moonrise.hawkeye.support.TestPlugins;
 import io.lettuce.core.RedisConnectionException;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -28,6 +28,7 @@ import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.config.Configurator;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,12 +46,13 @@ public class SyncBusReconnectTest {
 
     private static final String CREDENTIALS = "redis://alexander:hunter2@localhost:1";
 
-    private TestHawkeyePlugin plugin;
+    private JavaPlugin plugin;
 
     @BeforeEach
     public void setUp() {
         MockBukkit.mock();
-        plugin = TestPlugins.load();
+        // The bus needs only its settings: no plugin context or database.
+        plugin = MockBukkit.createMockPlugin("Hawkeye");
     }
 
     @AfterEach
@@ -60,13 +62,9 @@ public class SyncBusReconnectTest {
 
     @Test
     public void aFailedAttemptLeavesNoLettuceThreadsRunning() throws Exception {
-        TestPlugins.writeConfig(plugin, "network:\n  bus: REDIS\n  redis-uri: redis://127.0.0.1:1\n");
-        // Network settings belong to a fresh startup. Reload keeps the already running bus unchanged.
-        HawkeyeConfigProvider config = new HawkeyeConfigProvider(plugin, name -> Optional.empty());
-        config.load();
         long before = lettuceThreads();
         HawkeyeExecutors executors = new HawkeyeExecutors();
-        SyncBus bus = new SyncBus(config, executors, name -> Optional.empty());
+        SyncBus bus = bus("redis://127.0.0.1:1", executors);
         try (ConsoleLines console = ConsoleLines.attach()) {
             bus.onEnable();
             awaitFailure(console);
@@ -336,8 +334,10 @@ public class SyncBusReconnectTest {
         }
     }
 
-    private @NotNull SyncBus bus(@NotNull String uri, @NotNull HawkeyeExecutors executors) {
-        TestPlugins.writeConfig(plugin, "network:\n  bus: REDIS\n  redis-uri: " + uri + "\n");
+    private @NotNull SyncBus bus(@NotNull String uri, @NotNull HawkeyeExecutors executors) throws IOException {
+        Files.createDirectories(plugin.getDataPath());
+        Files.writeString(plugin.getDataPath().resolve(HawkeyeConfigProvider.CONFIG_FILE),
+                "network:\n  bus: REDIS\n  redis-uri: " + uri + "\n");
         HawkeyeConfigProvider config = new HawkeyeConfigProvider(plugin, name -> Optional.empty());
         config.load();
         return new SyncBus(config, executors, name -> Optional.empty());
