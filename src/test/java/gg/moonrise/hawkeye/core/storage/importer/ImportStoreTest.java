@@ -97,7 +97,7 @@ public class ImportStoreTest {
     }
 
     @Test
-    public void aWriteCommitsTheSegmentWithTheCheckpointAndASaveTheCheckpointAlone() throws SQLException {
+    public void aWriteStoresSegmentAndCheckpointASaveTheCheckpointAndAStaleRevisionNothing() throws SQLException {
         ImportState state = store.begin(home, SOURCE, "survival", "survival", "rowid", 1_000);
         ServerNode node = store.node(home, state);
         ImportState next = advanced(state, 2, 2_000);
@@ -112,6 +112,12 @@ public class ImportStoreTest {
                 found.stream().map(StoredEvent::server).toList(), "found by world scope, numbered by the import node");
         assertEquals(List.of(true, false), found.stream().map(StoredEvent::rolledBack).toList());
 
+        // A second run that read the checkpoint at revision 1, too.
+        assertEquals(new CheckpointResult.Superseded(), store.write(home, node, "survival", batch(10, 3),
+                Runnable::run, SOURCE, advanced(state, 3, 3_000)));
+        assertEquals(2, events.count(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL), "its segment rolled back");
+        assertEquals(Optional.of(saved), store.load(home, SOURCE));
+
         // Saving writes the checkpoint alone.
         ImportState complete = new ImportState(saved.revision(), saved.node(), saved.order(), saved.cursors(), 0, 0,
                 0, Map.of(SkipReason.NO_EQUIVALENT, 4L), true, saved.startedMillis(), 5_000);
@@ -120,23 +126,6 @@ public class ImportStoreTest {
         assertEquals(done, store.load(home, SOURCE).orElseThrow());
         assertEquals(new CheckpointResult.Superseded(), store.save(home, SOURCE, complete));
         assertEquals(2, events.count(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL), "no event written");
-    }
-
-    @Test
-    public void aStaleRevisionIsSupersededAndWritesNothing() throws SQLException {
-        ImportState state = store.begin(home, SOURCE, "survival", "survival", "rowid", 1_000);
-        ServerNode node = store.node(home, state);
-        ImportState first = advanced(state, 2, 2_000);
-        assertInstanceOf(CheckpointResult.Saved.class, store.write(home, node, "survival", batch(0, 2),
-                Runnable::run, SOURCE, first));
-
-        // A second run that read the checkpoint at revision 1, too.
-        CheckpointResult stale = store.write(home, node, "survival", batch(10, 3), Runnable::run, SOURCE,
-                advanced(state, 3, 3_000));
-
-        assertEquals(new CheckpointResult.Superseded(), stale);
-        assertEquals(2, events.count(home, LookupQuery.at(new Area.Everywhere()), SURVIVAL), "its segment rolled back");
-        assertEquals(first.withRevision(2, 2_000), store.load(home, SOURCE).orElseThrow());
     }
 
     private static ImportState advanced(ImportState state, long rows, long now) {

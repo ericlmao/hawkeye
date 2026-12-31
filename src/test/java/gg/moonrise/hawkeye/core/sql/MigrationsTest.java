@@ -34,7 +34,7 @@ public class MigrationsTest {
     }
 
     @Test
-    public void createsTheSchemaOnceAndIsIdempotent() throws SQLException {
+    public void createsTheSchemaOnceIsIdempotentAndRefusesADatabaseFromANewerVersion() throws SQLException {
         assertEquals(new MigrationResult.Migrated(0, Schema.CURRENT), migrate());
         assertEquals(new MigrationResult.UpToDate(Schema.CURRENT), migrate());
         // Every statement of the current version can run again (a second server migrating at once).
@@ -64,17 +64,7 @@ public class MigrationsTest {
                 }
                 assertEquals(1, count(statement, "SELECT COUNT(*) FROM " + t.dataMigration()), "idempotent");
                 assertEquals(2, count(statement, "SELECT phase FROM " + t.dataMigration()), "progress kept");
-            }
-            return null;
-        });
-    }
-
-    @Test
-    public void refusesADatabaseFromANewerVersion() throws SQLException {
-        migrate();
-        database.read(connection -> {
-            try (Statement statement = connection.createStatement()) {
-                statement.execute("UPDATE " + database.tables().schemaVersion() + " SET version = 99");
+                statement.execute("UPDATE " + t.schemaVersion() + " SET version = 99");
             }
             return null;
         });
