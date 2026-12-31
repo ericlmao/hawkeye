@@ -37,9 +37,10 @@
 - `api_links.py` on 2026-11-25, main and newerApi against paper-api 1.21.1, 1.21.3, 1.21.4, 1.21.5, 1.21.6,
   1.21.8, 1.21.9, 1.21.10, 1.21.11, 26.1.2, 26.2 and 26.3 (build 249): no problems, and the gated classes
   active per version are the ones the version table expects. Moss 1.2.3, checked the same way (`main` set to
-  its unpacked classes), links on all of them. plugin-engine 1.10.2 links from 1.21.8 on; before, only its
-  dialog classes (`paper.dialog`, Paper's dialog API) and `paper.item.ItemBuilder` (from 1.21.5) do not,
-  and Hawkeye uses neither. `PaperPlugin#onEnable`/`onDisable` start and stop `DialogCanvasRuntime`, which
+  its unpacked classes), links on all of them. plugin-engine 1.11.0 (checked
+  2026-12-31) links from 1.21.8 on, except `commands.paper.internal.PaperInternals`, which uses server classes no API
+  jar has and Hawkeye never reaches. Before 1.21.8 its dialog classes (`paper.dialog`, Paper's dialog API),
+  `paper.item.ItemBuilder` (from 1.21.5) and `BlockPredicateParser` do not link either, and Hawkeye uses none there. `PaperPlugin#onEnable`/`onDisable` start and stop `DialogCanvasRuntime`, which
   links on 1.21.1 and ran without an error there. (Git Bash does not translate a comma-joined path list for a
   native program: pass each folder as its own argument.) Every runtime library
   the loaders download is Java 21 bytecode or older (engine and Moss 21, Spring 6.2, ConfigLib and MariaDB
@@ -101,7 +102,8 @@
   layers in MapLike[{}]` when it creates a flat world from `level-type=minecraft:flat` with no
   `generator-settings`; the world is the classic flat one all the same. CoreProtect 25.0 defaults to
   `database-type: duckdb` (`database.duckdb`); `sqlite` gives the `database.db` the import scenarios use.
-- Commands use no Minecraft class (verified 2026-12-22). Minecraft 26.4 removed
+- Commands use no Minecraft class (verified 2026-12-22, when `BrigadierCommandManager` served every version; since
+  2026-12-31 only those before 1.21.8, see the next entry). Minecraft 26.4 removed
   `net.minecraft.commands.synchronization.ArgumentTypeInfos`, which Cloud 2.0.1's `PaperCommandManager` looks up by
   reflection in its constructor, so on 26.4 no command registered (Incendo/cloud-minecraft#176; the fix, #175, is not
   merged). `command.registry.BrigadierCommandManager` builds the same Brigadier tree from `cloud-brigadier` and gives
@@ -120,6 +122,9 @@
   `ArgumentTypes.blockInWorldPredicate()`, which paper-api has from 1.21.8 on; used on 1.21.1 and 1.21.4 it threw
   `NoSuchMethodError` and left them without any Hawkeye command. `HawkeyeCommandRegistry` registers the same commands
   with either, so a command must not use one of the engine's Bukkit parsers: the older manager has none.
+  Verified 2026-12-31 against the jar before the change: a protocol client got the same Hawkeye command tree,
+  suggestions and replies on 1.21.1, 1.21.8 and 26.1.2, without op, with op and after `/minecraft:reload`; the same
+  console commands passed on 1.21.4, 26.3, 26.4.1 and Folia 26.3 build 31.
 - Paper rethrows what a handler of its commands event throws, which stops the server. `OlderCommandManagers` catches
   it (Hawkeye then records without commands); the engine's manager registers its own handler and has no such guard.
 - A raw protocol client for a version no library knows yet: packet ids come from
