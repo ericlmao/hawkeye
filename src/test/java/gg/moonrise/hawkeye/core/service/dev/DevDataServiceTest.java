@@ -23,7 +23,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
@@ -58,31 +57,62 @@ public class DevDataServiceTest {
     }
 
     @Test
-    public void everyAskedForEventIsWrittenInsideTheWindowUnderItsOwnNodeAndASecondRunTakesTheNext()
-            throws Exception {
-        AtomicInteger started = new AtomicInteger();
+    public void everyAskedForEventIsWrittenInsideTheWindowUnderItsOwnNodeWithProgressOnTheWay() throws Exception {
+        service.tune(16, 5);
+        CountDownLatch opened = new CountDownLatch(1);
+        CountDownLatch heard = new CountDownLatch(1);
+        CountDownLatch hold = new CountDownLatch(1);
+        List<DevDataProgress> started = new CopyOnWriteArrayList<>();
+        List<Long> written = new CopyOnWriteArrayList<>();
+        AtomicReference<CompletableFuture<DevDataOutcome>> future = new AtomicReference<>();
+        List<Boolean> afterOutcome = new CopyOnWriteArrayList<>();
         long before = System.currentTimeMillis();
-        DevDataOutcome outcome = run(request(500, 30), new DevDataListener() {
+        CompletableFuture<DevDataOutcome> running = service.start(request(3_000, 30), new DevDataListener() {
             @Override
             public void started(@NotNull DevDataProgress progress) {
-                assertEquals(0, progress.written());
-                assertEquals(NODE, progress.node());
-                started.incrementAndGet();
+                started.add(progress);
+                opened.countDown();
+                await(hold);
+            }
+
+            @Override
+            public void progress(@NotNull DevDataProgress progress) {
+                CompletableFuture<DevDataOutcome> outcome = future.get();
+                afterOutcome.add(outcome != null && outcome.isDone());
+                written.add(progress.written());
+                heard.countDown();
             }
         });
+        future.set(running);
+        try {
+            assertTrue(opened.await(20, TimeUnit.SECONDS));
+            assertTrue(heard.await(20, TimeUnit.SECONDS), "a progress line while the run is held");
+        } finally {
+            hold.countDown();
+        }
+        DevDataOutcome.Finished finished = assertInstanceOf(DevDataOutcome.Finished.class,
+                running.get(30, TimeUnit.SECONDS));
+        int calls = written.size();
+        Thread.sleep(50);
 
-        DevDataOutcome.Finished finished = assertInstanceOf(DevDataOutcome.Finished.class, outcome);
-        assertEquals(500, finished.totals().written());
-        assertEquals(500, finished.totals().count());
+        assertEquals(calls, written.size(), "no progress after the outcome");
+        assertFalse(afterOutcome.contains(true), "every progress call came before the outcome");
+        for (int i = 1; i < written.size(); i++) {
+            assertTrue(written.get(i) >= written.get(i - 1), written.toString());
+        }
+        assertEquals(3_000, finished.totals().written());
+        assertEquals(3_000, finished.totals().count());
         assertEquals(100, finished.totals().percent());
         assertEquals(8, finished.totals().players());
-        assertEquals(1, started.get());
+        assertEquals(1, started.size());
+        assertEquals(0, started.getFirst().written());
+        assertEquals(NODE, started.getFirst().node());
         List<StoredEvent> stored = of(NODE);
-        assertEquals(500, stored.size());
-        assertEquals(500, all().size(), "nothing else was written");
+        assertEquals(3_000, stored.size());
+        assertEquals(3_000, all().size(), "nothing else was written");
         assertEquals(EnumSet.allOf(Action.class), stored.stream().map(StoredEvent::action)
                 .collect(Collectors.toCollection(() -> EnumSet.noneOf(Action.class))));
-        assertEquals(500, stored.stream().map(StoredEvent::id).distinct().count());
+        assertEquals(3_000, stored.stream().map(StoredEvent::id).distinct().count());
         assertFalse(service.running());
         long after = System.currentTimeMillis();
         for (StoredEvent event : stored) {
@@ -94,9 +124,9 @@ public class DevDataServiceTest {
         DevDataOutcome.Finished second = assertInstanceOf(DevDataOutcome.Finished.class,
                 run(request(100, 2), DevDataListener.NONE));
         assertEquals(NODE + "-2", second.totals().node(), "a second run takes the next node");
-        assertEquals(500, of(NODE).size());
+        assertEquals(3_000, of(NODE).size());
         assertEquals(100, of(NODE + "-2").size());
-        assertEquals(600, all().stream().map(StoredEvent::id).distinct().count());
+        assertEquals(3_100, all().stream().map(StoredEvent::id).distinct().count());
     }
 
     @Test
@@ -142,48 +172,6 @@ public class DevDataServiceTest {
         assertInstanceOf(DevDataOutcome.Disabled.class, run(request(100, 2), DevDataListener.NONE));
         assertEquals(0, all().size(), "nothing is written while dev mode is off");
         assertEquals(servers, servers().size(), "no node registered");
-    }
-
-    @Test
-    public void progressArrivesEveryIntervalAndNeverAfterTheOutcome() throws Exception {
-        service.tune(16, 5);
-        CountDownLatch opened = new CountDownLatch(1);
-        CountDownLatch heard = new CountDownLatch(1);
-        CountDownLatch hold = new CountDownLatch(1);
-        List<Long> written = new CopyOnWriteArrayList<>();
-        AtomicReference<CompletableFuture<DevDataOutcome>> future = new AtomicReference<>();
-        List<Boolean> afterOutcome = new CopyOnWriteArrayList<>();
-        CompletableFuture<DevDataOutcome> running = service.start(request(3_000, 2), new DevDataListener() {
-            @Override
-            public void started(@NotNull DevDataProgress progress) {
-                opened.countDown();
-                await(hold);
-            }
-
-            @Override
-            public void progress(@NotNull DevDataProgress progress) {
-                CompletableFuture<DevDataOutcome> outcome = future.get();
-                afterOutcome.add(outcome != null && outcome.isDone());
-                written.add(progress.written());
-                heard.countDown();
-            }
-        });
-        future.set(running);
-        try {
-            assertTrue(opened.await(20, TimeUnit.SECONDS));
-            assertTrue(heard.await(20, TimeUnit.SECONDS), "a progress line while the run is held");
-        } finally {
-            hold.countDown();
-        }
-        assertInstanceOf(DevDataOutcome.Finished.class, running.get(30, TimeUnit.SECONDS));
-        int calls = written.size();
-        Thread.sleep(50);
-
-        assertEquals(calls, written.size(), "no progress after the outcome");
-        assertFalse(afterOutcome.contains(true), "every progress call came before the outcome");
-        for (int i = 1; i < written.size(); i++) {
-            assertTrue(written.get(i) >= written.get(i - 1), written.toString());
-        }
     }
 
     private void devMode(boolean on) {
