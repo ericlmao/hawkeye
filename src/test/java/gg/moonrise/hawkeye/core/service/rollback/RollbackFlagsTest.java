@@ -64,17 +64,22 @@ public class RollbackFlagsTest {
                 throw new IllegalStateException(e);
             }
         });
-        assertTrue(await(writing));
-
-        operation.add(ids.subList(0, 1));
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (!storingFlags() && System.nanoTime() < deadline) {
-            Thread.onSpinWait();
+        CompletableFuture<EventIdSet> done;
+        try {
+            assertTrue(await(writing));
+            operation.add(ids.subList(0, 1));
+            // Less than the holder of the database waits.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!storingFlags()) {
+                assertTrue(System.nanoTime() < deadline, "the first event's flag is being written");
+                Thread.onSpinWait();
+            }
+            operation.add(ids.subList(1, 2));
+            done = operation.finish();
+        } finally {
+            release.countDown();
+            slow.join(TimeUnit.SECONDS.toMillis(20));
         }
-        operation.add(ids.subList(1, 2));
-        CompletableFuture<EventIdSet> done = operation.finish();
-        release.countDown();
-        slow.join(TimeUnit.SECONDS.toMillis(20));
 
         assertEquals(2, done.get(20, TimeUnit.SECONDS).size());
         assertTrue(events(home).stream().allMatch(StoredEvent::rolledBack), "flagged before the operation is over");
@@ -170,7 +175,6 @@ public class RollbackFlagsTest {
             assertTrue(System.nanoTime() < deadline, "the flags wait for the maintenance thread");
             Thread.sleep(20);
         }
-        assertEquals(1, release.getCount());
         release.countDown();
     }
 

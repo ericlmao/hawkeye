@@ -388,7 +388,8 @@ public class ContainerRollbackTest {
     }
 
     @Test
-    public void aStolenDepositIsNotTakenFromWhatOthersPutIntoTheNextContainer() throws Exception {
+    public void aStolenDepositIsTakenNeitherFromWhatOthersPutIntoTheNextContainerNorFromWhatWasReturnedToIt()
+            throws Exception {
         Block barrel = barrel(1);
         deposited(alex, barrel, 10);
         // Bob took them, and set a barrel with diamonds of his own where Alex broke the first one.
@@ -396,31 +397,24 @@ public class ContainerRollbackTest {
         broke(alex, barrel);
         barrel.setBlockData(Material.BARREL.createBlockData(), false);
         inventory(barrel).addItem(new ItemStack(Material.DIAMOND, 12));
+        // Bob takes ten here too, and puts ten into the barrel Alex sets there next. Alex takes those and breaks it.
+        Block returned = barrel(3);
+        deposited(alex, returned, 10);
+        inventory(returned).clear();
+        broke(alex, returned);
+        placed(alex, returned);
+        withdrew(alex, returned, 10);
+        broke(alex, returned);
         TestPlugins.flush();
 
         run(alex, RollbackMode.ROLLBACK);
-        assertInstanceOf(RollbackOutcome.NothingToDo.class, run(alex, RollbackMode.ROLLBACK));
-
         assertEquals(12, diamonds(barrel));
-        assertTrue(events(barrel).stream().allMatch(StoredEvent::rolledBack), "nothing is left for a third time");
-    }
-
-    @Test
-    public void aRepeatLeavesAloneWhatWasReturnedFromTheContainerThatStoodThereNext() {
-        Block barrel = barrel(1);
-        deposited(alex, barrel, 10);
-        // Bob takes the ten, and puts ten into the barrel Alex sets there next. Alex takes those and breaks it too.
-        inventory(barrel).clear();
-        broke(alex, barrel);
-        placed(alex, barrel);
-        withdrew(alex, barrel, 10);
-        broke(alex, barrel);
-        TestPlugins.flush();
-
-        run(alex, RollbackMode.ROLLBACK);
+        assertEquals(10, diamonds(returned));
         assertInstanceOf(RollbackOutcome.NothingToDo.class, run(alex, RollbackMode.ROLLBACK));
 
-        assertEquals(10, diamonds(barrel), "Bob's");
+        assertEquals(12, diamonds(barrel), "Bob's");
+        assertEquals(10, diamonds(returned), "Bob's");
+        assertTrue(events(barrel).stream().allMatch(StoredEvent::rolledBack), "nothing is left for a third time");
     }
 
     @Test

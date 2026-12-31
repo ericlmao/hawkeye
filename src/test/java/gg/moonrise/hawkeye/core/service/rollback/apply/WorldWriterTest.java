@@ -33,9 +33,12 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.Container;
 import org.bukkit.block.Jukebox;
 import org.bukkit.block.Sign;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.type.Stairs;
 import org.bukkit.block.sign.Side;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
@@ -87,13 +90,16 @@ public class WorldWriterTest {
         MockBukkit.unmock();
     }
 
+    /** A caller changing the data it got (a preview adjusting a state) never changes what the next caller gets. */
     @Test
-    public void anUnknownBlockStateChangesNothing() {
-        Block block = world.getBlockAt(1, 64, 1);
-        block.setType(Material.DIRT);
-        assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.SetBlock(position(1, 64, 1),
-                "minecraft:not_a_block", new byte[0], SignPatch.NONE, ContainerSwap.NONE, true, List.of(1L))));
-        assertEquals(Material.DIRT, block.getType());
+    public void everyCallerGetsItsOwnCopyOfABlockState() {
+        String state = "minecraft:oak_stairs[facing=east]";
+        Stairs first = (Stairs) writer.blockData(state).orElseThrow();
+        first.setFacing(BlockFace.NORTH);
+
+        BlockData second = writer.blockData(state).orElseThrow();
+        assertEquals(BlockFace.EAST, ((Stairs) second).getFacing());
+        assertEquals(writer.blockData(state).orElseThrow(), second);
     }
 
     @Test
@@ -141,6 +147,12 @@ public class WorldWriterTest {
         named.customName(Component.text("Bob's"));
         named.update(true, false);
         ((Container) barrel.getState()).getInventory().addItem(new ItemStack(Material.STONE, 5));
+
+        assertEquals(WorldWriter.Effect.NONE, effect(new PlannedChange.SetBlock(position(6, 64, 0),
+                "minecraft:not_a_block", new byte[0], SignPatch.NONE, ContainerSwap.NONE, true, List.of(1L))));
+        assertEquals(Material.BARREL, barrel.getType(), "an unknown block state changes nothing");
+        assertEquals(Component.text("Bob's"), ((Container) barrel.getState()).customName());
+        assertEquals(5, count(barrel, Material.STONE));
 
         effect(new PlannedChange.SetBlock(position(6, 64, 0), "minecraft:barrel[facing=up,open=false]", new byte[0],
                 SignPatch.NONE, ContainerSwap.NONE, true, List.of(1L)));
@@ -372,8 +384,15 @@ public class WorldWriterTest {
     }
 
     @Test
-    public void itemsGoIntoAnEmptyItemFrameAndOutOfOneHoldingThem() {
+    public void itemsGoIntoAnEmptyItemFrameAndOutOfOneHoldingThemUnlessAContainerBlockIsThereToo() {
+        Block chest = world.getBlockAt(5, 64, 5);
+        chest.setType(Material.CHEST);
         ItemFrame frame = world.spawn(new Location(world, 5.5, 64.5, 5.97), ItemFrame.class);
+        assertEquals(WorldWriter.Effect.ITEMS, adjust(5, 64, 5, "minecraft:diamond", 1));
+        assertEquals(1, count(chest, Material.DIAMOND), "the container block comes first");
+        assertTrue(frame.getItem().isEmpty());
+        chest.setType(Material.AIR);
+        assertTrue(frame.isValid());
 
         assertEquals(WorldWriter.Effect.ITEMS, adjust(5, 64, 5, "minecraft:diamond", 1));
         assertEquals(Material.DIAMOND, frame.getItem().getType());
@@ -419,18 +438,6 @@ public class WorldWriterTest {
         assertEquals(WorldWriter.Effect.ENTITY, effect(new PlannedChange.RemoveEntity(position(11, 64, 11),
                 minecart.getUniqueId(), 1)));
         assertEquals(List.of(true), settled, "what drops out of it is not taken by whoever has it open");
-    }
-
-    @Test
-    public void aContainerBlockComesBeforeAFrameInIt() {
-        Block block = world.getBlockAt(9, 64, 9);
-        block.setType(Material.CHEST);
-        ItemFrame frame = world.spawn(new Location(world, 9.5, 64.5, 9.5), ItemFrame.class);
-
-        assertEquals(WorldWriter.Effect.ITEMS, adjust(9, 64, 9, "minecraft:diamond", 1));
-
-        assertEquals(1, count(block, Material.DIAMOND));
-        assertTrue(frame.getItem().isEmpty());
     }
 
     private Block block(int x, Material material) {

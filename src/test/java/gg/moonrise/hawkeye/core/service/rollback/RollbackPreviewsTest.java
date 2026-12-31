@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
+import gg.moonrise.hawkeye.core.service.lookup.LookupFixtures;
 import gg.moonrise.hawkeye.core.service.rollback.apply.WorldWriter;
 import gg.moonrise.hawkeye.core.service.rollback.plan.ChunkPlan;
 import gg.moonrise.hawkeye.core.service.rollback.plan.ContainerSwap;
@@ -16,7 +17,6 @@ import gg.moonrise.hawkeye.core.service.rollback.plan.SignPatch;
 import gg.moonrise.hawkeye.core.service.thread.ServerThreads;
 import gg.moonrise.hawkeye.entity.query.Area;
 import gg.moonrise.hawkeye.entity.query.LookupQuery;
-import gg.moonrise.hawkeye.support.TestHawkeyePlugin;
 import gg.moonrise.hawkeye.support.TestPlugins;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import io.papermc.paper.math.Position;
@@ -60,9 +60,7 @@ public class RollbackPreviewsTest {
     @BeforeEach
     public void setUp() {
         server = MockBukkit.mock();
-        TestHawkeyePlugin plugin = TestPlugins.load();
-        TestPlugins.writeConfig(plugin, "rollback:\n  blocks-per-tick: " + PER_TICK + "\n");
-        TestPlugins.reload();
+        LookupFixtures.loadWith(server, "rollback:\n  blocks-per-tick: " + PER_TICK + "\n");
         world = server.addSimpleWorld("world");
         alex = new Client(server);
         server.addPlayer(alex);
@@ -79,7 +77,17 @@ public class RollbackPreviewsTest {
     public void sendingAndTakingBackAreSpreadOverTicksAndCancellingHalfwayTakesBackOnlyWhatWasSent() {
         ChunkPlan near = chunk(0, Material.STONE);
         ChunkPlan next = chunk(-1, Material.STONE);
-        show(near, next);
+        // A tick also looks only at so many changes that send nothing: unknown blocks, and texts of signs.
+        PlannedChange unknown = new PlannedChange.SetBlock(BlockPositions.pack(0, 64, 0), "minecraft:no_such_block",
+                new byte[0], SignPatch.NONE, ContainerSwap.NONE, true, List.of(1L));
+        PlannedChange text = new PlannedChange.SetSignText(BlockPositions.pack(0, 64, 0), SignPatch.NONE, List.of(1L));
+        List<PlannedChange> changes = new ArrayList<>(Collections.nCopies(5 * PER_TICK, unknown));
+        changes.addAll(Collections.nCopies(50 * PER_TICK, text));
+        changes.addAll(near.changes());
+        show(new ChunkPlan("world", 0, 0, changes), next);
+        for (int tick = 0; tick < 10; tick++) {
+            assertEquals(0, tick());
+        }
         assertEquals(2 * CHUNK, sendAll());
         assertEquals(Map.of(Material.STONE, 2 * CHUNK), alex.sees());
 
@@ -168,22 +176,6 @@ public class RollbackPreviewsTest {
         assertEquals(CHUNK, sendAll());
         assertEquals(0, gone.takeReceived());
         assertTrue(previews.cancel(alex.getUniqueId()));
-    }
-
-    @Test
-    public void aTickLooksAtALimitedNumberOfChangesThatSendNothing() {
-        PlannedChange text = new PlannedChange.SetSignText(BlockPositions.pack(0, 64, 0), SignPatch.NONE, List.of(1L));
-        PlannedChange unknown = new PlannedChange.SetBlock(BlockPositions.pack(0, 64, 0), "minecraft:no_such_block",
-                new byte[0], SignPatch.NONE, ContainerSwap.NONE, true, List.of(1L));
-        List<PlannedChange> changes = new ArrayList<>(Collections.nCopies(5 * PER_TICK, unknown));
-        changes.addAll(Collections.nCopies(50 * PER_TICK, text));
-        changes.addAll(chunk(0, Material.STONE).changes());
-
-        show(new ChunkPlan("world", 0, 0, changes));
-        for (int tick = 0; tick < 10; tick++) {
-            assertEquals(0, tick());
-        }
-        assertEquals(CHUNK, sendAll());
     }
 
     @Test
