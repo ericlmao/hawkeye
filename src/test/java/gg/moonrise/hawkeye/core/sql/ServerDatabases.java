@@ -34,6 +34,18 @@ public final class ServerDatabases {
                 user.length > 1 ? user[1] : "", prefix);
     }
 
+    /** Whether an environment variable names a server: as in build.gradle.kts, one that is blank or 0 does not. */
+    public static boolean named(@NotNull String variable) {
+        String url = System.getenv(variable);
+        return url != null && !url.isBlank() && !url.equals("0");
+    }
+
+    /** The address in an environment variable; the test is skipped when it names no server. */
+    public static @NotNull URI uri(@NotNull String variable) {
+        assumeTrue(named(variable), variable + " is not set");
+        return URI.create(System.getenv(variable));
+    }
+
     /**
      * Settings of the engine that an environment variable names; the test is skipped without it. After the name of
      * PostgreSQL's, " repeatable read" begins transactions as an operator can set it up for a server or a role; after
@@ -41,9 +53,7 @@ public final class ServerDatabases {
      */
     public static @NotNull StorageSettings settings(@NotNull String engine, @NotNull String prefix) throws Exception {
         String variable = engine.split(" ")[0];
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        StorageSettings settings = settings(URI.create(url), prefix);
+        StorageSettings settings = settings(uri(variable), prefix);
         if (variable.equals(engine)) {
             return settings;
         }

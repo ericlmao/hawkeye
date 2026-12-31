@@ -16,6 +16,7 @@ import gg.moonrise.hawkeye.core.repository.coreprotect.driver.DriverArtifact;
 import gg.moonrise.hawkeye.core.repository.coreprotect.schema.SourceDialect;
 import gg.moonrise.hawkeye.core.repository.coreprotect.driver.SourceDrivers;
 import gg.moonrise.hawkeye.core.service.importer.pipeline.ImportRun;
+import gg.moonrise.hawkeye.core.sql.ServerDatabases;
 import gg.moonrise.hawkeye.entity.importer.SkipReason;
 import gg.moonrise.hawkeye.entity.importer.source.SourceSettings;
 import gg.moonrise.hawkeye.entity.importer.source.SourceType;
@@ -80,7 +81,7 @@ public class ImportServiceIntegrationTest {
 
     @Test
     public void importsFromMysql() throws Exception {
-        URI uri = uri("HAWKEYE_TEST_COREPROTECT_MYSQL");
+        URI uri = ServerDatabases.uri("HAWKEYE_TEST_COREPROTECT_MYSQL");
         boot();
         String[] user = credentials(uri);
         String prefix = prefix();
@@ -110,7 +111,7 @@ public class ImportServiceIntegrationTest {
      */
     @Test
     public void wrongMysqlCredentialsAreNeitherShownNorLogged() throws Exception {
-        URI uri = uri("HAWKEYE_TEST_COREPROTECT_MYSQL");
+        URI uri = ServerDatabases.uri("HAWKEYE_TEST_COREPROTECT_MYSQL");
         boot();
         String database = uri.getPath().substring(1);
         HiddenCredentials login = new HiddenCredentials(credentials(uri)[0],
@@ -166,7 +167,7 @@ public class ImportServiceIntegrationTest {
 
     @Test
     public void importsFromClickHouse() throws Exception {
-        URI uri = uri("HAWKEYE_TEST_COREPROTECT_CLICKHOUSE");
+        URI uri = ServerDatabases.uri("HAWKEYE_TEST_COREPROTECT_CLICKHOUSE");
         boot();
         String[] user = credentials(uri);
         String prefix = prefix();
@@ -257,12 +258,6 @@ public class ImportServiceIntegrationTest {
         Path dir = Files.createDirectories(folder.resolve("CoreProtect"));
         Files.write(dir.resolve("config.yml"), List.of(lines));
         return dir;
-    }
-
-    private static @NotNull URI uri(@NotNull String variable) {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        return URI.create(url);
     }
 
     private static @NotNull String @NotNull [] credentials(@NotNull URI uri) {

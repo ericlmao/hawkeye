@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.support.reports;
 
 import java.io.IOException;
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.file.DirectoryStream;
@@ -8,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -17,6 +19,11 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.engine.TestExecutionResult;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.engine.support.descriptor.MethodSource;
@@ -35,6 +42,9 @@ import org.xml.sax.SAXException;
  * test needs no entry anywhere, and a case that a filter, a crash or a missing server left out is named.
  */
 public final class TestReports {
+
+    private static final List<Class<? extends Annotation>> SETUP = List.of(BeforeAll.class, BeforeEach.class,
+            AfterEach.class, AfterAll.class);
 
     private final Set<String> expected = new TreeSet<>();
     private final Set<String> reported = new TreeSet<>();
@@ -61,6 +71,7 @@ public final class TestReports {
     /** Every case JUnit finds, and every class and method that looks like a test but is none. */
     private void list(@NotNull Path classes) throws IOException, ClassNotFoundException {
         Set<String> tested = new TreeSet<>();
+        Set<MethodSource> tests = new HashSet<>();
         LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request()
                 .selectors(DiscoverySelectors.selectClasspathRoots(Set.of(classes)))
                 .configurationParameter(SkipBodies.PARAMETER, "true")
@@ -77,6 +88,9 @@ public final class TestReports {
                     public void executionFinished(@NotNull TestIdentifier test, @NotNull TestExecutionResult result) {
                         result.getThrowable().ifPresent(cause -> problems.add("cannot list " + test.getDisplayName()
                                 + ": " + cause));
+                        if (test.getSource().orElse(null) instanceof MethodSource method) {
+                            tests.add(method);
+                        }
                         if (!test.isTest()) {
                             return;
                         }
@@ -100,10 +114,11 @@ public final class TestReports {
                     problems.add("no test in " + name);
                 }
                 if (tested.contains(name)) {
-                    for (Method method : Class.forName(name, false, getClass().getClassLoader()).getDeclaredMethods()) {
-                        if (Modifier.isPublic(method.getModifiers()) && !Modifier.isStatic(method.getModifiers())
-                                && !method.isSynthetic() && method.getAnnotations().length == 0) {
-                            problems.add("public, but neither a test nor its setup: " + name + "." + method.getName());
+                    Class<?> type = Class.forName(name, false, getClass().getClassLoader());
+                    for (Method method : type.getDeclaredMethods()) {
+                        if (looksLikeTest(method) && !tests.contains(MethodSource.from(type, method))
+                                && SETUP.stream().noneMatch(setup -> AnnotationSupport.isAnnotated(method, setup))) {
+                            problems.add("neither a test nor its setup: " + name + "." + method.getName());
                         }
                     }
                 }
@@ -112,6 +127,13 @@ public final class TestReports {
         if (expected.isEmpty()) {
             problems.add("no tests in " + classes);
         }
+    }
+
+    /** Whether a method is public, as tests are, or has an annotation of JUnit, as only tests and their setup have. */
+    private static boolean looksLikeTest(@NotNull Method method) {
+        return !method.isSynthetic() && (Modifier.isPublic(method.getModifiers())
+                && !Modifier.isStatic(method.getModifiers()) || Arrays.stream(method.getAnnotations())
+                .anyMatch(annotation -> annotation.annotationType().getName().startsWith("org.junit.")));
     }
 
     private void read(@NotNull Path folder) throws IOException, ParserConfigurationException, SAXException {

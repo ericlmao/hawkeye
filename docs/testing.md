@@ -81,15 +81,17 @@ Each kind below was removed in the purge (the ledger code is in brackets; the co
 - **Tests that need a database engine carry `@Tag("engines")`.** `scripts/tests/engines.sh <command>` starts MySQL,
   MariaDB, PostgreSQL and ClickHouse for one command, without Docker or root, sets the `HAWKEYE_TEST_*` variables of
   these tests and stops the servers afterwards. Run a change to SQL, a dialect or the import with it:
-  `scripts/tests/engines.sh ./gradlew test`. While none of the variables is set, the `test` task leaves these tests out,
-  also with `--tests`, and a table of engines keeps its SQLite row.
+  `scripts/tests/engines.sh ./gradlew test`. While none of the variables is set (a blank one or `0` is not), the `test`
+  task leaves these tests out, also with `--tests`, and a table of engines keeps its SQLite row. A test reads the
+  address with `ServerDatabases.uri`, which follows the same rule.
 - **No test is skipped on Jenkins.** `engines.sh` also sets `HAWKEYE_TEST_ALL=1`. The `test` task then fails and names
   every skipped test. With a server or benchmark variable set it also always runs, whatever an earlier run left, since
   Gradle cannot see whether what the variable names is still the same. After it and `benchmarkSmoke`, the
   `verifyTestReports` task compares the XML reports with the compiled tests: JUnit lists every method and every row of
   a parameterized test without running it, a disabled one too, and each must have exactly one report and have passed.
-  It also names a `*Test` class without a test and a public method that lacks its `@Test`. So keep helpers in tests
-  private, and parameters printable and the same in every run.
+  It also names a `*Test` class without a test, and a method that is public or has an annotation of JUnit but that
+  JUnit takes neither for a test nor for its setup, such as one that kept its `@ValueSource` and lost its
+  `@ParameterizedTest`. So keep helpers in tests private, and parameters printable and the same in every run.
 - **The code of that check never joins a test run.** It skips the body of every test it lists, through a JUnit
   extension that JUnit finds by itself where autodetection is on. It therefore lives in `src/testInventory`, which only
   `verifyTestReports` has on its class path, and skips nothing unless that task's own JUnit parameter is set. Never add

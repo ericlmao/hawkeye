@@ -3,7 +3,6 @@ package gg.moonrise.hawkeye.core.storage.event;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import gg.moonrise.hawkeye.config.file.StorageSettings;
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
@@ -56,10 +55,8 @@ public class EventWriteIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
     public void aBatchIsStoredWholeOrNotAtAllInOneStatementAndInSeveral(@NotNull String variable) throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        StorageSettings settings = ServerDatabases.settings(URI.create(url),
-                "batch" + Long.toHexString(System.nanoTime()) + "_");
+        URI uri = ServerDatabases.uri(variable);
+        StorageSettings settings = ServerDatabases.settings(uri, "batch" + Long.toHexString(System.nanoTime()) + "_");
         // One connection, which counts its commits and shows what a batch leaves behind in it.
         Field size = StorageSettings.class.getDeclaredField("poolSize");
         size.setAccessible(true);

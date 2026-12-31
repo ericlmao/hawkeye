@@ -11,6 +11,7 @@ import gg.moonrise.hawkeye.core.repository.coreprotect.driver.DriverResolver;
 import gg.moonrise.hawkeye.core.repository.coreprotect.driver.SourceDrivers;
 import gg.moonrise.hawkeye.core.repository.coreprotect.schema.SourceDialect;
 import gg.moonrise.hawkeye.core.repository.coreprotect.source.CoreProtectFixture.Layout;
+import gg.moonrise.hawkeye.core.sql.ServerDatabases;
 import gg.moonrise.hawkeye.entity.importer.source.SourceCursor;
 import gg.moonrise.hawkeye.entity.importer.source.SourceRow;
 import gg.moonrise.hawkeye.entity.importer.source.SourceSettings;
@@ -53,7 +54,7 @@ public class CoreProtectSourceIntegrationTest {
 
     @Test
     public void readsMysql() throws SQLException {
-        URI uri = uri("HAWKEYE_TEST_COREPROTECT_MYSQL");
+        URI uri = ServerDatabases.uri("HAWKEYE_TEST_COREPROTECT_MYSQL");
         String[] user = credentials(uri);
         String prefix = prefix();
         MariaDbDataSource writer = new MariaDbDataSource("jdbc:mariadb://" + uri.getHost() + ":" + uri.getPort()
@@ -101,7 +102,7 @@ public class CoreProtectSourceIntegrationTest {
 
     @Test
     public void readsClickHouse() throws SQLException {
-        URI uri = uri("HAWKEYE_TEST_COREPROTECT_CLICKHOUSE");
+        URI uri = ServerDatabases.uri("HAWKEYE_TEST_COREPROTECT_CLICKHOUSE");
         String[] user = credentials(uri);
         String prefix = prefix();
         SourceSettings settings = SourceSettings.ofServer(SourceType.CLICKHOUSE, uri.getHost(), uri.getPort(),
@@ -248,12 +249,6 @@ public class CoreProtectSourceIntegrationTest {
         Path cache = Path.of(System.getProperty("user.home"), ".cache", "hawkeye-ref", "drivers");
         return new DriverResolver(cache, SourceDrivers.MAVEN_CENTRAL,
                 CoreProtectSourceIntegrationTest.class.getClassLoader());
-    }
-
-    private static URI uri(String variable) {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        return URI.create(url);
     }
 
     private static String[] credentials(URI uri) {

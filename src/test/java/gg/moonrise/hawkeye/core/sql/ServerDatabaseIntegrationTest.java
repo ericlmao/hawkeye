@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
 import gg.moonrise.hawkeye.config.file.StorageSettings;
@@ -154,9 +153,7 @@ public class ServerDatabaseIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
     public void aConnectionTheNetworkLostIsGivenUpAndTheNextOneWorks(@NotNull String variable) throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        URI server = URI.create(url);
+        URI server = ServerDatabases.uri(variable);
         try (SilentNetwork network = new SilentNetwork(server);
                 Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
                         ServerDatabases.settings(new URI(server.getScheme(), server.getUserInfo(), "127.0.0.1",
@@ -181,11 +178,10 @@ public class ServerDatabaseIntegrationTest {
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
     public void aStatementGivenUpInALockDoesNotKeepItsConnectionOnTheServer(@NotNull String variable)
             throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        URI uri = ServerDatabases.uri(variable);
         String table = "locked" + Long.toHexString(System.nanoTime());
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                ServerDatabases.settings(URI.create(url), "lock_"), folder)) {
+                ServerDatabases.settings(uri, "lock_"), folder)) {
             boolean postgres = database.dialect() == Dialect.POSTGRESQL;
             Database limited = database.answeringWithin(Duration.ofSeconds(1));
             run(database, "CREATE TABLE " + table + " (id INT)");
@@ -233,9 +229,8 @@ public class ServerDatabaseIntegrationTest {
 
     @Test
     public void lockTimeoutsOfALimitedTransactionAreSetBackAndStricterOnesKept() throws Exception {
-        String url = System.getenv("HAWKEYE_TEST_MYSQL");
-        assumeTrue(url != null && !url.isBlank(), "HAWKEYE_TEST_MYSQL is not set");
-        StorageSettings settings = ServerDatabases.settings(URI.create(url), "limit_");
+        URI uri = ServerDatabases.uri("HAWKEYE_TEST_MYSQL");
+        StorageSettings settings = ServerDatabases.settings(uri, "limit_");
         // One connection, so each step sees what the one before left in the session.
         Field size = StorageSettings.class.getDeclaredField("poolSize");
         size.setAccessible(true);
@@ -300,10 +295,8 @@ public class ServerDatabaseIntegrationTest {
     @ValueSource(strings = {"", "5"})
     public void onlyTheCountOfAnAreaIsPlannedForItsValuesUnlessTheOperatorSaysOtherwise(@NotNull String threshold)
             throws Exception {
-        String url = System.getenv("HAWKEYE_TEST_POSTGRES");
-        assumeTrue(url != null && !url.isBlank(), "HAWKEYE_TEST_POSTGRES is not set");
-        StorageSettings settings = ServerDatabases.settings(URI.create(url),
-                "plan" + Long.toHexString(System.nanoTime()) + "_");
+        URI uri = ServerDatabases.uri("HAWKEYE_TEST_POSTGRES");
+        StorageSettings settings = ServerDatabases.settings(uri, "plan" + Long.toHexString(System.nanoTime()) + "_");
         if (!threshold.isEmpty()) {
             Field parameters = StorageSettings.class.getDeclaredField("parameters");
             parameters.setAccessible(true);
@@ -353,9 +346,8 @@ public class ServerDatabaseIntegrationTest {
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
     public void theDiskIsMeasuredWithTheOperatorsQueryAndOtherwiseOnlyWhenTheServerTellsIt(@NotNull String variable)
             throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        StorageSettings settings = ServerDatabases.settings(URI.create(url), "disk_");
+        URI uri = ServerDatabases.uri(variable);
+        StorageSettings settings = ServerDatabases.settings(uri, "disk_");
         Field query = StorageSettings.class.getDeclaredField("diskQuery");
         query.setAccessible(true);
         DiskProbe probe = new DiskProbe(name -> Optional.empty());
@@ -482,9 +474,7 @@ public class ServerDatabaseIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
     public void aRefusedLoginShowsNoCredential(String variable) throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
-        URI uri = URI.create(url);
+        URI uri = ServerDatabases.uri(variable);
         StorageSettings base = ServerDatabases.settings(uri, "hk_");
         // MySQL 8 answers a user it does not know as a decoy account whose plugin it picks at random, and one of those
         // ends the login in the driver before the server refuses anybody. So there it is the server's own user, with a

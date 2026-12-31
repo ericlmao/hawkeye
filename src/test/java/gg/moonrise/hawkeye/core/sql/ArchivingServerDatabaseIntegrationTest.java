@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.sun.management.ThreadMXBean;
 import gg.moonrise.hawkeye.config.file.ArchiveSettings;
@@ -79,11 +78,10 @@ public class ArchivingServerDatabaseIntegrationTest {
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
     public void anArchivingPassReceivesNoMoreThanItsBudgetAndReturnsTheOldestRows(@NotNull String variable)
             throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        URI uri = ServerDatabases.uri(variable);
         String prefix = "read" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                ServerDatabases.settings(URI.create(url), prefix), folder)) {
+                ServerDatabases.settings(uri, prefix), folder)) {
             try {
                 ServerDatabases.migrate(database);
                 EventRepository repository = new EventRepository();
@@ -319,11 +317,10 @@ public class ArchivingServerDatabaseIntegrationTest {
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
     public void largePayloadsAreStoredAndArchivedWhateverTheServerTakesInAStatement(@NotNull String variable)
             throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        URI uri = ServerDatabases.uri(variable);
         String prefix = "large" + Long.toHexString(System.nanoTime()) + "_";
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it",
-                ServerDatabases.settings(URI.create(url), prefix), folder)) {
+                ServerDatabases.settings(uri, prefix), folder)) {
             try {
                 ServerDatabases.migrate(database);
                 ServerRepository servers = new ServerRepository();

@@ -4,7 +4,7 @@ pipeline {
     options {
         skipDefaultCheckout(true)
         buildDiscarder(logRotator(numToKeepStr: '25'))
-        // A build takes about 10 minutes, the first one on an agent some more to download the database servers.
+        // A build takes about 5 minutes, the first one on an agent some more to download the database servers.
         timeout(time: 60, unit: 'MINUTES')
     }
 

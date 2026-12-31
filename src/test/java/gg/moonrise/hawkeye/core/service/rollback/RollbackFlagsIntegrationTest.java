@@ -3,7 +3,6 @@ package gg.moonrise.hawkeye.core.service.rollback;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
 import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
@@ -60,8 +59,7 @@ public class RollbackFlagsIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = {"HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES"})
     public void whatIsGivenUpAtALockedArchiveLeavesNoSessionWaiting(@NotNull String variable) throws Exception {
-        String url = System.getenv(variable);
-        assumeTrue(url != null && !url.isBlank(), variable + " is not set");
+        URI uri = ServerDatabases.uri(variable);
         ServerRepository servers = new ServerRepository();
         EventStore store = new EventStore(new EventRepository(), new QueryResolver(new DictionaryRepository(),
                 new ActorRepository()), Archives.create());
@@ -69,7 +67,7 @@ public class RollbackFlagsIntegrationTest {
         stopped.shutdown();
         HawkeyeExecutors running = new HawkeyeExecutors();
         try (Database database = new DatabaseFactory(name -> Optional.empty()).open("it", ServerDatabases.settings(
-                URI.create(url), "f" + Long.toHexString(System.nanoTime()) + "_"), folder)) {
+                uri, "f" + Long.toHexString(System.nanoTime()) + "_"), folder)) {
             try {
                 ServerDatabases.migrate(database);
                 ServerNode node = database.read(connection -> servers.register(connection, database.sql(), "survival",

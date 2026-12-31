@@ -401,8 +401,13 @@ val benchmarkSmoke = tasks.register<Test>("benchmarkSmoke") {
 // Not part of `check`: it only holds after a run of everything, with the servers of scripts/tests/engines.sh.
 tasks.register<JavaExec>("verifyTestReports") {
     jvmArgumentProviders.add(pluginClasses)
-    // As in the run it checks: every engine is a row of its own. Set late for the same reason as in benchmarkSmoke.
-    doFirst { (this as JavaExec).environment("HAWKEYE_TEST_ALL", 1) }
+    // As in the run it checks: every engine is a row of its own, and no variable of the machine sets up a benchmark.
+    // Set late for the same reason as in benchmarkSmoke.
+    doFirst {
+        (this as JavaExec).environment.keys
+            .removeIf { it.startsWith("HAWKEYE_BENCH_") || it.startsWith("HAWKEYE_REPLAY_") }
+        environment("HAWKEYE_TEST_ALL", 1)
+    }
     description = "Checks that every test and benchmark is in the reports of `test` and `benchmarkSmoke`, and passed."
     group = "verification"
     mustRunAfter(tasks.test, benchmarkSmoke)

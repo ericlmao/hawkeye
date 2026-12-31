@@ -2,7 +2,6 @@ package gg.moonrise.hawkeye.core.storage.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.zaxxer.hikari.HikariDataSource;
 import gg.moonrise.hawkeye.config.file.StorageSettings;
@@ -29,7 +28,6 @@ import gg.moonrise.hawkeye.entity.storage.PurgeBatch;
 import gg.moonrise.hawkeye.entity.storage.PurgeCursor;
 import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
-import java.net.URI;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -73,8 +71,7 @@ public class WorldPurgeIntegrationTest {
     private static @NotNull Stream<String> engines() {
         boolean all = "1".equals(System.getenv("HAWKEYE_TEST_ALL"));
         return Stream.of("SQLITE", "HAWKEYE_TEST_MYSQL", "HAWKEYE_TEST_POSTGRES")
-                .filter(engine -> all || engine.equals("SQLITE")
-                        || !System.getenv().getOrDefault(engine, "").isBlank());
+                .filter(engine -> all || engine.equals("SQLITE") || ServerDatabases.named(engine));
     }
 
     @AfterEach
@@ -178,12 +175,9 @@ public class WorldPurgeIntegrationTest {
 
     /** Opens an engine with 20 events of the world that stays. */
     private void open(@NotNull String engine) throws SQLException {
-        String url = System.getenv(engine);
-        boolean server = !engine.equals("SQLITE");
-        assumeTrue(!server || url != null && !url.isBlank(), engine + " is not set");
         String prefix = "purge" + Long.toHexString(System.nanoTime()) + "_";
-        StorageSettings settings = server ? ServerDatabases.settings(URI.create(url), prefix)
-                : new StorageSettings().withSqliteFile("hawkeye.db");
+        StorageSettings settings = engine.equals("SQLITE") ? new StorageSettings().withSqliteFile("hawkeye.db")
+                : ServerDatabases.settings(ServerDatabases.uri(engine), prefix);
         HikariDataSource pool = new HikariDataSource(new DatabaseFactory(name -> Optional.empty()).config("it",
                 settings, folder)) {
             @Override
