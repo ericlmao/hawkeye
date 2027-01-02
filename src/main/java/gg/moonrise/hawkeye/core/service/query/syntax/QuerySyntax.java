@@ -22,7 +22,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -68,14 +67,14 @@ public final class QuerySyntax {
     /**
      * A player name as stored: at most 16 characters, which Floodgate keeps to as well. Its prefix for Bedrock
      * players is the server's choice ({@code .} by default, {@code *}, {@code +}, ...), so only what the syntax uses
-     * is refused: whitespace, commas, quotes, colons, a leading {@code #}, and a {@code *} anywhere but in front,
-     * which is a wildcard someone expected and not a name.
+     * is refused: whitespace, commas, quotes, colons, a leading {@code #} or {@code !}, and a {@code *} anywhere but
+     * in front, which is a wildcard someone expected and not a name.
      */
-    private static final Pattern PLAYER_NAME = Pattern.compile("(?!#)(?=.{1,16}$)\\**[^\\s\":*]+");
-    /** A name without signs, which is never taken for a mistyped type. */
+    private static final Pattern PLAYER_NAME = Pattern.compile("(?![#!])(?=.{1,16}$)\\**[^\\s\":*]+");
     private static final Pattern PLAIN_NAME = Pattern.compile("[a-z0-9_.]+");
-    private static final Pattern SIGNS = Pattern.compile("[^\\p{L}\\p{N}_]+");
-    private static final Pattern LEADING_SIGNS = Pattern.compile("^" + SIGNS.pattern());
+    /** A name in {@code e:} with signs in front or letters beyond a to z; the group is the name without the signs. */
+    private static final Pattern SIGNED_NAME = Pattern.compile(
+            "[^\\p{L}\\p{M}\\p{N}_]*([\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_.]*)");
     private static final Pattern RADIUS = Pattern.compile("(\\d{1,7})(?:x(\\d{1,4}))?(?:@(.*))?");
     private static final Pattern COORDINATE = Pattern.compile("[+-]?\\d{1,8}");
     private static final Pattern CHUNK_RADIUS = Pattern.compile("\\d{1,5}");
@@ -414,7 +413,7 @@ public final class QuerySyntax {
                     excludedTypes.add(type.get());
                     continue;
                 }
-                Optional<String> actor = resemblesType(value) ? Optional.empty() : actor(value);
+                Optional<String> actor = excludedActor(value);
                 if (actor.isEmpty()) {
                     return error(QueryError.Kind.UNKNOWN_TYPE, value);
                 }
@@ -424,22 +423,24 @@ public final class QuerySyntax {
         }
 
         /**
-         * Whether a value with signs in it is a type written wrongly ({@code *_ore}, {@code !stone},
-         * {@code diamond-ore}, {@code stone;dirt}) rather than a Bedrock player's name. Taken as a name it would
-         * exclude nobody, and a rollback would change the blocks it was meant to spare.
+         * An actor to leave out. A name with signs must look like a Bedrock player's (a prefix of signs, then a
+         * letter or digit) and not end in a type: {@code *_ore} or {@code diamond-ore} taken as a name would exclude
+         * nobody, and a rollback would change the blocks it was meant to spare.
          */
-        private boolean resemblesType(@NotNull String value) {
-            String lower = value.toLowerCase(Locale.ROOT);
-            if (lower.startsWith(String.valueOf(Actor.SOURCE_PREFIX)) || PLAIN_NAME.matcher(lower).matches()) {
-                return false;
+        private @NotNull Optional<String> excludedActor(@NotNull String value) {
+            Optional<String> actor = actor(value);
+            if (actor.isEmpty() || actor.get().charAt(0) == Actor.SOURCE_PREFIX
+                    || PLAIN_NAME.matcher(actor.get()).matches()) {
+                return actor;
             }
-            String bare = LEADING_SIGNS.matcher(lower).replaceFirst("");
-            if (lower.startsWith("*") && typeCatalog.names().stream().anyMatch(name -> name.endsWith(bare))) {
-                return true;
+            Matcher signed = SIGNED_NAME.matcher(actor.get());
+            if (!signed.matches()) {
+                return Optional.empty();
             }
-            return Stream.of(bare, bare.replace('-', '_'))
-                    .flatMap(SIGNS::splitAsStream)
-                    .anyMatch(word -> !word.isEmpty() && typeCatalog.resolve(word).isPresent());
+            String name = signed.group(1);
+            boolean type = typeCatalog.names().stream()
+                    .anyMatch(known -> known.equals(name) || known.endsWith("_" + name));
+            return type ? Optional.empty() : actor;
         }
 
         private @NotNull Optional<QueryError> texts(@NotNull String value, @NotNull Set<String> into) {

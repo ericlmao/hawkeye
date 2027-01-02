@@ -617,9 +617,11 @@
   needles, so it would otherwise become no filter at all (a wider rollback or purge).
 - Floodgate puts a prefix in front of Bedrock names: `.` by default, any text by its `username-prefix`
   (`*Agadr_kral`, reported 2027-01-02). It is part of `Player#getName`, so it is stored and searched as it is; the
-  whole name stays within 16 characters. `QuerySyntax` therefore refuses only what its own syntax uses, and a `*`
-  after the first letter. `e:` also refuses a name with signs that looks like a type (`*_ore`, `!stone`): an excluded
-  name nobody has is no filter, so a rollback would reach what it was meant to spare. Names with spaces (`replace-spaces: false`) cannot be searched.
+  whole name stays within 16 characters. In `u:` `QuerySyntax` refuses only what its own syntax uses. `e:` is stricter,
+  because an excluded name nobody has is no filter and a rollback would reach what it was meant to spare: a name with
+  signs must be signs and then a letter or digit, and must not end in a type (`*_ore`, `*ore`, `diamond-ore`). A
+  mistyped word alone (`e:diamnd_ore`, `e:*ores`) still passes as a name. Names with spaces (`replace-spaces: false`)
+  cannot be searched.
 - Copy a `LookupQuery` with its `with*` methods: the short constructors default `text`, `containers` and `order`,
   so a copy through them silently drops `text:` and `ct:` (it happened in `ZoneQueries`, which rollbacks use).
 

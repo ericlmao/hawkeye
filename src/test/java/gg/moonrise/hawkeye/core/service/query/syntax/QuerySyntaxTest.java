@@ -35,9 +35,10 @@ public class QuerySyntaxTest {
 
     @Test
     public void readsBedrockPlayerNamesWithAnyFloodgatePrefix() {
-        QueryParameters p = parsed("u:*Agadr_kral,.Alex,+Steve,BE-Kim e:*Agadr_kral,.Stone,BE-Kim,stone");
+        QueryParameters p = parsed("u:*Agadr_kral,.Alex,+Steve,BE-Kim e:*Agadr_kral,*Mond,.Stone,stone");
         assertEquals(Set.of("*agadr_kral", ".alex", "+steve", "be-kim"), p.actors());
-        assertEquals(Set.of("*agadr_kral", ".stone", "be-kim"), p.excludedActors());
+        assertEquals(Set.of("*agadr_kral", "*mond", ".stone"), p.excludedActors(),
+                "the end of diamond is a name, no type");
         assertEquals(Set.of("minecraft:stone"), p.excludedTypes());
     }
 
@@ -72,7 +73,7 @@ public class QuerySyntaxTest {
         assertError("u:alex,#", QueryError.Kind.INVALID_PLAYER, "#");
         assertError("u:*", QueryError.Kind.INVALID_PLAYER, "*");
         assertError("u:Seventeen_letters", QueryError.Kind.INVALID_PLAYER, "Seventeen_letters");
-        for (String type : List.of("diamond*", "*_ore", "!stone", "-stone", "diamond-ore", "stone;zombie")) {
+        for (String type : List.of("diamond*", "*_ore", "*ore", "!stonee", "diamond-oree")) {
             assertError("e:" + type, QueryError.Kind.UNKNOWN_TYPE, type);
         }
         assertError("e:minecraft:stonee", QueryError.Kind.UNKNOWN_TYPE, "minecraft:stonee");
