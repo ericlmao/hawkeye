@@ -276,7 +276,9 @@ rewrite of one writes format 3.
   (`EventFilterTest` checks they agree); both steps use its rule methods. A page stops reading segments
   once none can beat its worst event (by `first_id`/`last_id`). Planning a rollback reads every matching
   event in one pass (`EventStore.findAll`: the hot rows, then each candidate segment once, oldest
-  first), not page by page. A purge that takes only a part of a segment stores the rest as a new segment, which the
+  first), not page by page. The database reads an area by position, so those rows come in no order of their ids;
+  `FoundRows` sorts many such rows by the bytes of the id, within a limit on memory, and merges rows that come in long
+  runs, as those of segments do. A purge that takes only a part of a segment stores the rest as a new segment, which the
   segment index did not name when the pass asked it. So the pass ends with the segments stored since it began
   (`SegmentReader.readAll`), and an event that comes twice counts once. A lookup page or a count that meets such a purge
   can miss those events; the next one has them.

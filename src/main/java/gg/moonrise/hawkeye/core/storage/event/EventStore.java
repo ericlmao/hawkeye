@@ -96,6 +96,9 @@ public final class EventStore {
     /** MariaDB's {@code ER_CHECKREAD}, "Record has changed since last read in table". */
     private static final int CHANGED_SINCE_READ = 1020;
 
+    /** The actor of an event whose own is not in the dictionary. */
+    private static final Actor UNKNOWN_ACTOR = Actor.source("unknown");
+
     private final @NotNull EventRepository eventRepository;
     private final @NotNull QueryResolver queryResolver;
     private final @NotNull Archive archive;
@@ -757,7 +760,7 @@ public final class EventStore {
                     server == null ? "#" + EventIds.node(row.id()) : server.name(),
                     world == null ? "#" + row.world() : world.name(),
                     row.position(),
-                    actors.getOrDefault(row.actor(), Actor.source("unknown")),
+                    actors.getOrDefault(row.actor(), UNKNOWN_ACTOR),
                     action.get(),
                     row.subject() == 0 ? "" : types.getOrDefault(row.subject(), "minecraft:air"),
                     row.secondary() == 0 ? null : types.getOrDefault(row.secondary(), "minecraft:air"),

@@ -172,6 +172,10 @@ Facts behind `core.service.rollback`. The rules themselves are in [architecture.
   every chunk column that was left. And a count that meets a segment a purge is just replacing misses what the purge
   keeps, while the read finds it (`SegmentReader.readAll`): a count of 0 only ends the operation when no segment was
   stored since it began.
+- Sorting what was read by comparing ids waits for memory twice a comparison: 145,000 rows in no order took 60 ms, by
+  the bytes of the id 8 ms, and 2,005,000 took 1,415 and 247 ms (one JVM, 2027-01-02). Rows in long runs are faster
+  merged (5 against 7 ms with the check for it), so `FoundRows.scattered` looks first. Both keep equal ids in their
+  order, so of an event that is found twice the row that was read first stays.
 - Applying a preview checks `max-events` too, against the previewed events that are left (until 2026-12-30 a lower limit
   after a reload did not count for it). An undo has no limit: it can only touch what an operation was allowed to change.
 - `network.zones` are read at the start of the server only (`HawkeyeConfig.retainTopology`). A test that writes them and
