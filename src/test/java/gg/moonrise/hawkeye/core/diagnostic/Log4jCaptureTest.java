@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gg.moonrise.hawkeye.util.log.LogMarkers;
@@ -133,7 +134,7 @@ public class Log4jCaptureTest {
     }
 
     @Test
-    public void otherPluginsAndQuietLevelsPassAsTheyAre() {
+    public void otherPluginsQuietLevelsAndWhatTheErrorLogNoLongerTakesPassAsTheyAre() {
         Logger other = LoggerFactory.getLogger("com.example.OtherPlugin");
         other.error("Their failure", new IllegalStateException("theirs"));
         other.error("Their failure", new IllegalStateException("theirs"));
@@ -152,6 +153,18 @@ public class Log4jCaptureTest {
         assertEquals(List.of("Wrote 5 event(s)"), console.of(WRITER).stream()
                 .map(event -> event.getMessage().getFormattedMessage()).toList(), "Hawkeye's INFO passes as it is");
         assertFalse(Files.exists(folder.resolve("errors")), "and no error was filed");
+
+        // The filter stays. Once the files take nothing more, the console is the only place left for a warning.
+        Logger own = LoggerFactory.getLogger(WRITER);
+        SQLException cause = new SQLException("database is locked");
+        own.warn("Could not write {} event(s)", 5, cause);
+        errorLog.close(Duration.ofSeconds(5));
+        own.warn("Could not write {} event(s)", 5, cause);
+        List<LogEvent> warnings = console.of(WRITER).stream().filter(event -> event.getLevel() == Level.WARN).toList();
+        assertEquals(2, warnings.size(), warnings.toString());
+        assertNull(warnings.getFirst().getThrown(), "filed while the error log was open");
+        assertEquals("Could not write 5 event(s)", warnings.getLast().getMessage().getFormattedMessage());
+        assertSame(cause, warnings.getLast().getThrown());
     }
 
     @Test
