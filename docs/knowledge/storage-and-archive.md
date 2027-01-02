@@ -88,7 +88,8 @@
   (branch misses), a table of primitives 5 ms. `LongStream.distinct()` boxes every value.
 - A full disk still answers reads, `SELECT 1` and `Connection#isValid`: only a write shows it (`[SQLITE_FULL]
   Insertion failed because database is full`). So `EventWriter.save` writes the heartbeat when it has nothing else to
-  write, and `/hawkeye status` reports the writer's failure, not the pool's.
+  write, also when it is asked for after the last write of a pass that is still under way (it was answered from that
+  write, in 20 of 80 runs of a test), and `/hawkeye status` reports the writer's failure, not the pool's.
 - A locked SQLite file answers after the 15 s busy timeout. A refused rollback came back after up to 11.5 s, and
   `/hawkeye status` calls a write unanswered after 5 s (`EventWriter.UNANSWERED_MILLIS`).
 - MariaDB leaves a write without an answer for as long as somebody holds `FLUSH TABLES WITH READ LOCK` (a backup does).

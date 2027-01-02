@@ -298,6 +298,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Fixed
 
+- A rollback, restore or undo that begins just after the last events were stored notices that the database takes no
+  writes any more, for example because its disk is full. Hawkeye relied on the write before it, so the rollback could
+  change the world although nothing of it could be stored.
 - A rollback no longer gives items back twice after the same events were written to the database twice. That happened when
   a file in `plugins/Hawkeye/spool/` could not be deleted, or an answer of the database got lost, and the events were
   archived before they were sent again: they came back as events that nobody had rolled back. Hawkeye looks for them in

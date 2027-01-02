@@ -374,7 +374,8 @@ public final class EventWriter implements Enableable, Disableable {
      * Writes every numbered event and the spool files, in turns, until nothing is ready or a write fails. Open seconds
      * are numbered too while someone waits for a flush. A flush is answered as soon as the events queued before it are
      * stored: under a steady load (a large edit) the pass itself may go on for minutes. When there was nothing to
-     * write, the heartbeat tests that the database takes writes if anything depends on it ({@link #testDue}).
+     * write, the heartbeat tests that the database takes writes if anything depends on it ({@link #testDue}). After a
+     * write it does so only for a {@link #save()} asked since: that write says nothing about the database of now.
      *
      * @return how the pass ended
      */
@@ -392,8 +393,10 @@ public final class EventWriter implements Enableable, Disableable {
         }
         scanSpool();
         boolean wrote = false;
+        // Whether someone came after the last write who needs to know that the database takes writes.
+        boolean asked = false;
         while (running) {
-            requests.take();
+            asked |= requests.take();
             drops.look(queue.dropped(), System.nanoTime());
             if (intake.isEmpty()) {
                 takeEvents(clock.millis(), !requests.isEmpty());
@@ -411,13 +414,14 @@ public final class EventWriter implements Enableable, Disableable {
             }
             if (progress || replay == Replay.STORED) {
                 wrote = true;
+                asked = false;
                 answerStored();
                 continue;
             }
             if (replay == Replay.GONE) {
                 continue;
             }
-            if (!wrote && testDue() && !takesWrites(ready.get())) {
+            if ((wrote ? asked : testDue()) && !takesWrites(ready.get())) {
                 return unsuccessful();
             }
             recovered();

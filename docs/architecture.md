@@ -910,7 +910,8 @@ step, in `core.service.rollback`:
   writer to store everything captured so far (`EventWriter.save`) and stop with `RollbackOutcome.Unsaved` when it
   cannot, or when spool files are not stored yet: planned without an event, they would return items
   that were already returned. With nothing to write, the writer proves with a heartbeat that the database takes
-  writes, since a full disk still answers every read. A preview that cannot be applied stays with its player. Lookups
+  writes, since a full disk still answers every read. It does the same for a question that comes after the last write
+  it made: that write says nothing about the database of now. A preview that cannot be applied stays with its player. Lookups
   only need `flush`, and read what is stored when it fails. Events dropped from a full queue are gone and hold nothing
   back. `/hawkeye status` shows the same failure (`WriterStats.failure`), also for a write that has not been answered
   for five seconds; a rollback waits 15 seconds for one.

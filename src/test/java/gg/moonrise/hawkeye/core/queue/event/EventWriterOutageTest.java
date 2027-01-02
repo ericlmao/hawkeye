@@ -54,6 +54,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -300,6 +301,50 @@ public class EventWriterOutageTest {
         }
         awaitSaved(writer);
         await(() -> reported("The database takes no writes (attempt 1): ") == 2);
+    }
+
+    /** The one who is told that everything is saved asks again at once, on the writer's thread and within its pass. */
+    @Test
+    public void aSaveAskedAfterTheLastWriteOfAPassTriesTheDatabaseUnlessAnEventOfItsOwnIsStored() throws Exception {
+        Database database = TestPlugins.awaitStorage().home().database();
+        TestPlugins.flush();
+        EventQueue queue = TestPlugins.bean(EventQueue.class);
+        EventWriter writer = TestPlugins.bean(EventWriter.class);
+        for (boolean another : new boolean[] {true, false}) {
+            AtomicReference<RefusedWrites> refused = new AtomicReference<>();
+            try {
+                CompletableFuture<SaveResult> second;
+                try (Connection other = DriverManager.getConnection("jdbc:sqlite:" + plugin.getDataPath().resolve(
+                        "hawkeye.db")); Statement statement = other.createStatement()) {
+                    // The write of the event waits for the lock until the next question is in place.
+                    statement.execute("BEGIN IMMEDIATE");
+                    queue.offer(placed(1));
+                    CompletableFuture<SaveResult> first = writer.save();
+                    second = first.thenCompose(result -> {
+                        assertInstanceOf(SaveResult.Saved.class, result);
+                        refused.set(refusedHeartbeats(database));
+                        if (another) {
+                            queue.offer(placed(2));
+                        }
+                        return writer.save();
+                    });
+                    assertFalse(first.isDone(), "the lock holds its event back");
+                    statement.execute("ROLLBACK");
+                }
+                SaveResult result = second.get(20, TimeUnit.SECONDS);
+                if (another) {
+                    assertInstanceOf(SaveResult.Saved.class, result);
+                    writer.flush().get(20, TimeUnit.SECONDS);
+                    assertEquals(0, writer.stats().failures(), "its event shows that the database works");
+                } else {
+                    assertUnsaved(0, result);
+                }
+            } finally {
+                if (refused.get() != null) {
+                    refused.get().close();
+                }
+            }
+        }
     }
 
     @Test
@@ -882,6 +927,14 @@ public class EventWriterOutageTest {
             reason = assertInstanceOf(SaveResult.Unsaved.class, save(writer)).reason();
         } while (!reason.contains(why) && System.nanoTime() < deadline);
         assertTrue(reason.contains(why), reason);
+    }
+
+    private static @NotNull RefusedWrites refusedHeartbeats(@NotNull Database database) {
+        try {
+            return RefusedWrites.ofHeartbeats(database);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static @NotNull SaveResult save(@NotNull EventWriter writer) throws Exception {

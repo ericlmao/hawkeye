@@ -35,11 +35,18 @@ final class FlushRequests {
         return request.done();
     }
 
-    /** Takes up what was added since. */
-    void take() {
+    /**
+     * Takes up what was added since.
+     *
+     * @return whether someone among them needs to know that the database takes writes
+     */
+    boolean take() {
+        boolean tested = false;
         for (Request request = added.poll(); request != null; request = added.poll()) {
             waiting.add(request);
+            tested |= request.tested();
         }
+        return tested;
     }
 
     /**
