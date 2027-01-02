@@ -1,5 +1,6 @@
 package gg.moonrise.hawkeye.command.registry;
 
+import gg.moonrise.engine.commands.bukkit.internal.BukkitHelper;
 import io.papermc.paper.command.brigadier.CommandRegistrationFlag;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
@@ -14,20 +15,20 @@ import org.incendo.cloud.CommandManager;
 import org.incendo.cloud.SenderMapper;
 import org.incendo.cloud.brigadier.CloudBrigadierCommand;
 import org.incendo.cloud.brigadier.CloudBrigadierManager;
-import org.incendo.cloud.bukkit.internal.BukkitHelper;
 import org.incendo.cloud.execution.ExecutionCoordinator;
 import org.incendo.cloud.internal.CommandNode;
 import org.incendo.cloud.internal.CommandRegistrationHandler;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Cloud's command manager on Paper's own Brigadier API, running handlers on the calling thread.
+ * Cloud's command manager on Paper's own Brigadier API for servers before Paper 1.21.8, running handlers on the
+ * calling thread.
  *
- * <p>Cloud's {@code PaperCommandManager} looks Minecraft's argument types up by reflection in its constructor, for
- * parsers Hawkeye never uses, so a Minecraft version that moves one of those classes (26.4 removed
- * {@code ArgumentTypeInfos}) leaves the server without any Hawkeye command. This manager touches no server class:
- * Hawkeye's arguments are words, numbers and text, which Brigadier knows itself. Cloud's Bukkit parsers (worlds,
- * items, selectors) are therefore not registered; an argument that needs one brings its own {@code CloudArgument}.
+ * <p>The plugin-engine's {@code PaperCommandManager} cannot be created there: it maps parsers Hawkeye never uses to
+ * argument types those servers lack. This manager uses only the Paper API that 1.21.1 has and no server class:
+ * Hawkeye's arguments are words, numbers and text, which Brigadier knows itself. It registers no Bukkit parsers
+ * (worlds, items, selectors), so a command must not use one while these servers are supported; an argument that needs
+ * one brings its own {@code CloudArgument}.
  */
 @Slf4j
 public final class BrigadierCommandManager extends CommandManager<CommandSourceStack> {

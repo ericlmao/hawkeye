@@ -186,6 +186,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - The console warns when the write queue is full and new events are not logged, and tells how many there were once it
   is over. Only the `Dropped` line of `/hawkeye status` showed it before, for example after a WorldEdit edit larger than
   `writer.queue-capacity`.
+- plugin-engine 1.11.0. On Paper 1.21.8 and later the commands run on its command manager, on older servers on
+  Hawkeye's own; the commands, aliases and permissions are the same. At server start the plugin downloads Cloud 2.1.0
+  and no longer `cloud-paper` and `cloud-bukkit`.
 - Security updates of the libraries the plugin downloads at server start: PostgreSQL JDBC 42.7.15 and zstd-jni 1.6.0-3
   (both fix published vulnerabilities), and sqlite-jdbc 3.55.0.0. With PostgreSQL and no `sslmode` set, an `ssl`
   value in `storage.parameters` other than `true` or `false` (such as `require` or `1`) now stops the connection with
@@ -444,6 +447,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 - A write that Hawkeye gave up on MySQL while another client held the table locked no longer keeps its connection on the
   server until the lock is gone. Such a wait now ends after 45 seconds, and a stricter `lock_wait_timeout` or
   `innodb_lock_wait_timeout` of the server still applies.
+- `u:` and `e:` accept the names of Bedrock players with Floodgate prefixes like `*` and `+`. `u:*Alex` was refused with
+  "needs a value", because only letters, digits, `_` and `.` were allowed. A `u:` value that cannot be a player name now
+  gets its own message, the new `messages.yml` key `query.invalid-player`.
 - With `logging.hoppers` on, a transfer counts only what fits in the destination, and a try that moves nothing is not
   recorded. The server fires the move event also for those tries, so a full hopper minecart under a chest recorded two
   events for every slot of the chest every tick, items that never moved. On one server, a chest of bundles above a full

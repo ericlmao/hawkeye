@@ -680,6 +680,13 @@
   (`(|)` x22 then `(?!)` took 2.1 s on an 11-character line, x4 per two more groups; verified 2026-12-21).
 - A search value that normalizes to nothing (`data:§c`) is refused at parse time: the search records drop empty
   needles, so it would otherwise become no filter at all (a wider rollback or purge).
+- Floodgate puts a prefix in front of Bedrock names: `.` by default, any text by its `username-prefix`
+  (`*Agadr_kral`, reported 2027-01-02). It is part of `Player#getName`, so it is stored and searched as it is; the
+  whole name stays within 16 characters. In `u:` `QuerySyntax` refuses only what its own syntax uses. `e:` is stricter,
+  because an excluded name nobody has is no filter and a rollback would reach what it was meant to spare: a name with
+  signs must be signs and then a letter or digit, and must not end in a type (`*_ore`, `*ore`, `diamond-ore`). A
+  mistyped word alone (`e:diamnd_ore`, `e:*ores`) still passes as a name. Names with spaces (`replace-spaces: false`)
+  cannot be searched.
 - Copy a `LookupQuery` with its `with*` methods: the short constructors default `text`, `containers` and `order`,
   so a copy through them silently drops `text:` and `ct:` (it happened in `ZoneQueries`, which rollbacks use).
 

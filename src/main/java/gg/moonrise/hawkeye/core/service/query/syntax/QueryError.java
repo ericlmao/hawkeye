@@ -28,6 +28,8 @@ public record QueryError(@NotNull Kind kind, @NotNull String value) {
         INVALID_SERVER,
         /** A parameter that is empty after its prefix ({@code u:}). */
         EMPTY_VALUE,
+        /** A {@code u:} value that can be neither a player name nor a {@code #source}. */
+        INVALID_PLAYER,
         /** A radius, box, chunk radius or selection beyond the sender's limit; the value is the limit. */
         RADIUS_TOO_LARGE,
         /** A radius from a sender with no position (the console). */

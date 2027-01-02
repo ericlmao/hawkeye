@@ -14,6 +14,13 @@ public final class NewerApi {
     /** Paper 1.21.7: dialogs with server-side button callbacks. */
     public static final String DIALOG = "io.papermc.paper.registry.data.dialog.action.DialogActionCallback";
 
+    /**
+     * Paper 1.21.8: the last argument type the plugin-engine's command manager needs. Older servers use Hawkeye's own
+     * manager, with the same commands.
+     */
+    public static final String BLOCK_PREDICATE_ARGUMENT =
+            "io.papermc.paper.command.brigadier.argument.ArgumentTypes#blockInWorldPredicate";
+
     /** Minecraft 1.21.9: shelves, which hold items without a menu. */
     public static final String SHELF = "org.bukkit.block.Shelf";
 

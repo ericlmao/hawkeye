@@ -15,7 +15,8 @@ updates:
       - dependency-name: gg.moonrise.moss:moss-paper
       - dependency-name: org.springframework:spring-context
       - dependency-name: jakarta.annotation:jakarta.annotation-api
-      - dependency-name: org.incendo:cloud-paper
+      - dependency-name: org.incendo:cloud-core
+      - dependency-name: org.incendo:cloud-brigadier
       - dependency-name: org.incendo:cloud-annotations
       - dependency-name: de.exlll:configlib-yaml
       # log4j is the server's: main compiles against the log4j-core of the oldest supported Paper (1.21.1), the

@@ -11,13 +11,14 @@ lombok = "1.18.48"
 jetbrainsAnnotations = "26.1.0"
 
 # Moonrise plugin-engine and the runtime libraries its loader resolves (PaperPluginLoader defaults).
-# Keep these five in step with the engine: the plugin compiles against them, the server runs the loader's.
-engine = "1.10.2"
+# Keep these seven in step with the engine: the plugin compiles against them, the server runs the loader's.
+engine = "1.11.0"
 mossPaper = "1.2.3"
 springContext = "6.2.13"
 jakarta = "3.0.0"
-cloudPaper = "2.0.1"
-cloudAnnotations = "2.0.0"
+cloudCore = "2.1.0"
+cloudBrigadier = "2.0.1"
+cloudAnnotations = "2.1.0"
 configLib = "4.8.1"
 
 # Hawkeye's own runtime libraries, resolved by HawkeyePluginLoader at server start (never shaded).
@@ -68,8 +69,9 @@ mossPaper = { module = "gg.moonrise.moss:moss-paper", version.ref = "mossPaper" 
 springContext = { module = "org.springframework:spring-context", version.ref = "springContext" }
 jakarta = { module = "jakarta.annotation:jakarta.annotation-api", version.ref = "jakarta" }
 
-# Cloud Command Framework
-cloudPaper = { module = "org.incendo:cloud-paper", version.ref = "cloudPaper" }
+# Cloud Command Framework: the platform-neutral half; the engine has the Paper command manager.
+cloudCore = { module = "org.incendo:cloud-core", version.ref = "cloudCore" }
+cloudBrigadier = { module = "org.incendo:cloud-brigadier", version.ref = "cloudBrigadier" }
 cloudAnnotations = { module = "org.incendo:cloud-annotations", version.ref = "cloudAnnotations" }
 
 configLib = { module = "de.exlll:configlib-yaml", version.ref = "configLib" }
@@ -107,7 +109,7 @@ archunit = { module = "com.tngtech.archunit:archunit", version.ref = "archunit" 
 
 [bundles]
 # Resolved by the engine's PaperPluginLoader at server start: compileOnly for main, on the test class path.
-engineRuntime = ["mossPaper", "springContext", "jakarta", "cloudPaper", "cloudAnnotations", "configLib"]
+engineRuntime = ["mossPaper", "springContext", "jakarta", "cloudCore", "cloudBrigadier", "cloudAnnotations", "configLib"]
 # Resolved by HawkeyePluginLoader at server start: compileOnly for main, on the test class path.
 hawkeyeRuntime = ["hikari", "sqlite", "mariadb", "postgresql", "caffeine", "lettuce", "zstd", "re2j"]
 
