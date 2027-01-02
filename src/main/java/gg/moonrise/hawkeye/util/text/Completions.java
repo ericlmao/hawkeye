@@ -77,12 +77,18 @@ public final class Completions {
         }
         int word = typed.lastIndexOf(' ') + 1;
         int first = Math.max(word, typed.indexOf(':', word) + 1);
-        for (int start = first; start <= typed.length() && offered.startsWith(typed.substring(0, start)); start++) {
-            if ((start == first || PART_ENDS.indexOf(typed.charAt(start - 1)) >= 0)
-                    && offered.indexOf(typed.substring(start), start) >= 0) {
-                return true;
-            }
+        int start = 0;
+        while (start < typed.length() && start < offered.length() && typed.charAt(start) == offered.charAt(start)) {
+            start++;
         }
-        return false;
+        if (start < first) {
+            return false;
+        }
+        // The last part whose beginning both share is enough: a suggestion that contains an earlier part after that
+        // part's beginning contains this one after its own.
+        while (start > first && PART_ENDS.indexOf(typed.charAt(start - 1)) < 0) {
+            start--;
+        }
+        return offered.indexOf(typed.substring(start), start) >= 0;
     }
 }
