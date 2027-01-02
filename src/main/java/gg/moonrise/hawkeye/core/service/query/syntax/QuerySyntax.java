@@ -68,8 +68,8 @@ public final class QuerySyntax {
     /**
      * A player name as stored: at most 16 characters, which Floodgate keeps to as well. Its prefix for Bedrock
      * players is the server's choice ({@code .} by default, {@code *}, {@code +}, ...), so only what the syntax uses
-     * is refused: whitespace, commas, quotes, colons, a leading {@code #}, and a {@code *} anywhere but in front, which is a
-     * wildcard someone expected and not a name.
+     * is refused: whitespace, commas, quotes, colons, a leading {@code #}, and a {@code *} anywhere but in front,
+     * which is a wildcard someone expected and not a name.
      */
     private static final Pattern PLAYER_NAME = Pattern.compile("(?!#)(?=.{1,16}$)\\**[^\\s\":*]+");
     /** A name without signs, which is never taken for a mistyped type. */
