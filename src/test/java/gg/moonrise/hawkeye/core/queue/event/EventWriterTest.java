@@ -43,10 +43,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -55,12 +51,11 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -251,7 +246,8 @@ public class EventWriterTest {
         HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
         EventQueue queue = new EventQueue(config);
         EventWriter writer = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
+                TestPlugins.bean(EventStore.class),
+                new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
         // More than a batch, and more than a whole number of insert statements.
         List<Encoded> events = IntStream.range(0, 2_300).mapToObj(Encoded::new).toList();
         events.forEach(queue::offer);
@@ -266,18 +262,23 @@ public class EventWriterTest {
             writer.onDisable();
         }
         assertEquals(0, ahead.getCount(), "encoded by another thread than the writer's");
+        // Nobody writes any more: whoever asks now is told so at once, though no write ever failed.
+        assertEquals(new SaveResult.Unsaved("the server is stopping", 0), writer.save().getNow(null));
 
         // The work ahead cannot even begin: the first of these fails when it is asked whether it is encoded.
         EventQueue next = new EventQueue(config);
         EventWriter alone = new EventWriter(next, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
+                TestPlugins.bean(EventStore.class),
+                new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
         IntStream.range(2_300, 3_300).mapToObj(Encoded::new).forEach(next::offer);
         alone.onEnable();
         try {
             assertInstanceOf(SaveResult.Saved.class, alone.save().get(20, TimeUnit.SECONDS), "nothing is lost by it");
+            next.offer(new Encoded(3_300));
         } finally {
             alone.onDisable();
         }
+        assertEquals(0, alone.stats().spooled(), "a database that works gets the last event too");
         List<Integer> stored = ready.home().database().read(connection -> {
             try (Statement statement = connection.createStatement();
                     ResultSet rows = statement.executeQuery("SELECT pos, data FROM "
@@ -291,21 +292,24 @@ public class EventWriterTest {
                 return found;
             }
         });
-        assertEquals(IntStream.range(0, 3_300).boxed().toList(), stored);
+        assertEquals(IntStream.rangeClosed(0, 3_300).boxed().toList(), stored);
     }
 
     @Test
-    public void noItemIsEncodedAheadAnyMoreOnceThatHasStoppedAlsoOnAnInterruptedThread() {
+    public void noItemIsEncodedAheadAnyMoreOnceThatHasStoppedAlsoOnAnInterruptedThread()
+            throws InterruptedException {
         EventQueue queue = new EventQueue(TestPlugins.bean(HawkeyeConfigProvider.class));
         AtomicInteger begun = new AtomicInteger();
         AtomicInteger ended = new AtomicInteger();
         AtomicBoolean over = new AtomicBoolean();
         Thread stopping = Thread.currentThread();
+        Set<Thread> encoders = ConcurrentHashMap.newKeySet();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         IntStream.range(0, 1_000).forEach(i -> queue.offer(new Encoded(i) {
             @Override
             public int prepare() {
                 begun.incrementAndGet();
+                encoders.add(Thread.currentThread());
                 // Under way until the thread that stops the work waits for it.
                 while (stopping.getState() != Thread.State.TIMED_WAITING && !over.get()
                         && System.nanoTime() < deadline) {
@@ -330,6 +334,10 @@ public class EventWriterTest {
         ahead.start(queue, 1_000);
         ahead.stop();
         assertEquals(done, begun.get(), "nothing begins again");
+        for (Thread encoder : encoders) {
+            encoder.join(TimeUnit.SECONDS.toMillis(5));
+            assertFalse(encoder.isAlive(), "a thread that has nothing to do any more");
+        }
     }
 
     @Test
@@ -343,7 +351,8 @@ public class EventWriterTest {
         FailingClock clock = new FailingClock();
         EventClock stamps = new EventClock(clock);
         EventWriter writer = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), stamps, config);
+                TestPlugins.bean(EventStore.class),
+                new SpoolBacklog(TestPlugins.bean(EventSpool.class)), stamps, config);
         Database database = ready.home().database();
         // A queue longer than the writer has room for is not cut between the two ends of a transfer.
         EventQueue longer = new EventQueue(config);
@@ -367,7 +376,8 @@ public class EventWriterTest {
         queue.offer(placed(9));
         writer.onEnable();
         try {
-            // The two ends wait, added up and counted as queued, while the other event is written.
+            // The two ends wait, added up and counted as queued, while the other event is written: its second is over.
+            clock.advance(2_000);
             await(() -> writer.stats().written() == 1 && writer.stats().queued() == 2);
             assertFalse(writer.storing(), "nothing is on its way into the database, so a status has to try it");
 
@@ -399,7 +409,8 @@ public class EventWriterTest {
         String table = database.sql().tables().event();
         EventQueue late = new EventQueue(config);
         EventWriter stopping = new EventWriter(late, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), stamps, config);
+                TestPlugins.bean(EventStore.class),
+                new SpoolBacklog(TestPlugins.bean(EventSpool.class)), stamps, config);
         execute(database, "ALTER TABLE " + table + " RENAME TO " + table + "_hidden");
         try {
             stopping.onEnable();
@@ -479,7 +490,8 @@ public class EventWriterTest {
         EventQueue queue = new EventQueue(config);
         FailingClock clock = new FailingClock();
         EventWriter writer = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), new EventClock(clock), config);
+                TestPlugins.bean(EventStore.class),
+                new SpoolBacklog(TestPlugins.bean(EventSpool.class)), new EventClock(clock), config);
         writer.onEnable();
         try {
             writer.flush().get(20, TimeUnit.SECONDS);
@@ -528,7 +540,8 @@ public class EventWriterTest {
         HawkeyeConfigProvider config = TestPlugins.bean(HawkeyeConfigProvider.class);
         EventQueue queue = new EventQueue(config);
         EventWriter reader = new EventWriter(queue, TestPlugins.bean(StorageManager.class),
-                TestPlugins.bean(EventStore.class), new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
+                TestPlugins.bean(EventStore.class),
+                new SpoolBacklog(TestPlugins.bean(EventSpool.class)), TestPlugins.bean(EventClock.class), config);
         try (ConsoleLines console = ConsoleLines.attach()) {
             execute(database, "ALTER TABLE " + table + " RENAME TO " + table + "_hidden");
             boolean hidden = true;
@@ -759,45 +772,6 @@ public class EventWriterTest {
 
     private static long slotNow() {
         return (System.currentTimeMillis() - EventIds.EPOCH_MILLIS) / EventIds.SLOT_MILLIS;
-    }
-
-    /** The system clock, set ahead by {@link #advance}; the first reading after {@link #failNext} throws. */
-    private static final class FailingClock extends Clock {
-
-        private final AtomicReference<RuntimeException> next = new AtomicReference<>();
-        private final AtomicLong ahead = new AtomicLong();
-
-        private void advance(long millis) {
-            ahead.addAndGet(millis);
-        }
-
-        private void failNext(@NotNull RuntimeException failure) {
-            next.set(failure);
-        }
-
-        @Override
-        public long millis() {
-            RuntimeException failure = next.getAndSet(null);
-            if (failure != null) {
-                throw failure;
-            }
-            return System.currentTimeMillis() + ahead.get();
-        }
-
-        @Override
-        public @NotNull Instant instant() {
-            return Instant.ofEpochMilli(millis());
-        }
-
-        @Override
-        public @NotNull ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public @NotNull Clock withZone(@NotNull ZoneId zone) {
-            return this;
-        }
     }
 
     /**

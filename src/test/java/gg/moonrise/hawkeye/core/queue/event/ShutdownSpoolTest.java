@@ -1,6 +1,7 @@
 package gg.moonrise.hawkeye.core.queue.event;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,13 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import gg.moonrise.hawkeye.config.provider.HawkeyeConfigProvider;
 import gg.moonrise.hawkeye.core.queue.spool.EventSpool;
 import gg.moonrise.hawkeye.core.queue.spool.SpoolBacklog;
-import gg.moonrise.hawkeye.core.repository.dictionary.ActorRepository;
-import gg.moonrise.hawkeye.core.repository.dictionary.DictionaryRepository;
-import gg.moonrise.hawkeye.core.repository.network.ServerRepository;
-import gg.moonrise.hawkeye.core.scheduler.HawkeyeExecutors;
 import gg.moonrise.hawkeye.core.service.capture.Actors;
 import gg.moonrise.hawkeye.core.sql.Database;
-import gg.moonrise.hawkeye.core.sql.DatabaseFactory;
 import gg.moonrise.hawkeye.core.storage.archive.Archive;
 import gg.moonrise.hawkeye.core.storage.event.EventStore;
 import gg.moonrise.hawkeye.core.storage.shard.StorageManager;
@@ -43,16 +39,20 @@ import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.Clock;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
@@ -92,7 +92,7 @@ public class ShutdownSpoolTest {
 
     @Test
     public void anEditGoesToDiskPartByPartAndWhatTheTimeIsTooShortForCostsNothingElse() throws Exception {
-        EventWriter writer = writer(neverReady());
+        EventWriter writer = writer(TestPlugins.stillConnecting(plugin, config));
         int fast = 70;
         long[] most = new long[1];
         Edit edit = new Edit(1_000, 1_000 * PART, part -> {
@@ -154,20 +154,60 @@ public class ShutdownSpoolTest {
             }
         }), true);
         writer.onEnable();
+        // The writer takes eight parts at once and stores them in many batches, so for long the queue sees none taken.
+        // Who waits for room gives up during one batch, but the next one shows that the database works.
+        await(writer::storing);
+        queue.awaitRoom(TimeUnit.MILLISECONDS.toNanos(100));
+        long stored = writer.stats().batches();
+        await(() -> writer.stats().batches() > stored);
+        assertTrue(queue.offer(new Edit(1, PART, part -> {
+        }), true), "an edit is dropped although the database works");
         long before = writer.stats().batches();
         writer.onDisable();
 
         WriterStats stats = writer.stats();
         assertTrue(stats.batches() <= before + 1, "only the batch under way: " + before + ", then " + stats);
-        assertEquals(21 * PART, stats.written() + stats.spooled(), stats.toString());
+        assertEquals(22 * PART, stats.written() + stats.spooled(), stats.toString());
         assertEquals(0, stats.dropped());
+    }
+
+    /** However well the database works: its answer could take longer than the server waits. */
+    @Test
+    public void anEventThatIsReadyOnlyWhenTheTimeForTheDatabaseIsOverGoesToDisk() throws Exception {
+        EventWriter writer = writer(TestPlugins.bean(StorageManager.class));
+        PendingEvent event = placed(stamp(), 1);
+        CountDownLatch taken = new CountDownLatch(1);
+        CompletableFuture<PendingEvent> encoded = new CompletableFuture<>();
+        queue.offer(() -> {
+            taken.countDown();
+            return encoded.join();
+        });
+        Thread stop = new Thread(writer::onDisable);
+        writer.onEnable();
+        try {
+            await(taken);
+            stop.start();
+            // It sets the end before it waits for the writer, so that end has passed after another second.
+            await(() -> stop.getState() == Thread.State.TIMED_WAITING);
+            assertFalse(stop.join(Duration.ofSeconds(1)), "the stop does not wait for the event");
+        } finally {
+            encoded.complete(event);
+        }
+        assertTrue(stop.join(Duration.ofSeconds(20)), "the stop goes on");
+        await(() -> writer.stats().written() + writer.stats().spooled() > 0);
+
+        assertEquals(0, writer.stats().written(), "the database is asked after the time for it");
+        EventSpool spool = TestPlugins.bean(EventSpool.class);
+        assertEquals(1, spool.files().size());
+        assertEquals(List.of(event.position()), spool.read(spool.files().getFirst()).stream()
+                .map(PendingEvent::position).toList());
     }
 
     @Test
     public void whatCannotBeSpooledIsCountedToTheLastBlock() throws Exception {
         // A file in the place of the folder.
         Files.writeString(plugin.getDataPath().resolve(EventSpool.FOLDER), "");
-        EventWriter writer = writer(neverReady());
+        EventWriter writer = writer(TestPlugins.stillConnecting(plugin, config));
         // Held back to be added up when the first file fails.
         queue.offer(new QueuedPair(moved(Action.CONTAINER_WITHDRAW, -9), moved(Action.CONTAINER_DEPOSIT, -8)));
         queue.offer(new Edit(100, 100 * PART, part -> {
@@ -332,6 +372,31 @@ public class ShutdownSpoolTest {
         assertTrue(ShutdownSpool.left(150_001, 0, 0, 0, file) >= 2 * file, "more than two files behind the edit");
     }
 
+    /** Items can take long to serialize: an edit before them leaves them that time too, not only that of the files. */
+    @Test
+    public void anEditMakesWayForTheItemsBehindItThatAreNotSerializedYet() throws Exception {
+        Edit edit = new Edit(1, PART, part -> {
+        });
+        queue.offer(edit, true);
+        int single = 50;
+        for (int i = 0; i < single; i++) {
+            queue.offer(new Item(stamp(), i));
+        }
+        Queue<PendingEvent> kept = new ConcurrentLinkedQueue<>();
+        ShutdownSpool rest = spool(new EventIntake(), new AtomicLong(), new AtomicInteger(), file -> {
+            kept.addAll(file.events());
+            return 1;
+        });
+        // Enough for the edit and the files, and for the items alone, but not for the edit and then the items.
+        long now = System.nanoTime();
+        rest.keep(now, now + TimeUnit.MILLISECONDS.toNanos(700), 5);
+
+        assertEquals(0, edit.taken, "parts of the edit");
+        assertEquals(PART, queue.dropped());
+        assertEquals(single, kept.size());
+        assertTrue(kept.stream().allMatch(event -> event.data() != null), "every item is kept");
+    }
+
     @Test
     public void noItemIsEncodedAheadOnceTheyAreLeftOut() {
         AtomicInteger begun = new AtomicInteger();
@@ -405,12 +470,12 @@ public class ShutdownSpoolTest {
         }
     }
 
-    /** A database that is still connecting. */
-    private @NotNull StorageManager neverReady() {
-        return new StorageManager(plugin, config, TestPlugins.bean(DatabaseFactory.class),
-                TestPlugins.bean(DictionaryRepository.class), TestPlugins.bean(ActorRepository.class),
-                TestPlugins.bean(ServerRepository.class), TestPlugins.bean(HawkeyeExecutors.class),
-                TestPlugins.bean(Clock.class));
+    private static void await(@NotNull BooleanSupplier condition) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline);
+            pause(1);
+        }
     }
 
     private static long said(@NotNull ConsoleLines console, @NotNull String text) {
