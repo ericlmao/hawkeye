@@ -111,7 +111,8 @@ out.
 `i:` looks at the block that was broken or placed, the item that was moved or the entity that was hit. It does not look at
 the block that a new block replaced. An unknown type is refused.
 
-In `e:`, a word that is a type counts as a type. The other words count as players or causes.
+In `e:`, a word that is a type counts as a type. The other words count as players or causes. Bedrock players need their
+prefix here too. There are no wildcards: `e:*_ore` is refused, and so is a Bedrock player called like a type (`*Stone`).
 
 ## Radius: `r:`
 
