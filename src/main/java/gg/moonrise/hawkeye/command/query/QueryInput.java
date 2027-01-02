@@ -221,6 +221,7 @@ public final class QueryInput {
             case UNKNOWN_TYPE -> messages.getUnknownType();
             case INVALID_SERVER -> messages.getInvalidServer();
             case EMPTY_VALUE -> messages.getEmptyValue();
+            case INVALID_PLAYER -> messages.getInvalidPlayer();
             case RADIUS_TOO_LARGE -> messages.getRadiusTooLarge();
             case RADIUS_NEEDS_POSITION -> messages.getRadiusNeedsPosition();
             case UNKNOWN_WORLD -> messages.getUnknownWorld();

@@ -137,6 +137,7 @@ query.unknown-action
 query.unknown-type
 query.invalid-server
 query.empty-value
+query.invalid-player
 query.radius-too-large
 query.radius-needs-position
 query.unknown-world

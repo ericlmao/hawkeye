@@ -34,6 +34,14 @@ public class QuerySyntaxTest {
     }
 
     @Test
+    public void readsBedrockPlayerNamesWithAnyFloodgatePrefix() {
+        QueryParameters p = parsed("u:*Agadr_kral,.Alex,+Steve,BE-Kim e:*Agadr_kral,stone");
+        assertEquals(Set.of("*agadr_kral", ".alex", "+steve", "be-kim"), p.actors());
+        assertEquals(Set.of("*agadr_kral"), p.excludedActors());
+        assertEquals(Set.of("minecraft:stone"), p.excludedTypes());
+    }
+
+    @Test
     public void readsLongPrefixesRangesAndSpecialRadii() {
         QueryParameters p = parsed("USER:alex time:1d-2h radius:#world_nether server:#network");
         assertEquals(new QueryParameters.TimeSpec.Between(7_200_000, 86_400_000), p.time());
@@ -61,6 +69,11 @@ public class QuerySyntaxTest {
         assertError("a:dance", QueryError.Kind.UNKNOWN_ACTION, "dance");
         assertError("i:stonee", QueryError.Kind.UNKNOWN_TYPE, "stonee");
         assertError("u:", QueryError.Kind.EMPTY_VALUE, "u:");
+        assertError("u:alex,#", QueryError.Kind.INVALID_PLAYER, "#");
+        assertError("u:*", QueryError.Kind.INVALID_PLAYER, "*");
+        assertError("u:Seventeen_letters", QueryError.Kind.INVALID_PLAYER, "Seventeen_letters");
+        assertError("e:diamond*", QueryError.Kind.UNKNOWN_TYPE, "diamond*");
+        assertError("e:minecraft:stonee", QueryError.Kind.UNKNOWN_TYPE, "minecraft:stonee");
         assertError("w:world,#", QueryError.Kind.EMPTY_VALUE, "#");
         assertError("s:Not!Valid", QueryError.Kind.INVALID_SERVER, "Not!Valid");
         assertError("text:/(unclosed/", QueryError.Kind.INVALID_PATTERN, "(unclosed");

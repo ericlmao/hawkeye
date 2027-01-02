@@ -63,10 +63,15 @@ Release 26.4 ignores `#count` on a rollback or restore and runs it right away. T
 |---|---|
 | `u:Alex` | What Alex did |
 | `u:Alex,Steve` | What either of them did |
+| `u:.Alex` | What the Bedrock player Alex did, when Floodgate's prefix is `.` |
 | `u:#creeper` | What creepers did when no player is to blame |
 
 Names that start with `#` are [causes that are not players](/reference/recorded/#causes-that-are-not-players). In a rollback,
 `u:` without a place covers every world of the server.
+
+Write a Bedrock player's name as the server shows it, with the prefix that is set in Floodgate (`.`, `*` or another one).
+Without the prefix it is the name of a Java player. There are no wildcards. Release 26.4 refuses names with any other sign
+than `.` and `_`, so Bedrock players with the prefix `*` cannot be searched there.
 
 ## Time: `t:`
 

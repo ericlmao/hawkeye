@@ -64,7 +64,13 @@ public final class QuerySyntax {
     /** The {@code r:} value for every world; CoreProtect's {@code #global} means the same. */
     public static final String EVERYWHERE = "all";
 
-    private static final Pattern PLAYER_NAME = Pattern.compile("[a-z0-9_.]{1,16}");
+    /**
+     * A player name as stored: at most 16 characters, which Floodgate keeps to as well. Its prefix for Bedrock
+     * players is the server's choice ({@code .} by default, {@code *}, {@code +}, ...), so only what the syntax uses
+     * is refused: whitespace, quotes, colons, a leading {@code #}, and a {@code *} anywhere but in front, which is a
+     * wildcard someone expected and not a name.
+     */
+    private static final Pattern PLAYER_NAME = Pattern.compile("(?!#)(?=.{1,16}$)\\**[^\\s\":*]+");
     private static final Pattern RADIUS = Pattern.compile("(\\d{1,7})(?:x(\\d{1,4}))?(?:@(.*))?");
     private static final Pattern COORDINATE = Pattern.compile("[+-]?\\d{1,8}");
     private static final Pattern CHUNK_RADIUS = Pattern.compile("\\d{1,5}");
@@ -169,7 +175,7 @@ public final class QuerySyntax {
             for (String value : values) {
                 Optional<String> actor = actor(value);
                 if (actor.isEmpty()) {
-                    return error(QueryError.Kind.EMPTY_VALUE, value);
+                    return error(QueryError.Kind.INVALID_PLAYER, value);
                 }
                 actors.add(actor.get());
             }

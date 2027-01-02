@@ -23,6 +23,8 @@ public final class QueryMessages {
     private String unknownType = "<red>There is no block, item or entity called <white><value></white>.";
     private String invalidServer = "<red><white><value></white> is not a server name.";
     private String emptyValue = "<red><white><value></white> needs a value.";
+    private String invalidPlayer = "<red><white><value></white> is not a player name; use e.g. <white>u:Alex</white>, "
+            + "or <white>u:#tnt</white> for a cause.";
     private String radiusTooLarge = "<red>The largest radius you may use is <white><value></white>.";
     private String radiusNeedsPosition = "<red>A radius needs a position; from the console use r:#<world> or "
             + "r:all.";

@@ -225,7 +225,7 @@ Lookups, rollbacks, restores and purges take the same parameters as CoreProtect.
 
 | Parameter | Meaning | Examples |
 |---|---|---|
-| `u:` | Players, or sources with `#` | `u:Alex,Steve`, `u:#tnt` |
+| `u:` | Players (Bedrock players with their Floodgate prefix), or sources with `#` | `u:Alex,Steve`, `u:*Alex`, `u:#tnt` |
 | `t:` | How far back, or between two ages | `t:2h`, `t:3d12h`, `t:1h-2d` |
 | `r:` | Radius around you (or around coordinates), a world, or everywhere | `r:10`, `r:10x5` (5 up and down), `r:10@100,64,-20`, `r:#world_nether`, `r:all` (or `r:#global`) |
 | `at:` | One block | `at:100,64,-20` |
