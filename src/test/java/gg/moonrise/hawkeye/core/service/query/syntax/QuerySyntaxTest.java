@@ -73,7 +73,7 @@ public class QuerySyntaxTest {
         assertError("u:alex,#", QueryError.Kind.INVALID_PLAYER, "#");
         assertError("u:*", QueryError.Kind.INVALID_PLAYER, "*");
         assertError("u:Seventeen_letters", QueryError.Kind.INVALID_PLAYER, "Seventeen_letters");
-        for (String type : List.of("diamond*", "*_ore", "*ore", "!stonee", "diamond-oree")) {
+        for (String type : List.of("diamond*", "*_ore", "*ore", "*Stone", "!stonee", "diamond-oree")) {
             assertError("e:" + type, QueryError.Kind.UNKNOWN_TYPE, type);
         }
         assertError("e:minecraft:stonee", QueryError.Kind.UNKNOWN_TYPE, "minecraft:stonee");
