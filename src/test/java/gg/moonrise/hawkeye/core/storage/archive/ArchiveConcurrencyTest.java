@@ -145,7 +145,7 @@ public class ArchiveConcurrencyTest {
     }
 
     @Test
-    public void aRollbackFlagSetAfterTheRowsWereReadIsNotLost() throws SQLException {
+    public void aPassStoresNothingWhenARowIsFlaggedNamedOrPurgedAfterItWasRead() throws SQLException {
         ArchiveSettings settings = new ArchiveSettings().withPacking(500, 60, 1);
         write(oldEvents(600), new HashSet<>());
         PreparedSegment stale = archive.prepareCompaction(harness.shard(), settings, NOW).orElseThrow();
@@ -162,29 +162,22 @@ public class ArchiveConcurrencyTest {
                 harness.database().sql(), Map.of(flagged, new byte[] {1})));
         assertEquals(1, named);
         assertFalse(archive.commitCompaction(harness.shard(), nameless), "nor does the pass that saw no payload");
+        assertEquals(600, store.count(harness.shard(), EVERYTHING, ALL));
+
+        // Nor does a purged row come back.
+        PreparedSegment whole = archive.prepareCompaction(harness.shard(), settings, NOW).orElseThrow();
+        long purged = whole.rows().get(42).id();
+        int deleted = harness.database().read(connection -> new EventRepository().deleteIds(connection,
+                harness.database().sql(), List.of(purged)));
+        assertEquals(1, deleted);
+        assertFalse(archive.commitCompaction(harness.shard(), whole), "nor does the pass that read the purged row");
+        assertEquals(0, archive.totals(harness.shard()).segments());
 
         assertEquals(500, archive.compact(harness.shard(), settings, NOW));
         assertEquals(500, archive.totals(harness.shard()).events());
         List<Long> rolledBack = store.find(harness.shard(), EVERYTHING.withRollbackState(RollbackState.ROLLED_BACK),
                 ALL, 0, 1_000, true).stream().map(StoredEvent::id).toList();
         assertEquals(List.of(flagged), rolledBack, "the archived event reads as rolled back");
-        assertEquals(600, store.count(harness.shard(), EVERYTHING, ALL));
-    }
-
-    @Test
-    public void aRowPurgedAfterTheRowsWereReadIsNotResurrected() throws SQLException {
-        ArchiveSettings settings = new ArchiveSettings().withPacking(500, 60, 1);
-        write(oldEvents(600), new HashSet<>());
-        PreparedSegment stale = archive.prepareCompaction(harness.shard(), settings, NOW).orElseThrow();
-        long purged = stale.rows().get(42).id();
-
-        int deleted = harness.database().read(connection -> new EventRepository().deleteIds(connection,
-                harness.database().sql(), List.of(purged)));
-        assertEquals(1, deleted);
-        assertFalse(archive.commitCompaction(harness.shard(), stale), "the pass that read the purged row stores nothing");
-        assertEquals(0, archive.totals(harness.shard()).segments());
-
-        assertEquals(500, archive.compact(harness.shard(), settings, NOW));
         List<Long> found = store.find(harness.shard(), EVERYTHING, ALL, 0, 1_000, true).stream()
                 .map(StoredEvent::id).toList();
         assertEquals(599, found.size());

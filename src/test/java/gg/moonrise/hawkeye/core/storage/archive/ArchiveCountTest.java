@@ -163,24 +163,9 @@ public class ArchiveCountTest {
         assertEquals(2, new HashSet<>(segments.takeBodyReads()).size());
     }
 
-    @Test
-    public void hotEventsAreAlwaysCountedExactly() throws SQLException {
-        Actor actor = Actor.player(new UUID(0, 2), "late");
-        List<PendingEvent> hot = new ArrayList<>();
-        for (int i = 0; i < 30; i++) {
-            hot.add(new PendingEvent(EventIds.stamp(T0 + (EVENTS + i) * STEP, 0), "world",
-                    BlockPositions.pack(i, 64, 0), actor, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0,
-                    null));
-        }
-        store.write(harness.shard(), node, "survival", hot);
-
-        assertEquals(EventCount.atLeast(30 + 2L * PER_SEGMENT), store.count(harness.shard(), EVERYWHERE, ALL, 2));
-        assertEquals(EventCount.of(EVENTS + 30), store.count(harness.shard(), EVERYWHERE, ALL, SEGMENTS));
-    }
-
     /** The archiver runs every minute, and a count reads the hot table before the archive. */
     @Test
-    public void eventsPackedWhileACountRunsAreCountedOnce() throws SQLException {
+    public void hotEventsAreCountedExactlyAndOnceWhenTheyArePackedMeanwhile() throws SQLException {
         Actor actor = Actor.player(new UUID(0, 2), "late");
         List<PendingEvent> hot = new ArrayList<>();
         for (int i = 0; i < 4 * PER_SEGMENT; i++) {
@@ -188,7 +173,12 @@ public class ArchiveCountTest {
                     BlockPositions.pack(i, 64, 0), actor, Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0,
                     null));
         }
-        store.write(harness.shard(), node, "survival", hot);
+        // Hot events cost no budget and are always counted.
+        store.write(harness.shard(), node, "survival", hot.subList(0, 30));
+        assertEquals(EventCount.atLeast(30 + 2L * PER_SEGMENT), store.count(harness.shard(), EVERYWHERE, ALL, 2));
+        assertEquals(EventCount.of(EVENTS + 30), store.count(harness.shard(), EVERYWHERE, ALL, SEGMENTS));
+
+        store.write(harness.shard(), node, "survival", hot.subList(30, hot.size()));
         Archive archiver = Archives.create();
         ArchiveSettings settings = new ArchiveSettings().withPacking(PER_SEGMENT, 60, 1);
         AtomicInteger passes = new AtomicInteger();
