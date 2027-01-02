@@ -292,6 +292,9 @@ second release in a quarter); a pre-release adds `-rc.1`.
 
 ### Fixed
 
+- `u:` and `e:` accept the names of Bedrock players with Floodgate prefixes like `*` and `+`. `u:*Alex` was refused with
+  "needs a value", because only letters, digits, `_` and `.` were allowed. A `u:` value that cannot be a player name now
+  gets its own message, the new `messages.yml` key `query.invalid-player`.
 - With `logging.hoppers` on, a transfer counts only what fits in the destination, and a try that moves nothing is not
   recorded. The server fires the move event also for those tries, so a full hopper minecart under a chest recorded two
   events for every slot of the chest every tick, items that never moved. On one server, a chest of bundles above a full

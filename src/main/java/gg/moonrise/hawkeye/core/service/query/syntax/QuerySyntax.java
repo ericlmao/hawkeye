@@ -64,7 +64,17 @@ public final class QuerySyntax {
     /** The {@code r:} value for every world; CoreProtect's {@code #global} means the same. */
     public static final String EVERYWHERE = "all";
 
-    private static final Pattern PLAYER_NAME = Pattern.compile("[a-z0-9_.]{1,16}");
+    /**
+     * A player name as stored: at most 16 characters, which Floodgate keeps to as well. Its prefix for Bedrock
+     * players is the server's choice ({@code .} by default, {@code *}, {@code +}, ...), so only what the syntax uses
+     * is refused: whitespace, commas, quotes, colons, a leading {@code #} or {@code !}, and a {@code *} anywhere but
+     * in front, which is a wildcard someone expected and not a name.
+     */
+    private static final Pattern PLAYER_NAME = Pattern.compile("(?![#!])(?=.{1,16}$)\\**[^\\s\":*]+");
+    private static final Pattern PLAIN_NAME = Pattern.compile("[a-z0-9_.]+");
+    /** A name in {@code e:} with signs in front or letters beyond a to z; the group is the name without the signs. */
+    private static final Pattern SIGNED_NAME = Pattern.compile(
+            "[^\\p{L}\\p{M}\\p{N}_]*([\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_.]*)");
     private static final Pattern RADIUS = Pattern.compile("(\\d{1,7})(?:x(\\d{1,4}))?(?:@(.*))?");
     private static final Pattern COORDINATE = Pattern.compile("[+-]?\\d{1,8}");
     private static final Pattern CHUNK_RADIUS = Pattern.compile("\\d{1,5}");
@@ -169,7 +179,7 @@ public final class QuerySyntax {
             for (String value : values) {
                 Optional<String> actor = actor(value);
                 if (actor.isEmpty()) {
-                    return error(QueryError.Kind.EMPTY_VALUE, value);
+                    return error(QueryError.Kind.INVALID_PLAYER, value);
                 }
                 actors.add(actor.get());
             }
@@ -403,13 +413,34 @@ public final class QuerySyntax {
                     excludedTypes.add(type.get());
                     continue;
                 }
-                Optional<String> actor = actor(value);
+                Optional<String> actor = excludedActor(value);
                 if (actor.isEmpty()) {
                     return error(QueryError.Kind.UNKNOWN_TYPE, value);
                 }
                 excludedActors.add(actor.get());
             }
             return Optional.empty();
+        }
+
+        /**
+         * An actor to leave out. A name with signs must look like a Bedrock player's (a prefix of signs, then a
+         * letter or digit) and not end in a type: {@code *_ore} or {@code diamond-ore} taken as a name would exclude
+         * nobody, and a rollback would change the blocks it was meant to spare.
+         */
+        private @NotNull Optional<String> excludedActor(@NotNull String value) {
+            Optional<String> actor = actor(value);
+            if (actor.isEmpty() || actor.get().charAt(0) == Actor.SOURCE_PREFIX
+                    || PLAIN_NAME.matcher(actor.get()).matches()) {
+                return actor;
+            }
+            Matcher signed = SIGNED_NAME.matcher(actor.get());
+            if (!signed.matches()) {
+                return Optional.empty();
+            }
+            String name = signed.group(1);
+            boolean type = typeCatalog.names().stream()
+                    .anyMatch(known -> known.equals(name) || known.endsWith("_" + name));
+            return type ? Optional.empty() : actor;
         }
 
         private @NotNull Optional<QueryError> texts(@NotNull String value, @NotNull Set<String> into) {
