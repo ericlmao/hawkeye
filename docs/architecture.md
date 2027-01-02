@@ -266,7 +266,7 @@ rewrite of one writes format 3.
   Minecraft 1.21.5); a read remembers the plain text of each string component and the answer for each
   repeated payload, so a stack moved again and again is read once. The hot table keeps
   `data IS NOT NULL` in SQL and applies the search to the rows in Java, a thousand rows a statement (a
-  count reads only their ids, positions and payloads). A statement of such a read (`HotPage`) returns at most 16 MiB
+  count reads only their ids and payloads, and their positions when it has an area). A statement of such a read (`HotPage`) returns at most 16 MiB
   of payloads, on every engine: a payload above its share (16 MiB divided by the rows asked for) stays behind, and those
   are read by id afterwards, 4 MiB at a time (or one payload, when it is larger alone) and only as far as the search
   gets. Only the payload is read then: the row stays as the filter chose it, whatever a rollback flagged since. The

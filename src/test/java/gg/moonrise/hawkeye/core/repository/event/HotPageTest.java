@@ -80,6 +80,39 @@ public class HotPageTest {
         }
     }
 
+    /** Without a payload in its row an event has none, or one that is read later: only its length tells which. */
+    @Test
+    public void everyKindOfPageHandsOnTheSamePayloads() throws SQLException {
+        int limit = 1_000;
+        int share = (int) HotPage.share(limit);
+        try (SqliteHarness harness = SqliteHarness.open(folder)) {
+            EventRepository repository = new EventRepository();
+            Sql sql = harness.database().sql();
+            Random random = new Random(5);
+            List<EventRow> rows = new ArrayList<>();
+            for (int length : new int[] {-1, share + 1, 1, -1, share, 3 * share, -1}) {
+                byte[] data = length < 0 ? null : new byte[length];
+                if (data != null) {
+                    random.nextBytes(data);
+                }
+                rows.add(new EventRow(rows.size() + 1, 1, 70 + rows.size(), 1, 1, 1, 0, 0, 0, data));
+            }
+            harness.database().read(connection -> repository.insert(connection, sql, rows));
+            for (HotPage.Columns columns : HotPage.Columns.values()) {
+                List<EventRow> read = new ArrayList<>();
+                harness.database().read(connection -> repository.scan(connection, sql, columns, ALL, 0, limit, false,
+                        read::add));
+                assertEquals(rows.stream().map(EventRow::id).toList(), read.stream().map(EventRow::id).toList(),
+                        columns.name());
+                for (int i = 0; i < rows.size(); i++) {
+                    assertArrayEquals(rows.get(i).data(), read.get(i).data(), columns + ", row " + (i + 1));
+                    assertEquals(columns == HotPage.Columns.UNPLACED_PAYLOAD ? 0 : rows.get(i).position(),
+                            read.get(i).position(), columns + ", row " + (i + 1));
+                }
+            }
+        }
+    }
+
     private static long payloadBytes(PreparedStatement statement, BoundSql query) throws SQLException {
         try (statement) {
             query.bind(statement);

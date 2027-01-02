@@ -79,6 +79,9 @@
   of 96 MB took 3.3 s and 13,600 pages from the disk on MySQL 8.4, 4.1 s and 14,500 on MariaDB 11.4. From the headers
   it is 47 and 28 ms and 83 and 38 pages, none from the disk (2026-12-29, medians of five calls).
 - For a count, all ten columns instead of three take MariaDB 55 percent more time (`HotPage.Columns.PAYLOAD`).
+  Every column counts with many small payloads: without the position where no area needs it, and with the length read
+  only for a row without a payload, the page and count of a rare item took 338 instead of 423 ms on SQLite. It was
+  lower in six of seven rounds, by 5 percent in the median of the pairs (2027-01-02).
 - Flagging archived events holds the write lock for the hot `UPDATE`s and one flag row a segment only
   (`Archive.locate` runs before): 6,144 events in 24 segments of 16,384 take 5 to 6 ms for the 13 updates that find
   nothing hot and 1 to 5 ms for the flag rows; mapping the ids takes 5 ms with warm caches and 30 ms cold, off the lock.

@@ -625,7 +625,8 @@ public final class EventStore {
         }
         PayloadRule rule = filter.payloadRule();
         long[] count = new long[1];
-        hotEach(connection, sql, HotPage.Columns.PAYLOAD, filter, row -> {
+        HotPage.Columns columns = filter.hasArea() ? HotPage.Columns.PAYLOAD : HotPage.Columns.UNPLACED_PAYLOAD;
+        hotEach(connection, sql, columns, filter, row -> {
             if (rule.test(row.data())) {
                 count[0]++;
             }

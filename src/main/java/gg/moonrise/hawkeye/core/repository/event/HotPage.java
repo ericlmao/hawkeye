@@ -51,6 +51,14 @@ public record HotPage(int rows, long position, long id, boolean ended) {
             @NotNull EventRow read(@NotNull ResultSet rows) throws SQLException {
                 return new EventRow(rows.getLong(1), 0, rows.getLong(2), 0, 0, 0, 0, 0, 0, rows.getBytes(3));
             }
+        },
+
+        /** The id and the payload, the rest zero: for a count that is not paged by position. */
+        UNPLACED_PAYLOAD(List.of("id")) {
+            @Override
+            @NotNull EventRow read(@NotNull ResultSet rows) throws SQLException {
+                return new EventRow(rows.getLong(1), 0, 0, 0, 0, 0, 0, 0, 0, rows.getBytes(2));
+            }
         };
 
         private final String select;
@@ -107,15 +115,20 @@ public record HotPage(int rows, long position, long id, boolean ended) {
         Interruption.check();
         List<EventRow> rows = new ArrayList<>(Math.min(limit, 1024));
         NavigableMap<Integer, Integer> withheld = new TreeMap<>();
+        long share = share(limit);
         try (PreparedStatement statement = connection.prepareStatement(query.sql())) {
             query.bind(statement);
             try (ResultSet found = statement.executeQuery()) {
                 while (found.next()) {
-                    int length = found.getInt(columns.length);
-                    if (length > share(limit)) {
-                        withheld.put(rows.size(), length);
+                    EventRow row = columns.read(found);
+                    if (row.data() == null) {
+                        // Without one, or withheld: only its length tells.
+                        int length = found.getInt(columns.length);
+                        if (length > share) {
+                            withheld.put(rows.size(), length);
+                        }
                     }
-                    rows.add(columns.read(found));
+                    rows.add(row);
                 }
             }
         }
@@ -126,7 +139,7 @@ public record HotPage(int rows, long position, long id, boolean ended) {
         Map<Long, byte[]> payloads = Map.of();
         for (int i = 0; i < rows.size(); i++) {
             EventRow row = rows.get(i);
-            if (withheld.containsKey(i)) {
+            if (row.data() == null && withheld.containsKey(i)) {
                 if (!payloads.containsKey(row.id())) {
                     payloads = payloads(connection, sql, rows, withheld.tailMap(i, true));
                 }
