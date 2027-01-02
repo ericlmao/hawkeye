@@ -14,6 +14,7 @@ import gg.moonrise.hawkeye.entity.event.PendingEvent;
 import gg.moonrise.hawkeye.entity.event.QueuedEdit;
 import gg.moonrise.hawkeye.entity.event.QueuedEvent;
 import gg.moonrise.hawkeye.entity.event.QueuedPair;
+import gg.moonrise.hawkeye.util.event.EventIds;
 import gg.moonrise.hawkeye.util.position.BlockPositions;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -59,28 +60,6 @@ public class EventQueueTest {
     }
 
     @Test
-    public void theEventThatFillsABatchWakesAWaitingWriterAtOnce() throws InterruptedException {
-        Thread writer = waiting(this::awaitWork);
-        assertTrue(writer.isAlive(), "the writer waits while less than a batch is queued");
-
-        int batch = config.get().writer().batchSize();
-        for (int i = 0; i < batch; i++) {
-            assertTrue(queue.offer(new PendingEvent(i, "world", BlockPositions.pack(i, 64, 0), Actors.NATURE,
-                    Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0, null)));
-        }
-
-        writer.join(TimeUnit.SECONDS.toMillis(20));
-        assertFalse(writer.isAlive(), "woken by the full batch, not after its one-minute wait");
-
-        // Full: capture drops a whole transfer (both ends) instead of offering a smaller event.
-        assertTrue(queue.dropWhenFull(2));
-        assertEquals(2, queue.dropped());
-        queue.drain(1);
-        assertFalse(queue.dropWhenFull(2), "one free place is room");
-        assertEquals(2, queue.dropped());
-    }
-
-    @Test
     public void payloadsAreEncodedAheadUntilTheDeadlineOrAWakeAndTheShutdownTakesTheRestWithoutItems()
             throws InterruptedException {
         Deferred first = new Deferred(1);
@@ -111,6 +90,21 @@ public class EventQueueTest {
         List<PendingEvent> events = rest.events();
         assertNotNull(events.get(0).data(), "an encoded payload is kept");
         assertNull(events.get(1).data(), "past the deadline, a payload not encoded yet is left out");
+        assertEquals(0, queue.size());
+
+        // The same for the two ends of a transfer.
+        List<Deferred> ends = IntStream.range(0, 4).mapToObj(Deferred::new).toList();
+        queue.offer(new QueuedPair(ends.get(0), ends.get(1)));
+        queue.offer(new QueuedPair(ends.get(2), ends.get(3)));
+        assertEquals(ends.subList(0, 2), queue.unencoded(2), "a pair is two of the events looked at");
+        queue.prepare(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
+        assertEquals(List.of(), queue.unencoded(4));
+        queue.offer(new QueuedPair(new Deferred(4), new Deferred(5)));
+        rest = last(System.nanoTime());
+        assertEquals(List.of(0, 1, 2, 3, 4, 5), xs(rest.events()));
+        assertEquals(2, rest.withoutItems());
+        assertNotNull(rest.events().get(3).data());
+        assertNull(rest.events().get(5).data());
         assertEquals(0, queue.size());
     }
 
@@ -203,6 +197,14 @@ public class EventQueueTest {
         source.join(TimeUnit.SECONDS.toMillis(3));
         assertFalse(source.isAlive(), "goes on as soon as the writer took events, not when its patience ends");
 
+        // Room is counted before an edit tells what it changed.
+        queue.offer(new Edit(0, 2 * half), true);
+        source = waiting(queue::awaitRoom);
+        assertTrue(source.isAlive());
+        assertEquals(List.of(), queue.drain(1));
+        source.join(TimeUnit.SECONDS.toMillis(3));
+        assertFalse(source.isAlive(), "one that changed nothing makes room too");
+
         queue.offer(new Edit(1, half + 1), true);
         Thread patient = Thread.ofPlatform().daemon().start(() -> queue.awaitRoom(TimeUnit.MILLISECONDS.toNanos(500)));
         for (long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1200); System.nanoTime() < until;) {
@@ -264,17 +266,6 @@ public class EventQueueTest {
     }
 
     @Test
-    public void anEditThatChangedNothingMakesRoomToo() throws InterruptedException {
-        queue.offer(new Edit(0, config.get().writer().queueCapacity()), true);
-        Thread source = waiting(queue::awaitRoom);
-        assertTrue(source.isAlive());
-
-        assertEquals(List.of(), queue.drain(1));
-        source.join(TimeUnit.SECONDS.toMillis(3));
-        assertFalse(source.isAlive());
-    }
-
-    @Test
     public void theTwoEndsOfATransferAreQueuedTogetherOrNotAtAllAndCountAsTwo()
             throws InterruptedException, IOException {
         int batch = config.get().writer().batchSize();
@@ -289,11 +280,17 @@ public class EventQueueTest {
         assertTrue(queue.dropPairWhenFull(), "nor when capture asks first");
         assertEquals(4, queue.dropped());
         assertEquals(batch - 1, queue.accepted());
+        assertFalse(queue.dropWhenFull(2), "to capture that asks for single events, one free place is room");
+        assertEquals(4, queue.dropped());
+        assertTrue(writer.isAlive(), "the writer waits while less than a batch is queued");
         assertTrue(queue.offer(new Deferred(batch - 1)), "it is left to a single event");
+        writer.join(TimeUnit.SECONDS.toMillis(20));
+        assertFalse(writer.isAlive(), "woken by the full batch, not after its one-minute wait");
         assertFalse(queue.offer(new QueuedPair(new Deferred(-1), new Deferred(-2))), "full");
         assertEquals(6, queue.dropped());
-        writer.join(TimeUnit.SECONDS.toMillis(20));
-        assertFalse(writer.isAlive());
+        // Capture drops a whole event instead of offering a smaller one.
+        assertTrue(queue.dropWhenFull(2));
+        assertEquals(8, queue.dropped());
 
         assertEquals(List.of(0, 1, 2), xs(queue.drain(2)), "a pair is not taken apart");
         assertEquals(3, queue.taken());
@@ -315,22 +312,28 @@ public class EventQueueTest {
         assertFalse(writer.isAlive(), "woken by the pair that fills the batch");
     }
 
+    /** Once a second has its ranks, what comes later can only follow them, whatever the fixed order says. */
     @Test
-    public void theItemsOfAPairAreEncodedAheadAndLeftOutLikeThoseOfSingleEvents() {
-        List<Deferred> events = IntStream.range(0, 4).mapToObj(Deferred::new).toList();
-        queue.offer(new QueuedPair(events.get(0), events.get(1)));
-        queue.offer(new QueuedPair(events.get(2), events.get(3)));
-        assertEquals(events.subList(0, 2), queue.unencoded(2), "a pair is two of the events looked at");
-        queue.prepare(System.nanoTime() + TimeUnit.MINUTES.toNanos(1));
-        assertEquals(List.of(), queue.unencoded(4));
+    public void theIntakeNumbersARunningSecondOnlyWhenAskedAndNothingBelowTheFloor() {
+        long slot = 1_000;
+        long during = EventIds.EPOCH_MILLIS + slot * EventIds.SLOT_MILLIS + 500;
+        PendingEvent event = new PendingEvent(EventIds.stamp(during, 0), "world", 0, Actors.NATURE,
+                Action.BLOCK_PLACE, "minecraft:stone", "minecraft:air", 0, null);
+        EventIntake intake = new EventIntake();
+        queue.offer(event);
+        intake.take(queue, during, false, 2_000, 5);
+        assertEquals(1, intake.size());
+        assertTrue(intake.isEmpty(), "its second is not over");
+        intake.take(queue, during + 3_000, false, 2_000, 5);
+        queue.offer(event);
+        intake.take(queue, during, true, 2_000, 5);
+        intake.floor(slot + 7);
+        queue.offer(event);
+        intake.take(queue, during, true, 2_000, 5);
+        intake.stop(System.nanoTime());
 
-        queue.offer(new QueuedPair(new Deferred(4), new Deferred(5)));
-        EventQueue.Remaining late = last(System.nanoTime());
-        assertEquals(List.of(0, 1, 2, 3, 4, 5), xs(late.events()));
-        assertEquals(2, late.withoutItems());
-        assertNotNull(late.events().get(3).data());
-        assertNull(late.events().get(5).data());
-        assertEquals(0, queue.size());
+        assertEquals(List.of(EventIds.slotStamp(slot, 0), EventIds.slotStamp(slot, 1), EventIds.slotStamp(slot + 7, 0)),
+                intake.head(5).stream().map(PendingEvent::stamp).toList());
     }
 
     @Test
