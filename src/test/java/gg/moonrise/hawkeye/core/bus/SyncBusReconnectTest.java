@@ -102,6 +102,12 @@ public class SyncBusReconnectTest {
                     assertEquals(channel + " 1", heard.poll(20, TimeUnit.SECONDS));
                 }
 
+                redis.refuse("refused");
+                bus.publish("early", "refused");
+                bus.publish("early", "next");
+                assertEquals("early next", heard.poll(20, TimeUnit.SECONDS), "the server refused the one before");
+                assertEquals(2, redis.accepted(), "still the first two connections");
+
                 redis.drop();
                 // Both are new at the server: the bus may not have noticed the drop of the one that publishes yet.
                 await(() -> redis.connections() == 2 && bus.connected() && Stream.of("early", "meanwhile", "late")
@@ -109,7 +115,9 @@ public class SyncBusReconnectTest {
                 bus.publish("early", "2");
                 String next = heard.poll(20, TimeUnit.SECONDS);
                 // Lettuce sends a message again when the connection dropped before it read the answer.
-                assertEquals("early 2", "late 1".equals(next) ? heard.poll(20, TimeUnit.SECONDS) : next);
+                assertEquals("early 2", "early next".equals(next) ? heard.poll(20, TimeUnit.SECONDS) : next);
+                // The error was read before the drop, so a second attempt would have come before this message.
+                assertEquals(1, redis.refused(), "a refused message is not sent again");
             } finally {
                 bus.close();
             }

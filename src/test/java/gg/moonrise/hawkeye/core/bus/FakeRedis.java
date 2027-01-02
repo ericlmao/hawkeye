@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /** The part of a Redis server that the bus uses, on a port of this host: publishing and subscribing, in ASCII. */
 final class FakeRedis implements AutoCloseable {
@@ -26,6 +27,8 @@ final class FakeRedis implements AutoCloseable {
     private final AtomicInteger accepted = new AtomicInteger();
     private final AtomicInteger waiting = new AtomicInteger();
     private final AtomicInteger published = new AtomicInteger();
+    private final AtomicInteger refused = new AtomicInteger();
+    private volatile @Nullable String unwanted;
     private volatile CountDownLatch subscriptions = new CountDownLatch(0);
 
     FakeRedis() throws IOException {
@@ -72,6 +75,16 @@ final class FakeRedis implements AutoCloseable {
     /** How many messages were published, heard or not. */
     int published() {
         return published.get();
+    }
+
+    /** Answers every attempt to publish this message with an error, and passes it to nobody. */
+    void refuse(@NotNull String message) {
+        unwanted = message;
+    }
+
+    /** How many attempts to publish were refused. */
+    int refused() {
+        return refused.get();
     }
 
     long listeners(@NotNull String channel) {
@@ -133,6 +146,11 @@ final class FakeRedis implements AutoCloseable {
                 }
             }
             case "PUBLISH" -> {
+                if (command[2].equals(unwanted)) {
+                    refused.incrementAndGet();
+                    send(connection, "-ERR refused\r\n");
+                    return;
+                }
                 published.incrementAndGet();
                 for (Map.Entry<Socket, Set<String>> other : connections.entrySet()) {
                     if (other.getValue().contains(command[1])) {
